@@ -1,0 +1,15 @@
+node_modules
+.agents
+.claude
+dist
+.npm-cache
+.cap-inspect
+
+.tmp-build
+apk
+.env.local
+.env.*.local
+supabase/.temp/
+# Android / Capacitor 生成物
+android
+

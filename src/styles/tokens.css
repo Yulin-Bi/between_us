@@ -1,0 +1,109 @@
+:root {
+  --bg: #f8f7f2;
+  --surface: #ffffff;
+  --text: #26382e;
+  --secondary: #526458;
+  --accent: #365c49;
+  --on-accent: #ffffff;
+  --line: #e5e8e1;
+  --tint: #e5eee5;
+  --peach: #e5a68e;
+  --rose: #f4e8e3;
+  --blue: #e6edf0;
+  --ochre: #f3ecdf;
+  --glass: rgba(255, 255, 252, 0.93);
+  --danger: #993b32;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --radius-control: 12px;
+  --radius-surface: 20px;
+  --radius-cover: 24px;
+  --shadow-paper: 0 3px 16px #26382e08;
+  --duration-press: 160ms;
+  --theme-bg: #e9eee5;
+  --theme-ink: #365343;
+  --window-fill: #d5dfcd;
+  --window-second: #f9f8f1;
+}
+.theme-rose {
+  --theme-bg: #f4e8e3;
+  --theme-ink: #694c42;
+  --window-fill: #e2c7be;
+  --window-second: #faf4eb;
+}
+.theme-blue {
+  --theme-bg: #e7eef0;
+  --theme-ink: #415c67;
+  --window-fill: #c9d9dc;
+  --window-second: #f6f7f0;
+}
+.theme-sage {
+  --theme-bg: #e9eee5;
+  --theme-ink: #365343;
+  --window-fill: #d5dfcd;
+  --window-second: #f9f8f1;
+}
+.theme-apricot {
+  --theme-bg: #f3ecdf;
+  --theme-ink: #65513a;
+  --window-fill: #e4d6bb;
+  --window-second: #faf7ef;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #191f1b;
+    --surface: #242d26;
+    --text: #edf1e9;
+    --secondary: #b3c0b3;
+    --accent: #afd1b7;
+    --on-accent: #1e3527;
+    --line: #3c483f;
+    --tint: #303f34;
+    --peach: #e0ab95;
+    --rose: #3c302c;
+    --blue: #2c3a40;
+    --ochre: #3b382d;
+    --glass: rgba(36, 45, 38, 0.96);
+    --danger: #ffb4a6;
+    --shadow-paper: 0 3px 16px #0001;
+    --theme-bg: #303b30;
+    --theme-ink: #c4d2bf;
+    --window-fill: #465442;
+    --window-second: #253025;
+  }
+  .theme-rose {
+    --theme-bg: #3c302c;
+    --theme-ink: #e4c7bb;
+    --window-fill: #624a41;
+    --window-second: #302824;
+  }
+  .theme-blue {
+    --theme-bg: #2c3a40;
+    --theme-ink: #c1d5dd;
+    --window-fill: #415963;
+    --window-second: #253036;
+  }
+  .theme-sage {
+    --theme-bg: #303b30;
+    --theme-ink: #c4d2bf;
+    --window-fill: #465442;
+    --window-second: #253025;
+  }
+  .theme-apricot {
+    --theme-bg: #3b382d;
+    --theme-ink: #e1d0b2;
+    --window-fill: #5c503b;
+    --window-second: #302d24;
+  }
+}
+@media (prefers-contrast: more) {
+  :root {
+    --secondary: var(--text);
+    --line: var(--secondary);
+  }
+}

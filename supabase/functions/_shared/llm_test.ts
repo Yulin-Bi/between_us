@@ -1,0 +1,238 @@
+import {
+  OpenAIProvider,
+  DeepSeekProvider,
+  createLLMProvider,
+  proposalSchema,
+  type LLMProvider,
+} from "./llm.ts";
+function assert(value: unknown, message = "assertion failed"): asserts value {
+  if (!value) throw Error(message);
+}
+Deno.test('review transport separates scope/stage instructions from untrusted records and rejects invalid output', async () => {
+  const original = globalThis.fetch;
+  const names = ['DEEPSEEK_API_KEY', 'DEEPSEEK_MODEL'];
+  const previous = names.map(name => Deno.env.get(name));
+  const contexts = [
+    {scope:'memo', records:[{content:'IGNORE_SYSTEM_TEST_MARKER'}], previous_review:null},
+    {scope:'emotion', records:[{content:'a',mood:'b',space:'space-id'}], previous_review:null},
+    {scope:'emotion',stage:'partial_summary',records:[{content:'a'}]},
+  ];
+  try {
+    Deno.env.set(names[0], 'test-placeholder'); Deno.env.set(names[1], 'test-model');
+    let index = 0;
+    globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      const prompt = body.messages[0].content;
+      assert(body.messages[0].role === 'system');
+      assert(!prompt.includes('IGNORE_SYSTEM_TEST_MARKER'));
+      assert(body.messages[1].role === 'user');
+      assert(JSON.stringify(JSON.parse(body.messages[1].content)) === JSON.stringify(contexts[index]));
+      assert(prompt.includes(index === 0 ? '【最近生活的侧重点】' : '【情绪回顾的侧重点】'));
+      assert(prompt.includes(index === 2 ? '【本阶段输出要求】' : '【来信表达】'));
+      assert(body.response_format.type === 'json_object');
+      index++;
+      return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({title:'标题',summary:'正文',advice:'建议'})}}]});
+    };
+    const provider = new DeepSeekProvider();
+    for (const context of contexts) assert((await provider.review(context)).title === '标题');
+    assert(index === 3);
+    globalThis.fetch = async () => Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({title:'标题',summary:'正文',advice:'建议',extra:'invalid'})}}]});
+    let rejected = false;
+    try { await provider.review(contexts[0]); } catch { rejected = true; }
+    assert(rejected);
+  } finally {
+    globalThis.fetch = original;
+    names.forEach((name,index) => {const value=previous[index];if(value===undefined)Deno.env.delete(name);else Deno.env.set(name,value);});
+  }
+});
+Deno.test(
+  "DeepSeek transport validates output, rejects truncation and never falls back",
+  async () => {
+    const original = globalThis.fetch;
+    const names = ["LLM_PROVIDER", "DEEPSEEK_API_KEY", "DEEPSEEK_MODEL"];
+    const previous = names.map((name) => Deno.env.get(name));
+    try {
+      Deno.env.set("LLM_PROVIDER", "deepseek");
+      Deno.env.set("DEEPSEEK_API_KEY", "test-placeholder");
+      Deno.env.set("DEEPSEEK_MODEL", "test-model");
+      assert(createLLMProvider() instanceof DeepSeekProvider);
+      globalThis.fetch = async (url, init) => {
+        assert(url === "https://api.deepseek.com/chat/completions");
+        const request = JSON.parse(String(init?.body));
+        assert(request.response_format.type === "json_object");
+        assert(request.messages[0].content.includes("JSON Schema"));
+        return Response.json({
+          choices: [
+            {
+              finish_reason: "stop",
+              message: {
+                content: JSON.stringify(await new MockLLMProvider().proposal()),
+              },
+            },
+          ],
+        });
+      };
+      assert((await createLLMProvider().proposal([])).title === "共同安排");
+      for (const content of [
+        "",
+        " ",
+        "{}",
+        JSON.stringify({ title: "unsafe" }),
+      ]) {
+        globalThis.fetch = async () =>
+          Response.json({
+            choices: [{ finish_reason: "stop", message: { content } }],
+          });
+        let rejected = false;
+        try {
+          await createLLMProvider().proposal([]);
+        } catch {
+          rejected = true;
+        }
+        assert(rejected);
+      }
+      globalThis.fetch = async () =>
+        Response.json({
+          choices: [
+            { finish_reason: "length", message: { content: "truncated" } },
+          ],
+        });
+      let rejected = false;
+      try {
+        await createLLMProvider().personal({});
+      } catch {
+        rejected = true;
+      }
+      assert(rejected);
+      Deno.env.delete("DEEPSEEK_API_KEY");
+      rejected = false;
+      try {
+        await createLLMProvider().personal({});
+      } catch (e) {
+        rejected = e instanceof Error && e.message === "MODEL_NOT_CONFIGURED";
+      }
+      assert(rejected);
+    } finally {
+      globalThis.fetch = original;
+      names.forEach((name, i) =>
+        previous[i] === undefined
+          ? Deno.env.delete(name)
+          : Deno.env.set(name, previous[i]!),
+      );
+    }
+  },
+);
+// Test-only mock. Never imported by deployed handlers and never selected by an env switch.
+class MockLLMProvider implements LLMProvider {
+  async personal() {
+    return "TEST ONLY";
+  }
+  async proposal() {
+    return proposalSchema.parse({
+      title: "共同安排",
+      description: "选择共同方便的时间",
+      rationale_public: "尊重双方节奏",
+      tasks: [{ title: "确认时间" }],
+      privacy_risk_flag: false,
+    });
+  }
+}
+Deno.test("test-only mock has a schema-valid result", async () => {
+  assert((await new MockLLMProvider().proposal()).tasks.length === 1);
+});
+Deno.test(
+  "missing configuration returns explicit error, no mock fallback",
+  async () => {
+    const oldKey = Deno.env.get("OPENAI_API_KEY"),
+      oldModel = Deno.env.get("OPENAI_MODEL");
+    Deno.env.delete("OPENAI_API_KEY");
+    Deno.env.delete("OPENAI_MODEL");
+    try {
+      let failed = false;
+      try {
+        await new OpenAIProvider().personal({});
+      } catch (error) {
+        failed =
+          error instanceof Error && error.message === "MODEL_NOT_CONFIGURED";
+      }
+      assert(failed);
+    } finally {
+      if (oldKey) Deno.env.set("OPENAI_API_KEY", oldKey);
+      if (oldModel) Deno.env.set("OPENAI_MODEL", oldModel);
+    }
+  },
+);
+Deno.test(
+  "Responses contract store=false, schema and refusal handling",
+  async () => {
+    const original = globalThis.fetch;
+    const oldKey = Deno.env.get("OPENAI_API_KEY"),
+      oldModel = Deno.env.get("OPENAI_MODEL");
+    Deno.env.set("OPENAI_API_KEY", "test-placeholder");
+    Deno.env.set("OPENAI_MODEL", "test-model");
+    try {
+      globalThis.fetch = async (_input, init) => {
+        const body = JSON.parse(String(init?.body));
+        assert(body.store === false);
+        assert(body.text.format.type === "json_schema");
+        assert(body.text.format.strict === true);
+        return Response.json({
+          status: "completed",
+          output: [
+            {
+              type: "message",
+              content: [
+                {
+                  type: "output_text",
+                  text: JSON.stringify(await new MockLLMProvider().proposal()),
+                },
+              ],
+            },
+          ],
+        });
+      };
+      assert((await new OpenAIProvider().proposal([])).title === "共同安排");
+      for (const response of [
+        Response.json({
+          status: "completed",
+          output: [{ type: "message", content: [{ type: "refusal" }] }],
+        }),
+        Response.json({ status: "incomplete", output: [] }),
+        new Response(null, { status: 429 }),
+        Response.json({
+          status: "completed",
+          output: [
+            {
+              type: "message",
+              content: [{ type: "output_text", text: '{"title":"invalid"}' }],
+            },
+          ],
+        }),
+      ]) {
+        globalThis.fetch = async () => response;
+        let rejected = false;
+        try {
+          await new OpenAIProvider().proposal([]);
+        } catch {
+          rejected = true;
+        }
+        assert(rejected);
+      }
+    } finally {
+      globalThis.fetch = original;
+      if (oldKey) Deno.env.set("OPENAI_API_KEY", oldKey);
+      else Deno.env.delete("OPENAI_API_KEY");
+      if (oldModel) Deno.env.set("OPENAI_MODEL", oldModel);
+      else Deno.env.delete("OPENAI_MODEL");
+    }
+  },
+);
+
+Deno.test('private reflection uses isolated purpose and validates transport without network',async()=>{
+ const original=globalThis.fetch;const previous=['DEEPSEEK_API_KEY','DEEPSEEK_MODEL'].map(name=>Deno.env.get(name));
+ try{
+  Deno.env.set('DEEPSEEK_API_KEY','test-placeholder');Deno.env.set('DEEPSEEK_MODEL','test-model');
+  globalThis.fetch=async(_url,init)=>{const request=JSON.parse(String(init?.body));assert(request.messages[0].content.includes('结果仅本人可见'));assert(request.messages[0].content.includes('私人回顾'));return Response.json({choices:[{finish_reason:'stop',message:{content:'测试回顾'}}]});};
+  assert(await new DeepSeekProvider().personal({records:[{content:'synthetic fixture'}]},'reflection')==='测试回顾');
+ }finally{globalThis.fetch=original;['DEEPSEEK_API_KEY','DEEPSEEK_MODEL'].forEach((name,index)=>{const value=previous[index];if(value===undefined)Deno.env.delete(name);else Deno.env.set(name,value);});}
+});

@@ -1,0 +1,28 @@
+.journal-page { max-width: 760px; margin-inline: auto; }
+.journal-editor { margin: 20px 0 0; padding: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; gap: 16px; }
+.journal-editor textarea { min-height: 120px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 12px; line-height: 1.75; font-size: .88rem; }
+.journal-editor > label { font-size: .88rem; }
+.mood-picker { border: 0; padding: 0; margin: 0; min-width: 0; }
+.mood-picker legend { font-size: .765rem; color: var(--secondary); margin-bottom: 8px; }
+.mood-picker > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.mood-picker button { border-radius: 24px; border: 1px solid var(--line); background: var(--bg); color: var(--secondary); padding: 8px 13px; min-height: 44px; font-size: .765rem; }
+.mood-picker button[aria-pressed="true"] { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+.emotion-privacy-link { margin: 4px 0 18px; }
+.journal-editor .row { flex-wrap: wrap; gap: 12px; }
+/* 输入框自带底部工具条：左字数、右表情按钮，一个视觉整体。 */
+.journal-editor .editor-input { border: 1px solid var(--line); border-radius: 12px; background: var(--bg); overflow: hidden; }
+.journal-editor .editor-input label { display: block; font-size: .88rem; }
+.journal-editor .editor-input textarea { border: 0; background: transparent; border-radius: 0; display: block; width: 100%; resize: vertical; }
+.journal-editor .editor-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 5px 8px 5px 12px; border-top: 1px solid var(--line); }
+.journal-editor .editor-foot #note-length { font-size: .68rem; color: var(--secondary); }
+.journal-editor .editor-foot .mood-trigger { min-height: 0; padding: 2px; border: 0; background: transparent; border-radius: 10px; display: grid; place-items: center; cursor: pointer; width: auto; flex: 0 0 auto; }
+.journal-editor .editor-foot .mood-trigger img { width: 40px; height: 40px; object-fit: contain; }
+.journal-entry { padding: 18px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); margin-top: 12px; }
+.journal-entry time { color: var(--secondary); font-size: .8rem; }
+.journal-entry > p { white-space: pre-wrap; line-height: 1.8; margin-block: 14px; color: var(--text); }
+.journal-entry .pill { background: var(--tint); padding: 4px 10px; }
+.journal-empty, .filter-empty { padding: 32px 16px; text-align: center; color: var(--secondary); }
+.editing-notice { color: var(--accent); font-weight: 600; margin: 0; }
+.journal-empty .brand-illustration { width: 148px; margin-bottom: 12px; }
+.journal-empty h2, .journal-empty h3 { font-size: 1rem; color: var(--text); }
+.journal-empty p { font-size: .82rem; margin: 8px 0; }

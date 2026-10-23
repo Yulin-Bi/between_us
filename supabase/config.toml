@@ -1,0 +1,49 @@
+project_id = "between"
+[functions.review-worker]
+import_map = "./functions/deno.json"
+verify_jwt = false
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+[db]
+port = 54322
+major_version = 17
+
+[db.pooler]
+default_pool_size = 15
+max_client_conn = 200
+[auth]
+enabled = true
+site_url = "com.zhijian.between.tokyo://auth/callback"
+additional_redirect_urls = ["com.zhijian.between.tokyo://auth/callback", "http://localhost:5173/login", "http://127.0.0.1:5173/login"]
+[auth.email]
+enable_confirmations = true
+max_frequency = "1m"
+otp_length = 8
+[auth.rate_limit]
+email_sent = 30
+
+[auth.mfa.totp]
+enroll_enabled = true
+verify_enabled = true
+# Custom SMTP is configured in hosted Auth; its password is not stored in this file.
+[functions.relationships]
+import_map = "./functions/deno.json"
+verify_jwt = true
+[functions.personal-agent]
+import_map = "./functions/deno.json"
+verify_jwt = true
+[functions.negotiation]
+import_map = "./functions/deno.json"
+verify_jwt = true
+[functions.privacy]
+import_map = "./functions/deno.json"
+verify_jwt = true
+[functions.wish-cards]
+import_map = "./functions/deno.json"
+verify_jwt = true
+
+[storage.vector]
+enabled = false

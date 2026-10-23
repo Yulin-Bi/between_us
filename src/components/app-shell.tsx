@@ -1,0 +1,168 @@
+import { useEffect, useLayoutEffect, useState, useRef } from "react";
+import {
+  Link,
+  NavLink,
+  Outlet,
+  useLocation,
+  useNavigationType,
+  useNavigate,
+} from "react-router-dom";
+import { App as CapApp } from "@capacitor/app";
+import { Capacitor } from "@capacitor/core";
+import { Icon, type IconName } from "./ui/icons";
+import { demo } from "../lib/client";
+import { GlassDock } from "./glass/dock";
+import { nativeLinkTarget } from "../lib/native-links";
+export function Layout() {
+  const navigate = useNavigate();
+  const navigateRef = useRef(navigate);
+  useEffect(() => { navigateRef.current = navigate; }, [navigate]);
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let alive = true;
+    const open = ({ url }: { url: string }) => {
+      if (!alive) return;
+      const target = nativeLinkTarget(url);
+      if (target) navigateRef.current(target.path, { replace: true, state: { emailCallback: target.emailCallback } });
+    };
+    const listener = CapApp.addListener("appUrlOpen", open);
+    void CapApp.getLaunchUrl().then(url => { if (url) open(url); });
+    return () => { alive = false; void listener.then(handle => handle.remove()); };
+  }, []);
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const authPage = ["/welcome", "/login", "/register"].includes(
+    location.pathname,
+  );
+  // SPA 客户端导航不会自动复位滚动：进入新页面（PUSH/REPLACE）在绘制前回到顶部；
+  // 系统返回键（POP）不干预，交给浏览器自带的滚动位置恢复。
+  useLayoutEffect(() => {
+    if (navigationType !== "POP") window.scrollTo(0, 0);
+  }, [location.pathname, navigationType]);
+  const [online, setOnline] = useState(navigator.onLine);
+  const [keyboard, setKeyboard] = useState(false);
+  // Android 返回手势（Capacitor 8 核心不再处理，由 @capacitor/app 插件接管）：
+  // 优先关闭打开中的弹窗（派发 cancel 让组件自行收尾）；
+  // 三个主界面（关系空间/个人备忘/我的）视为顶层，返回直接回到桌面；
+  // 只有更深层级的页面才按路由历史回溯上一页。浏览器环境不注册。
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    const listener = CapApp.addListener("backButton", () => {
+      const dialog = document.querySelector<HTMLDialogElement>("dialog[open]");
+      if (dialog) {
+        dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+        if (dialog.open) dialog.close();
+        return;
+      }
+      const path = window.location.pathname;
+      const isRoot =
+        path === "/spaces" || path === "/memo" || path === "/settings";
+      const idx = (window.history.state as { idx?: number } | null)?.idx ?? 0;
+      if (!isRoot && idx > 0) window.history.back();
+      else void CapApp.exitApp();
+    });
+    return () => {
+      void listener.then((handle) => handle.remove());
+    };
+  }, []);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const sync = () =>
+      setKeyboard(
+        !!viewport &&
+          window.innerHeight - viewport.height > 120 &&
+          !!document.activeElement?.matches("input, textarea, select"),
+      );
+    viewport?.addEventListener("resize", sync);
+    document.addEventListener("focusin", sync);
+    document.addEventListener("focusout", sync);
+    return () => {
+      viewport?.removeEventListener("resize", sync);
+      document.removeEventListener("focusin", sync);
+      document.removeEventListener("focusout", sync);
+    };
+  }, []);
+  useEffect(() => {
+    const change = () => setOnline(navigator.onLine);
+    window.addEventListener("online", change);
+    window.addEventListener("offline", change);
+    return () => {
+      window.removeEventListener("online", change);
+      window.removeEventListener("offline", change);
+    };
+  }, []);
+  const items: { to: string; name: string; icon: IconName; end?: boolean }[] = [
+    { to: "/spaces", name: "关系空间", icon: "spaces" },
+    { to: "/memo", name: "个人备忘", icon: "notes" },
+    { to: "/settings", name: "我的", icon: "user" },
+  ];
+  const links = items.map((item) => (
+    <NavLink
+      key={item.to}
+      to={item.to}
+      end={"end" in item ? item.end : undefined}
+      className={({ isActive }) =>
+        isActive ||
+        (location.pathname.startsWith("/negotiations/") &&
+          item.to === "/spaces")
+          ? "active"
+          : undefined
+      }
+    >
+      {({ isActive }) => (
+        <>
+          <Icon
+            name={item.icon}
+            size={23}
+            weight={isActive ? "duotone" : "regular"}
+          />
+          <span>{item.name}</span>
+        </>
+      )}
+    </NavLink>
+  ));
+  return (
+    <div
+      className={"app-frame" + (authPage ? " auth-frame" : "")}
+      data-lg-role="stage"
+      data-keyboard={keyboard}
+    >
+      <a href="#main" className="skip-link">
+        跳到正文
+      </a>
+      {demo && (
+        <div className="demo-banner">
+          DEMO MODE · 仅本机演示，不发送真实消息或调用 狗猫
+        </div>
+      )}
+      {!online && (
+        <div className="error" role="alert">
+          当前离线，联网后可继续云端操作。
+        </div>
+      )}
+      <div className="app-body">
+        <aside className="app-sidebar">
+          <div className="sidebar-label">我的知间</div>
+          {links}
+          <div className="sidebar-foot">
+            <p>
+              有自己的空间，
+              <br />
+              也有一起的日常。
+            </p>
+            <Link to="/settings/privacy">隐私与授权</Link>
+          </div>
+        </aside>
+        <main
+          id="main"
+          key={location.pathname}
+          className="app-main"
+          tabIndex={-1}
+        >
+          <Outlet />
+        </main>
+      </div>
+      {!authPage && <GlassDock>{links}</GlassDock>}
+    </div>
+  );
+}

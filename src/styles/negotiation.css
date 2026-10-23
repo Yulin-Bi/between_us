@@ -1,0 +1,81 @@
+.negotiation-page, .agreements-page { max-width: 800px; margin-inline: auto; }
+.topic-composer { padding-block: 24px; margin-block: 24px; border-block: 1px solid var(--line); }
+.topic-row { display: block; padding: 24px 0; border-bottom: 1px solid var(--line); }
+.topic-row h3 { margin: 10px 0 0; font-size: 1.08rem; }
+.negotiation-progress { list-style: none; display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 12px; padding: 0; margin-block: 28px; }
+.negotiation-progress li { color: var(--secondary); font-size: .72rem; border-top: 2px solid var(--line); padding-top: 12px; }
+.negotiation-progress li span { display: block; margin-bottom: 8px; font-weight: 600; }
+.negotiation-progress [aria-current="step"] { color: var(--accent); border-color: var(--accent); font-weight: 650; }
+.negotiation-progress [data-complete="true"] { border-color: var(--secondary); }
+.negotiation-stage { margin: 24px 0; padding: 24px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-surface); }
+.negotiation-stage > h2 { margin-top: 0; }
+.negotiation-stage details { border-block: 1px solid var(--line); padding-block: 8px; }
+.agreement-item { display: block; position: relative; border-left: 2px solid var(--line); padding: 8px 0 24px 24px; margin: 0 0 0 8px; }
+.agreement-item::before { content: ""; position: absolute; left: -6px; top: 15px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+.agreement-item.checkbox { display: flex; align-items: start; gap: 14px; }
+.agreement-item .pill { background: transparent; padding-inline: 0; }
+.agreement-item p { white-space: pre-wrap; line-height: 1.8; }
+.agreement-item input { flex-shrink: 0; }
+.invite-panel { padding: 24px 0; border-block: 1px solid var(--line); }
+.pending-invite { margin-top: 24px; }
+.invite-panel .brand-illustration, .join-panel .brand-illustration { width: 112px; margin: 0; }
+.join-panel { max-width: 560px; margin-inline: auto; padding-block: 24px; }
+.welcome .brand-illustration { width: 160px; margin: 0; }
+@media(max-width: 500px) {
+  .negotiation-progress { grid-template-columns: 1fr; gap: 0; }
+  .negotiation-progress li { display: flex; gap: 12px; border-top: 0; border-left: 2px solid var(--line); padding: 8px 12px; }
+  .negotiation-progress li span { margin: 0; min-width: 16px; }
+  .negotiation-stage { padding: 20px 16px; }
+}
+/* Content cards stay quiet; progress is a compact horizontal sequence. */
+.topic-composer { background: var(--surface); border: 1px solid var(--line); border-radius: 17px; padding: 18px; margin: 20px 0; gap: 14px; }
+.topic-row { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; margin: 10px 0; padding: 16px 18px; }
+.topic-row h3 { font-size: .94rem; margin-top: 8px; }
+.topic-row p { font-size: .765rem; margin: 8px 0 0; }
+.negotiation-page > p { font-size: .82rem; margin: 10px 0 20px; }
+.negotiation-page > .empty { background: var(--surface); border: 1px solid var(--line); border-radius: 17px; padding: 24px 18px; font-size: .88rem; }
+.negotiation-page .empty .brand-illustration { width: 140px; margin: 12px auto; }
+.negotiation-page .empty h2 { font-size: 1rem; }
+.negotiation-progress { display: flex; gap: 6px; margin: 20px 0; }
+.negotiation-progress li { flex: 1; min-width: 0; display: block; border: 0; border-top: 3px solid var(--line); padding: 10px 0 0; font-size: .7rem; }
+.negotiation-progress li span { display: inline-grid; place-items: center; background: var(--tint); width: 25px; height: 25px; border-radius: 50%; margin: 0 4px 6px 0; }
+.negotiation-progress [aria-current="step"] { border-color: var(--accent); }
+.negotiation-stage { padding: 20px; border-radius: 17px; margin: 16px 0; gap: 14px; }
+.negotiation-stage h2 { font-size: 1.05rem; }
+.negotiation-stage p { font-size: .82rem; line-height: 1.75; margin: 6px 0; }
+.agreement-item { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 18px; margin: 12px 0; }
+.agreement-item::before { display: none; }
+.agreement-item .pill { background: var(--tint); padding: 4px 10px; }
+.agreement-item p { margin: 12px 0; }
+.agreements-page > h2 { font-size: 1rem; margin-top: 26px; }
+
+/* 邀请记录：安静的台账式列表，标题与元信息分行，状态用胶囊，与整体卡片语言一致 */
+.invite-panel .invite-history { border-top: 1px solid var(--line); padding-top: 16px; }
+.invite-panel .invite-history-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.invite-panel .invite-history-head h4 { margin: 0; font-size: .88rem; font-weight: 700; letter-spacing: -.01rem; line-height: 1.4; color: var(--text); }
+.invite-panel .invite-history-head small { font-size: .65rem; color: var(--secondary); }
+.invite-panel .invite-history ul { list-style: none; margin: 0; padding: 0; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-control); }
+.invite-panel .invite-history li { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; padding: 10px 14px; }
+.invite-panel .invite-history li + li { border-top: 1px solid var(--line); }
+.invite-panel .invite-history .pill { flex-shrink: 0; }
+.invite-panel .invite-history-times { margin-left: auto; display: grid; justify-items: end; gap: 2px; text-align: right; color: var(--secondary); font-size: .65rem; line-height: 1.55; font-variant-numeric: tabular-nums; }
+
+/* 达成一致后的回看：一张安静的可折叠卡，摘要用引用块，版本用发丝行。 */
+.negotiation-history { margin: 14px 0; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); overflow: hidden; }
+.negotiation-history > summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 46px; padding: 0 16px; font-weight: 650; font-size: .82rem; color: var(--accent); cursor: pointer; list-style: none; }
+.negotiation-history > summary::-webkit-details-marker { display: none; }
+.negotiation-history > summary svg { color: var(--secondary); transition: transform .18s ease; }
+.negotiation-history[open] > summary svg { transform: rotate(90deg); }
+.history-panel { padding: 13px 16px 15px; border-top: 1px solid var(--line); display: grid; gap: 12px; }
+.history-brief { background: var(--bg); border-left: 3px solid var(--accent); border-radius: 0 12px 12px 0; padding: 10px 14px; display: grid; gap: 6px; }
+.history-brief small { color: var(--secondary); font-size: .66rem; }
+.history-brief p { margin: 0; white-space: pre-wrap; line-height: 1.75; color: var(--text); font-size: .78rem; }
+.history-versions { display: grid; }
+.history-version { display: grid; gap: 5px; padding: 12px 0 4px; border-top: 1px solid var(--line); }
+.history-versions .history-version:first-child { border-top: 0; padding-top: 0; }
+.history-version strong { font-size: .82rem; }
+.history-version p { margin: 0; font-size: .76rem; color: var(--secondary); line-height: 1.65; }
+.history-version small { color: var(--secondary); font-size: .66rem; }
+/* 输入区的两个动作按钮：同一行、等宽。 */
+.negotiation-actions { display: flex; gap: 10px; }
+.negotiation-actions > .button { flex: 1 1 0; min-width: 0; }

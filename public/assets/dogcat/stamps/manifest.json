@@ -1,0 +1,74 @@
+[
+  {
+    "id": "welcome-envelope",
+    "file": "public/assets/dogcat/stamps/welcome-envelope.webp",
+    "usage": "欢迎信 / 信封",
+    "source": "信封里的萌宠邮票贴纸.png"
+  },
+  {
+    "id": "welcome-heart",
+    "file": "public/assets/dogcat/stamps/welcome-heart.webp",
+    "usage": "欢迎信 / 关怀",
+    "source": "萌趣狗猫邮票情书贴纸.png"
+  },
+  {
+    "id": "life-calendar",
+    "file": "public/assets/dogcat/stamps/life-calendar.webp",
+    "usage": "生活回顾 / 日历",
+    "source": "可爱狗猫日历打卡邮票贴纸.png"
+  },
+  {
+    "id": "life-note",
+    "file": "public/assets/dogcat/stamps/life-note.webp",
+    "usage": "生活回顾 / 便签",
+    "source": "可爱狗猫便签邮票贴纸.png"
+  },
+  {
+    "id": "emotion-heart",
+    "file": "public/assets/dogcat/stamps/emotion-heart.webp",
+    "usage": "情绪回顾 / 心意",
+    "source": "可爱邮戳萌宠拥心贴纸.png"
+  },
+  {
+    "id": "emotion-moon",
+    "file": "public/assets/dogcat/stamps/emotion-moon.webp",
+    "usage": "情绪回顾 / 夜晚",
+    "source": "月夜下的猫狗手账印章.png"
+  },
+  {
+    "id": "invitation-coffee",
+    "file": "public/assets/dogcat/stamps/invitation-coffee.webp",
+    "usage": "小邀请 / 咖啡",
+    "source": "咖啡时光狗猫邮票贴纸.png"
+  },
+  {
+    "id": "invitation-calendar",
+    "file": "public/assets/dogcat/stamps/invitation-calendar.webp",
+    "usage": "小邀请 / 日期",
+    "source": "可爱狗猫日历打卡邮票贴纸.png"
+  },
+  {
+    "id": "note-letter",
+    "file": "public/assets/dogcat/stamps/note-letter.webp",
+    "usage": "心里话 / 信封",
+    "source": "萌趣狗猫邮票情书贴纸.png"
+  },
+  {
+    "id": "note-brand",
+    "file": "public/assets/dogcat/stamps/note-brand.webp",
+    "usage": "心里话 / 邮差",
+    "source": "狗猫邮差圆形徽章.png"
+  },
+  {
+    "id": "postmark-mail",
+    "file": "public/assets/dogcat/stamps/postmark-mail.webp",
+    "usage": "邮戳 / 发信",
+    "source": "狗猫邮戳与信封徽章.png"
+  },
+  {
+    "id": "postmark-heart",
+    "file": "public/assets/dogcat/stamps/postmark-heart.webp",
+    "usage": "邮戳 / 爱心",
+    "source": "可爱邮戳萌宠拥心贴纸.png"
+  }
+]

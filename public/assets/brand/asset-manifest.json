@@ -1,0 +1,176 @@
+{
+  "brand": "知间",
+  "version": "3.0",
+  "colors": {
+    "primary": "#365C49",
+    "accent": "#E5A68E",
+    "background": "#F8F7F2",
+    "text": "#26382E"
+  },
+  "logo": [
+    "logo/zhijian-mark.svg",
+    "logo/zhijian-mark-on-dark.svg",
+    "logo/logo-horizontal-light.svg",
+    "logo/logo-horizontal-dark.svg",
+    "logo/app-icon-light.svg",
+    "logo/app-icon-dark.svg"
+  ],
+  "icons": [
+    {
+      "id": "features-space",
+      "label": "关系空间",
+      "path": "icons/features/space.svg",
+      "kind": "features"
+    },
+    {
+      "id": "features-journal",
+      "label": "私人记录",
+      "path": "icons/features/journal.svg",
+      "kind": "features"
+    },
+    {
+      "id": "features-wish-card",
+      "label": "意愿卡",
+      "path": "icons/features/wish-card.svg",
+      "kind": "features"
+    },
+    {
+      "id": "features-decide",
+      "label": "一起决定",
+      "path": "icons/features/decide.svg",
+      "kind": "features"
+    },
+    {
+      "id": "features-promise",
+      "label": "共同约定",
+      "path": "icons/features/promise.svg",
+      "kind": "features"
+    },
+    {
+      "id": "features-agent",
+      "label": "私人助手",
+      "path": "icons/features/agent.svg",
+      "kind": "features"
+    },
+    {
+      "id": "features-private",
+      "label": "隐私锁",
+      "path": "icons/features/private.svg",
+      "kind": "features"
+    },
+    {
+      "id": "features-invite",
+      "label": "邀请",
+      "path": "icons/features/invite.svg",
+      "kind": "features"
+    },
+    {
+      "id": "couple",
+      "label": "情侣/伴侣",
+      "path": "icons/relationships/couple.svg",
+      "kind": "relationships"
+    },
+    {
+      "id": "friends",
+      "label": "闺蜜/好友",
+      "path": "icons/relationships/friends.svg",
+      "kind": "relationships"
+    },
+    {
+      "id": "roommates",
+      "label": "室友/合租",
+      "path": "icons/relationships/roommates.svg",
+      "kind": "relationships"
+    },
+    {
+      "id": "family",
+      "label": "家人",
+      "path": "icons/relationships/family.svg",
+      "kind": "relationships"
+    },
+    {
+      "id": "partners",
+      "label": "搭档",
+      "path": "icons/relationships/partners.svg",
+      "kind": "relationships"
+    },
+    {
+      "id": "custom",
+      "label": "自定义关系",
+      "path": "icons/relationships/custom.svg",
+      "kind": "relationships"
+    }
+  ],
+  "illustrations": [
+    {
+      "id": "private-writing",
+      "label": "私人记录",
+      "path": "illustrations/private-writing.webp",
+      "source": "AI concept illustration crop",
+      "size": [
+        257,
+        177
+      ]
+    },
+    {
+      "id": "wish-card",
+      "label": "传达心意",
+      "path": "illustrations/wish-card.webp",
+      "source": "AI concept illustration crop",
+      "size": [
+        223,
+        177
+      ]
+    },
+    {
+      "id": "negotiation",
+      "label": "一起决定",
+      "path": "illustrations/negotiation.webp",
+      "source": "AI concept illustration crop",
+      "size": [
+        230,
+        177
+      ]
+    },
+    {
+      "id": "shared-plans",
+      "label": "我们的约定",
+      "path": "illustrations/shared-plans.webp",
+      "source": "AI concept illustration crop",
+      "size": [
+        237,
+        177
+      ]
+    },
+    {
+      "id": "empty-space",
+      "label": "暂无关系空间",
+      "path": "illustrations/empty-space.webp",
+      "source": "AI concept illustration crop",
+      "size": [
+        260,
+        177
+      ]
+    },
+    {
+      "id": "invitation",
+      "label": "邀请成功",
+      "path": "illustrations/invitation.webp",
+      "source": "AI concept illustration crop",
+      "size": [
+        225,
+        177
+      ]
+    },
+    {
+      "id": "hero-connection",
+      "label": "品牌双人场景",
+      "path": "illustrations/hero-connection.webp",
+      "source": "AI concept illustration crop",
+      "size": [
+        458,
+        332
+      ]
+    }
+  ]
+}

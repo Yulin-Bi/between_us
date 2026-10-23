@@ -1,0 +1,439 @@
+import { useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useConfirm } from "../../components/confirmation";
+import { Icon } from "../../components/ui/icons";
+import { BrandIllustration } from "../../components/brand/assets";
+import { DogcatScene } from "../../components/brand/dogcat";
+import { PageIntro, Unavailable } from "../../components/prototype";
+import { Postcard } from "./postcard";
+import { useCards, useMemberNames } from "./service";
+import { useSpaces } from "../spaces/service";
+import { useProfile } from "../auth/profile";
+import { Button } from "../../components/ui/button";
+import { Loading } from "../../components/ui/loading";
+import { demo } from "../../lib/client";
+/** 邀请的状态文案随身份不同：发出方看到进度，接收方看到待办。 */
+const statusNames = (status: string, mine: boolean) =>
+  ({
+    sent: mine ? "等待对方" : "待你回应",
+    accepted: "邀请已接受",
+    revise: mine ? "对方希望调整" : "已提出调整",
+    declined: "已婉拒",
+    withdrawn: "已撤回",
+  })[status] ?? "邀请";
+export function Cards() {
+  const confirm=useConfirm();
+  const { id = "" } = useParams();
+  const { spaces } = useSpaces();
+  const backLabel = spaces.find((space) => space.id === id)?.name ?? "回到空间";
+  const { cards, user, action, loading, error, refresh } = useCards(id);
+  const names = useMemberNames(id).data;
+  const myProfile = useProfile().data;
+  const signerOf = (c: { sender_id: string }) =>
+    (c.sender_id === user ? myProfile?.nickname : names?.[c.sender_id]) ||
+    "知间朋友";
+  const [params,setParams]=useSearchParams();
+  const filter=params.get("filter")==="sent"?"sent":params.get("filter")==="all"?"all":"received";
+  const setFilter=(value:string)=>setParams({filter:value});
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState("");
+  const visible = cards.filter(
+    (c) =>
+      filter === "all" ||
+      (filter === "sent" ? c.sender_id === user : c.recipient_id === user),
+  );
+  // 小邀请需要对方回应；心里话（留言）后端尚未开放，所以这里只统计邀请。
+  const waiting = cards.filter(
+    (c) => c.recipient_id === user && c.status === "sent",
+  ).length;
+  const act = async (
+    cardId: string,
+    name: "reply" | "withdraw",
+    decision?: string,
+  ) => {
+    if(name==="withdraw"&&!await confirm("撤回后，对方不能再接受这张邀请。","撤回邀请？"))return;
+    setBusy(true);
+    setFailure("");
+    try {
+      await action(cardId, name, decision);
+    } catch (e) {
+      setFailure(e instanceof Error ? e.message : "操作失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="cards-page">
+      <PageIntro
+        title="传达心意"
+        description="想说的话可以直接送达；想一起做的事，可以发出一张小邀请。"
+        to={"/spaces/" + id}
+        back={backLabel}
+      />
+      <CardChoices id={id} />
+      {!!waiting && (
+        <p className="inbox-pulse">
+          <Icon name="cards" size={17} />
+          {waiting} 张邀请等你回应
+        </p>
+      )}
+      <div className="section-heading">
+        <h2>往来的心意</h2>
+        <small>{cards.length} 张卡片</small>
+      </div>
+      <div className="segmented" aria-label="筛选意愿卡">
+        {[
+          ["received", "收到的"],
+          ["sent", "发出的"],
+          ["all", "全部"],
+        ].map(([key, label]) => (
+          <button
+            key={key}
+            aria-pressed={filter === key}
+            onClick={() => setFilter(key)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {loading && <Loading label="正在读取意愿卡" />}
+      {error && (
+        <p role="alert">
+          意愿卡暂时无法加载。
+          <button className="text-action" onClick={() => void refresh()}>
+            重新加载
+          </button>
+        </p>
+      )}
+      {failure && <p role="alert">{failure}</p>}
+      {!loading && !error && !visible.length && (
+        <div className="empty">
+          <BrandIllustration name="empty-space" />
+          <h3>
+            {filter === "received"
+              ? "还没有收到卡片"
+              : filter === "sent"
+                ? "还没有发出卡片"
+                : "这里还没有心意卡"}
+          </h3>
+          <p>说句心里话，或邀请对方一起做件小事。</p>
+        </div>
+      )}
+      {visible.map((c) => (
+        <article className="card sent-card" key={c.id}>
+          <div className="wish-status">
+            <span className="tiny-label">
+              <Icon
+                name={c.sender_id === user ? "send" : "cards"}
+                size={15}
+              />
+              {c.sender_id === user ? "我发出的" : "对方发来的"}
+              {demo ? " · 演示" : ""}
+            </span>
+            <span className={"pill" + (c.status === "sent" ? " warm" : "")}>
+              {statusNames(c.status, c.sender_id === user)}
+            </span>
+          </div>
+          <Postcard
+            content={c.public_content}
+            date={c.created_at}
+            template="plan"
+            signer={signerOf(c)}
+            status={c.status}
+          />
+          {c.status === "sent" && c.sender_id === user && (
+            <div className="row">
+              <small>
+                {demo
+                  ? "仅保存在本机，未发送给真实用户。"
+                  : "对方可以独立决定是否参与"}
+              </small>
+              <Button
+                variant="ghost"
+                disabled={busy}
+                onClick={() => void act(c.id, "withdraw")}
+              >
+                撤回邀请
+              </Button>
+            </div>
+          )}
+          {c.status === "sent" && c.recipient_id === user && (
+            <div className="wish-actions">
+              <Button
+                disabled={busy}
+                onClick={() => void act(c.id, "reply", "accepted")}
+              >
+                愿意，一起去
+              </Button>
+              <Button
+                disabled={busy}
+                variant="outline"
+                onClick={() => void act(c.id, "reply", "revise")}
+              >
+                换个时间
+              </Button>
+              <Button
+                disabled={busy}
+                variant="ghost"
+                onClick={() => void act(c.id, "reply", "declined")}
+              >
+                暂不
+              </Button>
+            </div>
+          )}
+          {c.status === "accepted" && (
+            <Link className="accepted-agreement-link" to={`/spaces/${id}/tasks`}>
+              <Icon name="check" size={17} /> 查看这项共同约定 <Icon name="next" size={17} />
+            </Link>
+          )}
+          {c.status === "revise" && (
+            <p className="preview-note">
+              可重新发送邀请或发起商量。直接回复调整方案暂未开放。
+            </p>
+          )}
+        </article>
+      ))}
+      <p className="privacy-footnote">
+        <Icon name="lock" size={16} />
+        心里话不会产生任务；只有双方接受的小邀请才会进入「我们的约定」。更复杂的分歧交给「一起决定」。
+      </p>
+    </div>
+  );
+}
+export function CardChoices({ id }: { id: string }) {
+  return (
+    <div className="card-choice-grid doodle-choices">
+      <Link
+        className="choice-card note-choice"
+        to={`/spaces/${id}/cards/new/message`}
+      >
+        <span className="choice-doodle">
+          <DogcatScene name="words" />
+        </span>
+        <strong>说句心里话</strong>
+        <small>关心、感谢，或分享此刻的心情</small>
+        <span className="choice-action">
+          写一封信 <Icon name="next" size={16} />
+        </span>
+      </Link>
+      <Link
+        className="choice-card invite-choice"
+        to={`/spaces/${id}/cards/new/invitation`}
+      >
+        <span className="choice-doodle">
+          <DogcatScene name="meet" />
+        </span>
+        <strong>发个小邀请</strong>
+        <small>见个面、吃顿饭，或者一起散步</small>
+        <span className="choice-action">
+          发出邀请 <Icon name="next" size={16} />
+        </span>
+      </Link>
+    </div>
+  );
+}
+export function CardComposer() {
+  const { id = "", kind } = useParams();
+  const invite = kind === "invitation";
+  const navigate = useNavigate();
+  const { send } = useCards(id);
+  const myProfile = useProfile().data;
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [content, setContent] = useState("");
+  const [when, setWhen] = useState("");
+  const [where, setWhere] = useState("");
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  // 两种卡片是同一组件的不同路由；切换方式时必须丢弃上一种的草稿。
+  useEffect(() => {
+    setContent("");
+    setWhen("");
+    setWhere("");
+    setRequestId(crypto.randomUUID());
+    setError("");
+  }, [kind]);
+  const publicContent = [
+    content.trim(),
+    when.trim() ? "时间：" + when.trim() : "",
+    where.trim() ? "地点：" + where.trim() : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  if (kind !== "message" && kind !== "invitation")
+    return (
+      <div className="cards-page">
+        <PageIntro
+          title="想传达什么？"
+          description="选择一种真正不同的交流方式，而不是选卡片颜色。"
+          to={"/spaces/" + id + "/cards"}
+          back="传达心意"
+        />
+        <p className="compose-intro">
+          <span className="mini-illustration">
+            <Icon name="words" size={26} />
+          </span>
+          一份心意不一定要对方做决定，也可以是一句刚好想说的话。
+        </p>
+        <CardChoices id={id} />
+        <p className="privacy-footnote">
+          <Icon name="lock" size={16} />
+          需要协调多人的时间、预算或复杂分歧？直接使用「一起决定」。
+        </p>
+        <Button asChild variant="outline">
+          <Link to={`/spaces/${id}/negotiations`}>转到一起决定</Link>
+        </Button>
+      </div>
+    );
+  return (
+    <div className="cards-page card-compose-page">
+      <PageIntro
+        title={invite ? "发个小邀请" : "说句心里话"}
+        description={
+          invite
+            ? "一句邀请就能开始；时间和地点不确定也没关系。"
+            : "想感谢、关心、道歉，或者只是说声“最近好吗”。不需要对方作出承诺。"
+        }
+        to={"/spaces/" + id + "/cards"}
+        back="传达心意"
+      />
+      <p className="composer-mode">
+        {invite ? "对方可以接受或商量调整" : "对方可以回复，但不需要接受"}
+      </p>
+      {!invite && (
+        <Unavailable title="心里话发送与回复">
+          可以在下方写作预览。留言、已读和回复功能尚未接通，这段话不会发送或生成约定。
+        </Unavailable>
+      )}
+      <div className="card-preview-panel">
+        <Postcard
+          content={publicContent}
+          template={invite ? "plan" : "words"}
+          preview
+          signer={myProfile?.nickname}
+        />
+      </div>
+      <form
+        className="card-editor form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!invite) return;
+          setError("");
+          dialog.current?.showModal();
+        }}
+      >
+        <label>
+          {invite ? "你想邀请对方做什么？" : "想对对方说什么？"}
+          <textarea
+            aria-label="想对你说"
+            required
+            maxLength={600}
+            value={content}
+            onChange={(e) => {
+              setContent(e.target.value);
+              setRequestId(crypto.randomUUID());
+            }}
+            placeholder={
+              invite
+                ? "例如：周末一起去附近走走？"
+                : "例如：谢谢你那天认真听我说话。"
+            }
+          />
+        </label>
+        {invite && (
+          <div className="compose-meta-grid">
+            <label>
+              时间（可选）
+              <input
+                maxLength={80}
+                value={when}
+                onChange={(e) => {
+                  setWhen(e.target.value);
+                  setRequestId(crypto.randomUUID());
+                }}
+                placeholder="例如：周六下午"
+              />
+            </label>
+            <label>
+              地点（可选）
+              <input
+                maxLength={80}
+                value={where}
+                onChange={(e) => {
+                  setWhere(e.target.value);
+                  setRequestId(crypto.randomUUID());
+                }}
+                placeholder="例如：市中心咖啡馆"
+              />
+            </label>
+          </div>
+        )}
+        <p className="privacy-footnote">
+          <Icon name="lock" size={16} />
+          {invite
+            ? "仅发送邀请内容与填写的时间地点，不附加私人日记。"
+            : "仅预览你写下的话，不附加私人记录。"}
+        </p>
+        <small>
+          {publicContent.length} / 600
+          {publicContent.length > 600 ? " · 含时间地点，请缩短内容" : ""}
+        </small>
+        <Button
+          disabled={!invite || !content.trim() || publicContent.length > 600}
+        >
+          {invite ? "发出邀请" : "送出心里话 · 暂未开放"}
+        </Button>
+      </form>
+      <dialog
+        className="native-sheet"
+        ref={dialog}
+        aria-labelledby="wish-preview-title"
+        onCancel={(e) => {
+          if (busy) e.preventDefault();
+        }}
+      >
+        <div className="form">
+          <h2 id="wish-preview-title">确认发送邀请</h2>
+          <Postcard content={publicContent} template="plan" signer={myProfile?.nickname} />
+          <p>
+            {demo
+              ? "仅保存到本机演示，不发送真实消息。"
+              : "接收方：当前空间的另一位成员。对方会看到上方完整内容。"}
+            对方接受后才会成为共同约定。
+          </p>
+          {error && <p role="alert">{error}</p>}
+          <Button
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await send(publicContent, requestId, true);
+                dialog.current?.close();
+                navigate("/spaces/" + id + "/cards?filter=sent");
+              } catch (e) {
+                setError(
+                  e instanceof Error ? e.message : "发送失败，内容已保留",
+                );
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {busy
+              ? "正在保存…"
+              : demo
+                ? "确认保存演示卡片"
+                : "确认并发送给对方"}
+          </Button>
+          <Button
+            variant="ghost"
+            disabled={busy}
+            onClick={() => dialog.current?.close()}
+          >
+            返回修改
+          </Button>
+        </div>
+      </dialog>
+    </div>
+  );
+}
