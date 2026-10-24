@@ -25,8 +25,16 @@ export function PersonalHub() {
   const [welcomeError, setWelcomeError] = useState("");
   const [params, setParams] = useSearchParams();
   const selected = params.get("filter");
-  const filter = selected === "todo" || selected === "memo" ? selected : "all";
+  const filter = selected === "memo" || selected === "all" ? selected : "todo";
   const query = usePersonalItems(filter);
+  // 待办里已完成排最后。
+  const sortedItems = [...query.items].sort((a, b) => {
+    if (a.kind === "todo" && b.kind === "todo") {
+      if (a.completed_at && !b.completed_at) return 1;
+      if (!a.completed_at && b.completed_at) return -1;
+    }
+    return 0;
+  });
   const permissions = useAIPermissions();
   const analysis =
     permissions.data?.find((item) => item.scope === "memo")?.enabled ?? false;
@@ -99,9 +107,9 @@ export function PersonalHub() {
       <div className="segmented" aria-label="筛选个人记录">
         {(
           [
-            ["all", "全部"],
             ["todo", "待办"],
             ["memo", "随记"],
+            ["all", "全部"],
           ] as const
         ).map(([key, label]) => (
           <button
@@ -130,53 +138,65 @@ export function PersonalHub() {
           <p>记录还没开始，点右上角「＋新建」即可。</p>
         </div>
       )}
-      <div className="personal-list">
-        {query.items.map((item) => (
-          <article className="personal-record" key={item.id}>
-            {item.kind === "todo" ? (
-              <input
-                type="checkbox"
-                aria-label={`完成待办：${item.content}`}
-                checked={!!item.completed_at}
-                disabled={busy}
-                onChange={async () => {
-                  setBusy(true);
-                  try {
-                    await query.save(
-                      {
-                        ...item,
-                        completed_at: item.completed_at
-                          ? null
-                          : new Date().toISOString(),
-                      },
-                      item.id,
-                      true,
-                    );
-                  } catch {
-                    setError("更新失败，请重试");
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              />
-            ) : (
-              <Icon name="notes" />
-            )}
-            <div className="personal-record-body">
-              <p className={item.completed_at ? "is-complete" : ""}>
-                {item.content}
-              </p>
-              <small>
-                {item.kind === "todo" ? "待办" : "随记"} ·{" "}
-                {new Date(item.created_at).toLocaleDateString("zh-CN")}
-                {item.due_at ? " · " + item.due_at : ""}
-              </small>
-              <div className="personal-actions">
-                <Link className="button ghost" to={"/memo/edit/" + item.id}>
-                  编辑
+      {!!sortedItems.length && (
+        <div className="personal-list">
+          {sortedItems.map((item) => (
+            <article className="personal-record" key={item.id}>
+              <div className="personal-record-main">
+                {item.kind === "todo" ? (
+                  <input
+                    type="checkbox"
+                    aria-label={`完成待办：${item.content}`}
+                    checked={!!item.completed_at}
+                    disabled={busy}
+                    onChange={async () => {
+                      setBusy(true);
+                      try {
+                        await query.save(
+                          {
+                            ...item,
+                            completed_at: item.completed_at
+                              ? null
+                              : new Date().toISOString(),
+                          },
+                          item.id,
+                          true,
+                        );
+                      } catch {
+                        setError("更新失败，请重试");
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  />
+                ) : (
+                  <Icon name="notes" />
+                )}
+                <div className="personal-record-body">
+                  <p className={item.completed_at ? "is-complete" : ""}>
+                    {item.content}
+                  </p>
+                  <small>
+                    {item.kind === "todo" ? "待办" : "随记"}
+                    {item.due_at
+                      ? " · " + new Date(item.due_at).toLocaleDateString("zh-CN")
+                      : ""}
+                    {item.completed_at ? " · 已完成" : ""}
+                  </small>
+                </div>
+              </div>
+              <div className="personal-record-actions">
+                <Link
+                  aria-label="编辑"
+                  className="personal-icon-btn"
+                  to={"/memo/edit/" + item.id}
+                >
+                  <Icon name="pencil" size={17} />
                 </Link>
-                <Button
-                  variant="ghost"
+                <button
+                  type="button"
+                  aria-label="删除"
+                  className="personal-icon-btn"
                   disabled={busy}
                   onClick={async () => {
                     if (!await confirm("删除后无法恢复。","删除这条个人记录？")) return;
@@ -190,13 +210,13 @@ export function PersonalHub() {
                     }
                   }}
                 >
-                  删除
-                </Button>
+                  <Icon name="trash" size={17} />
+                </button>
               </div>
-            </div>
-          </article>
-        ))}
-      </div>
+            </article>
+          ))}
+        </div>
+      )}
       {query.hasNextPage && (
         <Button
           variant="outline"

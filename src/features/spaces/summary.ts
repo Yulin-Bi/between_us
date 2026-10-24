@@ -33,7 +33,8 @@ export function useSpaceSummary(id: string) {
           .select("id", { count: "exact", head: true })
           .eq("relationship_id", id)
           .eq("recipient_id", user!)
-          .eq("status", "sent"),
+          .eq("status", "sent")
+          .eq("kind", "invitation"),
       ]);
       if ([members, tasks, agreements, cards].some((result) => result.error))
         throw Error("空间概览暂时不可用");

@@ -108,7 +108,7 @@
 :root[data-theme="dark"] .space-home .daily-doors .send-card-link .feature-figure{background:var(--v18-apricot);color:var(--v18-apricot-ink)}
 /* Agreements: quiet inset panel rows, same language as the invite-history list. */
 .space-home .agreement-count{font-size:.68rem;color:var(--secondary);margin:0 0 8px}
-.space-home .agreement-overview ul{background:var(--bg);border:1px solid var(--line);border-radius:var(--radius-control)}
+.space-home .agreement-overview ul{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-control)}
 .space-home .agreement-overview li{min-height:46px;padding-inline:14px;border-bottom:1px solid var(--line);font-size:.78rem}
 .space-home .agreement-overview li:last-child{border-bottom:0}
 .space-home .agreement-overview li svg{color:var(--accent);flex-shrink:0}
@@ -120,7 +120,9 @@
 .space-home .agreement-empty strong{font-size:.8rem;font-weight:650}
 .space-home .agreement-empty p{font-size:.68rem;line-height:1.5;margin:4px 0 0}
 /* 约定页的条目卡：v15 曾把左右内边距清零导致打勾框贴边，恢复安静卡片语言。 */
-.agreements-page .agreement-item{padding:16px 18px;gap:14px;margin:10px 0;box-shadow:none;border-radius:17px}
+.agreements-page .agreement-list-card{background:var(--surface);border:1px solid var(--line);border-radius:17px;overflow:hidden}
+.agreements-page .agreement-item{padding:16px 18px;gap:14px;margin:0;box-shadow:none;border-radius:0;border:0}
+.agreements-page .agreement-item + .agreement-item{border-top:1px solid var(--line)}
 .agreements-page .agreement-item .grow{display:grid;gap:8px;min-width:0;flex:1}
 .agreements-page .agreement-item strong{font-size:.84rem;font-weight:650;line-height:1.5}
 .agreements-page .agreement-item .is-complete{color:var(--secondary)}
@@ -151,8 +153,8 @@
 .cards-page .postcard .postcard-top{margin:0;min-height:24px;display:flex;align-items:baseline;justify-content:space-between;gap:10px}
 .cards-page .postcard .postcard-top .letter-cap{white-space:nowrap}
 .cards-page .postcard .postcard-top .postcard-date{white-space:nowrap;flex-shrink:0}
-.cards-page .postcard .invite-meta{display:grid;gap:7px;font-size:.75rem!important;padding-right:0;margin-bottom:4px}
-.cards-page .postcard .invite-meta > div{display:flex;align-items:center;gap:8px;line-height:1.55;min-width:0;overflow-wrap:anywhere}
+.cards-page .postcard .invite-meta{display:flex;flex-wrap:wrap;gap:3px 16px;font-size:.73rem!important;padding-right:0;margin:-14px 0 2px}
+.cards-page .postcard .invite-meta > div{display:inline-flex;align-items:center;gap:6px;line-height:1.5;min-width:0;overflow-wrap:anywhere}
 .cards-page .postcard footer{padding:12px 0 0!important;margin:4px 0 0!important;border-top:1px solid rgba(72,101,75,.17);display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:.63rem!important;line-height:1.45}
 .cards-page .postcard .postcard-kind{color:var(--secondary);min-width:0}
 .cards-page .postcard .letter-sign{display:inline-flex!important;flex-direction:row!important;align-items:center!important;justify-content:flex-end!important;gap:4px!important;font-size:.54rem!important;white-space:nowrap!important;line-height:1.2!important;flex-shrink:0}
@@ -170,6 +172,8 @@
 .cards-page .invite-choice .choice-action{color:var(--v18-sage-ink)!important}
 /* 小邀请的时间地点输入：比正文输入小一档，视觉更轻。 */
 .cards-page .compose-meta-grid input{font-size:.8rem}
+.cards-page .compose-meta-grid{gap:8px}
+.card-compose-page .compose-meta-grid label{font-size:.72rem}
 /* Invitation acceptance: quiet, safe call-to-action. */
 .join-panel.join-v18 {width:100%;max-width:500px;margin:0 auto;padding:26px 20px 40px;gap:0;align-items:stretch}
 .join-panel.join-v18 .page-kicker{margin:0 0 15px!important}

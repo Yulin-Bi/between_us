@@ -203,6 +203,26 @@
 .sent-card .preview-note {
   font-size: 0.7059rem;
 }
+/* 卡片的一次性回复（左下角展示 + 接收方单行输入） */
+.wish-reply-display { margin-top: 4px; padding: 0 0 0 8px; border-left: 2px solid var(--line); }
+.wish-reply-display small { font-size: .64rem; color: var(--secondary); letter-spacing: .04em; }
+.wish-reply-display p { margin: 0; font-size: .74rem; line-height: 1.4; white-space: pre-wrap; color: var(--secondary); }
+.wish-reply-form { margin-top: 12px; display: grid; gap: 6px; }
+.wish-reply-row { display: flex; gap: 8px; align-items: stretch; }
+.wish-reply-row textarea { flex: 1; min-height: 44px; max-height: 120px; border-radius: 12px; font-size: .8rem; resize: none; padding: 12px 14px; }
+.wish-reply-row .button { flex-shrink: 0; align-self: stretch; }
+/* 邀请回应按钮：等宽同行 */
+.wish-actions { display: flex; gap: 10px; }
+.wish-actions > .button { flex: 1 1 0; min-width: 0; }
+/* 单人操作按钮：全宽 */
+.wish-single-action { width: 100%; margin-top: 4px; }
+/* 换个时间 / 调整邀请 的内联表单 */
+.wish-revise-form { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.wish-revise-form label { font-size: .73rem; color: var(--secondary); display: grid; gap: 5px; }
+.wish-revise-form textarea { min-height: 60px; }
+.wish-revise-form input { font-size: .8rem; }
+/* 时间选择器 */
+.time-picker { font-size: .8rem; width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); }
 .cards-page .segmented {
   background: transparent;
   border-bottom: 1px solid var(--line);

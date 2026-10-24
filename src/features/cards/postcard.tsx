@@ -25,6 +25,16 @@ export type CardTemplate = keyof typeof cardTemplates;
  * 邀请的时间和地点由发送方写在正文里（后端只保存一段共享正文）。
  * 这里只在展示层把它们拆出来，方便接收方一眼看到关键信息；存储内容不变。
  */
+/** ISO 日期（2026-10-25）→ 友好中文（10月25日 周六）；非 ISO 原样返回。 */
+export function formatWhen(when: string): string {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(when)) {
+    const d = new Date(when + "T00:00:00");
+    const weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+    return `${d.getMonth() + 1}月${d.getDate()}日 ${weekdays[d.getDay()]}`;
+  }
+  return when;
+}
+
 export function splitInviteMeta(content: string) {
   const when: string[] = [];
   const where: string[] = [];
@@ -95,7 +105,7 @@ export function Postcard({
           {meta.when && (
             <div>
               <Icon name="calendar" size={17} />
-              <span>{meta.when}</span>
+              <span>{formatWhen(meta.when)}</span>
             </div>
           )}
           {meta.where && (

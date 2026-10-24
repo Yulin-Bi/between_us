@@ -217,8 +217,10 @@ export function AgreementsPage() {
           </p>
         </div>
       )}
-      {visible.map((agreement) => (
-        <div className="agreement-item checkbox" key={agreement.id}>
+      {!!visible.length && (
+        <div className="agreement-list-card">
+          {visible.map((agreement) => (
+            <div className="agreement-item checkbox" key={agreement.id}>
           {agreement.origin === "negotiation" ? (
             <span className="grow">
               <strong>{agreement.title}</strong>
@@ -268,7 +270,9 @@ export function AgreementsPage() {
             </>
           )}
         </div>
-      ))}
+          ))}
+        </div>
+      )}
       <div className="card about-completion">
         <h3>关于完成状态</h3>
         <p>

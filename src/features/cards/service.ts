@@ -11,6 +11,7 @@ export const wishSchema = z.object({
   recipient_id: z.string(),
   public_content: z.string().min(1).max(600),
   status: z.enum(["sent", "accepted", "revise", "declined", "withdrawn"]),
+  kind: z.enum(["invitation", "message"]).default("invitation"),
   created_at: z.string(),
 });
 export type Wish = z.infer<typeof wishSchema>;
@@ -64,7 +65,7 @@ export function useCards(id: string) {
       const { data, error } = await requireClient()
         .from("relationship_wish_cards")
         .select(
-          "id,relationship_id,sender_id,recipient_id,public_content,status,created_at",
+          "id,relationship_id,sender_id,recipient_id,public_content,status,kind,created_at",
         )
         .eq("relationship_id", id)
         .order("created_at", { ascending: false });
@@ -106,7 +107,7 @@ export function useCards(id: string) {
     error: query.error,
     refresh: query.refetch,
     user: user ?? "demo",
-    send: async (content: string, requestId: string, confirm: boolean) => {
+    send: async (content: string, requestId: string, confirm: boolean, kind: "invitation" | "message" = "invitation") => {
       if (!confirm) throw Error("请先确认共享内容");
       const text = wishContent.parse(content);
       if (demo) {
@@ -119,6 +120,7 @@ export function useCards(id: string) {
               recipient_id: "demo-peer",
               public_content: text,
               status: "sent",
+              kind,
               created_at: new Date().toISOString(),
             },
             ...local,
@@ -131,20 +133,22 @@ export function useCards(id: string) {
         requestId,
         content: text,
         confirm: true,
+        kind,
       });
       await client.invalidateQueries({ queryKey });
     },
     action: async (
       cardId: string,
-      action: "reply" | "withdraw",
+      action: "reply" | "withdraw" | "respond" | "repropose",
       decision?: string,
+      content?: string,
     ) => {
       if (demo) {
         const card = local.find((c) => c.id === cardId);
         if (!card) throw Error("卡片不存在，请刷新后重试。");
         if (action === "withdraw") {
           if (card.sender_id !== "demo")
-            throw Error("只能撤回自己发出的邀请。");
+            throw Error("只能撤回自己发出的卡片。");
           update(
             local.map((c) =>
               c.id === cardId && c.status === "sent"
@@ -154,7 +158,28 @@ export function useCards(id: string) {
           );
           return;
         }
-        // 只有本人作为接收方时，本地演示才代替自己回应；不代替对方决定。
+        if (action === "repropose") {
+          if (!content) throw Error("请填写调整后的内容");
+          update(
+            local.map((c) =>
+              c.id === cardId && c.status === "revise"
+                ? { ...c, status: "sent" as const, public_content: content }
+                : c,
+            ),
+          );
+          return;
+        }
+        if (action === "respond") {
+          if (!content) throw Error("请填写回复内容");
+          const key = ["wish-replies", "demo", cardId] as const;
+          const existing = client.getQueryData<{ id: string; card_id: string; author_id: string; content: string; created_at: string }[]>(key) ?? [];
+          client.setQueryData(key, [
+            ...existing,
+            { id: crypto.randomUUID(), card_id: cardId, author_id: "demo", content, created_at: new Date().toISOString() },
+          ]);
+          return;
+        }
+        // reply：只有本人作为接收方时，本地演示才代替自己回应。
         if (card.recipient_id !== "demo" || card.status !== "sent")
           throw Error("演示模式不能代替对方回复");
         if (!decision) throw Error("请选择一种回应方式");
@@ -169,9 +194,43 @@ export function useCards(id: string) {
         action,
         cardId,
         ...(decision ? { decision } : {}),
+        ...(content
+          ? action === "reply"
+            ? { note: content }
+            : { content }
+          : {}),
       });
       await client.invalidateQueries({ queryKey });
       await client.invalidateQueries({ queryKey: ["light-agreements"] });
+      await client.invalidateQueries({ queryKey: ["wish-replies"] });
     },
   };
+}
+
+const replySchema = z.array(
+  z.object({
+    id: z.string(),
+    card_id: z.string(),
+    author_id: z.string(),
+    content: z.string().min(1).max(600),
+    created_at: z.string(),
+  }),
+);
+export type WishReply = z.infer<typeof replySchema>;
+/** 某张卡片的全部回复，按时间正序。 */
+export function useWishReplies(cardId: string) {
+  const { user } = useApp();
+  return useQuery({
+    queryKey: ["wish-replies", user, cardId],
+    enabled: !demo && !!user && !!cardId,
+    queryFn: async () => {
+      const { data, error } = await requireClient()
+        .from("wish_card_replies")
+        .select("id,card_id,author_id,content,created_at")
+        .eq("card_id", cardId)
+        .order("created_at", { ascending: true });
+      if (error) throw Error("回复读取失败");
+      return replySchema.parse(data);
+    },
+  });
 }
