@@ -9,6 +9,7 @@ import { DogcatScene } from "../../components/brand/dogcat";
 import { BrandIllustration } from "../../components/brand/assets";
 import { PageIntro } from "../../components/prototype";
 import { Loading } from "../../components/ui/loading";
+import { splitInviteMeta } from "./postcard";
 
 const sharedSchema = z.array(
   z.object({
@@ -29,11 +30,12 @@ const lightSchema = z.array(
 type Agreement = {
   id: string;
   title: string;
-  origin: "decision" | "card";
+  origin: "decision" | "card" | "negotiation";
   mine: boolean | null;
   done: boolean;
   peer?: boolean;
   cardId?: string;
+  negotiationId?: string;
 };
 export function AgreementsPage() {
   const { id = "" } = useParams();
@@ -48,7 +50,7 @@ export function AgreementsPage() {
     queryFn: async (): Promise<Agreement[]> => {
       if (demo) return [];
       const db = requireClient();
-      const [shared, light, cards] = await Promise.all([
+      const [shared, light, cards, agreed] = await Promise.all([
         db
           .from("shared_tasks")
           .select("id,title,status")
@@ -63,8 +65,14 @@ export function AgreementsPage() {
           .from("relationship_wish_cards")
           .select("id,sender_id,recipient_id")
           .eq("relationship_id", id),
+        db
+          .from("negotiations")
+          .select("id,topic")
+          .eq("relationship_id", id)
+          .eq("status", "AGREED")
+          .order("created_at", { ascending: false }),
       ]);
-      if (shared.error || light.error || cards.error)
+      if (shared.error || light.error || cards.error || agreed.error)
         throw Error("约定读取失败，请重试。");
       return [
         ...sharedSchema
@@ -94,6 +102,14 @@ export function AgreementsPage() {
             done: agreement.sender_done && agreement.recipient_done,
           };
         }),
+        ...z.array(z.object({ id: z.uuid(), topic: z.string() })).parse(agreed.data ?? []).map((neg) => ({
+          id: neg.id,
+          title: `完成了关于「${neg.topic}」的协商`,
+          origin: "negotiation" as const,
+          negotiationId: neg.id,
+          mine: null,
+          done: true,
+        })),
       ];
     },
   });
@@ -203,40 +219,54 @@ export function AgreementsPage() {
       )}
       {visible.map((agreement) => (
         <div className="agreement-item checkbox" key={agreement.id}>
-          <input
-            className="checkbtn"
-            type="checkbox"
-            checked={agreement.mine ?? false}
-            disabled={busy || agreement.mine === null}
-            aria-label={"标记自己的完成状态：" + agreement.title}
-            onChange={() => void toggle(agreement)}
-          />
-          <span className="grow">
-            <strong className={agreement.done ? "is-complete" : ""}>
-              {agreement.title}
-            </strong>
-            <span className="agreement-meta">
-              <span className={"pill" + (agreement.origin === "card" ? " blue" : "")}>
-                {agreement.origin === "card" ? "小邀请" : "协商提案"}
+          {agreement.origin === "negotiation" ? (
+            <span className="grow">
+              <strong>{agreement.title}</strong>
+              <span className="agreement-meta">
+                <span className="pill">协商</span>
+                <span className="pill">双方已确认</span>
               </span>
-              {agreement.mine === null ? (
-                <span className="pill muted">身份待确认</span>
-              ) : agreement.origin === "card" ? (
-                <>
-                  <span className={"pill" + (agreement.mine ? "" : " muted")}>
-                    你 · {agreement.mine ? "已完成" : "未完成"}
-                  </span>
-                  <span className={"pill" + (agreement.peer ? "" : " muted")}>
-                    对方 · {agreement.peer ? "已完成" : "未完成"}
-                  </span>
-                </>
-              ) : (
-                <span className={"pill" + (agreement.done ? "" : " muted")}>
-                  {agreement.done ? "已完成" : "进行中"}
-                </span>
-              )}
             </span>
-          </span>
+          ) : (
+            <>
+              <input
+                className="checkbtn"
+                type="checkbox"
+                checked={agreement.mine ?? false}
+                disabled={busy || agreement.mine === null}
+                aria-label={"标记自己的完成状态：" + agreement.title}
+                onChange={() => void toggle(agreement)}
+              />
+              <span className="grow">
+                <strong className={agreement.done ? "is-complete" : ""}>
+                  {agreement.origin === "card"
+                    ? splitInviteMeta(agreement.title).text
+                    : agreement.title}
+                </strong>
+                <span className="agreement-meta">
+                  <span className={"pill" + (agreement.origin === "card" ? " blue" : "")}>
+                    {agreement.origin === "card" ? "小邀请" : "协商提案"}
+                  </span>
+                  {agreement.mine === null ? (
+                    <span className="pill muted">身份待确认</span>
+                  ) : agreement.origin === "card" ? (
+                    <>
+                      <span className={"pill" + (agreement.mine ? "" : " muted")}>
+                        你 · {agreement.mine ? "已完成" : "未完成"}
+                      </span>
+                      <span className={"pill" + (agreement.peer ? "" : " muted")}>
+                        对方 · {agreement.peer ? "已完成" : "未完成"}
+                      </span>
+                    </>
+                  ) : (
+                    <span className={"pill" + (agreement.done ? "" : " muted")}>
+                      {agreement.done ? "已完成" : "进行中"}
+                    </span>
+                  )}
+                </span>
+              </span>
+            </>
+          )}
         </div>
       ))}
       <div className="card about-completion">

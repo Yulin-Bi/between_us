@@ -9,6 +9,7 @@ import { Loading } from "../../components/ui/loading";
 import { FeatureRow } from "../../components/prototype";
 import { RelationshipCover } from "./relationship-cover";
 import { useEmotionCount, useSpaceSummary } from "./summary";
+import { useNegotiationAlerts } from "./negotiation-alerts";
 import { demo } from "../../lib/client";
 
 export function Spaces() {
@@ -154,6 +155,8 @@ export function SpaceHome() {
   const { spaces, loading, error } = useSpaces();
   const summary = useSpaceSummary(id);
   const notes = useEmotionCount(id);
+  const alerts = useNegotiationAlerts(id);
+  const alertCount = alerts.data?.length ?? 0;
   const space = spaces.find((s) => s.id === id);
   if (loading) return <Loading label="正在加载空间" />;
   if (!space || error)
@@ -213,7 +216,15 @@ export function SpaceHome() {
           </span>
           <span>
             <strong>一起决定</strong>
-            <small>一起商量重要的安排</small>
+            <small>
+              {alertCount > 0
+                ? alerts.data!.some((a) => a.status === "PROPOSAL_PENDING")
+                  ? `${alertCount} 项建议等你决定`
+                  : alerts.data!.some((a) => a.status === "INVITED")
+                    ? `${alertCount} 项协商等你参与`
+                    : `${alertCount} 项协商等你的想法`
+                : "一起商量重要的安排"}
+            </small>
           </span>
           <Icon name="next" size={16} />
         </Link>

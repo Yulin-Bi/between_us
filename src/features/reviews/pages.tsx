@@ -64,33 +64,38 @@ export function ReviewEntrypoints() {
 }
 function ReviewPostcard({ review }: { review: Review }) {
   return (
-    <article className={"review-postcard review-postcard-" + review.scope}>
-      <header>
-        <span>给自己的生活来信</span>
+    <article
+      className={`review-postcard review-postcard-${review.scope} first-letter`}
+      aria-label="来自狗猫的回顾来信"
+    >
+      <header className="first-letter-letterhead">
+        <span>A LETTER FROM DOGCAT</span>
         <time dateTime={review.created_at}>
           {dayKey(review.created_at).replaceAll("-", " / ")}
         </time>
       </header>
-      <LetterStamp kind={review.scope === "emotion" ? "emotion" : "life"} stableId={review.id} />
-      <h2>{review.title}</h2>
-      <p className="review-summary">{review.summary}</p>
-      <div className="daily-advice">
-        <span>今日宜</span>
-        <p>{review.advice}</p>
+      <LetterStamp
+        kind={review.scope === "emotion" ? "emotion" : "life"}
+        stableId={review.id}
+      />
+      <div className="first-letter-body">
+        <h2>{review.title}</h2>
+        <p className="review-summary">{review.summary}</p>
+        <p className="first-letter-note">{review.advice}</p>
       </div>
-      <footer>
-        {dayKey(review.period_start)} — {dayKey(review.period_end)} ·{" "}
-        {review.source_count} 条记录
-        <br />
-        狗猫 的可选建议，由你决定是否采纳
+      <footer className="first-letter-ending">
+        <span className="first-letter-meta">
+          {dayKey(review.period_start)} — {dayKey(review.period_end)} ·{" "}
+          {review.source_count} 条记录
+        </span>
+        <span className="dc-review-sign">
+          <span>你的狗猫</span>
+          <MoodSticker
+            mood={review.scope === "emotion" ? "想念" : "开心"}
+            decorative
+          />
+        </span>
       </footer>
-      <div className="dc-review-sign">
-        <span>你的狗猫</span>
-        <MoodSticker
-          mood={review.scope === "emotion" ? "想念" : "开心"}
-          decorative
-        />
-      </div>
     </article>
   );
 }
@@ -278,7 +283,7 @@ export function ReviewsPage() {
             <h2>{selectedId ? "这封回顾已不可用" : "下一封来信，正在路上"}</h2>
             {selectedId && <p>它可能已删除或不再有访问权限。</p>}
             {selectedId && (
-              <button className="text-action" onClick={() => setParams({})}>
+              <button className="text-action" onClick={() => setParams({}, { replace: true })}>
                 查看最新回顾
               </button>
             )}
@@ -291,7 +296,7 @@ export function ReviewsPage() {
             type="button"
             className="review-history-row"
             aria-current={isWelcomeLetter ? "true" : undefined}
-            onClick={() => setParams({ review: "welcome" })}
+            onClick={() => setParams({ review: "welcome" }, { replace: true })}
           >
             <time>{dayKey(joinedDate)}</time>
             <span>来自狗猫 · 初次见面</span>
@@ -302,7 +307,7 @@ export function ReviewsPage() {
               key={r.id}
               className="review-history-row"
               onClick={() => {
-                setParams({ review: r.id });
+                setParams({ review: r.id }, { replace: true });
                 window.scrollTo({ top: 0, behavior: "instant" });
               }}
             >

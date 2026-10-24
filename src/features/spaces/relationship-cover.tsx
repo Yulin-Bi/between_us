@@ -5,6 +5,7 @@ import { kinds, type Space } from "../../lib/domain";
 import { demo } from "../../lib/client";
 import { useRelationshipTheme } from "./theme";
 import { useSpaceSummary } from "./summary";
+import { useNegotiationAlerts } from "./negotiation-alerts";
 import { RelationshipIcon } from "../../components/brand/assets";
 import { Loading } from "../../components/ui/loading";
 export function MemberStatus({
@@ -55,6 +56,8 @@ export function RelationshipCover({
 }) {
   const { theme } = useRelationshipTheme(space.id, space.type);
   const summary = useSpaceSummary(space.id);
+  const alerts = useNegotiationAlerts(space.id);
+  const alertCount = alerts.data?.length ?? 0;
   const content = (
     <>
       <div className="cover-copy">
@@ -97,13 +100,22 @@ export function RelationshipCover({
             : demo
               ? "仅本机演示"
               : summary.isLoading
-                ? "读取约定…"
-                : summary.data?.open
-                  ? `${summary.data.open} 件约定进行中`
-                  : "还没有待完成的约定"}
-          {!!summary.data?.received && (
-            <span>{summary.data.received} 张卡片待回应</span>
+                ? "读取中…"
+                : alertCount > 0
+                  ? `${alertCount} 项协商等你`
+                  : summary.data?.received
+                    ? `${summary.data.received} 张卡片待回应`
+                    : summary.data?.open
+                      ? `${summary.data.open} 件约定进行中`
+                      : "暂无新动态"}
+          {alertCount > 0 && !!summary.data?.received && (
+            <span>{summary.data.received} 张卡片</span>
           )}
+          {alertCount === 0 &&
+            !!summary.data?.received &&
+            !!summary.data?.open && (
+              <span>{summary.data.received} 张卡片待回应</span>
+            )}
           <Icon name="next" size={16} />
         </Link>
       )}

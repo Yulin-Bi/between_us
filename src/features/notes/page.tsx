@@ -14,6 +14,7 @@ import { Loading } from "../../components/ui/loading";
 export function Notes() {
   const confirm = useConfirm();
   const { id = "" } = useParams();
+  const validId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
   const permissions = useAIPermissions();
   const { spaces } = useSpaces();
   const backLabel = spaces.find((space) => space.id === id)?.name ?? "回到空间";
@@ -33,6 +34,17 @@ export function Notes() {
     setMood("平静");
     setError("");
   };
+  if (!validId)
+    return (
+      <div className="journal-page">
+        <div role="alert">
+          空间不存在或链接无效。
+          <Link className="back" to="/spaces">
+            返回关系空间
+          </Link>
+        </div>
+      </div>
+    );
   return (
     <div className="journal-page">
       <div className="prototype-top">

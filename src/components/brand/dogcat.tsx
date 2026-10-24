@@ -52,8 +52,6 @@ export function RelationshipScene({ type }: { type: Space["type"] }) {
   );
 }
 const scenes = {
-  login: "scenes/dogcat-login-window-light.webp",
-  register: "scenes/dogcat-register-mail-light.webp",
   emotion: "scenes-new/dogcat-entry-emotion-light.webp",
   life: "scenes-new/dogcat-entry-life-light.webp",
   calendar: "scenes-new/dogcat-entry-calendar-light.webp",

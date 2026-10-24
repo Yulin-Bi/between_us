@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { DecisionHero } from "../../components/prototype";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -157,6 +157,35 @@ export function CloudNegotiations({ compose = false }: { compose?: boolean }) {
           .filter((v) => v.user_id === user)
           .map((v) => v.proposal_id),
       );
+      // 查询自己的贡献状态：是否已提交想法。
+      const { data: myContributions, error: contribError } = await db
+        .from("negotiation_contributions")
+        .select("negotiation_id,approved_at,revoked_at,consent_version")
+        .eq("user_id", user!);
+      if (contribError) throw Error("贡献状态读取失败");
+      const approvedSet = new Set(
+        z
+          .array(
+            z.object({
+              negotiation_id: z.uuid(),
+              approved_at: z.string().nullable(),
+              revoked_at: z.string().nullable(),
+              consent_version: z.number().nullable(),
+            }),
+          )
+          .parse(myContributions ?? [])
+          .filter(
+            (c) =>
+              c.approved_at &&
+              !c.revoked_at &&
+              topics.some(
+                (t) =>
+                  t.id === c.negotiation_id &&
+                  t.current_version === c.consent_version,
+              ),
+          )
+          .map((c) => c.negotiation_id),
+      );
       const pending = topics.find(
         (t) =>
           t.status === "PROPOSAL_PENDING" &&
@@ -166,10 +195,17 @@ export function CloudNegotiations({ compose = false }: { compose?: boolean }) {
       const invited = topics.find(
         (t) => t.status === "INVITED" && t.created_by !== user,
       );
+      // 整理想法阶段：还没提交自己想法的议题。
+      const collecting = topics.find(
+        (t) =>
+          ["COLLECTING", "READY"].includes(t.status) &&
+          !approvedSet.has(t.id),
+      );
       return {
         topics,
         pendingId: pending?.id ?? null,
         invitedId: invited?.id ?? null,
+        collectingId: collecting?.id ?? null,
       };
     },
   });
@@ -193,7 +229,10 @@ export function CloudNegotiations({ compose = false }: { compose?: boolean }) {
   const invitedTopic = query.data?.topics.find(
     (t) => t.id === query.data?.invitedId,
   );
-  const attention = pendingTopic ?? invitedTopic;
+  const collectingTopic = query.data?.topics.find(
+    (t) => t.id === query.data?.collectingId,
+  );
+  const attention = pendingTopic ?? invitedTopic ?? collectingTopic;
   return (
     <div className="negotiation-page">
       <div className="prototype-top">
@@ -323,6 +362,19 @@ export function CloudNegotiations({ compose = false }: { compose?: boolean }) {
                 <Icon name="next" size={17} />
               </span>
             </Link>
+          ) : collectingTopic ? (
+            <Link
+              className="timeline-card tappable"
+              to={"/negotiations/" + collectingTopic.id}
+            >
+              <span className="pill warm">等你的想法</span>
+              <h3>{collectingTopic.topic}</h3>
+              <p>写下你对这件事的想法，双方都提交后狗猫会整理共同建议。</p>
+              <span className="source">
+                去写想法
+                <Icon name="next" size={17} />
+              </span>
+            </Link>
           ) : (
             <div className="card">
               <p className="card-caption">没有需要你立即确认的议题。</p>
@@ -378,7 +430,7 @@ export function CloudNegotiation() {
     refetchInterval: 15000,
     queryFn: async () => {
       const db = requireClient();
-      const [n, c, p] = await Promise.all([
+      const [n, c, p, cv] = await Promise.all([
         db
           .from("negotiations")
           .select("id,relationship_id,created_by,topic,status,current_version")
@@ -394,6 +446,12 @@ export function CloudNegotiation() {
           .from("proposals")
           .select("id,version,title,description,rationale_public,tasks_json,status")
           .eq("negotiation_id", id)
+          .order("version", { ascending: true }),
+        db
+          .from("contribution_versions")
+          .select("version,brief,created_at")
+          .eq("negotiation_id", id)
+          .eq("user_id", user!)
           .order("version", { ascending: true }),
       ]);
       if (n.error || c.error || p.error) throw Error("读取失败");
@@ -425,6 +483,15 @@ export function CloudNegotiation() {
           .parse(c.data),
         p: currentProposal,
         allProposals,
+        contributionVersions: z
+          .array(
+            z.object({
+              version: z.number(),
+              brief: z.string(),
+              created_at: z.string(),
+            }),
+          )
+          .parse(cv.data ?? []),
         votes: z
           .array(
             z.object({
@@ -442,10 +509,28 @@ export function CloudNegotiation() {
   useEffect(() => {
     setBrief(savedBrief);
   }, [version, savedBrief]);
+  // 双方就绪后自动生成共同提案，不再需要手动点击。
+  const autoGenerated = useRef(false);
+  const actionRef = useRef(action);
+  actionRef.current = action;
+  const negotiationStatus = query.data?.n.status;
+  useEffect(() => {
+    if (negotiationStatus === "READY" && !autoGenerated.current) {
+      autoGenerated.current = true;
+      void actionRef.current({
+        action: "generate",
+        negotiationId: id,
+        version: query.data?.n.current_version ?? 0,
+        requestId: crypto.randomUUID(),
+      }).catch(() => {
+        autoGenerated.current = false;
+      });
+    }
+  }, [negotiationStatus, id]);
   if (query.isLoading) return <Loading label="正在读取议题" />;
   if (query.error || !query.data)
     return <p role="alert">议题不存在、已退出空间或网络不可用。</p>;
-  const { n, c, p, allProposals, votes } = query.data;
+  const { n, c, p, allProposals, contributionVersions, votes } = query.data;
   const approved =
     !!c?.approved_at &&
     !c.revoked_at &&
@@ -480,6 +565,18 @@ export function CloudNegotiation() {
       setBusy(false);
     }
   };
+  // 调整流程：判断是谁发起了「想调整」，非发起方看到等待提示而非编辑表单。
+  const previousProposal = allProposals.find(
+    (x) => x.version === n.current_version - 1,
+  );
+  const iRequestedRevision =
+    !!previousProposal &&
+    votes.some(
+      (v) =>
+        v.proposal_id === previousProposal.id &&
+        v.user_id === user &&
+        v.decision === "revise",
+    );
   return (
     <div className="negotiation-page">
       <div className="prototype-top">
@@ -509,99 +606,124 @@ export function CloudNegotiation() {
           <span className="pill warm">等待回应</span>
           <h3>这件事已发起</h3>
           <p>
-            对方会看到议题名称，并自行决定是否参与。不需要催促，也无需重新确认自己的日记授权。
+            {n.created_by !== user
+              ? "对方想和你商量这件事，参与与否由你自己决定。"
+              : "对方会看到议题名称，并自行决定是否参与。不需要催促。"}
           </p>
           {n.created_by !== user ? (
-            <Button disabled={busy} onClick={() => void run("join")}>
-              我愿意参与讨论
-            </Button>
+            <div className="row negotiation-actions" style={{ marginTop: 16 }}>
+              <Button disabled={busy} onClick={() => void run("join")}>
+                我愿意参与讨论
+              </Button>
+              <Button
+                disabled={busy}
+                variant="ghost"
+                onClick={async () => {
+                  if (
+                    await confirm(
+                      "取消后本轮不再推进，历史内容不代表新的授权。",
+                      "取消这个议题？",
+                    )
+                  )
+                    void run("cancel");
+                }}
+              >
+                暂不参与
+              </Button>
+            </div>
           ) : (
-            <p className="card-caption">
-              对方的参与状态只由服务端确认，这里不会代替对方决定。
-            </p>
+            <div className="row negotiation-actions" style={{ marginTop: 16 }}>
+              <Button
+                disabled={busy}
+                variant="ghost"
+                onClick={async () => {
+                  if (
+                    await confirm(
+                      "取消后本轮不再推进，历史内容不代表新的授权。",
+                      "取消这个议题？",
+                    )
+                  )
+                    void run("cancel");
+                }}
+              >
+                取消议题
+              </Button>
+            </div>
           )}
         </div>
       )}
-      {["COLLECTING", "READY"].includes(n.status) && (
+      {n.status === "COLLECTING" && (
         <div className="timeline-card">
-          <span className={"pill" + (n.status === "READY" ? "" : " blue")}>
-            {n.status === "READY" ? "双方已准备好" : "各自整理想法"}
+          <span className="pill blue">
+            {iRequestedRevision ? "你正在调整想法" : "各自整理想法"}
           </span>
           <h3>
-            {n.status === "READY"
-              ? "一起看看有没有折中的办法"
+            {iRequestedRevision
+              ? "说说你想怎样调整"
               : "说说你希望怎样安排"}
           </h3>
           <p>
-            {n.status === "READY"
-              ? "你们都愿意参与。狗猫可以在各自有效授权范围内整理建议，最终仍由双方确认。"
+            {iRequestedRevision
+              ? "写下你希望调整的部分，提交后狗猫会重新整理共同建议。"
               : "先写下自己愿意表达的部分；授权之前，这段内容不会用于生成任何共享建议。"}
           </p>
         </div>
       )}
-      {["COLLECTING", "READY"].includes(n.status) && (
-        <section className="negotiation-stage form">
-          <label>
-            我的想法
-            <textarea
-              maxLength={2000}
-              value={brief}
-              disabled={approved}
-              onChange={(e) => setBrief(e.target.value)}
-            />
-          </label>
-          {approved ? (
-            <p>你已提交想法，等待双方就绪。</p>
-          ) : (
-            <>
-              <div className="row negotiation-actions">
-                <Button
-                  variant="outline"
-                  disabled={busy || !brief.trim()}
-                  onClick={() => void run("draft", { brief })}
-                >
-                  保存草稿
-                </Button>
-                <Button
-                  disabled={busy || !brief.trim()}
-                  onClick={() => void run("approve", { brief, consent: true })}
-                >
-                  提交我的想法
-                </Button>
-              </div>
-              <p className="negotiation-sharing-hint">
-                提交后狗猫会用这段文字整理共同建议，建议可能反映你的偏好；提交前可随时只存草稿。
-              </p>
-            </>
-          )}
-          {n.status === "READY" && (
-            <Button
-              disabled={busy}
-              onClick={() =>
-                void run("generate", { requestId: crypto.randomUUID() })
-              }
-            >
-              生成共同提案
-            </Button>
-          )}
-        </section>
+      {n.status === "READY" && (
+        <div className="negotiation-generating">
+          <Loading label="双方已就绪，正在生成共同建议" />
+        </div>
       )}
+      {["COLLECTING"].includes(n.status) &&
+        (previousProposal && !iRequestedRevision ? (
+          <div className="timeline-card">
+            <span className="pill blue">对方正在调整</span>
+            <h3>对方想调整一些想法</h3>
+            <p>
+              对方正在重新整理TA的想法。等TA提交后，会自动开始生成新的共同建议。
+            </p>
+          </div>
+        ) : (
+          <section className="negotiation-stage form">
+            <label>
+              我的想法
+              <textarea
+                maxLength={2000}
+                value={brief}
+                disabled={approved}
+                onChange={(e) => setBrief(e.target.value)}
+              />
+            </label>
+            {approved ? (
+              <p>你已提交想法，等待对方。</p>
+            ) : (
+              <>
+                <div className="row negotiation-actions">
+                  <Button
+                    variant="outline"
+                    disabled={busy || !brief.trim()}
+                    onClick={() => void run("draft", { brief })}
+                  >
+                    保存草稿
+                  </Button>
+                  <Button
+                    disabled={busy || !brief.trim()}
+                    onClick={() => void run("approve", { brief, consent: true })}
+                  >
+                    提交我的想法
+                  </Button>
+                </div>
+                <p className="negotiation-sharing-hint">
+                  提交后狗猫会用这段文字整理共同建议，建议可能反映你的偏好；提交前可随时只存草稿。
+                </p>
+              </>
+            )}
+          </section>
+        ))}
       {n.status === "GENERATING" && (
-        <div className="timeline-card">
-          <span className="pill blue">正在处理</span>
-          <h3>建议正在生成</h3>
-          <p role="status">
-            你可以离开页面，稍后回来查看。生成任务由服务端受理，不依赖反复点击。
-          </p>
-          <Button
-            disabled={busy}
-            variant="outline"
-            onClick={() =>
-              void run("generate", { requestId: crypto.randomUUID() })
-            }
-          >
-            超时后重试（至少等待 2 分钟）
-          </Button>
+        <div className="negotiation-generating">
+          <Loading label="正在整理共同建议" />
+          <p className="tiny-label">你可以离开页面，稍后回来查看。</p>
         </div>
       )}
       {p && ["PROPOSAL_PENDING", "AGREED"].includes(n.status) && (
@@ -624,13 +746,6 @@ export function CloudNegotiation() {
             )}
             {p.rationale_public && (
               <p className="card-caption">{p.rationale_public}</p>
-            )}
-            {!!p.tasks_json.length && (
-              <ul className="proposal-tasks">
-                {p.tasks_json.map((task, index) => (
-                  <li key={index}>{task.title}</li>
-                ))}
-              </ul>
             )}
             {n.status === "PROPOSAL_PENDING" && (
               <>
@@ -681,19 +796,6 @@ export function CloudNegotiation() {
                   </Button>
                 ))}
               </div>
-              <Button
-                variant="ghost"
-                disabled={busy}
-                onClick={() =>
-                  void run("vote", {
-                    proposalId: p.id,
-                    decision: "reject",
-                    requestId: crypto.randomUUID(),
-                  })
-                }
-              >
-                暂时不接受
-              </Button>
             </>
           )}
           {n.status === "AGREED" && (
@@ -706,14 +808,24 @@ export function CloudNegotiation() {
                 <p className="tiny-label">
                   经过 {n.current_version} 版讨论，双方在这一版达成一致；双方的想法互相不可见。
                 </p>
-                {c?.private_draft && (
+                {contributionVersions.length > 0 ? (
+                  <div className="history-versions">
+                    {contributionVersions.map((cv) => (
+                      <div className="history-version" key={cv.version}>
+                        <span className="pill muted">第 {cv.version} 版 · 我的想法</span>
+                        <p className="history-brief">{cv.brief}</p>
+                      </div>
+                    ))}
+                  </div>
+                ) : c?.private_draft ? (
                   <div className="history-brief">
                     <small>我当时提交的想法 · 仅自己可见</small>
                     <p>{c.private_draft}</p>
                   </div>
-                )}
+                ) : null}
                 {allProposals.length > 1 && (
                   <div className="history-versions">
+                    <h4>走过的每一版</h4>
                     {allProposals.map((prop) => (
                       <div className="history-version" key={prop.id}>
                         <span
@@ -761,19 +873,10 @@ export function CloudNegotiation() {
           </p>
         </div>
       )}
-      {!terminal && (
+      {!terminal && n.status !== "INVITED" && (
         <>
           <div className="line" />
           <div className="row">
-            {approved && (
-              <Button
-                disabled={busy}
-                variant="outline"
-                onClick={() => void run("revoke")}
-              >
-                撤销授权并使旧版失效
-              </Button>
-            )}
             <Button
               disabled={busy}
               variant="ghost"
@@ -790,9 +893,6 @@ export function CloudNegotiation() {
               取消议题
             </Button>
           </div>
-          <p className="note-footer">
-            每个议题单独授权，撤销由服务端阻止后续数据处理与结果发布；改变分析权限请到「我的 → 狗猫与隐私权限」。
-          </p>
         </>
       )}
     </div>

@@ -95,6 +95,7 @@
 .reviews-page .first-letter > .first-letter-ending {
   position: relative;
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   justify-content: flex-end;
   flex: none;
@@ -104,6 +105,17 @@
   border: 0;
   border-top: 1px solid rgba(176, 150, 125, .28);
   background: transparent;
+}
+/* 生成来信的周期与条数：落在落款栏左侧，与狗猫签名同行。 */
+.reviews-page .first-letter .first-letter-meta {
+  margin: 0 auto 0 0;
+  padding: 0 12px 12px 0;
+  align-self: flex-end;
+  font-size: 10px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  color: var(--letter-muted);
+  white-space: nowrap;
 }
 .reviews-page .first-letter .dc-review-sign {
   position: static !important;

@@ -79,3 +79,11 @@
 /* 输入区的两个动作按钮：同一行、等宽。 */
 .negotiation-actions { display: flex; gap: 10px; }
 .negotiation-actions > .button { flex: 1 1 0; min-width: 0; }
+/* 生成中：居中的呼吸圆点 + 安静的提示文字。 */
+.negotiation-generating { display: grid; justify-items: center; gap: 10px; padding: 20px 0; }
+/* 空间首页的协商状态提醒行。 */
+.negotiation-alerts { display: grid; gap: 8px; margin: 10px 0 4px; }
+.negotiation-alert-row { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--text); }
+.negotiation-alert-row .pill { flex-shrink: 0; }
+.negotiation-alert-topic { flex: 1; min-width: 0; font-size: .8rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.negotiation-alert-row > svg { color: var(--secondary); flex-shrink: 0; }

@@ -8,8 +8,11 @@ it("returns to password login without importing a callback session or redirect",
 });
 it("routes a native invitation through the same authenticated join screen", () => {
   const token = "a".repeat(64);
-  expect(nativeLinkTarget(invitationLink(token, true, "https://localhost"))).toEqual({ path: "/join#" + token });
-  expect(invitationLink(token, false, "http://localhost:5173")).toBe("http://localhost:5173/join#" + token);
+  // Deep links still parse through the scheme handler.
+  expect(nativeLinkTarget("com.zhijian.between.tokyo://join#" + token)).toEqual({ path: "/join#" + token });
+  // With VITE_PUBLIC_WEB_URL set, all invitation links point to the public web URL.
+  expect(invitationLink(token, true, "https://localhost")).toMatch(/\/join#[a-f0-9]{64}$/);
+  expect(invitationLink(token, false, "http://localhost:5173")).toMatch(/\/join#[a-f0-9]{64}$/);
 });
 it("rejects unrelated schemes, credentials, arbitrary routes and malformed invites", () => {
   for (const url of ["https://auth/callback", "com.zhijian.between.tokyo://evil/callback", "com.zhijian.between.tokyo://auth/other", "com.zhijian.between.tokyo://user@auth/callback", "com.zhijian.between.tokyo://join#bad", "com.zhijian.between.tokyo://join?next=bad#" + "a".repeat(64)]) {

@@ -220,6 +220,7 @@ describe("协商、聊天权限与事务门禁", () => {
       decision: "accept",
     });
     await user(A);
+    // 达成一致后不再自动生成 shared_tasks（migration 018）。
     expect(
       (
         await db.query(
@@ -227,7 +228,15 @@ describe("协商、聊天权限与事务门禁", () => {
           [pid],
         )
       ).rows,
-    ).toHaveLength(1);
+    ).toHaveLength(0);
+    expect(
+      (
+        await db.query<{ status: string }>(
+          "select status from public.negotiations where id=$1",
+          [nid],
+        )
+      ).rows[0]?.status,
+    ).toBe("AGREED");
     await user(C);
     expect(
       (await db.query("select * from public.shared_tasks")).rows,

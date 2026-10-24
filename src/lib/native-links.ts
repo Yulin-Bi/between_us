@@ -16,5 +16,7 @@ export function nativeLinkTarget(raw: string): { path: string; emailCallback?: "
 }
 
 export function invitationLink(token: string, native: boolean, origin: string) {
+  const webBase = import.meta.env.VITE_PUBLIC_WEB_URL;
+  if (webBase) return webBase + "/join#" + token;
   return (native ? "com.zhijian.between.tokyo://join" : origin + "/join") + "#" + token;
 }

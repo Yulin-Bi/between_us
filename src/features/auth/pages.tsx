@@ -5,7 +5,6 @@ import { demo, supabase, configError } from "../../lib/client";
 import { Button } from "../../components/ui/button";
 import { CloudPrivacy } from "./privacy";
 import { seed, storageKey } from "../demo/service";
-import { DogcatScene } from "../../components/brand/dogcat";
 import { ProfileEditor, ProfileSummaryCard } from "./profile";
 import { ReviewEntrypoints } from "../reviews/pages";
 import { FeatureRow, PageIntro } from "../../components/prototype";
@@ -57,7 +56,16 @@ export function Welcome() {
             aria-hidden="true"
           />
         </span>
-        <DogcatScene name={signup ? "register" : "login"} />
+        <img
+          className="auth-scene-day"
+          src="/assets/dogcat/scenes/auth-scene-day.png"
+          alt=""
+        />
+        <img
+          className="auth-scene-night"
+          src="/assets/dogcat/scenes/auth-scene-night.png"
+          alt=""
+        />
       </div>
       {signup && (
         <Link className="back" to="/login">
@@ -200,14 +208,14 @@ export function Welcome() {
                           : window.location.origin + "/login",
                       },
                     });
-                    if (error || authIsRateLimited(error)) coolDown();
+                    coolDown();
                     if (error) setMessage(authErrorMessage(error, "signup"));
                     else {
                       setCodeSent(true);
                       setMessage("验证码已发送，请查看邮箱（也看看垃圾邮件箱）。");
                     }
                   } catch (error) {
-                    if (authIsRateLimited(error)) coolDown();
+                    coolDown();
                     setMessage(authErrorMessage(error, "signup"));
                   } finally {
                     setBusy(false);
@@ -232,7 +240,10 @@ export function Welcome() {
           <button
             type="button"
             className="auth-text-action"
-            onClick={() => setMessage("密码找回暂未开放，请联系本部署运营者处理。")}
+            onClick={() => {
+              setMessage("");
+              navigate("/reset");
+            }}
           >
             忘记密码？
           </button>
@@ -257,6 +268,212 @@ export function Welcome() {
           <small>本机演示，不会创建账号或上传内容。</small>
         </>
       )}
+      {(configError || message) && <p role="alert">{configError || message}</p>}
+    </section>
+  );
+}
+/** 找回密码：与注册页同一版式（邮箱 / 重设密码 / 验证码 + 发送），走 recovery 邮件 OTP。 */
+export function PasswordReset() {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [codeSent, setCodeSent] = useState(false);
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
+  const cooldownKey = "auth-reset-retry-after";
+  const coolDown = () => { sessionStorage.setItem(cooldownKey, String(Date.now() + 60000)); setCooldown(60); };
+  useEffect(() => {
+    const tick = () => { const until = Number(sessionStorage.getItem(cooldownKey) ?? 0); setCooldown(Math.max(0, Math.ceil((until - Date.now()) / 1000))); };
+    tick(); const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const navigate = useNavigate();
+  const explain = (error: unknown) => {
+    const e = error as { status?: number; message?: string } | null;
+    if (authIsRateLimited(error)) return "发送过于频繁，请稍候再试；连续点击不会加快发送。";
+    if (e?.status === 0 || /network|fetch|timeout/i.test(e?.message ?? "")) return "网络连接失败，请稍后重试。";
+    return authErrorMessage(error, "signup");
+  };
+  return (
+    <section className="welcome form auth-reset">
+      <div className="auth-artscene">
+        <span className="auth-brand">
+          <img
+            className="auth-logo-light"
+            src="/assets/brand/logo/logo-horizontal-light.png"
+            alt="知间 between us"
+          />
+          <img
+            className="auth-logo-dark"
+            src="/assets/brand/logo/logo-horizontal-dark.png"
+            alt=""
+            aria-hidden="true"
+          />
+        </span>
+        <img
+          className="auth-scene-day"
+          src="/assets/dogcat/scenes/auth-scene-day.png"
+          alt=""
+        />
+        <img
+          className="auth-scene-night"
+          src="/assets/dogcat/scenes/auth-scene-night.png"
+          alt=""
+        />
+      </div>
+      <Link className="back" to="/login">
+        <Icon name="back" size={17} /> 返回登录
+      </Link>
+      <small className="page-kicker">RESET YOUR PASSWORD</small>
+      <h1>
+        忘了也没关系，
+        <br />
+        重新设置就好。
+      </h1>
+      <p>输入邮箱收到的验证码，设置一个新密码。</p>
+      <form
+        className="form"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (demo) {
+            setMessage("当前为本机演示，不会重置密码。");
+            return;
+          }
+          if (!supabase) return;
+          if (!codeSent) {
+            setMessage("请先点击「发送验证码」，收到邮件后再重置。");
+            return;
+          }
+          const client = supabase;
+          setBusy(true);
+          setMessage("");
+          try {
+            const { error } = await client.auth.verifyOtp({
+              email,
+              token: code,
+              type: "recovery",
+            });
+            if (error) {
+              const stale =
+                error.code === "otp_expired" ||
+                /otp|expired|invalid/i.test(error.message);
+              setMessage(
+                stale
+                  ? "验证码不正确或已过期，请重新输入，或重新发送。"
+                  : explain(error),
+              );
+            } else {
+              const { error: updateError } = await client.auth.updateUser({
+                password,
+              });
+              if (updateError) setMessage(authErrorMessage(updateError, "profile"));
+              else navigate("/spaces");
+            }
+          } catch (error) {
+            setMessage(explain(error));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <label>
+          邮箱
+          <input
+            type="email"
+            autoComplete="email"
+            placeholder="hello@example.com"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+        </label>
+        <label>
+          重设密码
+          <input
+            type="password"
+            required
+            minLength={8}
+            autoComplete="new-password"
+            placeholder="至少 8 位"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </label>
+        <label>
+          验证码
+          <span className="code-row">
+            <input
+              className="code-input"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={8}
+              required
+              value={code}
+              onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+              placeholder="输入 8 位验证码"
+            />
+            <button
+              type="button"
+              className="code-send"
+              disabled={busy || cooldown > 0}
+              onClick={async () => {
+                if (!supabase) return;
+                if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+                  setMessage("请先填写有效的邮箱地址。");
+                  return;
+                }
+                const client = supabase;
+                setBusy(true);
+                setMessage("");
+                try {
+                  const { error } = await client.auth.resetPasswordForEmail(
+                    email,
+                    {
+                      redirectTo: Capacitor.isNativePlatform()
+                        ? nativeAuthRedirect
+                        : window.location.origin + "/login",
+                    },
+                  );
+                  coolDown();
+                  if (error) setMessage(explain(error));
+                  else {
+                    setCodeSent(true);
+                    setMessage("验证码已发送，请查看邮箱（也看看垃圾邮件箱）。");
+                  }
+                } catch (error) {
+                  coolDown();
+                  setMessage(explain(error));
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              {cooldown > 0
+                ? `重发 ${cooldown}s`
+                : codeSent
+                  ? "重新发送"
+                  : "发送验证码"}
+            </button>
+          </span>
+        </label>
+        <Button disabled={busy || !!configError}>
+          {busy ? "请稍候…" : "立即重置"}
+        </Button>
+      </form>
+      <div className="auth-inline-actions">
+        <span aria-hidden="true" />
+        <button
+          type="button"
+          className="auth-text-action"
+          onClick={() => {
+            setMessage("");
+            navigate("/login");
+          }}
+        >
+          返回登录
+        </button>
+      </div>
       {(configError || message) && <p role="alert">{configError || message}</p>}
     </section>
   );

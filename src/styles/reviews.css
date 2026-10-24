@@ -27,10 +27,6 @@
 .review-postcard h2 { font-size: 1.35rem; max-width: calc(100% - 65px); line-height: 1.5; }
 .postmark { position: absolute; top: 80px; right: 22px; width: 54px; height: 54px; display: grid; align-content: center; text-align: center; border: 1px solid var(--secondary); outline: 1px solid var(--line); outline-offset: 4px; border-radius: 50%; color: var(--secondary); transform: rotate(12deg); font-size: .65rem; line-height: 1.5; }
 .review-summary { white-space: pre-wrap; color: var(--text); font-size: .88rem; line-height: 1.9; margin: 20px 0 24px; }
-.daily-advice { padding: 16px; background: var(--tint); border-radius: 12px; }
-.review-postcard-memo .daily-advice { background: var(--rose); }
-.daily-advice > span { color: var(--accent); font-size: .765rem; font-weight: 600; letter-spacing: .12em; }
-.daily-advice p { color: var(--text); margin: 7px 0 0; font-size: .88rem; line-height: 1.8; }
 .review-postcard > footer { margin-top: 24px; padding-top: 16px; border-top: 1px dashed var(--line); color: var(--secondary); font-size: .7rem; line-height: 1.8; }
 .review-empty { padding: 40px 24px; margin: 24px 0; border: 1px solid var(--line); border-radius: 18px; text-align: center; color: var(--secondary); background: var(--surface); }
 .review-empty > svg { margin: 0 auto 16px; }

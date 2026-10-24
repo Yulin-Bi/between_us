@@ -31,7 +31,7 @@ export function Layout() {
   }, []);
   const location = useLocation();
   const navigationType = useNavigationType();
-  const authPage = ["/welcome", "/login", "/register"].includes(
+  const authPage = ["/welcome", "/login", "/register", "/reset"].includes(
     location.pathname,
   );
   // SPA 客户端导航不会自动复位滚动：进入新页面（PUSH/REPLACE）在绘制前回到顶部；

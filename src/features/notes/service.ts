@@ -17,9 +17,10 @@ export function useNotes(id: string) {
   const { data, update, user } = useApp();
   const client = useQueryClient();
   const key = ["notes", user, id];
+  const validId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
   const query = useQuery({
     queryKey: key,
-    enabled: !demo && !!user,
+    enabled: !demo && !!user && validId,
     queryFn: async () => {
       const { data, error } = await requireClient()
         .from("private_notes")

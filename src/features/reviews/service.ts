@@ -1,4 +1,4 @@
-﻿import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { z } from 'zod';
 import { useApp } from '../../app/provider';
 import { requireClient } from '../../lib/api';
@@ -38,7 +38,7 @@ export function useLifeCalendar(month:string){
     collect(offset=>db.from('private_insights').select('id,scope,content,created_at').eq('owner_id',user!).gte('created_at',start).lt('created_at',end).order('id').range(offset,offset+499),legacySchema),
    ]);
   }
-  const events:CalendarEvent[]=[...memos.map(m=>({id:'item-'+m.id,day:m.due_at??dayKey(m.created_at),kind:m.kind,title:m.content,done:!!m.completed_at})),...notes.map(n=>({id:'note-'+n.id,day:dayKey(n.created_at),kind:'emotion' as const,title:n.content})),...reviews.map(r=>({id:r.id,day:dayKey(r.created_at),kind:(r.scope+'-review') as 'memo-review'|'emotion-review',title:r.title,detail:'今日宜 · '+r.advice,href:'/settings/reviews/'+r.scope+'?review='+r.id})),...legacy.map(r=>({id:'legacy-'+r.id,day:dayKey(r.created_at),kind:(r.scope+'-review') as 'memo-review'|'emotion-review',title:'此前的私人整理',detail:r.content}))];
+  const events:CalendarEvent[]=[...memos.map(m=>({id:'item-'+m.id,day:m.due_at??dayKey(m.created_at),kind:m.kind,title:m.content,done:!!m.completed_at})),...notes.map(n=>({id:'note-'+n.id,day:dayKey(n.created_at),kind:'emotion' as const,title:n.content})),...reviews.map(r=>({id:r.id,day:dayKey(r.created_at),kind:(r.scope+'-review') as 'memo-review'|'emotion-review',title:r.title,detail:r.advice,href:'/settings/reviews/'+r.scope+'?review='+r.id})),...legacy.map(r=>({id:'legacy-'+r.id,day:dayKey(r.created_at),kind:(r.scope+'-review') as 'memo-review'|'emotion-review',title:'此前的私人整理',detail:r.content}))];
   return events.filter(e=>e.day.startsWith(month)).sort((a,b)=>a.id.localeCompare(b.id));
  },refetchInterval:30000});
 }

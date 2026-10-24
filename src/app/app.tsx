@@ -15,6 +15,7 @@ import { Assistant } from "../features/assistant/page";
 import { Negotiations, Negotiation } from "../features/negotiation/pages";
 import {
   Welcome,
+  PasswordReset,
   Settings,
   PrivacyPage,
   ProfilePage,
@@ -60,6 +61,7 @@ export function App() {
               <Route path="/welcome" element={<Welcome />} />
               <Route path="/login" element={<Welcome />} />
               <Route path="/register" element={<Welcome />} />
+              <Route path="/reset" element={<PasswordReset />} />
               <Route element={<Guard />}>
                 <Route path="/join" element={<Join />} />
                 <Route path="/spaces" element={<Spaces />} />
