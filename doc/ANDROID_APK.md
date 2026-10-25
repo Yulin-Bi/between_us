@@ -187,6 +187,15 @@ $env:ANDROID_SDK_ROOT=$env:ANDROID_HOME
 .\android\gradlew.bat -p android assembleDebug     # BUILD SUCCESSFUL in 3m 49s
 ```
 
+## 2026-10-25 知间 1.0.0 正式版
+
+- 安装包：`apk/zhijian-1.0.0-release.apk`，9,740,989 字节；SHA-256：`35E2587E7822303620D6AA0FC184D5F41A47A0AF853AD1112A6E91AD3B7A6A37`。证书 SHA-256：`b2a206a48d810dc49369d3006a4c34d9bced2d02896ba92180d69be3bd594b0e`。
+- 版本 versionCode 2 / versionName 1.0.0；应用名改为「知间」（原「知间·东京测试」，strings.xml 与 capacitor.config.ts 同步修改，避免 cap sync 刷回）。appId 保持 `com.zhijian.between.tokyo`。
+- 桌面图标与闪屏换为 Logo Kit 奶油底吉祥物（用户指定 `04_Previews/mark_on_cream.jpg` 观感）。素材拷入 `public/assets/brand/logo/app-icon-cream-1024.png` 与 `zhijian-mascot-mark.png`，`scripts/make-android-art.py` 已指向新素材并将底色采样改为四角取众数（结果 #FAF8F1）。
+- 正式签名：`android/zhijian-release.keystore`（alias `zhijian`，RSA 2048，有效期 10000 天），凭据在 `android/keystore.properties`。两者都在 android/ 下，不入库。**keystore 丢失 = 已装用户永远无法覆盖更新，务必备份到项目外（网盘/U盘）。**
+- `android/app/build.gradle`：release 读取 `android/keystore.properties` 签名；文件缺失时回退为未签名构建（不影响无密钥的机器）。出包命令不变：`npm run android:apk:release`。
+- 验证：aapt 确认 versionName 1.0.0 / label 知间；apksigner 确认正式证书（CN=zhijian）；APK 内 192px 启动图标与全部密度闪屏均为新奶油底素材。
+
 ## 2026-10-22 资料保存与注册提示修复包
 
 安装包：`apk/zhijian-0.1.0-auth-profile-fix-debug.apk`（本轮最新，包含之前的新加坡和手机链接处理）。配套 016 迁移已部署新加坡，头像/昵称与对方可见昵称改为数据库同事务同步；移除客户端额外 upsert。
