@@ -68,7 +68,10 @@
 .dogcat-welcome-inner h2{font-size:1rem;line-height:1.5;margin:0 0 7px;color:var(--text)}
 .dogcat-welcome-inner p{font-size:.76rem;line-height:1.65;margin:0;color:var(--secondary)}
 .dogcat-welcome-inner img{display:block;max-width:82px;width:82px;height:82px;object-fit:contain;flex-shrink:0}
-.dogcat-welcome-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px}
+.dogcat-welcome-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px;padding-top:14px;position:relative}
+.dogcat-welcome-actions::before{content:"";position:absolute;top:0;left:50%;transform:translateX(-50%);width:90%;border-top:1px solid var(--line)}
+.dogcat-welcome-actions .button{min-width:130px}
+.dogcat-welcome-actions .text-action{font-size:.76rem;color:var(--secondary);background:none;border:none;cursor:pointer;padding:8px 12px}
 .dogcat-welcome-actions .button{display:inline-flex;justify-content:center;align-items:center;gap:5px;min-height:41px;font-size:.75rem}
 .personal-hub>.section-heading>.button{background:var(--accent)!important;color:var(--on-accent)!important;padding:9px 13px!important;border-radius:13px;min-height:40px;font-size:.75rem!important}
 

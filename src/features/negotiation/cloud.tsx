@@ -17,7 +17,18 @@ const topicSchema = z.object({
   relationship_id: z.uuid(),
   created_by: z.uuid(),
   topic: z.string(),
-  status: z.string(),
+  status: z.enum([
+    "INVITED",
+    "COLLECTING",
+    "READY",
+    "GENERATING",
+    "PROPOSAL_PENDING",
+    "AGREED",
+    "CANCELLED",
+    "DECLINED",
+    "EXPIRED",
+    "FAILED",
+  ]),
   current_version: z.number(),
 });
 const proposalSchema = z.object({
@@ -61,12 +72,22 @@ function useRefresh(scope: string) {
       .channel("negotiation-" + scope)
       .on(
         "postgres_changes",
-        { event: "*", schema: "public", table: "negotiations" },
+        {
+          event: "*",
+          schema: "public",
+          table: "negotiations",
+          filter: "relationship_id=eq." + scope,
+        },
         refresh,
       )
       .on(
         "postgres_changes",
-        { event: "*", schema: "public", table: "shared_tasks" },
+        {
+          event: "*",
+          schema: "public",
+          table: "shared_tasks",
+          filter: "relationship_id=eq." + scope,
+        },
         refresh,
       )
       .on(

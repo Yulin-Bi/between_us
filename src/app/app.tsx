@@ -6,7 +6,46 @@ import {
   Outlet,
   useLocation,
 } from "react-router-dom";
+import React from "react";
 import { Provider, useApp } from "./provider";
+
+/** 调试用错误边界：捕获渲染错误并显示，代替空白页。 */
+class DebugErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { error: Error | null }
+> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  render() {
+    if (this.state.error) {
+      return (
+        <div
+          style={{
+            padding: 20,
+            background: "#ffe0e0",
+            color: "#c00",
+            fontSize: 13,
+            lineHeight: 1.6,
+          }}
+        >
+          <h2 style={{ margin: "0 0 10px" }}>⚠ 组件渲染出错</h2>
+          <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>
+            {String(this.state.error?.message)}
+          </pre>
+          <details style={{ marginTop: 10 }}>
+            <summary>堆栈</summary>
+            <pre style={{ whiteSpace: "pre-wrap", fontSize: 11 }}>
+              {this.state.error?.stack}
+            </pre>
+          </details>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 import { Layout } from "../components/app-shell";
 import { ConfirmationProvider } from "../components/confirmation";
 import { Spaces, SpaceHome } from "../features/spaces/hub";
@@ -65,7 +104,11 @@ export function App() {
               <Route element={<Guard />}>
                 <Route path="/join" element={<Join />} />
                 <Route path="/spaces" element={<Spaces />} />
-                <Route path="/memo" element={<PersonalHub />} />
+                <Route path="/memo" element={
+                  <DebugErrorBoundary>
+                    <PersonalHub />
+                  </DebugErrorBoundary>
+                } />
                 <Route path="/memo/new" element={<MemoEditor />} />
                 <Route path="/memo/edit/:itemId" element={<MemoEditor />} />
                 <Route path="/spaces/:id" element={<SpaceHome />} />

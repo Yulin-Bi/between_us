@@ -12,14 +12,17 @@ export function CloudPrivacy() {
   const client = useQueryClient();
   return (
     <>
-      <p>
-        导出仅包含你当前可访问的私人记录。删除私人数据会取消仍在进行的授权议题；已达成的共同约定保留。
-      </p>
       <button
         type="button"
         className="privacy-action-card"
         disabled={busy}
         onClick={async () => {
+          if (
+            !(await confirm(
+              "导出仅包含你当前可访问的私人记录，其中含明文内容。确认导出？",
+            ))
+          )
+            return;
           setBusy(true);
           try {
             const db = requireClient();
@@ -137,7 +140,7 @@ export function CloudPrivacy() {
         onClick={async () => {
           if (
             !(await confirm(
-              "永久删除自己的备忘、笔记、聊天、授权摘要及 狗猫 整理结果，并关闭分析权限？进行中的授权议题将取消，不能恢复。",
+              "永久删除自己的备忘、笔记、聊天、授权摘要及狗猫整理结果，并关闭分析权限？进行中的授权议题将取消，不能恢复。已达成的共同约定保留。",
             ))
           )
             return;

@@ -40,5 +40,54 @@ Deno.serve(async req=>{
    failed++;
   }
  }
- return Response.json({done,skipped,failed});
+ // ── 关系建议：每日独立分析（有新情绪时才调用模型）──
+ let adviceGenerated=0;
+ try{
+  const cutoff=new Date(Date.now()-24*60*60*1000).toISOString();
+  const {data:pending,error:pendingError}=await db
+   .from('relationship_advice_settings')
+   .select('id,relationship_id,owner_id,last_analyzed_at')
+   .eq('enabled',true)
+   .or(`last_analyzed_at.is.null,last_analyzed_at.lt.${cutoff}`)
+   .limit(2);
+  if(!pendingError&&pending){
+   for(const setting of pending){
+    try{
+     const {data:members}=await db.from('relationship_members')
+      .select('user_id').eq('relationship_id',setting.relationship_id)
+      .neq('user_id',setting.owner_id).limit(1);
+     const target=members?.[0]?.user_id;
+     if(!target){await db.from('relationship_advice_settings').update({last_analyzed_at:new Date().toISOString()}).eq('id',setting.id);continue;}
+     const since=setting.last_analyzed_at??new Date(Date.now()-7*24*60*60*1000).toISOString();
+     const {data:notes}=await db.from('private_notes')
+      .select('content,mood,created_at')
+      .eq('owner_id',setting.owner_id)
+      .eq('relationship_id',setting.relationship_id)
+      .gte('created_at',since)
+      .order('created_at',{ascending:true})
+      .limit(50);
+     if(!notes?.length){
+      await db.from('relationship_advice_settings').update({last_analyzed_at:new Date().toISOString()}).eq('id',setting.id);
+      continue;
+     }
+     const llm=createLLMProvider();
+     const advice=await llm.relationshipAdvice({
+      emotions:notes.map(n=>({content:n.content,mood:n.mood})),
+     });
+     if(advice){
+      await db.from('relationship_advice').insert({
+       relationship_id:setting.relationship_id,
+       source_user_id:setting.owner_id,
+       target_user_id:target,
+       title:advice.title,
+       advice:advice.body,
+      });
+      adviceGenerated++;
+     }
+     await db.from('relationship_advice_settings').update({last_analyzed_at:new Date().toISOString()}).eq('id',setting.id);
+    }catch{/* continue with next setting */}
+   }
+  }
+ }catch{/* advice processing is best-effort */}
+ return Response.json({done,skipped,failed,adviceGenerated});
 });

@@ -11,8 +11,8 @@ import { authErrorMessage } from "../../lib/auth-errors";
 export function useProfile() {
  const {user}=useApp();
  return useQuery({queryKey:["account-profile",user],enabled:demo||!!user,staleTime:60000,retry:false,queryFn:async()=>{
-  if(demo){try{return readProfile(JSON.parse(localStorage.getItem("between-demo-profile")??"null"));}catch{return fallback;}}
-  const {data,error}=await requireClient().auth.getUser();if(error)throw error;return readProfile(data.user.user_metadata.zhijian_profile);
+  if(demo){try{return {...readProfile(JSON.parse(localStorage.getItem("between-demo-profile")??"null")),email:"demo@example.com"};}catch{return {...fallback,email:"demo@example.com"};}}
+  const {data,error}=await requireClient().auth.getUser();if(error)throw error;return {...readProfile(data.user.user_metadata.zhijian_profile),email:data.user.email??""};
  }});
 }
 export function ProfileSummaryCard(){
@@ -30,7 +30,7 @@ export function ProfileEditor() {
  const profile=query.data??fallback;
  const editable=draft??profile;
  const disabled=busy||query.isLoading||!!query.error;
- return <section className="profile-section"><div className="profile-summary"><span className="cartoon-avatar"><img src={avatarCatalog[editable.avatar]} width={64} height={64} alt="已选头像" /></span><div><h2>{profile.nickname}</h2><p>给自己的日常，留一点空间</p></div></div>
+ return <section className="profile-section"><div className="profile-summary"><span className="cartoon-avatar"><img src={avatarCatalog[editable.avatar]} width={64} height={64} alt="已选头像" /></span><div><h2>{profile.nickname}</h2><p>{(profile as {email?:string}).email||"—"}</p></div></div>
  {query.error&&<p role="alert">资料读取失败。<button className="text-action" onClick={()=>void query.refetch()}>重试</button></p>}
  <form className="form profile-editor" onSubmit={async e=>{
   e.preventDefault();if(saving.current||disabled)return;

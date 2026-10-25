@@ -487,7 +487,7 @@ export function PrivacyPage() {
   return (
     <>
       <PageIntro
-        title="隐私与账户安全"
+        title="我的数据"
         description="私人内容属于你，共享内容由你确认。"
         to="/settings"
         back="我的"
@@ -561,6 +561,8 @@ export function PrivacyPage() {
           type="button"
           className="privacy-action-card privacy-signout"
           onClick={async () => {
+            if (!(await confirm("退出后需要重新登录才能继续使用。确认退出？")))
+              return;
             try {
               await logout();
               navigate("/welcome");
@@ -595,19 +597,19 @@ export function Settings() {
       </div>
       <ThemeSetting />
       <div className="section-heading">
-        <h2>设置与隐私</h2>
+        <h2>数据与隐私</h2>
       </div>
       <FeatureRow
         to="/settings/ai"
         icon="agent"
-        title="狗猫与隐私权限"
-        description="统一管理分析与提醒权限"
+        title="狗猫与回顾"
+        description="开启或关闭 AI 分析与来信"
       />
       <FeatureRow
         to="/settings/privacy"
         icon="lock"
-        title="隐私与账户安全"
-        description="了解可见范围、数据导出和删除"
+        title="我的数据"
+        description="导出记录、删除私人数据"
       />
       <div className="line" />
       <Button asChild variant="ghost">

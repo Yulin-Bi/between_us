@@ -6,6 +6,8 @@ import { spaceInput, type Space } from "../../lib/domain";
 import { useApp } from "../../app/provider";
 import { addSpace } from "../demo/service";
 import { z } from "zod";
+/** 追踪哪个 realtime 频道已被订阅，防止多组件重复订阅同一频道。 */
+const spacesChannelOwners = new Set<string>();
 export function useSpaces() {
   const { data, update, user } = useApp();
   const client = useQueryClient();
@@ -23,8 +25,12 @@ export function useSpaces() {
   });
   useEffect(() => {
     if (!supabase || !user) return;
+    const channelKey = "spaces-" + user;
+    // 同一页面多个组件调用 useSpaces 时，只让第一个实例订阅 realtime 频道。
+    if (spacesChannelOwners.has(channelKey)) return;
+    spacesChannelOwners.add(channelKey);
     const channel = supabase
-      .channel("spaces-" + user)
+      .channel(channelKey)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "relationship_members" },
@@ -34,6 +40,7 @@ export function useSpaces() {
       )
       .subscribe();
     return () => {
+      spacesChannelOwners.delete(channelKey);
       void supabase?.removeChannel(channel);
     };
   }, [client, user]);

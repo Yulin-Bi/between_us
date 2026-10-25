@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 type Theme = "light" | "dark";
 export function ThemeSetting() {
   const [dark, setDark] = useState(() =>
@@ -12,31 +12,33 @@ export function ThemeSetting() {
   }, [dark]);
   return (
     <>
-      <label className="permission-row theme-setting">
-        <span>
-          <strong>夜间模式</strong>
-          <small>为夜晚留一点柔和的光</small>
-        </span>
-        <input
-          type="checkbox"
-          role="switch"
-          aria-label="夜间模式"
-          checked={dark}
-          onChange={(e) => {
-            const value = e.target.checked;
-            setDark(value);
-            try {
-              localStorage.setItem(
-                "zhijian-appearance",
-                value ? "dark" : "light",
-              );
-              setError("");
-            } catch {
-              setError("当前浏览器无法保存外观偏好。");
-            }
-          }}
-        />
-      </label>
+      <div className="settings-rows">
+        <label className="permission-row">
+          <span>
+            <strong>夜间模式</strong>
+            <small>为夜晚留一点柔和的光</small>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            aria-label="夜间模式"
+            checked={dark}
+            onChange={(e) => {
+              const value = e.target.checked;
+              setDark(value);
+              try {
+                localStorage.setItem(
+                  "zhijian-appearance",
+                  value ? "dark" : "light",
+                );
+                setError("");
+              } catch {
+                setError("当前浏览器无法保存外观偏好。");
+              }
+            }}
+          />
+        </label>
+      </div>
       {error && <p role="status">{error}</p>}
     </>
   );
