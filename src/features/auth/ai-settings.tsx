@@ -51,7 +51,7 @@ function AdviceSettingsSection() {
 
   return (
     <>
-      <div className="settings-rows" style={{ marginTop: 14 }}>
+      <div className="settings-rows">
         <button
           type="button"
           className="permission-row"
@@ -197,7 +197,7 @@ export function GlobalPermissions() {
           );
         })}
       </div>
-      <h2 style={{ marginTop: 24 }}>关系建议</h2>
+      <h2>关系建议</h2>
       <AdviceSettingsSection />
       {(error || query.error) && (
         <p role="alert">

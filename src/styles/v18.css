@@ -80,7 +80,7 @@
 :root[data-theme="dark"] .auth-frame .welcome .auth-artscene{background:linear-gradient(165deg,#363e34,#2c3a31 67%,var(--bg) 100%)!important}
 /* Dock is a Gaussian frosted sheet, not refraction. */
 @media(max-width:900px){
-  .app-dock.glass-dock-v18{background:var(--v18-mist)!important;backdrop-filter:blur(23px) saturate(1.45)!important;-webkit-backdrop-filter:blur(23px) saturate(1.45)!important;border:1px solid rgba(224,238,225,.58)!important;box-shadow:0 9px 32px rgba(24,43,30,.13),inset 0 1px 0 rgba(255,255,255,.46)!important;isolation:isolate}
+  .app-dock.glass-dock-v18{background:var(--v18-mist)!important;backdrop-filter:blur(23px) saturate(1.45)!important;-webkit-backdrop-filter:blur(23px) saturate(1.45)!important;border:1px solid rgba(224,238,225,.58)!important;box-shadow:0 9px 32px rgba(24,43,30,.13),inset 0 1px 0 rgba(255,255,255,.46)!important}
   .app-dock.glass-dock-v18 a.active {background:var(--v18-sage)!important;border-radius:22px;color:var(--v18-sage-ink)!important}
 }
 @media(prefers-reduced-transparency:reduce),(prefers-contrast:more){.app-dock.glass-dock-v18{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background:var(--surface)!important}}

@@ -13,3 +13,9 @@ supabase/.temp/
 # Android / Capacitor 生成物
 android
 
+# 本地审核与 Playwright 测试产物
+/doc/audit-assets/
+/test-results/
+/playwright-report/
+/playwright/.cache/
+

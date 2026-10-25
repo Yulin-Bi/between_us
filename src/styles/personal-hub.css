@@ -52,7 +52,7 @@
 .avatar-picker button { width: 52px; height: 52px; font-size: 30px; border: 2px solid transparent; border-radius: 16px; background: var(--bg); }
 .avatar-picker button[aria-pressed="true"] { border-color: var(--accent); background: var(--tint); }
 .settings-group { margin-top: 26px; }
-.settings-group h2 { font-size: 1rem; }
+.settings-group h2 { font-size: 1rem; margin: 24px 0 14px; }
 .group-caption { margin: 4px 0 12px; font-size: .765rem; }
 .settings-rows { background: var(--surface); border: 1px solid var(--line); border-radius: 17px; overflow: hidden; }
 .permission-row { display: flex; flex-direction: row; text-align: left; align-items: center; gap: 14px; padding: 16px; border-bottom: 1px solid var(--line); }

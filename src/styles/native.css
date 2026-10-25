@@ -654,8 +654,12 @@ summary {
     align-items: center;
     justify-content: space-around;
     bottom: calc(14px + var(--safe-bottom));
-    left: 50%;
-    transform: translateX(-50%);
+    /* 不用 transform 居中：fixed + transform + backdrop-filter 在 Chromium
+       首帧会漏画无背景子元素的文字（未选中项空白），left/right + auto margin
+       居中效果相同且走稳定的绘制路径。 */
+    left: 0;
+    right: 0;
+    margin-inline: auto;
     width: calc(100% - 32px);
     max-width: 430px;
     min-height: 72px;
