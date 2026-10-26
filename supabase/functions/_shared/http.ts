@@ -59,6 +59,7 @@ export function serve(handler: Handler) {
         method: "POST",
         headers: req.headers,
         body,
+        signal: req.signal,
       });
       const response = await secured(forwarded);
       if (!response.ok)

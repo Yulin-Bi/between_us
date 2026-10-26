@@ -32,6 +32,7 @@ import {
   Waves,
   Scales,
   Scroll,
+  Stop,
   Circle,
   type Icon as PhosphorIcon,
   type IconProps,
@@ -71,6 +72,7 @@ export const iconMap = {
   waves: Waves,
   scales: Scales,
   scroll: Scroll,
+  stop: Stop,
   circle: Circle,
 } satisfies Record<string, PhosphorIcon>;
 export type IconName = keyof typeof iconMap;

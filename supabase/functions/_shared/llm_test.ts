@@ -127,6 +127,9 @@ class MockLLMProvider implements LLMProvider {
   async personal() {
     return "TEST ONLY";
   }
+  async *personalStream() {
+    yield "TEST ONLY";
+  }
   async proposal() {
     return proposalSchema.parse({
       title: "共同安排",
@@ -260,4 +263,44 @@ Deno.test('advice prompt restricts output to generic states and prefers null whe
   globalThis.fetch=async()=>Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({title:null,body:null})}}]});
   assert(await new DeepSeekProvider().relationshipAdvice({emotions:[{content:'今天天气不错',mood:'平静'}]})===null);
  }finally{globalThis.fetch=original;['DEEPSEEK_API_KEY','DEEPSEEK_MODEL'].forEach((name,index)=>{const value=previous[index];if(value===undefined)Deno.env.delete(name);else Deno.env.set(name,value);});}
+});
+
+Deno.test('personalStream parses provider SSE deltas, splits and completion across chunks',async()=>{
+ const original=globalThis.fetch;
+ const names=['LLM_PROVIDER','DEEPSEEK_API_KEY','DEEPSEEK_MODEL','OPENAI_API_KEY','OPENAI_MODEL'];
+ const previous=names.map(name=>Deno.env.get(name));
+ const sse=(...frames:string[])=>new Response(new ReadableStream({start(c){const enc=new TextEncoder();for(const f of frames)c.enqueue(enc.encode(f));}}),{status:200});
+ const collect=async(gen:AsyncGenerator<string>)=>{let out='';for await(const d of gen)out+=d;return out;};
+ try{
+  Deno.env.delete('LLM_PROVIDER');
+  // DeepSeek：增量 + [DONE] 结束
+  Deno.env.set('DEEPSEEK_API_KEY','k');Deno.env.set('DEEPSEEK_MODEL','m');
+  globalThis.fetch=async()=>sse(
+   'data: {"choices":[{"delta":{"content":"你"}}]}\n\n',
+   'data: {"choices":[{"delta":{"content":"好"}}]}\n\n',
+   'data: [DONE]\n\n');
+  assert(await collect(new DeepSeekProvider().personalStream({message:'hi'}))==='你好');
+  // 帧跨网络分块边界
+  globalThis.fetch=async()=>sse(
+   'data: {"choices":[{"delta":{"content":"知"}}]}',
+   '\n\ndata: {"choices":[{"delta":{"content":"间"}}]}\n\n',
+   'data: [DONE]\n\n');
+  assert(await collect(new DeepSeekProvider().personalStream({}))==='知间');
+  // OpenAI Responses：output_text.delta + completed
+  Deno.env.delete('DEEPSEEK_API_KEY');Deno.env.delete('DEEPSEEK_MODEL');
+  Deno.env.set('OPENAI_API_KEY','k');Deno.env.set('OPENAI_MODEL','m');
+  globalThis.fetch=async()=>sse(
+   'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"狗"}\n\n',
+   'data: {"type":"response.output_text.delta","delta":"猫"}\n\n',
+   'event: response.completed\ndata: {"type":"response.completed"}\n\n');
+  assert(await collect(new OpenAIProvider().personalStream({}))==='狗猫');
+  // 无任何增量 → MODEL_UNAVAILABLE
+  globalThis.fetch=async()=>sse('data: [DONE]\n\n');
+  let failed=false;
+  try{await collect(new OpenAIProvider().personalStream({}));}catch(e){failed=e instanceof Error&&e.message==='MODEL_UNAVAILABLE';}
+  assert(failed);
+ }finally{
+  globalThis.fetch=original;
+  names.forEach((name,index)=>{const value=previous[index];if(value===undefined)Deno.env.delete(name);else Deno.env.set(name,value);});
+ }
 });

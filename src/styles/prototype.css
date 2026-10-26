@@ -488,13 +488,9 @@
   height: 120px;
   object-fit: contain;
 }
-.journal-editor {
-  background: none;
-  border: 0;
-  padding: 0;
-  margin: 0;
-  gap: 0;
-}
+/* 旧原型的 journal-editor 组合卡规则已废弃：现行结构由 journal.css 的
+   .journal-editor 白卡 + .editor-input 组合实现（此前这里的 background:none/border:0
+   在加载顺序上覆盖了 journal.css，导致整卡只剩 editor-foot 一条分隔线）。 */
 .journal-editor > label {
   background: var(--surface);
   border: 1px solid var(--line);

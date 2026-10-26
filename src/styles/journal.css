@@ -9,8 +9,12 @@
 .mood-picker button[aria-pressed="true"] { background: var(--accent); color: var(--bg); border-color: var(--accent); }
 .emotion-privacy-link { margin: 4px 0 18px; }
 .journal-editor .row { flex-wrap: wrap; gap: 12px; }
-/* 输入框自带底部工具条：左字数、右表情按钮，一个视觉整体。 */
-.journal-editor .editor-input { border: 1px solid var(--line); border-radius: 12px; background: var(--bg); overflow: hidden; }
+/* 输入框自带底部工具条：左字数、右表情按钮，一个视觉整体。
+   焦点强调在容器上（圆角环），内部无边框 textarea 不画环。 */
+.journal-editor .editor-input { border: 1px solid var(--line); border-radius: 12px; background: var(--bg); overflow: hidden; transition: border-color .16s ease, box-shadow .16s ease; }
+.journal-editor .editor-input:focus-within { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 9%, transparent); }
+.journal-editor .editor-input textarea:focus,
+.journal-editor .editor-input textarea:focus-visible { outline: 0; box-shadow: none; }
 .journal-editor .editor-input label { display: block; font-size: .88rem; }
 .journal-editor .editor-input textarea { border: 0; background: transparent; border-radius: 0; display: block; width: 100%; resize: vertical; }
 .journal-editor .editor-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 5px 8px 5px 12px; border-top: 1px solid var(--line); }

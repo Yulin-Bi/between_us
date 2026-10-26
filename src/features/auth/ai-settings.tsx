@@ -91,7 +91,6 @@ function AdviceSettingsSection() {
             <label className="permission-row" key={space.id}>
               <span>
                 <strong>{space.name}</strong>
-                <small>狗猫分析你的情绪 · 给对方建议</small>
               </span>
               <input
                 type="checkbox"

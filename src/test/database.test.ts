@@ -206,6 +206,58 @@ describe("PostgreSQL 实际 RLS / A B C", () => {
     expect((await as(B,`select version from public.proposals where negotiation_id='${nid}'`)).rows).toHaveLength(1);
     expect((await as(C,`select version from public.proposals where negotiation_id='${nid}'`)).rows).toHaveLength(0);
   });
+  it("会话概览只返回本人的 thread，删除只删除本人 thread 并级联消息", async () => {
+    const tid = "30000000-0000-0000-0000-000000000001";
+    await db.exec(
+      `reset role;
+       insert into public.agent_threads(id,relationship_id,owner_id) values('${tid}','${rid}','${A}');
+       insert into public.agent_messages(thread_id,relationship_id,owner_id,role,content)
+       values('${tid}','${rid}','${A}','user','A 的会话'),('${tid}','${rid}','${A}','assistant','A 的回复');`,
+    );
+    const overview = await as(
+      A,
+      `select thread_id,message_count,title from public.chat_threads_overview('${rid}')`,
+    );
+    expect(overview.rows).toHaveLength(1);
+    const row = overview.rows[0] as {
+      message_count: string | number;
+      title: string;
+    };
+    expect(Number(row.message_count)).toBe(2);
+    expect(row.title).toBe("A 的会话");
+    expect(
+      (await as(B, `select * from public.chat_threads_overview('${rid}')`)).rows,
+    ).toHaveLength(0);
+    const denied = await as(
+      B,
+      `select public.delete_chat_thread('${rid}','${tid}') as removed`,
+    );
+    expect(denied.rows[0]).toEqual({ removed: false });
+    const removed = await as(
+      A,
+      `select public.delete_chat_thread('${rid}','${tid}') as removed`,
+    );
+    expect(removed.rows[0]).toEqual({ removed: true });
+    expect(
+      (await as(A, `select * from public.agent_messages where thread_id='${tid}'`))
+        .rows,
+    ).toHaveLength(0);
+    const t2 = "30000000-0000-0000-0000-000000000002";
+    const t3 = "30000000-0000-0000-0000-000000000003";
+    await db.exec(
+      `reset role;
+       insert into public.agent_threads(id,relationship_id,owner_id)
+       values('${t2}','${rid}','${A}'),('${t3}','${rid}','${A}');`,
+    );
+    const all = await as(
+      A,
+      `select public.delete_all_chat_threads('${rid}') as removed`,
+    );
+    expect((all.rows[0] as { removed: number }).removed).toBe(2);
+    expect(
+      (await as(A, `select * from public.chat_threads_overview('${rid}')`)).rows,
+    ).toHaveLength(0);
+  });
 });
 
 it('automatic permissions remain private and retired manual functions are unavailable',async()=>{

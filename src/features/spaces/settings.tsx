@@ -2,8 +2,9 @@ import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { PageIntro, FeatureRow } from "../../components/prototype";
-import { renameRelationship, useSpaces } from "./service";
+import { renameRelationship, useSpaces, useSpaceMembers } from "./service";
 import { useAdviceSettings, saveAdviceSetting } from "../insights/advice";
+import { avatarCatalog } from "../auth/avatar-catalog";
 import { Button } from "../../components/ui/button";
 import { Invite } from "./invite";
 import { Leave } from "./leave";
@@ -21,6 +22,7 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
   const [failed, setFailed] = useState(false);
   const summary = useSpaceSummary(id);
   const advice = useAdviceSettings();
+  const members = useSpaceMembers(id);
   const [name, setName] = useState<string | null>(null);
   const [nameBusy, setNameBusy] = useState(false);
   const [nameError, setNameError] = useState(false);
@@ -83,7 +85,7 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
             </div>
           ) : (
             <form
-              className="card form"
+              className="card form space-name-form"
               onSubmit={async (e) => {
                 e.preventDefault();
                 setNameBusy(true);
@@ -101,25 +103,42 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
             >
               <label>
                 空间名称
-                <input
-                  value={currentName}
-                  maxLength={40}
-                  required
-                  onChange={(e) => setName(e.target.value)}
-                />
+                <span className="space-name-row">
+                  <input
+                    value={currentName}
+                    maxLength={40}
+                    required
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                  <Button
+                    className="space-name-save"
+                    disabled={
+                      nameBusy ||
+                      !currentName.trim() ||
+                      currentName.trim() === space.name
+                    }
+                  >
+                    保存
+                  </Button>
+                </span>
               </label>
-              <Button
-                disabled={
-                  nameBusy || !currentName.trim() || currentName.trim() === space.name
-                }
-              >
-                保存名称
-              </Button>
               {nameError && <p role="alert">空间改名失败，请重试。</p>}
-              <p className="card-caption">
-                {kinds[space.type]} · 私人内容各自保管 · 名称修改后双方可见
-              </p>
             </form>
+          )}
+          <div className="section-heading">
+            <h2>空间成员</h2>
+          </div>
+          {!demo && members.data && members.data.length > 0 ? (
+            <div className="space-members-row">
+              {members.data.map((m) => (
+                <span className="space-member" key={m.user_id}>
+                  <img src={avatarCatalog[m.avatar] ?? avatarCatalog[0]} alt="" />
+                  <span>{m.name}</span>
+                </span>
+              ))}
+            </div>
+          ) : (
+            <p className="quiet-note">成员资料加载中。</p>
           )}
           <div className="section-heading">
             <h2>空间主题</h2>
@@ -147,12 +166,8 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
           <div className="settings-rows">
             <label className="permission-row">
               <span>
-                <strong>关系建议（此空间）</strong>
-                <small>
-                  {demo
-                    ? "演示模式不可用"
-                    : "开启后，狗猫分析你在这个空间的情绪，在需要时给对方一条关怀建议"}
-                </small>
+                <strong>关系建议</strong>
+                <small>{demo ? "演示模式不可用" : "仅对此空间生效"}</small>
               </span>
               <input
                 type="checkbox"

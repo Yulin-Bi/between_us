@@ -243,7 +243,7 @@ export function CloudPrivacy() {
           </span>
           <span className="privacy-action-copy">
             <strong>删除私人数据并注销</strong>
-            <small>7 天宽限期，可随时撤回；到期后不可恢复</small>
+            <small>7 天宽限 · 可随时撤回</small>
           </span>
           <Icon name="next" size={17} />
         </button>

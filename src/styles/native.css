@@ -74,14 +74,30 @@ a {
     background 0.16s,
     box-shadow 0.16s;
 }
+/* 焦点强调：按钮/链接/摘要保留描边（键盘导航可见）；
+   文本输入控件统一为私人助手式柔和强调——混色描边 + 低透明度光环，不用深绿粗框。 */
 button:focus-visible,
 a:focus-visible,
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible,
 summary:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 4px;
+}
+input[type="checkbox"]:focus-visible,
+input[type="radio"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+input:not([type="checkbox"]):not([type="radio"]):focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: none;
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 9%, transparent);
+}
+input:not([type="checkbox"]):not([type="radio"]),
+select,
+textarea {
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
 button:active:not(:disabled) {
   transform: scale(0.985);

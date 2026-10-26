@@ -170,8 +170,8 @@
 .cards-page .choice-card:active{transform:translateY(-2px)}
 .cards-page .note-choice .choice-action{color:var(--v18-apricot-ink)!important}
 .cards-page .invite-choice .choice-action{color:var(--v18-sage-ink)!important}
-/* 小邀请的时间地点输入：比正文输入小一档，视觉更轻。 */
-.cards-page .compose-meta-grid input{font-size:.8rem}
+/* 小邀请的时间地点输入：比正文输入小一档，视觉更轻；白底与页面底色区分。 */
+.cards-page .compose-meta-grid input{font-size:.8rem;background:var(--surface)}
 .cards-page .compose-meta-grid{gap:8px}
 .card-compose-page .compose-meta-grid label{font-size:.72rem}
 /* Invitation acceptance: quiet, safe call-to-action. */
@@ -188,9 +188,21 @@
 .join-panel .join-decline{align-self:center;font-size:.8rem;line-height:1.6;padding:15px;color:var(--secondary)}
 /* Space close as a feature row, with built-in explicit confirmation. */
 .space-leave-section{margin:12px 0 26px}
-.space-settings .space-leave-action{display:flex!important;align-items:center;gap:14px;text-align:left;padding:15px!important;background:var(--surface);border:1px solid var(--line);border-radius:18px;width:100%;color:var(--text);min-height:82px;}
-.space-leave-icon{background:var(--v18-sage);color:var(--v18-sage-ink);display:grid;place-items:center;border-radius:14px;width:44px;height:44px;flex:0 0 44px}
-.space-leave-copy{display:grid;gap:3px;min-width:0;flex:1}.space-leave-copy strong{font-size:.83rem}.space-leave-copy small{font-size:.69rem;line-height:1.5}
+.space-leave-row{display:flex!important;align-items:center;gap:12px;text-align:left;padding:13px 14px!important;background:var(--surface);border:1px solid var(--line);border-radius:16px;width:100%;color:var(--text);min-height:76px;cursor:pointer}
+.space-leave-row .feature-figure{width:44px!important;height:44px!important;min-width:44px!important;flex:0 0 44px!important;border-radius:13px;display:grid;place-items:center}
+.app-main .prototype-feature.space-leave-row .feature-figure{background:var(--v18-apricot);color:var(--v18-apricot-ink)}
+.app-main .prototype-feature.space-leave-row .feature-figure svg{width:24px!important;height:24px!important}
+.space-leave-row strong{font-size:.84rem}
+.space-leave-row small{font-size:.68rem;line-height:1.45;color:var(--secondary)}
+.space-leave-row > svg:last-child{margin-left:auto;width:16px;height:16px;color:var(--secondary)}
+/* 空间设置：名称行内保存（grid 两列，物理上不换行）+ 成员展示 */
+.space-name-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px;margin-top:8px}
+.space-name-row input{width:100%;min-width:0;height:48px;margin-top:0}
+.space-name-row .space-name-save{height:48px;min-height:48px;padding:9px 20px;white-space:nowrap}
+.space-members-row{display:flex;flex-wrap:wrap;gap:9px;margin:2px 0 4px}
+.space-member{display:inline-flex;align-items:center;gap:8px;padding:5px 15px 5px 6px;border:1px solid var(--line);border-radius:999px;background:var(--surface)}
+.space-member img{width:30px;height:30px;border-radius:50%;object-fit:contain;background:var(--tint)}
+.space-member span{font-size:.78rem;font-weight:650;color:var(--text)}
 /* Privacy: one consistent family of action cards. */
 .privacy-management-copy{font-size:.78rem!important;line-height:1.7;margin:0 0 10px}
 .privacy-actions-group{display:flex;flex-direction:column;gap:9px;margin:0 0 24px!important}

@@ -3,7 +3,6 @@ import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { invoke } from "../../lib/api";
 import { demo } from "../../lib/client";
-import { Button } from "../../components/ui/button";
 import { useConfirm } from "../../components/confirmation";
 import { Icon } from "../../components/ui/icons";
 export function Leave({ id }: { id: string }) {
@@ -13,9 +12,9 @@ export function Leave({ id }: { id: string }) {
   const [error, setError] = useState("");
   return demo ? null : (
     <section className="space-leave-section">
-      <Button
-        className="space-leave-action"
-        variant="outline"
+      <button
+        type="button"
+        className="prototype-feature space-leave-row"
         onClick={async () => {
           if (
             !(await confirm(
@@ -36,10 +35,15 @@ export function Leave({ id }: { id: string }) {
           }
         }}
       >
-        <span className="space-leave-icon"><Icon name="logout" size={22} /></span>
-        <span className="space-leave-copy"><strong>退出并关闭空间</strong><small>关闭双方访问并清除该空间的私人记录 · 需确认</small></span>
-        <Icon name="next" size={17} />
-      </Button>
+        <span className="feature-figure">
+          <Icon name="logout" size={24} />
+        </span>
+        <span>
+          <strong>退出并关闭空间</strong>
+          <small>退出后空间关闭 · 需确认</small>
+        </span>
+        <Icon name="next" size={16} />
+      </button>
       {error && <p role="alert">{error}</p>}
     </section>
   );

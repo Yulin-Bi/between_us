@@ -12,4 +12,9 @@ export default ts.config(
     plugins: { "react-hooks": hooks },
     rules: hooks.configs.recommended.rules,
   },
+  {
+    // 本地 Playwright / 构建脚本同时使用 Node 与浏览器上下文。
+    files: ["scripts/**/*.mjs"],
+    languageOptions: { globals: { ...globals.node, ...globals.browser } },
+  },
 );
