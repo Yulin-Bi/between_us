@@ -197,7 +197,8 @@
 .space-leave-row > svg:last-child{margin-left:auto;width:16px;height:16px;color:var(--secondary)}
 /* 空间设置：名称行内保存（grid 两列，物理上不换行）+ 成员展示 */
 .space-name-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px;margin-top:8px}
-.space-name-row input{width:100%;min-width:0;height:48px;margin-top:0}
+/* 提高优先级，压过 .app-main .form > label input 的 8px 上外边距。 */
+.app-main .form .space-name-row input{width:100%;min-width:0;height:48px;margin:0}
 .space-name-row .space-name-save{height:48px;min-height:48px;padding:9px 20px;white-space:nowrap}
 .space-members-row{display:flex;flex-wrap:wrap;gap:9px;margin:2px 0 4px}
 .space-member{display:inline-flex;align-items:center;gap:8px;padding:5px 15px 5px 6px;border:1px solid var(--line);border-radius:999px;background:var(--surface)}

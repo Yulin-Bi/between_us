@@ -372,16 +372,17 @@
 .chat-stream-page .chat-composer textarea {
   flex: 1;
   width: 100%;
+  /* 与 46px 发送键同高：26px 行高 + 18px 上下内边距 + 2px 边框。 */
   min-height: 46px;
   max-height: 132px;
   margin: 0;
-  padding: 11px 15px;
+  padding: 9px 15px;
   border: 1px solid var(--line);
   border-radius: 18px;
   background: var(--surface);
   color: var(--text);
   font-size: .94rem;
-  line-height: 1.6;
+  line-height: 26px;
   resize: none;
 }
 .chat-stream-page .chat-composer textarea::placeholder { color: var(--secondary); opacity: .72; }
@@ -389,11 +390,11 @@
 .chat-stream-page .chat-composer button.chat-send {
   display: grid;
   place-items: center;
-  flex: 0 0 44px;
-  width: 44px;
-  min-width: 44px;
-  height: 44px;
-  min-height: 44px;
+  flex: 0 0 46px;
+  width: 46px;
+  min-width: 46px;
+  height: 46px;
+  min-height: 46px;
   padding: 0;
   border: 0;
   border-radius: 50%;
