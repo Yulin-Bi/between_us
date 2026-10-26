@@ -19,6 +19,7 @@ import "./styles/polish.css";
 import "./styles/v17.css";
 import "./styles/v18.css";
 import "./styles/welcome-letters.css";
+import "./styles/letter-font.css";
 import "./styles/postal-stamps.css";
 import { restoreAppearance } from "./features/auth/appearance";
 restoreAppearance();

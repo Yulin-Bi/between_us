@@ -249,10 +249,6 @@ export function CloudPrivacy() {
         </button>
       )}
       {message && <p role="status">{message}</p>}
-      <p>
-        删除与注销由本页自助发起，执行前有
-        7 天宽限期。如需投诉或数据协助，请联系本部署运营者。
-      </p>
     </>
   );
 }

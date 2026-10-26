@@ -611,6 +611,15 @@ export function Settings() {
         title="我的数据"
         description="导出记录、删除数据并注销"
       />
+      <div className="section-heading">
+        <h2>反馈与说明</h2>
+      </div>
+      <FeatureRow
+        to="/settings/feedback"
+        icon="info"
+        title="开发阶段说明"
+        description="服务器情况与反馈邮箱"
+      />
       <div className="line" />
       <Button asChild variant="ghost">
         <Link to="/guide">

@@ -1,4 +1,9 @@
 /* v18.1: Welcome letters only. No global review, API or data changes. */
+/* 信件字体：霞鹜文楷 Lite（OFL 开源），仅作用于信纸卡；
+   未收录的生僻字自动回退系统字体。信头英文小标保持 Georgia（下方更具体的规则）。 */
+.reviews-page .review-postcard {
+  font-family: "LXGW WenKai Lite", Georgia, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
 .reviews-page .review-postcard.first-letter {
   --letter-paper: #f6eee4;
   --letter-border: #e6d7c8;
@@ -67,7 +72,8 @@
   max-width: none;
   margin: 8px 0 20px;
   font-size: clamp(19px, 5vw, 23px);
-  font-weight: 730;
+  /* 手写楷体加粗会发糊，比全局 730 轻一档 */
+  font-weight: 620;
   letter-spacing: -.025em;
   line-height: 1.55;
   overflow-wrap: anywhere;

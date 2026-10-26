@@ -72,6 +72,7 @@ import { PersonalHub } from "../features/memo/page";
 import { MemoEditor } from "../features/memo/editor";
 import { SpaceSettings } from "../features/spaces/settings";
 import { AISettings } from "../features/auth/ai-settings";
+import { FeedbackPage } from "../features/auth/feedback";
 import { Guide } from "../features/auth/guide";
 import { ReviewsPage, LifeCalendar } from "../features/reviews/pages";
 import { Loading } from "../components/ui/loading";
@@ -159,6 +160,7 @@ export function App() {
                 />
                 <Route path="/settings/calendar" element={<LifeCalendar />} />
                 <Route path="/settings/ai" element={<AISettings />} />
+                <Route path="/settings/feedback" element={<FeedbackPage />} />
                 <Route path="/settings/privacy" element={<PrivacyPage />} />
                 <Route path="/settings/profile" element={<ProfilePage />} />
               </Route>
