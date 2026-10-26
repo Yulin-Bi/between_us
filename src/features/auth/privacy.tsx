@@ -1,15 +1,80 @@
 import { useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApp } from "../../app/provider";
-import { requireClient, invoke } from "../../lib/api";
+import { requireClient } from "../../lib/api";
 import { Icon } from "../../components/ui/icons";
 import { useConfirm } from "../../components/confirmation";
+import { Button } from "../../components/ui/button";
+
 export function CloudPrivacy() {
   const confirm = useConfirm();
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const { user } = useApp();
   const client = useQueryClient();
+  const pending = useQuery({
+    queryKey: ["deletion-request", user],
+    enabled: !!user,
+    retry: false,
+    queryFn: async () => {
+      const { data, error } = await requireClient()
+        .from("deletion_requests")
+        .select("scheduled_at")
+        .eq("user_id", user!)
+        .maybeSingle();
+      if (error) throw error;
+      return (data as { scheduled_at: string } | null) ?? null;
+    },
+  });
+  const daysLeft = pending.data
+    ? Math.max(
+        0,
+        Math.ceil(
+          (new Date(pending.data.scheduled_at).getTime() - Date.now()) /
+            86400000,
+        ),
+      )
+    : 0;
+  const requestDeletion = async () => {
+    if (
+      !(await confirm(
+        "申请后进入 7 天宽限期：期间不再分析或推送你的任何内容，可随时撤回。宽限期结束后，你的全部私人数据将被删除、账号将被注销，不可恢复。确认申请？",
+      ))
+    )
+      return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const { error } = await requireClient().rpc("request_account_deletion");
+      if (error) throw error;
+      await client.invalidateQueries({ queryKey: ["deletion-request"] });
+      setMessage("已申请注销。7 天宽限期内可随时撤回。");
+    } catch {
+      setMessage("申请失败，请重试。");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const withdraw = async () => {
+    if (
+      !(await confirm(
+        "撤回后恢复正常使用，所有授权回到申请前的状态。确认撤回注销申请？",
+      ))
+    )
+      return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const { error } = await requireClient().rpc("withdraw_account_deletion");
+      if (error) throw error;
+      await client.invalidateQueries({ queryKey: ["deletion-request"] });
+      setMessage("已撤回注销申请，一切如常。");
+    } catch {
+      setMessage("撤回失败，请重试。");
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <>
       <button
@@ -24,6 +89,7 @@ export function CloudPrivacy() {
           )
             return;
           setBusy(true);
+          setMessage("");
           try {
             const db = requireClient();
             const collect = async (
@@ -94,6 +160,18 @@ export function CloudPrivacy() {
                 "owner_id",
                 "id",
               ),
+              collect(
+                "relationship_advice_settings",
+                "relationship_id,enabled,last_analyzed_at,created_at,updated_at",
+                "owner_id",
+                "id",
+              ),
+              collect(
+                "relationship_advice",
+                "id,relationship_id,source_user_id,target_user_id,title,advice,is_read,accepted,created_at",
+                "target_user_id",
+                "created_at",
+              ),
             ]);
             const url = URL.createObjectURL(
               new Blob(
@@ -108,6 +186,8 @@ export function CloudPrivacy() {
                       aiPermissions: results[5],
                       reviews: results[6],
                       reviewJobs: results[7],
+                      adviceSettings: results[8],
+                      advice: results[9],
                     },
                     null,
                     2,
@@ -129,40 +209,49 @@ export function CloudPrivacy() {
           }
         }}
       >
-        <span className="privacy-action-symbol"><Icon name="notes" size={22} /></span>
-        <span className="privacy-action-copy"><strong>导出我的数据</strong><small>保存一份你自己的记录</small></span>
+        <span className="privacy-action-symbol">
+          <Icon name="notes" size={22} />
+        </span>
+        <span className="privacy-action-copy">
+          <strong>导出我的数据</strong>
+          <small>保存一份你自己的记录</small>
+        </span>
         <Icon name="next" size={17} />
       </button>
-      <button
-        type="button"
-        className="privacy-action-card danger"
-        disabled={busy}
-        onClick={async () => {
-          if (
-            !(await confirm(
-              "永久删除自己的备忘、笔记、聊天、授权摘要及狗猫整理结果，并关闭分析权限？进行中的授权议题将取消，不能恢复。已达成的共同约定保留。",
-            ))
-          )
-            return;
-          setBusy(true);
-          try {
-            await invoke("privacy", { action: "erase-private", confirm: true });
-            client.clear();
-            setMessage("私人数据已删除。共同约定保留。");
-          } catch {
-            setMessage("删除失败，请重试。");
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        <span className="privacy-action-symbol"><Icon name="trash" size={22} /></span>
-        <span className="privacy-action-copy"><strong>删除我的私人数据</strong><small>不可恢复，需再次确认</small></span>
-        <Icon name="next" size={17} />
-      </button>
+      {pending.data ? (
+        <div className="privacy-action-card danger" role="status">
+          <span className="privacy-action-symbol">
+            <Icon name="trash" size={22} />
+          </span>
+          <span className="privacy-action-copy">
+            <strong>注销已排队 · 约 {daysLeft} 天后执行</strong>
+            <small>宽限期内不分析、不推送你的内容；到期后不可恢复</small>
+          </span>
+          <Button variant="ghost" disabled={busy} onClick={() => void withdraw()}>
+            撤回
+          </Button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="privacy-action-card danger"
+          disabled={busy}
+          onClick={() => void requestDeletion()}
+        >
+          <span className="privacy-action-symbol">
+            <Icon name="trash" size={22} />
+          </span>
+          <span className="privacy-action-copy">
+            <strong>删除私人数据并注销</strong>
+            <small>7 天宽限期，可随时撤回；到期后不可恢复</small>
+          </span>
+          <Icon name="next" size={17} />
+        </button>
+      )}
       {message && <p role="status">{message}</p>}
       <p>
-        账号注销与投诉：请联系本部署运营者。部署前需在隐私文档配置联系渠道。
+        删除与注销由本页自助发起，执行前有
+        7 天宽限期。如需投诉或数据协助，请联系本部署运营者。
       </p>
     </>
   );

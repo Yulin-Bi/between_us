@@ -6,6 +6,15 @@ import { spaceInput, type Space } from "../../lib/domain";
 import { useApp } from "../../app/provider";
 import { addSpace } from "../demo/service";
 import { z } from "zod";
+/** 空间改名：任意成员可改，名称双方可见（btrim 后 1-40 字）。 */
+export async function renameRelationship(id: string, name: string) {
+  const { error } = await requireClient().rpc("rename_relationship", {
+    p_relationship: id,
+    p_name: name,
+  });
+  if (error) throw Error("空间改名失败，请重试");
+}
+
 /** 追踪哪个 realtime 频道已被订阅，防止多组件重复订阅同一频道。 */
 const spacesChannelOwners = new Set<string>();
 export function useSpaces() {

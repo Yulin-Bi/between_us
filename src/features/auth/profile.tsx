@@ -50,7 +50,7 @@ export function ProfileEditor() {
      if(readError||!saved.success||saved.data.nickname!==next.nickname||saved.data.avatar!==next.avatar)throw error;
     }
    }
-   cache.setQueryData(["account-profile",user],next);setDraft(undefined);setMessage("资料已保存");
+   cache.setQueryData(["account-profile",user],{...next,email:(profile as {email?:string}).email??""});setDraft(undefined);setMessage("资料已保存");
    void cache.invalidateQueries({queryKey:["member-names",user]});
   }catch(error){setMessage(authErrorMessage(error,"profile"));}
   finally{saving.current=false;setBusy(false);}

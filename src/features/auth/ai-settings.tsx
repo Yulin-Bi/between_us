@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { demo } from "../../lib/client";
 import { useAIPermissions, type InsightScope } from "../insights/service";
 import { useAdviceSettings, saveAdviceSettings } from "../insights/advice";
@@ -11,6 +12,7 @@ import { Icon } from "../../components/ui/icons";
 /** 关系建议：点击打开空间选择弹窗（默认开启）。 */
 function AdviceSettingsSection() {
   const settings = useAdviceSettings();
+  const queryClient = useQueryClient();
   const spaces = useSpaces();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -41,6 +43,8 @@ function AdviceSettingsSection() {
         enabled: selected.has(s.id),
       }));
       await saveAdviceSettings(items);
+      // P0-02：保存成功后刷新设置缓存，重开弹窗立即反映真实状态。
+      await queryClient.invalidateQueries({ queryKey: ["advice-settings"] });
       dialog.current?.close();
     } catch {
       setError("保存失败，请重试。");
@@ -61,9 +65,11 @@ function AdviceSettingsSection() {
           <span>
             <strong>关系建议</strong>
             <small>
-              {enabledCount > 0
-                ? `已开启 ${enabledCount} 个空间 · 点击调整`
-                : "点击选择要开启的空间"}
+              {settings.isError
+                ? "设置状态读取失败 · 点击重试"
+                : enabledCount > 0
+                  ? `已开启 ${enabledCount} 个空间 · 点击调整`
+                  : "点击选择要开启的空间"}
             </small>
           </span>
           <Icon name="next" size={17} />

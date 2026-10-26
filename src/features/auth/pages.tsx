@@ -609,7 +609,7 @@ export function Settings() {
         to="/settings/privacy"
         icon="lock"
         title="我的数据"
-        description="导出记录、删除私人数据"
+        description="导出记录、删除数据并注销"
       />
       <div className="line" />
       <Button asChild variant="ghost">

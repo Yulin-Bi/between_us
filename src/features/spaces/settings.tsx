@@ -1,7 +1,10 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { PageIntro, FeatureRow } from "../../components/prototype";
-import { useSpaces } from "./service";
+import { renameRelationship, useSpaces } from "./service";
+import { useAdviceSettings, saveAdviceSetting } from "../insights/advice";
+import { Button } from "../../components/ui/button";
 import { Invite } from "./invite";
 import { Leave } from "./leave";
 import { themes, useRelationshipTheme, type Theme } from "./theme";
@@ -11,11 +14,34 @@ import { useSpaceSummary } from "./summary";
 import { Loading } from "../../components/ui/loading";
 export function SpaceSettings({ invite = false }: { invite?: boolean }) {
   const { id = "" } = useParams();
+  const queryClient = useQueryClient();
   const { spaces, loading, error } = useSpaces();
   const space = spaces.find((item) => item.id === id);
   const { theme, setTheme } = useRelationshipTheme(id, space?.type ?? "custom");
   const [failed, setFailed] = useState(false);
   const summary = useSpaceSummary(id);
+  const advice = useAdviceSettings();
+  const [name, setName] = useState<string | null>(null);
+  const [nameBusy, setNameBusy] = useState(false);
+  const [nameError, setNameError] = useState(false);
+  const [adviceBusy, setAdviceBusy] = useState(false);
+  const [adviceError, setAdviceError] = useState(false);
+  const currentName = name ?? space?.name ?? "";
+  // 无设置记录 = 默认开启（与 worker 的 pending_advice_sources 同一语义）。
+  const adviceOn =
+    (advice.data ?? []).find((s) => s.relationship_id === id)?.enabled ?? true;
+  const toggleAdvice = async (enabled: boolean) => {
+    setAdviceBusy(true);
+    setAdviceError(false);
+    try {
+      await saveAdviceSetting(id, enabled);
+      await queryClient.invalidateQueries({ queryKey: ["advice-settings"] });
+    } catch {
+      setAdviceError(true);
+    } finally {
+      setAdviceBusy(false);
+    }
+  };
   const needsInvite = demo ? !["garden","home"].includes(id) : summary.data?.members===1;
   if (loading) return <Loading label="正在读取空间" />;
   if (error || !space)
@@ -50,10 +76,51 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
           <div className="section-heading">
             <h2>空间信息</h2>
           </div>
-          <div className="card">
-            <strong>{space.name}</strong>
-            <p>{kinds[space.type]} · 私人内容各自保管</p>
-          </div>
+          {demo ? (
+            <div className="card">
+              <strong>{space.name}</strong>
+              <p>{kinds[space.type]} · 私人内容各自保管</p>
+            </div>
+          ) : (
+            <form
+              className="card form"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setNameBusy(true);
+                setNameError(false);
+                try {
+                  await renameRelationship(id, currentName);
+                  setName(null);
+                  await queryClient.invalidateQueries({ queryKey: ["spaces"] });
+                } catch {
+                  setNameError(true);
+                } finally {
+                  setNameBusy(false);
+                }
+              }}
+            >
+              <label>
+                空间名称
+                <input
+                  value={currentName}
+                  maxLength={40}
+                  required
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </label>
+              <Button
+                disabled={
+                  nameBusy || !currentName.trim() || currentName.trim() === space.name
+                }
+              >
+                保存名称
+              </Button>
+              {nameError && <p role="alert">空间改名失败，请重试。</p>}
+              <p className="card-caption">
+                {kinds[space.type]} · 私人内容各自保管 · 名称修改后双方可见
+              </p>
+            </form>
+          )}
           <div className="section-heading">
             <h2>空间主题</h2>
           </div>
@@ -77,6 +144,27 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
           <div className="section-heading">
             <h2>成员与隐私</h2>
           </div>
+          <div className="settings-rows">
+            <label className="permission-row">
+              <span>
+                <strong>关系建议（此空间）</strong>
+                <small>
+                  {demo
+                    ? "演示模式不可用"
+                    : "开启后，狗猫分析你在这个空间的情绪，在需要时给对方一条关怀建议"}
+                </small>
+              </span>
+              <input
+                type="checkbox"
+                role="switch"
+                aria-label="此空间的关系建议"
+                checked={adviceOn}
+                disabled={demo || adviceBusy || advice.isLoading}
+                onChange={(e) => void toggleAdvice(e.target.checked)}
+              />
+            </label>
+          </div>
+          {adviceError && <p role="alert">建议设置保存失败，请重试。</p>}
           {needsInvite && <FeatureRow
             to={"/spaces/" + id + "/invite"}
             icon="custom"

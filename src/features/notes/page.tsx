@@ -67,10 +67,6 @@ export function Notes() {
       </div>
       <small className="page-kicker">PRIVATE · REFLECTION</small><h1>情绪海</h1>
       <p className="page-intro">你在这段关系里的感受，只属于自己。</p>
-      <p className="privacy-footnote">
-        <Icon name="lock" size={16} />
-        私人分析 {analysis ? "已开启" : "未开启"} · 给对方建议 尚未开放
-      </p>
       <div className="section-heading">
         <h2>写一段心情</h2>
       </div>

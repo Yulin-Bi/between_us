@@ -31,9 +31,22 @@ export function useAdviceSettings() {
 export async function saveAdviceSettings(
   items: { relationshipId: string; enabled: boolean }[],
 ) {
-  await requireClient().rpc("set_advice_settings", {
-    items: JSON.stringify(items),
+  // P0-02：直接传数组（jsonb 参数）；此前 JSON.stringify 会把数组变成字符串标量，
+  // RPC 内部 jsonb_array_elements 报错，且错误被吞掉导致 UI 假装保存成功。
+  const { error } = await requireClient().rpc("set_advice_settings", { items });
+  if (error) throw Error("设置保存失败");
+}
+
+/** 空间设置页的单空间开关：只改这一个空间，不影响其他空间的设置和每日水位。 */
+export async function saveAdviceSetting(
+  relationshipId: string,
+  enabled: boolean,
+) {
+  const { error } = await requireClient().rpc("set_advice_setting", {
+    p_relationship: relationshipId,
+    p_enabled: enabled,
   });
+  if (error) throw Error("设置保存失败");
 }
 
 const adviceSchema = z.array(
