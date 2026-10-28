@@ -31,19 +31,23 @@ async function publish(
   source: string,
   relationship: string,
   target: string,
-  since = new Date(Date.now() - 60 * 60 * 1000).toISOString(),
 ) {
   await db.exec("reset role");
+  const job = (await db.query<{j:{id:string;token:string}|null}>("select public.claim_advice_job() j")).rows[0].j;
+  if (!job) return false;
+  const matches = (await db.query<{ok:boolean}>(
+    "select owner_id=$2 and relationship_id=$3 and target_id=$4 ok from private.advice_jobs where id=$1",
+    [job.id,source,relationship,target],
+  )).rows[0]?.ok;
+  if (!matches) throw Error("Unexpected test job");
   return (
     await db.query<{ publish: boolean }>(
-      "select public.publish_relationship_advice($1,$2,$3,$4,$5,$6) as publish",
+      "select public.publish_relationship_advice($1,$2,$3,$4) as publish",
       [
-        source,
-        relationship,
-        target,
+        job.id,
+        job.token,
         "可以约TA出去散散心",
         "TA最近好像有点累，找个轻松的下午一起走走吧",
-        since,
       ],
     )
   ).rows[0].publish;
@@ -181,6 +185,7 @@ it("到期执行：删除本人全部数据，他人数据分毫不动", async (
   expect(await scalar(`select count(*)::int from public.relationship_advice`)).toBe(0);
   expect(await scalar(`select count(*)::int from public.relationship_advice_settings where owner_id='${A}'`)).toBe(0);
   expect(await scalar(`select count(*)::int from public.negotiation_contributions where user_id='${A}'`)).toBe(0);
+  expect(await scalar(`select count(*)::int from public.contribution_versions where user_id='${A}'`)).toBe(0);
   expect(await scalar(`select count(*)::int from public.wish_card_replies where author_id='${A}'`)).toBe(0);
   expect(await scalar(`select count(*)::int from public.relationship_members where user_id='${A}'`)).toBe(0);
   // 他人数据：分毫不动
@@ -189,6 +194,7 @@ it("到期执行：删除本人全部数据，他人数据分毫不动", async (
   expect(await scalar(`select count(*)::int from public.relationship_wish_cards`)).toBe(1);
   expect(await scalar(`select count(*)::int from public.wish_card_replies where author_id='${B}'`)).toBe(1);
   expect(await scalar(`select count(*)::int from public.negotiation_contributions where user_id='${B}'`)).toBe(1);
+  expect(await scalar(`select count(*)::int from public.contribution_versions where user_id='${B}'`)).toBe(1);
   expect(await scalar(`select count(*)::int from public.relationship_members where relationship_id='${rid}'`)).toBe(1);
   expect(await scalar(`select count(*)::int from public.relationships where id='${ridBSolo}'`)).toBe(1);
   // 单人空间（仅剩 A）整体删除；双人空间保留

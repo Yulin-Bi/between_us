@@ -109,6 +109,9 @@ it('full cycle includes more than 20 records and prior result; foreign or inacce
  await admin('delete from public.personal_items where owner_id=$1',[A]);
  await admin("insert into public.review_jobs(owner_id,scope,permission_version,period_start,period_end,status) select $1,'memo',version,now()-interval '14 days',now()-interval '7 days','done' from public.ai_permissions where owner_id=$1 and scope='memo'",[A]);
  await admin("insert into public.personal_reviews(job_id,owner_id,scope,title,summary,advice,source_count,period_start,period_end) select id,owner_id,scope,'previous','previous summary','advice',25,period_start,period_end from public.review_jobs where owner_id=$1",[A]);
+ // This synthetic prior letter has known, empty dependencies. Unknown legacy letters
+ // are deliberately excluded after private source edits/erasure in earlier tests.
+ await admin("select private.record_context('personal_review',id,owner_id,null,'[]') from public.personal_reviews where owner_id=$1",[A]);
  const j=(await admin<{id:string;token:string}>("insert into public.review_jobs(owner_id,scope,permission_version,period_start,period_end,status,lease_token,lease_until) select $1,'memo',version,now()-interval '7 days',now(),'running',gen_random_uuid(),now()+interval '5 minutes' from public.ai_permissions where owner_id=$1 and scope='memo' returning id,lease_token as token",[A])).rows[0];
  await admin("insert into public.personal_items(owner_id,kind,content,updated_at) select $1,'memo','record-'||n,now()-interval '1 day' from generate_series(1,25) n",[A]);
  await admin("insert into public.personal_items(owner_id,kind,content,updated_at) values($1,'memo','outside-cycle',now()-interval '8 days'),($2,'memo','foreign',now()-interval '1 day')",[A,B]);

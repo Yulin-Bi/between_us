@@ -5,7 +5,7 @@ import { ApiError } from '../_shared/errors.ts';
 import { generateContinuousReview } from '../_shared/review-context.ts';
 
 const jobSchema=z.object({id:z.uuid(),token:z.uuid()});
-const adviceSourceSchema=z.object({relationship_id:z.uuid(),source_user_id:z.uuid(),last_analyzed_at:z.string().nullable()});
+const adviceContextSchema=z.object({emotions:z.array(z.object({content:z.string(),mood:z.string()})).min(1).max(50)});
 const contextSchema=z.object({scope:z.enum(['memo','emotion']),records:z.array(z.record(z.string(),z.unknown())),previous_review:z.record(z.string(),z.unknown()).nullable(),relationship_ids:z.array(z.uuid()),period_start:z.string(),period_end:z.string()});
 // Machine-only endpoint. User JWTs do not authorize scheduler access.
 Deno.serve(async req=>{
@@ -41,55 +41,29 @@ Deno.serve(async req=>{
    failed++;
   }
  }
- // ── 关系建议：默认开启；每个情绪空间每天最多分析一次，只有新情绪时才调用模型 ──
- // 资格判断统一在 pending_advice_sources()（无记录=开启 / 24h 水位 / 有新情绪 / 有对方）。
+ // Durable events are acknowledged only with the checked commit, including null advice.
+ // A page is bounded at 50; later pages remain pending for the next eligible daily run.
  let adviceGenerated=0;
- try{
-  const {data:pending,error:pendingError}=await db.rpc('pending_advice_sources');
-  if(!pendingError&&pending){
-   for(const raw of pending as unknown[]){
-    try{
-     const source=adviceSourceSchema.parse(raw);
-     // 水位取“开始读取情绪之前”的时刻：LLM 生成期间新写的情绪不会被跳过。
-     const analyzedAt=new Date().toISOString();
-     const markAnalyzed=()=>db.from('relationship_advice_settings')
-      .upsert({relationship_id:source.relationship_id,owner_id:source.source_user_id,
-               enabled:true,last_analyzed_at:analyzedAt},
-              {onConflict:'relationship_id,owner_id'});
-     const {data:members}=await db.from('relationship_members')
-      .select('user_id').eq('relationship_id',source.relationship_id)
-      .neq('user_id',source.source_user_id).limit(1);
-     const target=members?.[0]?.user_id;
-     if(!target){await markAnalyzed();continue;}
-     const since=source.last_analyzed_at??new Date(Date.now()-24*60*60*1000).toISOString();
-     const {data:notes}=await db.from('private_notes')
-      .select('content,mood,created_at')
-      .eq('owner_id',source.source_user_id)
-      .eq('relationship_id',source.relationship_id)
-      .gte('created_at',since)
-      .order('created_at',{ascending:true})
-      .limit(50);
-     if(!notes?.length){await markAnalyzed();continue;}
-     const llm=createLLMProvider();
-     // 只有情绪不好时模型才返回建议；平稳/积极情绪返回 null，不写入任何内容。
-     const advice=await llm.relationshipAdvice({
-      emotions:notes.map(n=>({content:n.content,mood:n.mood})),
-     });
-     if(advice){
-      // P0-03：写入前在同一事务里核验双方成员资格、建议开关与来源记录，
-      // 堵住 LLM 生成期间（最长 45 秒）关闭/删除/退出仍写出结果的竞态。
-      const {data:published,error:publishError}=await db.rpc('publish_relationship_advice',{
-       p_source:source.source_user_id,p_relationship:source.relationship_id,p_target:target,
-       p_title:advice.title,p_body:advice.body,p_since:since});
-      if(publishError)continue; // 核验或写入失败：不推进水位，下一轮重试
-      if(!published)continue;   // 状态已变（关闭/删除/退出）：不写入，也不推进水位
-      adviceGenerated++;
-     }
-     await markAnalyzed();
-    }catch{/* continue with next source */}
-   }
+ for(let index=0;index<2;index++){
+  const claimed=await db.rpc('claim_advice_job',{p_limit:50});
+  if(claimed.error||!claimed.data)break;
+  const job=jobSchema.parse(claimed.data);
+  try{
+   const input=await db.rpc('advice_job_context',{p_job:job.id,p_token:job.token});
+   if(input.error)throw new ApiError('FORBIDDEN');
+   const context=adviceContextSchema.parse(input.data);
+   const advice=await createLLMProvider().relationshipAdvice(context);
+   const saved=await db.rpc('publish_relationship_advice',{
+    p_job:job.id,p_token:job.token,p_title:advice?.title??null,p_body:advice?.body??null});
+   if(saved.error)throw new ApiError('CONFLICT');
+   if(saved.data&&advice)adviceGenerated++;
+  }catch{
+   await db.rpc('fail_advice_job',{p_job:job.id,p_token:job.token});
   }
- }catch{/* advice processing is best-effort */}
+ }
+ // P0 governance cleanup only. Extraction/embeddings remain disabled until P3.
+ const cleanup=await db.rpc('purge_memory_batch',{p_limit:100});
+ const memoryPurged=cleanup.error?0:cleanup.data;
  // ── 账号注销：执行到期的「删除私人数据并注销」（匿名化注销）──
  // 顺序：先删库内数据 → 匿名化封禁账号 → 移除请求行；任一步失败保留请求行，下一轮重试（全程幂等）。
  let deletions=0;
@@ -115,5 +89,5 @@ Deno.serve(async req=>{
    }
   }
  }catch{/* best-effort */}
- return Response.json({done,skipped,failed,adviceGenerated,deletions});
+ return Response.json({done,skipped,failed,adviceGenerated,deletions,memoryPurged});
 });

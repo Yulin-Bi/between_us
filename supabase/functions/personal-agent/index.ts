@@ -34,19 +34,17 @@ serve(async (req, ctx) => {
   }
   const { error: budget } = await ctx.supabase.rpc("charge_ai");
   if (budget) dbError(budget.message);
-  const history = input.threadId
-    ? await ctx.supabase
-        .from("agent_messages")
-        .select("role,content")
-        .eq("thread_id", input.threadId)
-        .eq("owner_id", uid)
-        .eq("relationship_id", input.relationshipId)
-        .order("created_at", { ascending: false })
-        .limit(10)
-    : { data: [], error: null };
+  const history = await ctx.supabase.rpc("chat_context_history", {
+    p_relationship: input.relationshipId,
+    p_thread: input.threadId ?? null,
+  });
   if (history.error) throw new ApiError("FORBIDDEN", 403);
+  const snapshot = z.object({
+    snapshot_id: z.uuid(),
+    messages: z.array(z.object({id:z.uuid(),role:z.string(),content:z.string()})),
+  }).parse(history.data);
   const context = {
-    history: [...(history.data ?? [])].reverse(),
+    history: snapshot.messages.map(({role,content})=>({role,content})),
     message: input.message,
   };
   const provider = createLLMProvider();
@@ -95,13 +93,11 @@ serve(async (req, ctx) => {
         if (cancelled) return;
         // 流结束后落库（与旧 JSON 协议同一 RPC），成功才算 done。
         const { data: threadId, error } = await ctx.supabaseAdmin.rpc(
-          "save_chat_admin",
+          "save_chat_with_context",
           {
-            actor: uid,
-            rid: input.relationshipId,
-            tid: input.threadId ?? null,
-            user_text: input.message,
-            assistant_text: full,
+            p_snapshot: snapshot.snapshot_id,
+            p_user_text: input.message,
+            p_assistant_text: full,
           },
         );
         if (error) throw new ApiError("CONFLICT", 409);

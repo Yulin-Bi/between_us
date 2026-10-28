@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
+    "test:p0:postgres": "node scripts/test-p0-postgres.mjs",
     "test:e2e": "playwright test",
     "test:live": "playwright test --config playwright.live.config.ts",
     "check:edge": "deno check --config supabase/functions/deno.json supabase/functions/relationships/index.ts supabase/functions/personal-agent/index.ts supabase/functions/negotiation/index.ts supabase/functions/privacy/index.ts supabase/functions/wish-cards/index.ts supabase/functions/review-worker/index.ts",

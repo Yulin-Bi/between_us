@@ -268,38 +268,30 @@ describe("协商、聊天权限与事务门禁", () => {
     ).rejects.toThrow("CONFLICT");
   });
   it("聊天复合外键和管理函数阻止跨人、跨空间会话", async () => {
+    await user(A);
+    const snapshot = (await db.query<{s:{snapshot_id:string}}>(
+      'select public.chat_context_history($1,null) s', [rid],
+    )).rows[0].s.snapshot_id;
     await db.exec("reset role;set role service_role");
     const tid = (
       await db.query<{ id: string }>(
-        "select public.save_chat_admin($1,$2,null,$3,$4) id",
-        [A, rid, "A text", "A answer"],
+        "select public.save_chat_with_context($1,$2,$3) id",
+        [snapshot, "A text", "A answer"],
       )
     ).rows[0].id;
-    await expect(
-      db.query("select public.save_chat_admin($1,$2,$3,$4,$5)", [
-        B,
-        rid,
-        tid,
-        "attack",
-        "attack",
-      ]),
-    ).rejects.toThrow("FORBIDDEN");
-    await expect(
-      db.query("select public.save_chat_admin($1,$2,$3,$4,$5)", [
-        A,
-        other,
-        tid,
-        "attack",
-        "attack",
-      ]),
-    ).rejects.toThrow("FORBIDDEN");
+    await expect(db.query("select public.save_chat_admin($1,$2,null,'attack','attack')",[A,rid])).rejects.toThrow('permission denied');
     await user(B);
+    await expect(db.query('select public.chat_context_history($1,$2)',[rid,tid])).rejects.toThrow('FORBIDDEN');
     expect(
       (await db.query("select * from public.agent_threads")).rows,
     ).toHaveLength(0);
     expect(
       (await db.query("select * from public.agent_messages")).rows,
     ).toHaveLength(0);
+    await user(A);
+    await expect(db.query('select public.chat_context_history($1,$2)',[other,tid])).rejects.toThrow('FORBIDDEN');
+    await db.exec('reset role');
+    await expect(db.query("insert into public.agent_messages(thread_id,relationship_id,owner_id,role,content) values($1,$2,$3,'user','attack')",[tid,other,A])).rejects.toThrow();
     await user(A);
     expect(
       (
