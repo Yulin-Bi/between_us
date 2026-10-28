@@ -55,6 +55,101 @@ afterAll(async () => {
   await db?.close();
 });
 
+it("incremental answers keep onboarding open until completion and remain separate from analysis consent", async () => {
+  await user();
+  const initial = await state();
+  const toggled = await value<PersonalMemory>(
+    "select public.set_personal_preference_analysis(true) v",
+  );
+  expect(toggled).toMatchObject({
+    version: initial.version,
+    onboarding_status: "pending",
+    analysis_enabled: true,
+    entries: [],
+  });
+  const step = await value<PersonalMemory>(
+    "select public.save_personal_preference_answers($1,$2,false) v",
+    [{ care: "synthetic card one" }, initial.version],
+  );
+  expect(step.onboarding_status).toBe("pending");
+  expect(step.entries[0].value).toBe("synthetic card one");
+  const off = await value<PersonalMemory>(
+    "select public.set_personal_preference_analysis(false) v",
+  );
+  expect(off.version).toBe(step.version);
+  expect(off.entries).toEqual(step.entries);
+  expect(off.onboarding_status).toBe("pending");
+  const done = await value<PersonalMemory>(
+    "select public.save_personal_preference_answers($1,$2,true) v",
+    [
+      { care: "synthetic card one", focus: "synthetic last card" },
+      step.version,
+    ],
+  );
+  expect(done.onboarding_status).toBe("completed");
+  expect(done.analysis_enabled).toBe(false);
+  expect(done.memories).toEqual([]);
+});
+it("independent consent updates neither overwrite answers nor make stale drafts current", async () => {
+  await user();
+  const first = await value<PersonalMemory>(
+    "select public.save_personal_preference_answers($1,0,true) v",
+    [{ care: "old" }],
+  );
+  const latest = await value<PersonalMemory>(
+    "select public.save_personal_preference_answers($1,$2,true) v",
+    [{ care: "other device" }, first.version],
+  );
+  await value("select public.set_personal_preference_analysis(true) v");
+  await expect(
+    value("select public.save_personal_preference_answers($1,$2,true) v", [
+      { care: "stale draft" },
+      first.version,
+    ]),
+  ).rejects.toThrow("PREFERENCES_CONFLICT");
+  expect((await state()).entries[0].value).toBe("other device");
+  expect((await state()).version).toBe(latest.version);
+});
+it("answer saving cannot re-enable an independently revoked analysis setting", async () => {
+  await user();
+  await value("select public.set_personal_preference_analysis(true) v");
+  const first = await value<PersonalMemory>(
+    "select public.save_personal_preference_answers($1,0,true) v",
+    [{ care: "confirmed" }],
+  );
+  await value("select public.set_personal_preference_analysis(false) v");
+  const second = await value<PersonalMemory>(
+    "select public.save_personal_preference_answers($1,$2,true) v",
+    [{ care: "edited after opt out" }, first.version],
+  );
+  expect(second.analysis_enabled).toBe(false);
+  expect(second.memories).toEqual([]);
+});
+it("independent controls reject anonymous/service writes and pause during account deletion", async () => {
+  const uid = await user();
+  await root();
+  await db.exec("set role anon");
+  await expect(
+    db.query("select public.set_personal_preference_analysis(true)"),
+  ).rejects.toThrow();
+  await expect(
+    db.query("select public.save_personal_preference_answers('{}',0)"),
+  ).rejects.toThrow();
+  await root();
+  await db.exec("set role service_role");
+  await expect(
+    db.query("select public.set_personal_preference_analysis(true)"),
+  ).rejects.toThrow();
+  await as(uid);
+  await db.exec("select public.request_account_deletion()");
+  await expect(
+    db.query("select public.set_personal_preference_analysis(true)"),
+  ).rejects.toThrow("FORBIDDEN");
+  await expect(
+    db.query("select public.save_personal_preference_answers('{}',0)"),
+  ).rejects.toThrow("FORBIDDEN");
+});
+
 it("only new registrations receive onboarding; skipping persists without granting consent", async () => {
   await as("10000000-0000-0000-0000-000000000001");
   expect((await state()).onboarding_status).toBe("existing");

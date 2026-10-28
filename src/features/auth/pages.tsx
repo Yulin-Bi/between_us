@@ -590,20 +590,19 @@ export function Settings() {
       <h1>我的</h1>
       <p className="page-intro">管理生活记录与隐私选择。</p>
       <ProfileSummaryCard />
-      <FeatureRow
-        to="/settings/memory"
-        icon="notes"
-        title="个人记忆"
-        description="用户偏好与个人画像 · 只对你可见"
-      />
       <div className="section-heading">
         <h2>回顾与整理</h2>
       </div>
       <ReviewEntrypoints />
       <div className="section-heading">
-        <h2>外观</h2>
+        <h2>记忆管理</h2>
       </div>
-      <ThemeSetting />
+      <FeatureRow
+        to="/settings/memory"
+        icon="notes"
+        title="个人记忆"
+        description="用户偏好与个人画像"
+      />
       <div className="section-heading">
         <h2>数据与隐私</h2>
       </div>
@@ -619,6 +618,10 @@ export function Settings() {
         title="我的数据"
         description="导出记录、删除数据并注销"
       />
+      <div className="section-heading">
+        <h2>外观</h2>
+      </div>
+      <ThemeSetting />
       <div className="section-heading">
         <h2>反馈与说明</h2>
       </div>

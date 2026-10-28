@@ -8,6 +8,7 @@ import { useSpaces } from "../spaces/service";
 import { useConfirm } from "../../components/confirmation";
 import { Button } from "../../components/ui/button";
 import { Icon } from "../../components/ui/icons";
+import { PreferenceAnalysisSetting } from "../memory/analysis-setting";
 
 /** 关系建议：点击打开空间选择弹窗（默认开启）。 */
 function AdviceSettingsSection() {
@@ -152,6 +153,7 @@ export function GlobalPermissions() {
           </p>
         </div>
       </div>
+      <PreferenceAnalysisSetting />
       <section className="settings-group">
         <h2>自动回顾</h2>
       {!demo && !query.schedulerReady && (

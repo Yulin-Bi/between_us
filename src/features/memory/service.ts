@@ -7,12 +7,12 @@ import {
   preferenceFields,
   type MemoryProvider,
   type PersonalMemory,
-  type PreferenceAnswers,
+  type MemoryItem,
 } from "../../lib/memory/types";
 
 export const demoMemoryKey = "between-demo-personal-memory-v1";
 type DemoMemory = PersonalMemory & { archived?: string[] };
-const empty = (): PersonalMemory => ({
+const empty = (): DemoMemory => ({
   version: 0,
   onboarding_status: "existing",
   analysis_enabled: false,
@@ -20,19 +20,53 @@ const empty = (): PersonalMemory => ({
   entries: [],
   memories: [],
 });
+function readDemo(): DemoMemory {
+  return (
+    (JSON.parse(localStorage.getItem(demoMemoryKey) ?? "null") as DemoMemory) ??
+    empty()
+  );
+}
+function writeDemo(next: DemoMemory) {
+  localStorage.setItem(demoMemoryKey, JSON.stringify(next));
+  return next;
+}
+function confirmedMemories(data: DemoMemory): MemoryItem[] {
+  return data.entries
+    .filter(
+      (e) => !e.suppressed && !data.archived?.includes(e.id + ":" + e.version),
+    )
+    .map((e) => ({
+      id: e.id,
+      content: e.value,
+      type: e.field === "focus" ? "goal" : "preference",
+      version: e.version,
+      relationship_id: null,
+      confirmation_state: "confirmed",
+      lifecycle_state: "active",
+      updated_at: new Date().toISOString(),
+      source_kind: "user_confirmed",
+      source_refs: [{ table: "profile_entries", id: e.id, version: e.version }],
+    }));
+}
+function syncDemo(data: DemoMemory) {
+  data.memories = data.analysis_enabled
+    ? [
+        ...data.memories.filter((m) => m.source_kind === "inferred"),
+        ...confirmedMemories(data),
+      ]
+    : [];
+  return writeDemo(data);
+}
 const demoProvider: MemoryProvider = {
   async load() {
-    return (
-      (JSON.parse(
-        localStorage.getItem(demoMemoryKey) ?? "null",
-      ) as PersonalMemory) ?? empty()
-    );
+    return readDemo();
   },
-  async save(answers: PreferenceAnswers, enabled, version) {
-    const current = (await this.load()) as DemoMemory;
+  async saveAnswers(answers, version, complete = true) {
+    const current = readDemo();
+    if (current.paused) throw Error("注销期间暂不可修改。");
     if (current.version !== version)
       throw Error("偏好已更新，请重新载入后再修改。");
-    const entries = preferenceFields.flatMap(({ key }) => {
+    current.entries = preferenceFields.flatMap(({ key }) => {
       const value = answers[key]?.trim();
       if (!value) return [];
       const prev = current.entries.find((e) => e.field === key);
@@ -46,54 +80,29 @@ const demoProvider: MemoryProvider = {
         },
       ];
     });
-    const next: PersonalMemory = {
-      ...current,
-      version: version + 1,
-      onboarding_status: "completed",
-      analysis_enabled: enabled,
-      entries,
-      memories: enabled
-        ? entries
-            .filter(
-              (e) =>
-                !e.suppressed &&
-                !current.archived?.includes(e.id + ":" + e.version),
-            )
-            .map((e) => ({
-              id: e.id,
-              content: e.value,
-              type: e.field === "focus" ? "goal" : "preference",
-              version: e.version,
-              relationship_id: null,
-              confirmation_state: "confirmed",
-              lifecycle_state: "active",
-              updated_at: new Date().toISOString(),
-              source_kind: "user_confirmed",
-              source_refs: [
-                { table: "profile_entries", id: e.id, version: e.version },
-              ],
-            }))
-        : [],
-    };
-    localStorage.setItem(demoMemoryKey, JSON.stringify(next));
-    return next;
+    current.version++;
+    if (complete) current.onboarding_status = "completed";
+    return syncDemo(current);
+  },
+  async setAnalysis(enabled) {
+    const next = readDemo();
+    if (next.paused) throw Error("注销期间暂不可修改。");
+    next.analysis_enabled = enabled;
+    return syncDemo(next);
   },
   async skipOnboarding() {
-    const next = await this.load();
-    next.onboarding_status = "skipped";
-    next.version++;
-    localStorage.setItem(demoMemoryKey, JSON.stringify(next));
+    const next = readDemo();
+    if (next.onboarding_status === "pending") {
+      next.onboarding_status = "skipped";
+      next.version++;
+      writeDemo(next);
+    }
   },
   async manage(id, action) {
-    const next = (await this.load()) as DemoMemory;
-    if (action === "archive") {
-      const item = next.memories.find((m) => m.id === id);
-      if (item)
-        next.archived = [
-          ...(next.archived ?? []),
-          item.id + ":" + item.version,
-        ];
-    }
+    const next = readDemo();
+    const item = next.memories.find((m) => m.id === id);
+    if (action === "archive" && item)
+      next.archived = [...(next.archived ?? []), item.id + ":" + item.version];
     if (action === "forget")
       next.entries = next.entries.map((e) =>
         e.id === id ? { ...e, suppressed: true } : e,
@@ -104,19 +113,14 @@ const demoProvider: MemoryProvider = {
             m.id === id ? { ...m, confirmation_state: "confirmed" } : m,
           )
         : next.memories.filter((m) => m.id !== id);
-    localStorage.setItem(demoMemoryKey, JSON.stringify(next));
+    writeDemo(next);
   },
   async restore(_table, id) {
-    const next = await this.load();
+    const next = readDemo();
     next.entries = next.entries.map((e) =>
       e.id === id ? { ...e, suppressed: false } : e,
     );
-    localStorage.setItem(demoMemoryKey, JSON.stringify(next));
-    await this.save(
-      Object.fromEntries(next.entries.map((e) => [e.field, e.value])),
-      next.analysis_enabled,
-      next.version,
-    );
+    syncDemo(next);
   },
 };
 export function memoryProvider(): MemoryProvider {

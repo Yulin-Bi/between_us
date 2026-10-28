@@ -71,11 +71,12 @@ export type PersonalMemory = {
 };
 export interface MemoryProvider {
   load(): Promise<PersonalMemory>;
-  save(
+  saveAnswers(
     answers: PreferenceAnswers,
-    enabled: boolean,
     version: number,
+    complete?: boolean,
   ): Promise<PersonalMemory>;
+  setAnalysis(enabled: boolean): Promise<PersonalMemory>;
   skipOnboarding(): Promise<void>;
   manage(id: string, action: "confirm" | "archive" | "forget"): Promise<void>;
   restore(sourceTable: string, sourceId: string): Promise<void>;

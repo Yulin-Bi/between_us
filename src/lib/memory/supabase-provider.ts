@@ -22,11 +22,16 @@ export class SupabaseMemoryProvider implements MemoryProvider {
   load() {
     return this.rpc<PersonalMemory>("get_personal_memory");
   }
-  save(answers: PreferenceAnswers, enabled: boolean, version: number) {
-    return this.rpc<PersonalMemory>("save_personal_preferences", {
+  saveAnswers(answers: PreferenceAnswers, version: number, complete = true) {
+    return this.rpc<PersonalMemory>("save_personal_preference_answers", {
       p_answers: answers,
-      p_enabled: enabled,
       p_version: version,
+      p_complete: complete,
+    });
+  }
+  setAnalysis(enabled: boolean) {
+    return this.rpc<PersonalMemory>("set_personal_preference_analysis", {
+      p_enabled: enabled,
     });
   }
   skipOnboarding() {
