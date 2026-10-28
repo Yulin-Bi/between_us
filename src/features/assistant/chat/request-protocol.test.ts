@@ -1,0 +1,239 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  executeChatRequest,
+  ChatRequestError,
+  pendingKey,
+  readPending,
+  savePending,
+  type ChatBackend,
+  type RequestState,
+} from "./request-protocol";
+const request = {
+  requestId: "request",
+  relationshipId: "space",
+  message: "synthetic message",
+};
+const result: RequestState = {
+  status: "completed",
+  threadId: "new-thread",
+  answer: "saved answer",
+  message: request.message,
+  userMessageId: "u",
+  assistantMessageId: "a",
+};
+const frame = (data: object) => `data: ${JSON.stringify(data)}\n\n`;
+function response(frames: string[]) {
+  return new Response(
+    new ReadableStream({
+      start(c) {
+        for (const f of frames) c.enqueue(new TextEncoder().encode(f));
+        c.close();
+      },
+    }),
+  );
+}
+const backend = (
+  send: ChatBackend["send"],
+  states: RequestState[] = [{ status: "missing" }],
+): ChatBackend => ({
+  send: vi.fn(send),
+  status: vi.fn(async () => (states.length > 1 ? states.shift()! : states[0])),
+});
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => {
+  vi.clearAllTimers();
+  vi.useRealTimers();
+});
+it("buffered body can arrive after 22 seconds; heartbeat does not count as body", async () => {
+  let output = "",
+    aborted = false;
+  const db = backend(async (_r, signal) => {
+    signal.addEventListener("abort", () => {
+      aborted = true;
+    });
+    return new Response(
+      new ReadableStream({
+        start(c) {
+          c.enqueue(
+            new TextEncoder().encode(
+              frame({ type: "mode", mode: "buffered" }) + ": ping\n\n",
+            ),
+          );
+          setTimeout(() => {
+            c.enqueue(
+              new TextEncoder().encode(
+                frame({ type: "delta", text: "saved answer" }) +
+                  frame({ type: "done", ...result }),
+              ),
+            );
+            c.close();
+          }, 30000);
+        },
+      }),
+    );
+  });
+  const run = executeChatRequest(
+    request,
+    db,
+    new AbortController().signal,
+    (t) => (output += t),
+    (t) => (output = t),
+  );
+  await vi.advanceTimersByTimeAsync(23000);
+  expect(aborted).toBe(false);
+  expect(output).toBe("");
+  await vi.advanceTimersByTimeAsync(7000);
+  expect(await run).toMatchObject({
+    answer: "saved answer",
+    threadId: "new-thread",
+  });
+});
+it("legacy branch delivers multiple deltas before done", async () => {
+  const pieces: string[] = [];
+  const db = backend(async () =>
+    response([
+      frame({ type: "mode", mode: "stream" }),
+      frame({ type: "delta", text: "saved " }),
+      frame({ type: "delta", text: "answer" }),
+      frame({ type: "done", ...result }),
+    ]),
+  );
+  await executeChatRequest(
+    request,
+    db,
+    new AbortController().signal,
+    (t) => pieces.push(t),
+    () => {},
+  );
+  expect(pieces).toEqual(["saved ", "answer"]);
+});
+it("legacy first-body deadline stays 22 seconds even with heartbeat", async () => {
+  const db = backend(
+    async () =>
+      new Response(
+        new ReadableStream({
+          start(c) {
+            c.enqueue(
+              new TextEncoder().encode(
+                frame({ type: "mode", mode: "stream" }) + ": ping\n\n",
+              ),
+            );
+          },
+        }),
+      ),
+    [{ status: "missing" }, result],
+  );
+  const run = executeChatRequest(
+    request,
+    db,
+    new AbortController().signal,
+    () => {},
+    () => {},
+  );
+  await vi.advanceTimersByTimeAsync(22001);
+  expect(await run).toMatchObject({ threadId: "new-thread" });
+  expect(db.status).toHaveBeenCalledTimes(2);
+});
+it("lost done recovers saved new-thread IDs and replaces partial text without another POST", async () => {
+  let text = "";
+  const db = backend(
+    async () => response([frame({ type: "delta", text: "saved " })]),
+    [{ status: "missing" }, result],
+  );
+  const finished = await executeChatRequest(
+    request,
+    db,
+    new AbortController().signal,
+    (t) => (text += t),
+    (t) => (text = t),
+  );
+  expect(text).toBe("saved answer");
+  expect(finished).toMatchObject({
+    threadId: "new-thread",
+    assistantMessageId: "a",
+  });
+  expect(db.send).toHaveBeenCalledTimes(1);
+});
+it("reload recovery needs only request ID and never regenerates a running request", async () => {
+  const db = backend(async () => {
+    throw Error("must not post");
+  }, [{ status: "running" }, result]);
+  const run = executeChatRequest(
+    { ...request, message: undefined },
+    db,
+    new AbortController().signal,
+    () => {},
+    () => {},
+  );
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(await run).toMatchObject({ threadId: "new-thread" });
+  expect(db.send).not.toHaveBeenCalled();
+});
+it("total deadline bounds a hung status query independently of stream heartbeats", async () => {
+  const db: ChatBackend = {
+    status: () => new Promise(() => {}),
+    send: vi.fn(),
+  };
+  const run = executeChatRequest(
+    request,
+    db,
+    new AbortController().signal,
+    () => {},
+    () => {},
+  );
+  const assertion = expect(run).rejects.toThrow("请求超时");
+  await vi.advanceTimersByTimeAsync(90001);
+  await assertion;
+});
+it("explicit cancellation aborts both pending stream and recovery polling", async () => {
+  const db = backend(async () => {
+    throw Error("must not post");
+  }, [{ status: "running" }]);
+  const stop = new AbortController();
+  const run = executeChatRequest(
+    request,
+    db,
+    stop.signal,
+    () => {},
+    () => {},
+  );
+  const assertion = expect(run).rejects.toBeDefined();
+  stop.abort();
+  await assertion;
+  expect(db.send).not.toHaveBeenCalled();
+});
+it.each(["failed", "cancelled", "unavailable"] as const)(
+  "%s is terminal and never causes automatic regeneration",
+  async (status) => {
+    const db = backend(async () => response([]), [{ status }]);
+    const error = await executeChatRequest(
+      request,
+      db,
+      new AbortController().signal,
+      () => {},
+      () => {},
+    ).catch((e) => e);
+    expect(error).toBeInstanceOf(ChatRequestError);
+    expect(error.terminal).toBe(true);
+    expect(db.send).not.toHaveBeenCalled();
+  },
+);
+it("pending storage is owner/space isolated and contains no message or answer body", () => {
+  const values = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => values.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      values.set(k, v);
+    },
+  };
+  savePending(storage, "A", request);
+  expect(readPending(storage, "A", "space")).toEqual({
+    requestId: "request",
+    relationshipId: "space",
+  });
+  expect(readPending(storage, "B", "space")).toBeNull();
+  expect(readPending(storage, "A", "other")).toBeNull();
+  expect(values.get(pendingKey("A", "space"))).not.toContain(
+    "synthetic message",
+  );
+});

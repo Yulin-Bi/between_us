@@ -1,38 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { requireClient } from "../../../lib/api";
+import {
+  ChatRequestError,
+  executeChatRequest,
+  pendingKey,
+  readPending,
+  savePending,
+  type ChatRequest,
+  type ChatFinish,
+  type RequestState,
+} from "./request-protocol";
+export type { ChatFinish } from "./request-protocol";
 
 const AGENT_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/personal-agent`;
-const FIRST_TOKEN_TIMEOUT = 22000;
-
-/** idle 空闲 | submitted 已提交等首字 | streaming 流式中 | error 失败 | stopped 用户停止 */
 export type ChatStatus =
-  | "idle"
-  | "submitted"
-  | "streaming"
-  | "error"
-  | "stopped";
-type StreamEvent =
-  | { type: "delta"; text: string }
-  | { type: "done"; threadId: string }
-  | { type: "error"; code: string };
-export type ChatFinish = {
-  threadId: string;
-  answer: string;
-  message: string;
-};
+  "idle" | "submitted" | "streaming" | "error" | "stopped";
 
-/**
- * 私人助手流式会话状态机。
- *
- * - 发送后立即进入 submitted（乐观消息由调用方渲染 pendingText）；
- * - SSE 逐帧解析（容忍 CRLF、坏帧与跨包 UTF-8）；
- * - 文本按约 45 字/秒平滑显示，积压时自动加速；请求结束后 220ms 内补齐，
- *   避免模型突然吐完一大段、界面瞬间“跳”出整段文字；
- * - runRef 竞态守卫：旧请求的回调不得覆盖新一轮状态；
- * - AbortController 支持停止生成与组件卸载清理；
- * - 失败/停止保留已经显示的部分，不把用户刚看到的内容瞬间清空。
- */
 export function useChatStream(config: {
+  userId: string | null;
   relationshipId: string;
   threadId: string | undefined;
   onFinish: (result: ChatFinish) => void;
@@ -44,299 +29,286 @@ export function useChatStream(config: {
   const statusRef = useRef<ChatStatus>("idle");
   const runRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
-  const abortReasonRef = useRef<"stop" | "timeout" | "reset" | "unmount" | null>(
-    null,
-  );
+  const pendingRef = useRef<ChatRequest | null>(null);
   const configRef = useRef(config);
   configRef.current = config;
-
   const targetRef = useRef("");
   const shownRef = useRef(0);
   const rafRef = useRef(0);
   const lastPaintRef = useRef(0);
   const flushRef = useRef(false);
-  const idleTimerRef = useRef<number | undefined>(undefined);
-
   const updateStatus = useCallback((next: ChatStatus) => {
     statusRef.current = next;
     setStatus(next);
   }, []);
-
   const cancelFrame = useCallback(() => {
-    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    cancelAnimationFrame(rafRef.current);
     rafRef.current = 0;
   }, []);
-
-  const clearIdleTimer = useCallback(() => {
-    if (idleTimerRef.current !== undefined)
-      window.clearTimeout(idleTimerRef.current);
-    idleTimerRef.current = undefined;
+  const clearPending = useCallback((request: ChatRequest, owner: string) => {
+    if (pendingRef.current?.requestId === request.requestId)
+      pendingRef.current = null;
+    try {
+      if (
+        readPending(sessionStorage, owner, request.relationshipId)
+          ?.requestId === request.requestId
+      )
+        sessionStorage.removeItem(pendingKey(owner, request.relationshipId));
+    } catch {
+      /* storage can be disabled */
+    }
   }, []);
 
-  useEffect(
-    () => () => {
-      runRef.current++;
-      abortReasonRef.current = "unmount";
-      abortRef.current?.abort();
-      cancelFrame();
-      clearIdleTimer();
-    },
-    [cancelFrame, clearIdleTimer],
-  );
-
-  const send = useCallback(
-    async (text: string) => {
-      const trimmed = text.trim();
-      if (!trimmed) return;
+  const run = useCallback(
+    async (request: ChatRequest) => {
+      const owner = configRef.current.userId;
       if (
+        !owner ||
         statusRef.current === "submitted" ||
         statusRef.current === "streaming"
       )
         return;
-
-      abortRef.current?.abort(); // 旧流立即作废
+      abortRef.current?.abort();
       cancelFrame();
-      clearIdleTimer();
-      const run = ++runRef.current;
+      const sequence = ++runRef.current;
       const controller = new AbortController();
       abortRef.current = controller;
-      abortReasonRef.current = null;
+      const alive = () => sequence === runRef.current;
+      pendingRef.current = request;
+      try {
+        savePending(sessionStorage, owner, request);
+      } catch {
+        /* in-memory recovery still works */
+      }
       targetRef.current = "";
       shownRef.current = 0;
-      lastPaintRef.current = performance.now();
       flushRef.current = false;
-      const alive = () => run === runRef.current;
-
+      lastPaintRef.current = performance.now();
       updateStatus("submitted");
-      setPendingText(trimmed);
+      setPendingText(request.message ?? "");
       setStreamText("");
       setError("");
-
-      let firstToken = false;
-      let finished = false;
-      let finishedThread = "";
-
-      const paintProgress = () => {
+      const paint = () => {
         rafRef.current = 0;
         if (!alive()) return;
-        const target = targetRef.current;
-        const remaining = target.length - shownRef.current;
+        const remaining = targetRef.current.length - shownRef.current;
         if (remaining <= 0) return;
-        const now = performance.now();
-        const elapsed = Math.min(90, now - (lastPaintRef.current || now));
-        if (elapsed < 30) {
-          rafRef.current = requestAnimationFrame(paintProgress);
-          return;
-        }
-        lastPaintRef.current = now;
-        // 基准约 45 字/秒；积压超过 90 字时按比例追帧，避免落后太多。
-        let step = Math.max(
-          1,
-          Math.floor(elapsed * (flushRef.current ? 0.9 : 0.048)),
-        );
-        if (remaining > 90)
-          step = Math.max(step, Math.ceil(remaining * 0.09));
-        step = Math.min(step, remaining);
-        let end = shownRef.current + step;
-        const code = target.charCodeAt(end - 1);
-        if (code >= 0xd800 && code <= 0xdbff) end = Math.max(shownRef.current + 1, end - 1);
-        shownRef.current = end;
-        setStreamText(target.slice(0, end));
-        if (shownRef.current < targetRef.current.length)
-          rafRef.current = requestAnimationFrame(paintProgress);
-      };
-      const schedulePaint = () => {
-        if (!rafRef.current) rafRef.current = requestAnimationFrame(paintProgress);
-      };
-
-      const fail = (message: string) => {
-        if (!alive()) return;
-        cancelFrame();
-        clearIdleTimer();
-        // 保留已经到达的文本，只把状态切到失败；重试时可以重新生成。
-        flushRef.current = true;
-        shownRef.current = targetRef.current.length;
-        setStreamText(targetRef.current);
-        setError(message);
-        updateStatus("error");
-      };
-
-      try {
-        const session = (await requireClient().auth.getSession()).data.session;
-        if (!alive()) return;
-        if (!session) throw Error("登录已过期，请重新登录");
-        if (!firstToken) {
-          idleTimerRef.current = window.setTimeout(() => {
-            if (!alive() || firstToken) return;
-            abortReasonRef.current = "timeout";
-            controller.abort();
-          }, FIRST_TOKEN_TIMEOUT);
-        }
-        const res = await fetch(AGENT_URL, {
-          method: "POST",
-          signal: controller.signal,
-          headers: {
-            "Content-Type": "application/json",
-            apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
-            Authorization: `Bearer ${session.access_token}`,
-          },
-          body: JSON.stringify({
-            relationshipId: configRef.current.relationshipId,
-            threadId: configRef.current.threadId,
-            message: trimmed,
-            consent: true,
-          }),
-        });
-        if (!alive()) return;
-        if (!res.ok || !res.body) {
-          const payload = (await res
-            .json()
-            .catch(() => null)) as { message?: string } | null;
-          throw Error(payload?.message ?? "发送失败，请稍后重试");
-        }
-        updateStatus("streaming");
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-        while (!finished) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer = (buffer + decoder.decode(value, { stream: true })).replace(
-            /\r\n/g,
-            "\n",
+        const now = performance.now(),
+          elapsed = Math.min(90, now - lastPaintRef.current);
+        if (elapsed >= 30) {
+          lastPaintRef.current = now;
+          let step = Math.max(
+            1,
+            Math.floor(elapsed * (flushRef.current ? 0.9 : 0.048)),
           );
-          let split: number;
-          while ((split = buffer.indexOf("\n\n")) >= 0) {
-            const frame = buffer.slice(0, split);
-            buffer = buffer.slice(split + 2);
-            const data = frame
-              .split("\n")
-              .filter((line) => line.startsWith("data:"))
-              .map((line) => line.slice(5).trimStart())
-              .join("\n")
-              .trim();
-            if (!data) continue;
-            let event: StreamEvent;
-            try {
-              event = JSON.parse(data) as StreamEvent;
-            } catch {
-              continue; // 坏帧跳过，不中断整条流
-            }
-            if (!alive()) {
-              void reader.cancel().catch(() => {});
-              return;
-            }
-            if (event.type === "delta" && event.text) {
-              if (!firstToken) {
-                firstToken = true;
-                clearIdleTimer();
-              }
-              targetRef.current += event.text;
-              schedulePaint();
-            } else if (event.type === "done") {
-              if (!event.threadId) throw Error("回复没有正确保存，请重试");
-              finished = true;
-              finishedThread = event.threadId;
-              break;
-            } else if (event.type === "error") {
-              throw Error(
-                event.code === "RATE_LIMITED"
-                  ? "今日额度已用完或请求过于频繁"
-                  : "回复中断了，可以再试一次",
-              );
-            }
-          }
+          if (remaining > 90)
+            step = Math.max(step, Math.ceil(remaining * 0.09));
+          let end = shownRef.current + Math.min(step, remaining);
+          if (
+            end < targetRef.current.length &&
+            /[\uD800-\uDBFF]/.test(targetRef.current[end - 1])
+          )
+            end++;
+          shownRef.current = end;
+          setStreamText(targetRef.current.slice(0, end));
         }
-        clearIdleTimer();
+        if (shownRef.current < targetRef.current.length)
+          rafRef.current = requestAnimationFrame(paint);
+      };
+      const schedule = () => {
+        if (!rafRef.current) rafRef.current = requestAnimationFrame(paint);
+      };
+      try {
+        const client = requireClient();
+        const session = (await client.auth.getSession()).data.session;
         if (!alive()) return;
-        if (!finished) throw Error("连接中断，可以重试");
-        if (!targetRef.current.trim())
-          throw Error("这次没有收到内容，请再试一次");
-
-        // 让剩余文字自然补齐；最多等 220ms，之后直接落定。
+        if (!session || session.user.id !== owner)
+          throw new Error("登录已过期，请重新登录");
+        const result = await executeChatRequest(
+          request,
+          {
+            status: async (r) => {
+              const response = await client.rpc("chat_request_status", {
+                p_request: r.requestId,
+                p_relationship: r.relationshipId,
+              });
+              if (response.error)
+                throw new Error("回复状态读取失败，请重试恢复");
+              return response.data as RequestState;
+            },
+            send: (r, signal) =>
+              fetch(AGENT_URL, {
+                method: "POST",
+                signal,
+                headers: {
+                  "Content-Type": "application/json",
+                  apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+                  Authorization: `Bearer ${session.access_token}`,
+                },
+                body: JSON.stringify({ ...r, consent: true }),
+              }),
+          },
+          controller.signal,
+          (text) => {
+            if (!alive()) return;
+            updateStatus("streaming");
+            targetRef.current += text;
+            schedule();
+          },
+          (text) => {
+            if (!alive()) return;
+            targetRef.current = text;
+            shownRef.current = Math.min(shownRef.current, text.length);
+            schedule();
+          },
+        );
+        if (!alive()) return;
         flushRef.current = true;
-        const settleAt = performance.now();
+        const settle = performance.now();
         while (
           shownRef.current < targetRef.current.length &&
-          performance.now() - settleAt < 220
-        ) {
-          await new Promise((resolve) => window.setTimeout(resolve, 16));
-        }
+          performance.now() - settle < 220
+        )
+          await new Promise((resolve) => setTimeout(resolve, 16));
         if (!alive()) return;
         cancelFrame();
-        shownRef.current = targetRef.current.length;
-        setStreamText(targetRef.current);
-        const answer = targetRef.current;
-        try {
-          configRef.current.onFinish({
-            threadId: finishedThread,
-            answer,
-            message: trimmed,
-          });
-        } catch {
-          /* 缓存写入失败不应让已经收到的回复消失 */
-        }
+        configRef.current.onFinish(result);
+        clearPending(request, owner);
         updateStatus("idle");
         setPendingText("");
         setStreamText("");
         targetRef.current = "";
-        shownRef.current = 0;
-        flushRef.current = false;
-        abortRef.current = null;
-        void reader.cancel().catch(() => {});
       } catch (e) {
         if (!alive()) return;
-        clearIdleTimer();
-        if (controller.signal.aborted) {
-          cancelFrame();
-          abortRef.current = null;
-          if (abortReasonRef.current === "timeout") {
-            fail("狗猫这次没有回应，请检查网络后再试");
-            return;
-          }
-          if (abortReasonRef.current === "stop") {
-            // 用户主动停止：保留已经收到的部分，由输入条旁的操作重新生成。
-            flushRef.current = true;
-            shownRef.current = targetRef.current.length;
-            setStreamText(targetRef.current);
-            updateStatus("stopped");
-            return;
-          }
-          return;
-        }
-        fail(e instanceof Error ? e.message : "发送失败");
+        cancelFrame();
+        setStreamText(targetRef.current);
+        if (controller.signal.aborted) return;
+        if (e instanceof ChatRequestError && e.terminal)
+          clearPending(request, owner);
+        setError(e instanceof Error ? e.message : "发送失败，请重试");
+        updateStatus("error");
+      } finally {
+        if (alive()) abortRef.current = null;
       }
     },
-    [cancelFrame, clearIdleTimer, updateStatus],
+    [cancelFrame, clearPending, updateStatus],
+  );
+
+  const send = useCallback(
+    (text: string) => {
+      const message = text.trim();
+      if (!message) return false;
+      // Retain the original thread/input for uncertain retries, even if a list refresh
+      // selects a different default thread after a lost done event.
+      const previous = pendingRef.current;
+      if (previous) {
+        if (previous.message !== message) {
+          setError("请先恢复上一条回复，或新建对话");
+          return false;
+        }
+        void run(previous);
+        return true;
+      }
+      void run({
+        requestId: crypto.randomUUID(),
+        relationshipId: configRef.current.relationshipId,
+        threadId: configRef.current.threadId,
+        message,
+      });
+      return true;
+    },
+    [run],
   );
 
   const stop = useCallback(() => {
-    if (
-      statusRef.current !== "submitted" &&
-      statusRef.current !== "streaming"
-    )
-      return;
-    abortReasonRef.current = "stop";
+    const request = pendingRef.current,
+      owner = configRef.current.userId;
+    if (!request || !owner) return;
+    const sequence = ++runRef.current;
     abortRef.current?.abort();
-  }, []);
+    cancelFrame();
+    setStreamText(targetRef.current);
+    updateStatus("stopped");
+    void (async () => {
+      try {
+        const result = await requireClient().rpc("cancel_chat_request", {
+          p_request: request.requestId,
+          p_relationship: request.relationshipId,
+        });
+        if (sequence !== runRef.current || result.error) return;
+        const state = result.data as RequestState;
+        if (
+          state.status === "completed" &&
+          state.threadId &&
+          state.answer &&
+          state.message
+        ) {
+          configRef.current.onFinish(state as ChatFinish);
+          updateStatus("idle");
+          setPendingText("");
+          setStreamText("");
+        }
+        if (state.status !== "running") clearPending(request, owner);
+      } catch {
+        /* keep the ID so retry can resolve the uncertain cancellation */
+      }
+    })();
+  }, [cancelFrame, clearPending, updateStatus]);
 
-  /** 丢弃未保存的待处理/停止状态（原文由调用方取回输入框）。 */
   const reset = useCallback(() => {
-    runRef.current++;
-    abortReasonRef.current = "reset";
+    const request = pendingRef.current,
+      owner = configRef.current.userId;
+    if (request && owner) {
+      void Promise.resolve(
+        requireClient().rpc("cancel_chat_request", {
+          p_request: request.requestId,
+          p_relationship: request.relationshipId,
+        }),
+      ).catch(() => {});
+      clearPending(request, owner);
+    }
+    ++runRef.current;
     abortRef.current?.abort();
     abortRef.current = null;
     cancelFrame();
-    clearIdleTimer();
     targetRef.current = "";
     shownRef.current = 0;
-    flushRef.current = false;
     updateStatus("idle");
     setPendingText("");
     setStreamText("");
     setError("");
-  }, [cancelFrame, clearIdleTimer, updateStatus]);
+  }, [cancelFrame, clearPending, updateStatus]);
 
+  const detach = useCallback(() => {
+    ++runRef.current;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    cancelFrame();
+    pendingRef.current = null;
+    statusRef.current = "idle";
+  }, [cancelFrame]);
+
+  useLayoutEffect(() => {
+    targetRef.current = "";
+    shownRef.current = 0;
+    updateStatus("idle");
+    setPendingText("");
+    setStreamText("");
+    setError("");
+    try {
+      if (config.userId) {
+        const request = readPending(
+          sessionStorage,
+          config.userId,
+          config.relationshipId,
+        );
+        if (request) void run(request);
+      }
+    } catch {
+      /* storage may be disabled */
+    }
+    return detach;
+  }, [config.userId, config.relationshipId, run, detach, updateStatus]);
   return {
     status,
     busy: status === "submitted" || status === "streaming",
@@ -346,5 +318,7 @@ export function useChatStream(config: {
     send,
     stop,
     reset,
+    retry: () =>
+      pendingRef.current ? void run(pendingRef.current) : send(pendingText),
   };
 }

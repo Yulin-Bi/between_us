@@ -14,6 +14,7 @@ const messages: Record<string, string> = {
   MODEL_UNAVAILABLE: "模型暂不可用，请稍后重试",
   INVALID_INPUT: "输入格式不正确",
   CONFLICT: "状态已变化，请刷新后重试",
+  REQUEST_MISMATCH: "请求内容已变化，请重新发送",
 };
 type Handler = (req: Request, ctx: SupabaseContext) => Promise<Response>;
 export function serve(handler: Handler) {

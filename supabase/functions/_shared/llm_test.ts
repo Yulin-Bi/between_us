@@ -278,13 +278,13 @@ Deno.test('personalStream parses provider SSE deltas, splits and completion acro
   globalThis.fetch=async()=>sse(
    'data: {"choices":[{"delta":{"content":"你"}}]}\n\n',
    'data: {"choices":[{"delta":{"content":"好"}}]}\n\n',
-   'data: [DONE]\n\n');
+   'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
   assert(await collect(new DeepSeekProvider().personalStream({message:'hi'}))==='你好');
   // 帧跨网络分块边界
   globalThis.fetch=async()=>sse(
    'data: {"choices":[{"delta":{"content":"知"}}]}',
    '\n\ndata: {"choices":[{"delta":{"content":"间"}}]}\n\n',
-   'data: [DONE]\n\n');
+   'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
   assert(await collect(new DeepSeekProvider().personalStream({}))==='知间');
   // OpenAI Responses：output_text.delta + completed
   Deno.env.delete('DEEPSEEK_API_KEY');Deno.env.delete('DEEPSEEK_MODEL');
@@ -303,4 +303,21 @@ Deno.test('personalStream parses provider SSE deltas, splits and completion acro
   globalThis.fetch=original;
   names.forEach((name,index)=>{const value=previous[index];if(value===undefined)Deno.env.delete(name);else Deno.env.set(name,value);});
  }
+});
+
+Deno.test('stream truncation and missing completion are rejected instead of committing partial text',async()=>{
+ const original=globalThis.fetch;
+ const names=['DEEPSEEK_API_KEY','DEEPSEEK_MODEL','OPENAI_API_KEY','OPENAI_MODEL'];const previous=names.map(n=>Deno.env.get(n));
+ try {
+  names.forEach(n=>Deno.env.set(n,'test-placeholder'));
+  const cases=[
+   [new DeepSeekProvider(),'data: {"choices":[{"delta":{"content":"partial"}}]}\n\ndata: {"choices":[{"finish_reason":"length"}]}\n\n'],
+   [new DeepSeekProvider(),'data: {"choices":[{"delta":{"content":"partial"}}]}\n\ndata: [DONE]\n\n'],
+   [new OpenAIProvider(),'data: {"type":"response.output_text.delta","delta":"partial"}\n\n'],
+  ] as const;
+  for(const [provider,body] of cases){
+   globalThis.fetch=async()=>new Response(body,{headers:{'Content-Type':'text/event-stream'}});
+   let rejected=false;try{for await(const _piece of provider.personalStream({})) {/* consume */}}catch{rejected=true;}assert(rejected);
+  }
+ } finally {globalThis.fetch=original;names.forEach((n,i)=>previous[i]===undefined?Deno.env.delete(n):Deno.env.set(n,previous[i]!));}
 });

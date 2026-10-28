@@ -1,0 +1,242 @@
+import { test, expect, type Page } from "@playwright/test";
+const uid = "50000000-0000-4000-8000-000000000001",
+  rid = "50000000-0000-4000-8000-000000000002";
+const tid = "50000000-0000-4000-8000-000000000003",
+  userId = "50000000-0000-4000-8000-000000000004",
+  assistantId = "50000000-0000-4000-8000-000000000005";
+const answer = "可以先休息一下，再选择一个你觉得舒服的时机。",
+  message = "我今天有点累";
+const result = {
+  status: "completed",
+  mode: "buffered",
+  threadId: tid,
+  answer,
+  message,
+  userMessageId: userId,
+  assistantMessageId: assistantId,
+};
+async function fixture(
+  page: Page,
+  mode: "normal" | "lost-done" | "reload" | "cancelled" | "uncertain",
+) {
+  const user = {
+    id: uid,
+    aud: "authenticated",
+    role: "authenticated",
+    email: "fixture@example.test",
+    user_metadata: {},
+    app_metadata: { provider: "email" },
+    created_at: new Date().toISOString(),
+  };
+  const expires = Math.floor(Date.now() / 1000) + 3600;
+  const token = [
+    { alg: "HS256", typ: "JWT" },
+    { sub: uid, exp: expires, role: "authenticated" },
+    "signature",
+  ]
+    .map((v) =>
+      Buffer.from(typeof v === "string" ? v : JSON.stringify(v)).toString(
+        "base64url",
+      ),
+    )
+    .join(".");
+  await page.addInitScript(
+    ({ user, token, expires, mode, rid, uid }) => {
+      localStorage.setItem(
+        "sb-p2-fixture-auth-token",
+        JSON.stringify({
+          access_token: token,
+          refresh_token: "fixture",
+          expires_at: expires,
+          expires_in: 3600,
+          token_type: "bearer",
+          user,
+        }),
+      );
+      if (mode === "reload" && !sessionStorage.getItem("recovery-seeded")) {
+        sessionStorage.setItem(
+          `chat-request:${uid}:${rid}`,
+          JSON.stringify({
+            requestId: "50000000-0000-4000-8000-000000000006",
+            relationshipId: rid,
+          }),
+        );
+        sessionStorage.setItem("recovery-seeded", "1");
+      }
+    },
+    { user, token, expires, mode, rid, uid },
+  );
+  const posts: { requestId: string; message: string }[] = [];
+  let saved = mode === "reload",
+    cancelled = false;
+  await page.routeWebSocket("wss://p2-fixture.supabase.co/**", (ws) =>
+    ws.close(),
+  );
+  await page.route("https://p2-fixture.supabase.co/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const json = (body: unknown) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(body),
+      });
+    if (route.request().method() === "OPTIONS")
+      return route.fulfill({ status: 204 });
+    if (path === "/auth/v1/user") return json(user);
+    if (path === "/rest/v1/relationships")
+      return json([{ id: rid, name: "测试空间", type: "friend" }]);
+    if (path === "/rest/v1/relationship_members")
+      return json([{ user_id: uid }]);
+    if (path === "/rest/v1/rpc/get_personal_memory")
+      return json({
+        version: 0,
+        onboarding_status: "existing",
+        analysis_enabled: false,
+        paused: false,
+        entries: [],
+        memories: [],
+      });
+    if (path === "/rest/v1/rpc/chat_threads_overview")
+      return json(
+        saved
+          ? [
+              {
+                thread_id: tid,
+                created_at: new Date().toISOString(),
+                message_count: 2,
+                title: message,
+                last_message: answer,
+              },
+            ]
+          : [],
+      );
+    if (path === "/rest/v1/agent_messages")
+      return json(
+        saved
+          ? [
+              {
+                id: userId,
+                role: "user",
+                content: message,
+                created_at: "2026-10-28T01:00:00Z",
+              },
+              {
+                id: assistantId,
+                role: "assistant",
+                content: answer,
+                created_at: "2026-10-28T01:00:00.001Z",
+              },
+            ]
+          : [],
+      );
+    if (path === "/rest/v1/rpc/chat_request_status")
+      return json(
+        saved
+          ? result
+          : cancelled &&
+              route.request().postDataJSON().p_request === posts[0]?.requestId
+            ? { status: "cancelled", code: "CANCELLED" }
+            : { status: "missing" },
+      );
+    if (path === "/rest/v1/rpc/cancel_chat_request")
+      return json(saved ? result : { status: "cancelled" });
+    if (path === "/functions/v1/personal-agent") {
+      posts.push(route.request().postDataJSON());
+      if (mode === "uncertain" && posts.length === 1)
+        return route.fulfill({
+          status: 503,
+          json: { message: "暂时无法确认请求状态" },
+        });
+      const event = (data: unknown) => `data: ${JSON.stringify(data)}\n\n`;
+      if (mode === "cancelled" && posts.length === 1) {
+        cancelled = true;
+        return route.fulfill({
+          contentType: "text/event-stream",
+          body:
+            event({ type: "mode", mode: "buffered" }) +
+            event({ type: "error", code: "CANCELLED" }),
+        });
+      }
+      saved = true;
+      const body =
+        event({ type: "mode", mode: "buffered" }) +
+        event({ type: "delta", text: answer }) +
+        (mode === "lost-done" ? "" : event({ type: "done", ...result }));
+      return route.fulfill({ contentType: "text/event-stream", body });
+    }
+    if (path.startsWith("/rest/v1/")) return json([]);
+    return route.abort();
+  });
+  return posts;
+}
+test("buffered saved response stays single after reload", async ({ page }) => {
+  const posts = await fixture(page, "normal");
+  await page.goto(`/spaces/${rid}/assistant`);
+  await page.getByRole("textbox").fill(message);
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(page.getByText(answer, { exact: true })).toHaveCount(1);
+  expect(posts).toHaveLength(1);
+  expect(posts[0].requestId).toMatch(/^[\da-f-]{36}$/);
+  await page.reload();
+  await expect(page.getByText(answer, { exact: true })).toHaveCount(1);
+  expect(posts).toHaveLength(1);
+});
+test("lost done restores a new conversation without another generation", async ({
+  page,
+}) => {
+  const posts = await fixture(page, "lost-done");
+  await page.goto(`/spaces/${rid}/assistant`);
+  await page.getByRole("textbox").fill(message);
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(page.getByText(answer, { exact: true })).toHaveCount(1);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(posts).toHaveLength(1);
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        Object.keys(sessionStorage).filter((k) =>
+          k.startsWith("chat-request:"),
+        ),
+      ),
+    )
+    .toEqual([]);
+});
+test("reload with only pending ID restores committed result and thread", async ({
+  page,
+}) => {
+  const posts = await fixture(page, "reload");
+  await page.goto(`/spaces/${rid}/assistant`);
+  await expect(page.getByText(answer, { exact: true })).toHaveCount(1);
+  expect(posts).toHaveLength(0);
+});
+test("confirmed cancellation permits an explicit new request ID", async ({
+  page,
+}) => {
+  const posts = await fixture(page, "cancelled");
+  await page.goto(`/spaces/${rid}/assistant`);
+  await page.getByRole("textbox").fill(message);
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  await page.getByRole("button", { name: "重试", exact: true }).click();
+  await expect(page.getByText(answer, { exact: true })).toHaveCount(1);
+  expect(posts).toHaveLength(2);
+  expect(posts[0].requestId).not.toBe(posts[1].requestId);
+});
+test("an uncertain request retains its ID and a newly typed draft until recovery", async ({
+  page,
+}) => {
+  const posts = await fixture(page, "uncertain");
+  await page.goto(`/spaces/${rid}/assistant`);
+  await page.getByRole("textbox").fill(message);
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await page.getByRole("textbox").fill("这是一条新的草稿");
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(page.getByRole("textbox")).toHaveValue("这是一条新的草稿");
+  expect(posts).toHaveLength(1);
+  await page.getByRole("button", { name: "重试", exact: true }).click();
+  await expect(page.getByText(answer, { exact: true })).toHaveCount(1);
+  expect(posts).toHaveLength(2);
+  expect(posts[0].requestId).toBe(posts[1].requestId);
+  expect(posts[1].message).toBe(message);
+  await expect(page.getByRole("textbox")).toHaveValue("这是一条新的草稿");
+});

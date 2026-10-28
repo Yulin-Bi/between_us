@@ -113,18 +113,18 @@ export function CloudAssistant() {
     client.setQueryData<HistoryMessage[]>(targetKey, (previous) => {
       const base = previous ?? [];
       const last = base.at(-1);
-      if (last?.role === "assistant" && last.content === result.answer)
+      if (result.assistantMessageId ? base.some(m => m.id === result.assistantMessageId) : last?.role === "assistant" && last.content === result.answer)
         return base;
       return [
         ...base,
         {
-          id: localId(),
+          id: result.userMessageId ?? localId(),
           role: "user" as const,
           content: result.message,
           created_at: created,
         },
         {
-          id: localId(),
+          id: result.assistantMessageId ?? localId(),
           role: "assistant" as const,
           content: result.answer,
           created_at: created,
@@ -136,6 +136,7 @@ export function CloudAssistant() {
   };
 
   const stream = useChatStream({
+    userId: user,
     relationshipId: id,
     threadId: activeThreadId,
     onFinish,
@@ -144,8 +145,7 @@ export function CloudAssistant() {
   const send = (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || stream.busy || loadFailed || !user) return;
-    setMessage("");
-    void stream.send(trimmed);
+    if (stream.send(trimmed)) setMessage("");
   };
 
   const startNew = () => {
@@ -233,7 +233,7 @@ export function CloudAssistant() {
         <button
           type="button"
           className="text-action"
-          onClick={() => void stream.send(stream.pendingText)}
+          onClick={stream.retry}
         >
           重试
         </button>
@@ -255,7 +255,7 @@ export function CloudAssistant() {
         <button
           type="button"
           className="text-action"
-          onClick={() => void stream.send(stream.pendingText)}
+          onClick={stream.retry}
         >
           重新生成
         </button>

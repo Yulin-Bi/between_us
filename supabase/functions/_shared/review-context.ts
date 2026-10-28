@@ -5,6 +5,7 @@ export type ReviewContext = {
   previous_review: Record<string, unknown> | null;
   period_start: string;
   period_end: string;
+  confirmed_preferences?: { field: string; content: string }[];
 };
 
 // Bound each prompt, not the number of source records. Never silently drop text.
@@ -48,5 +49,6 @@ export async function generateContinuousReview(
     scope: context.scope, previous_review: context.previous_review,
     ...(reduced ? { cycle_summaries: parts } : { records: parts }),
     period_start: context.period_start, period_end: context.period_end,
+    ...(context.confirmed_preferences?.length ? { confirmed_preferences: context.confirmed_preferences } : {}),
   });
 }

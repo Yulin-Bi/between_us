@@ -3,10 +3,11 @@ import { z } from 'zod';
 import { createLLMProvider } from '../_shared/llm.ts';
 import { ApiError } from '../_shared/errors.ts';
 import { generateContinuousReview } from '../_shared/review-context.ts';
+import { SupabaseMemoryProvider } from '../_shared/memory/supabase-provider.ts';
+import { buildPreferences, validatePersonalOutput } from '../_shared/memory/context-builder.ts';
 
 const jobSchema=z.object({id:z.uuid(),token:z.uuid()});
 const adviceContextSchema=z.object({emotions:z.array(z.object({content:z.string(),mood:z.string()})).min(1).max(50)});
-const contextSchema=z.object({scope:z.enum(['memo','emotion']),records:z.array(z.record(z.string(),z.unknown())),previous_review:z.record(z.string(),z.unknown()).nullable(),relationship_ids:z.array(z.uuid()),period_start:z.string(),period_end:z.string()});
 // Machine-only endpoint. User JWTs do not authorize scheduler access.
 Deno.serve(async req=>{
  if(req.method!=='POST')return new Response(null,{status:405});
@@ -28,10 +29,10 @@ Deno.serve(async req=>{
   if(!claimed.data)break;
   const job=jobSchema.parse(claimed.data);
   try {
-   const input=await db.rpc('review_job_context',{jid:job.id,token:job.token});
-   if(input.error)throw new ApiError(input.error.message.includes('RATE_LIMITED')?'RATE_LIMITED':'FORBIDDEN');
-   const context=contextSchema.parse(input.data);
-   const result=await generateContinuousReview(context,createLLMProvider());
+   const context=await new SupabaseMemoryProvider(db).review({jobId:job.id,token:job.token});
+   const result=await generateContinuousReview({...context,
+    confirmed_preferences:buildPreferences(`${context.scope}_review`,context.confirmed_memories)},createLLMProvider());
+   if(result)validatePersonalOutput([result.title,result.summary,result.advice].join('\n'),context.confirmed_memories);
    const saved=await db.rpc('finish_review_job',{jid:job.id,token:job.token,result,item_count:context.records.length,rids:context.relationship_ids});
    if(saved.error)throw new ApiError('CONFLICT');
    if(result)done++;else skipped++;

@@ -1,0 +1,248 @@
+export type ChatRequest = {
+  requestId: string;
+  relationshipId: string;
+  threadId?: string;
+  message?: string;
+};
+export type ChatFinish = {
+  threadId: string;
+  answer: string;
+  message: string;
+  userMessageId?: string;
+  assistantMessageId?: string;
+};
+export type RequestState = Partial<ChatFinish> & {
+  status:
+    | "missing"
+    | "running"
+    | "completed"
+    | "failed"
+    | "cancelled"
+    | "unavailable";
+  mode?: "stream" | "buffered";
+  code?: string;
+};
+export type ChatBackend = {
+  status(request: ChatRequest): Promise<RequestState>;
+  send(request: ChatRequest, signal: AbortSignal): Promise<Response>;
+};
+export const CHAT_TIMEOUTS = { stream: 22000, buffered: 65000, total: 90000 };
+export class ChatRequestError extends Error {
+  constructor(
+    message: string,
+    public terminal = false,
+  ) {
+    super(message);
+  }
+}
+function completed(state: RequestState): ChatFinish {
+  if (!state.threadId || !state.answer?.trim() || !state.message)
+    throw new ChatRequestError("回复已不可恢复，请查看会话记录", true);
+  return {
+    threadId: state.threadId,
+    answer: state.answer,
+    message: state.message,
+    userMessageId: state.userMessageId,
+    assistantMessageId: state.assistantMessageId,
+  };
+}
+function checkTerminal(state: RequestState) {
+  if (["failed", "cancelled", "unavailable"].includes(state.status))
+    throw new ChatRequestError(
+      state.code === "RATE_LIMITED"
+        ? "今日额度已用完或请求过于频繁"
+        : state.code === "STALE_CONTEXT"
+          ? "偏好或授权已变化，请重新发送"
+          : "这次回复未完成，可以重试",
+      true,
+    );
+}
+function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const stop = () =>
+      reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+    if (signal.aborted) {
+      stop();
+      return;
+    }
+    signal.addEventListener("abort", stop, { once: true });
+    promise
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener("abort", stop));
+  });
+}
+function pause(signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    const stop = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", stop);
+      resolve();
+    }, 1000);
+    signal.addEventListener("abort", stop, { once: true });
+    if (signal.aborted) stop();
+  });
+}
+// Same request ID is always queried first. An uncertain delivery never starts a
+// second generation. Heartbeats do not count as body or extend either deadline.
+export async function executeChatRequest(
+  request: ChatRequest,
+  backend: ChatBackend,
+  signal: AbortSignal,
+  onDelta: (text: string) => void,
+  onRestore: (text: string) => void,
+): Promise<ChatFinish> {
+  const total = new AbortController();
+  const totalTimer = setTimeout(
+    () => total.abort(new Error("请求超时，请重试恢复结果")),
+    CHAT_TIMEOUTS.total,
+  );
+  const lifetime = AbortSignal.any([signal, total.signal]);
+  const streamAbort = new AbortController();
+  let firstTimer: ReturnType<typeof setTimeout> | undefined;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  const recover = async (): Promise<ChatFinish | null> => {
+    for (;;) {
+      const state = await abortable(backend.status(request), lifetime);
+      if (state.status === "completed") {
+        const result = completed(state);
+        onRestore(result.answer);
+        return result;
+      }
+      checkTerminal(state);
+      if (state.status === "missing") return null;
+      await pause(lifetime);
+    }
+  };
+  try {
+    const previous = await recover();
+    if (previous) return previous;
+    if (!request.message)
+      throw new ChatRequestError("没有找到待恢复的回复", true);
+    const started = Date.now();
+    let hasBody = false;
+    const setFirstDeadline = (mode: "stream" | "buffered") => {
+      clearTimeout(firstTimer);
+      if (!hasBody)
+        firstTimer = setTimeout(
+          () => streamAbort.abort(),
+          Math.max(0, CHAT_TIMEOUTS[mode] - (Date.now() - started)),
+        );
+    };
+    setFirstDeadline("stream");
+    try {
+      const res = await abortable(
+        backend.send(request, AbortSignal.any([lifetime, streamAbort.signal])),
+        lifetime,
+      );
+      if (!res.ok || !res.body) {
+        const body = await abortable(
+          res.json().catch(() => null),
+          lifetime,
+        );
+        throw new Error(body?.message ?? "发送失败，请重试");
+      }
+      reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      while (true) {
+        const { done, value } = await abortable(
+          reader.read(),
+          AbortSignal.any([lifetime, streamAbort.signal]),
+        );
+        if (done) break;
+        buffer = (buffer + decoder.decode(value, { stream: true })).replace(
+          /\r\n/g,
+          "\n",
+        );
+        let split: number;
+        while ((split = buffer.indexOf("\n\n")) >= 0) {
+          const frame = buffer.slice(0, split);
+          buffer = buffer.slice(split + 2);
+          const data = frame
+            .split("\n")
+            .filter((l) => l.startsWith("data:"))
+            .map((l) => l.slice(5).trimStart())
+            .join("\n");
+          if (!data) continue;
+          let event;
+          try {
+            event = JSON.parse(data);
+          } catch {
+            continue;
+          }
+          if (
+            event.type === "mode" &&
+            (event.mode === "buffered" || event.mode === "stream")
+          )
+            setFirstDeadline(event.mode);
+          else if (event.type === "delta" && typeof event.text === "string") {
+            hasBody = true;
+            clearTimeout(firstTimer);
+            onDelta(event.text);
+          } else if (event.type === "done") {
+            const result = completed({
+              ...event,
+              message: request.message,
+              status: "completed",
+            });
+            onRestore(result.answer);
+            return result;
+          } else if (event.type === "error")
+            throw new Error("回复中断，正在恢复");
+        }
+      }
+      throw new Error("连接中断，正在恢复");
+    } catch (error) {
+      clearTimeout(firstTimer);
+      if (lifetime.aborted) throw lifetime.reason;
+      const recovered = await recover();
+      if (recovered) return recovered;
+      throw error;
+    }
+  } finally {
+    clearTimeout(firstTimer);
+    clearTimeout(totalTimer);
+    streamAbort.abort();
+    void reader?.cancel().catch(() => {});
+  }
+}
+
+// Only identifiers persist across reload; no message/preferences/answer bodies.
+export function pendingKey(owner: string, relationship: string) {
+  return `chat-request:${owner}:${relationship}`;
+}
+export function readPending(
+  storage: Pick<Storage, "getItem">,
+  owner: string,
+  relationship: string,
+): ChatRequest | null {
+  try {
+    const value = JSON.parse(
+      storage.getItem(pendingKey(owner, relationship)) ?? "null",
+    );
+    return value &&
+      value.relationshipId === relationship &&
+      typeof value.requestId === "string"
+      ? value
+      : null;
+  } catch {
+    return null;
+  }
+}
+export function savePending(
+  storage: Pick<Storage, "setItem">,
+  owner: string,
+  request: ChatRequest,
+) {
+  storage.setItem(
+    pendingKey(owner, request.relationshipId),
+    JSON.stringify({
+      requestId: request.requestId,
+      relationshipId: request.relationshipId,
+      threadId: request.threadId,
+    }),
+  );
+}
