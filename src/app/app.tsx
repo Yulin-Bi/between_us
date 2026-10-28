@@ -76,13 +76,14 @@ import { FeedbackPage } from "../features/auth/feedback";
 import { Guide } from "../features/auth/guide";
 import { ReviewsPage, LifeCalendar } from "../features/reviews/pages";
 import { Loading } from "../components/ui/loading";
+import { PersonalMemoryPage, PreferencesPage, PortraitPage, PreferenceOnboarding } from "../features/memory/pages";
 function Guard() {
   const { user, loading } = useApp();
   const location = useLocation();
   return loading ? (
     <Loading label="正在恢复登录" />
   ) : user || demo ? (
-    <Outlet />
+    <><Outlet /><PreferenceOnboarding /></>
   ) : (
     <Navigate
       to="/welcome"
@@ -163,6 +164,9 @@ export function App() {
                 <Route path="/settings/feedback" element={<FeedbackPage />} />
                 <Route path="/settings/privacy" element={<PrivacyPage />} />
                 <Route path="/settings/profile" element={<ProfilePage />} />
+                <Route path="/settings/memory" element={<PersonalMemoryPage />} />
+                <Route path="/settings/memory/preferences" element={<PreferencesPage />} />
+                <Route path="/settings/memory/portrait" element={<PortraitPage />} />
               </Route>
               <Route path="/" element={<Navigate to="/spaces" replace />} />
               <Route

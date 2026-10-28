@@ -545,6 +545,8 @@ export function PrivacyPage() {
                 localStorage.removeItem(storageKey);
                 localStorage.removeItem("between-demo-wishes-v1");
                 localStorage.removeItem(memoStorageKey);
+                localStorage.removeItem("between-demo-personal-memory-v1");
+                queries.removeQueries({ queryKey: ["personal-memory"] });
                 queries.removeQueries({ queryKey: ["personal-items"] });
                 update(structuredClone(seed));
               }
@@ -588,6 +590,12 @@ export function Settings() {
       <h1>我的</h1>
       <p className="page-intro">管理生活记录与隐私选择。</p>
       <ProfileSummaryCard />
+      <FeatureRow
+        to="/settings/memory"
+        icon="notes"
+        title="个人记忆"
+        description="用户偏好与个人画像 · 只对你可见"
+      />
       <div className="section-heading">
         <h2>回顾与整理</h2>
       </div>

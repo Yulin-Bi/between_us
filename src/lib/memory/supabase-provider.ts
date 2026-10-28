@@ -1,0 +1,44 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type {
+  MemoryProvider,
+  PersonalMemory,
+  PreferenceAnswers,
+} from "./types";
+
+export class SupabaseMemoryProvider implements MemoryProvider {
+  constructor(private readonly client: SupabaseClient) {}
+  private async rpc<T>(
+    name: string,
+    args?: Record<string, unknown>,
+  ): Promise<T> {
+    const { data, error } = await this.client.rpc(name, args);
+    if (error) {
+      if (error.message.includes("PREFERENCES_CONFLICT"))
+        throw Error("偏好已在其他页面或设备更新，请重新载入后再修改。");
+      throw Error("暂时无法保存或读取个人记忆，请检查网络后重试。");
+    }
+    return data as T;
+  }
+  load() {
+    return this.rpc<PersonalMemory>("get_personal_memory");
+  }
+  save(answers: PreferenceAnswers, enabled: boolean, version: number) {
+    return this.rpc<PersonalMemory>("save_personal_preferences", {
+      p_answers: answers,
+      p_enabled: enabled,
+      p_version: version,
+    });
+  }
+  skipOnboarding() {
+    return this.rpc<void>("skip_preference_onboarding");
+  }
+  manage(id: string, action: "confirm" | "archive" | "forget") {
+    return this.rpc<void>("manage_memory", { p_id: id, p_action: action });
+  }
+  restore(sourceTable: string, sourceId: string) {
+    return this.rpc<void>("restore_memory_source", {
+      p_table: sourceTable,
+      p_source: sourceId,
+    });
+  }
+}

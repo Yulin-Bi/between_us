@@ -22,6 +22,7 @@ import "./styles/welcome-letters.css";
 import "./styles/letter-font.css";
 import "./styles/postal-stamps.css";
 import "./styles/assistant-chat.css";
+import "./styles/memory.css";
 import { restoreAppearance } from "./features/auth/appearance";
 restoreAppearance();
 const client = new QueryClient({

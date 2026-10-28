@@ -48,6 +48,7 @@ export function CloudPrivacy() {
       const { error } = await requireClient().rpc("request_account_deletion");
       if (error) throw error;
       await client.invalidateQueries({ queryKey: ["deletion-request"] });
+      await client.invalidateQueries({ queryKey: ["personal-memory"] });
       setMessage("已申请注销。7 天宽限期内可随时撤回。");
     } catch {
       setMessage("申请失败，请重试。");
@@ -68,6 +69,7 @@ export function CloudPrivacy() {
       const { error } = await requireClient().rpc("withdraw_account_deletion");
       if (error) throw error;
       await client.invalidateQueries({ queryKey: ["deletion-request"] });
+      await client.invalidateQueries({ queryKey: ["personal-memory"] });
       setMessage("已撤回注销申请，一切如常。");
     } catch {
       setMessage("撤回失败，请重试。");
@@ -173,6 +175,8 @@ export function CloudPrivacy() {
                 "created_at",
               ),
             ]);
+            const { data: personalMemory, error: memoryError } = await db.rpc("get_personal_memory");
+            if (memoryError) throw memoryError;
             const url = URL.createObjectURL(
               new Blob(
                 [
@@ -188,6 +192,7 @@ export function CloudPrivacy() {
                       reviewJobs: results[7],
                       adviceSettings: results[8],
                       advice: results[9],
+                      personalMemory,
                     },
                     null,
                     2,

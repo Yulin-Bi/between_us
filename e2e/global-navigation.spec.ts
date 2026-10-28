@@ -1,5 +1,5 @@
 ﻿import { test, expect } from "@playwright/test";
-test("全局导航固定，备忘按筛选新增，资料持久化", async ({ page }) => {
+test("全局导航固定，备忘按筛选新增，资料持久化", async ({ page }, info) => {
   for (const path of [
     "/spaces",
     "/spaces/garden",
@@ -33,15 +33,16 @@ test("全局导航固定，备忘按筛选新增，资料持久化", async ({ pa
   await expect(
     page.getByRole("button", { name: "待办", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
-  await page.getByRole("link", { name: "取消", exact: true }).click();
+  await page.locator(".app-main").getByRole("link", { name: "个人备忘", exact: true }).click();
   await page.goto("/settings");
-  await page.getByRole("link", { name: /个人资料/ }).click();
+  await page.locator('a[href="/settings/profile"]').click();
   await page.getByLabel("昵称", { exact: true }).fill("林间的小猫");
   await page.getByRole("button", { name: "头像 3", exact: true }).click();
+  const avatarSource = await page.getByRole("button", { name: "头像 3", exact: true }).locator("img").getAttribute("src");
   await page.getByRole("button", { name: "保存资料" }).click();
   await page.reload();
   await expect(page.getByRole("heading", { name: "林间的小猫" })).toBeVisible();
-  await expect(page.locator(".cartoon-avatar")).toHaveText("🐰");
+  await expect(page.locator(".cartoon-avatar img")).toHaveAttribute("src", avatarSource!);
   await expect(page.getByRole("switch")).toHaveCount(0);
   for (const width of [320, 390, 1440])
     for (const colorScheme of ["light", "dark"] as const) {
@@ -54,7 +55,7 @@ test("全局导航固定，备忘按筛选新增，资料持久化", async ({ pa
       ).toBe(true);
       if (width === 390)
         await page.screenshot({
-          path: `docs/screenshots/global-navigation/profile-${colorScheme}.png`,
+          path: info.outputPath(`profile-${colorScheme}.png`),
           fullPage: true,
         });
     }

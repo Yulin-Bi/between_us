@@ -50,8 +50,8 @@ export function Layout() {
     const listener = CapApp.addListener("backButton", () => {
       const dialog = document.querySelector<HTMLDialogElement>("dialog[open]");
       if (dialog) {
-        dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
-        if (dialog.open) dialog.close();
+        const shouldClose = dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+        if (shouldClose && dialog.open) dialog.close();
         return;
       }
       const path = window.location.pathname;

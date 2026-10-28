@@ -30,7 +30,7 @@ test("意愿卡须先预览，演示不伪造回应", async ({ page }) => {
   await expect(
     page.getByRole("button", { name: "愿意，成为约定" }),
   ).toHaveCount(0);
-  await page.getByRole("button", { name: "撤回邀请" }).click();
+  await page.locator(".sent-card").getByRole("button", { name: "撤回", exact: true }).click();
   await page.getByRole("dialog").getByRole("button",{name:"确认",exact:true}).click();
   await expect(page.getByText("已撤回", { exact: true })).toBeVisible();
 });
