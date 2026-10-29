@@ -3,7 +3,7 @@ import { ApiError } from "../_shared/errors.ts";
 import type { LLMProvider } from "../_shared/llm.ts";
 import { SupabaseMemoryProvider } from "../_shared/memory/supabase-provider.ts";
 import {
-  buildPreferences,
+  buildMemoryContext,
   validatePersonalOutput,
 } from "../_shared/memory/context-builder.ts";
 import type { RpcClient } from "../_shared/memory/types.ts";
@@ -132,14 +132,14 @@ export async function handlePersonalChat(
           (context.mode === "stream" && context.confirmed_memories.length)
         )
           throw new ApiError("STALE_CONTEXT", 409);
-        const preferences = buildPreferences(
+        const memory = buildMemoryContext(
           "personal_chat",
           context.confirmed_memories,
         );
         const prompt = {
           history: context.history,
           message: input.message,
-          ...(preferences.length ? { confirmed_preferences: preferences } : {}),
+          ...memory,
         };
         let full = "";
         for await (const delta of deps

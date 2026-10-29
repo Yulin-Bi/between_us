@@ -6,6 +6,7 @@ export type ReviewContext = {
   period_start: string;
   period_end: string;
   confirmed_preferences?: { field: string; content: string }[];
+  personal_patterns?: {content:string}[];
 };
 
 // Bound each prompt, not the number of source records. Never silently drop text.
@@ -50,5 +51,6 @@ export async function generateContinuousReview(
     ...(reduced ? { cycle_summaries: parts } : { records: parts }),
     period_start: context.period_start, period_end: context.period_end,
     ...(context.confirmed_preferences?.length ? { confirmed_preferences: context.confirmed_preferences } : {}),
+    ...(context.personal_patterns?.length ? { personal_patterns: context.personal_patterns } : {}),
   });
 }

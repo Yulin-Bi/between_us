@@ -37,7 +37,7 @@ export class SupabaseMemoryProvider implements MemoryProvider {
   skipOnboarding() {
     return this.rpc<void>("skip_preference_onboarding");
   }
-  manage(id: string, action: "confirm" | "archive" | "forget") {
+  manage(id: string, action: "confirm" | "archive" | "forget" | "replace") {
     return this.rpc<void>("manage_memory", { p_id: id, p_action: action });
   }
   restore(sourceTable: string, sourceId: string) {

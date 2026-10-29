@@ -77,6 +77,8 @@ import { Guide } from "../features/auth/guide";
 import { ReviewsPage, LifeCalendar } from "../features/reviews/pages";
 import { Loading } from "../components/ui/loading";
 import { PersonalMemoryPage, PreferencesPage, PortraitPage, PreferenceOnboarding } from "../features/memory/pages";
+import { SharedMemoryPage } from "../features/memory/shared-page";
+import { SpaceMemoriesPage, LegacySharedMemoryRedirect } from "../features/memory/spaces-page";
 function Guard() {
   const { user, loading } = useApp();
   const location = useLocation();
@@ -165,6 +167,9 @@ export function App() {
                 <Route path="/settings/privacy" element={<PrivacyPage />} />
                 <Route path="/settings/profile" element={<ProfilePage />} />
                 <Route path="/settings/memory" element={<PersonalMemoryPage />} />
+                <Route path="/settings/memory/spaces" element={<SpaceMemoriesPage />} />
+                <Route path="/settings/memory/spaces/:id" element={<SharedMemoryPage />} />
+                <Route path="/spaces/:id/memory" element={<LegacySharedMemoryRedirect />} />
                 <Route path="/settings/memory/preferences" element={<PreferencesPage />} />
                 <Route path="/settings/memory/portrait" element={<PortraitPage />} />
               </Route>

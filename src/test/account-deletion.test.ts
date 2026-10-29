@@ -115,7 +115,9 @@ it("宽限期内完全静默（不分析、不推送、不建回顾任务），�
   expect(await publish(B, rid, A)).toBe(false);
   // 回顾任务：宽限期用户不建新任务
   await superuser(
-    `insert into public.ai_permissions(owner_id,scope,enabled,version,auto_enabled,cadence_days,next_run_at) values('${A}','emotion',true,1,true,7,now()-interval '1 hour');`,
+    `update public.review_runtime set ready=true;
+     insert into public.ai_permissions(owner_id,scope,enabled,version,auto_enabled,cadence_days,next_run_at,processing_since) values('${A}','emotion',true,1,true,5,now()-interval '1 hour',now()-interval '30 days')
+     on conflict(owner_id,scope) do update set next_run_at=excluded.next_run_at,processing_since=excluded.processing_since;`,
   );
   expect(await scalar("select public.claim_review_job()")).toBeNull();
   // 撤回：全部恢复

@@ -150,7 +150,7 @@ it("independent controls reject anonymous/service writes and pause during accoun
   ).rejects.toThrow("FORBIDDEN");
 });
 
-it("only new registrations receive onboarding; skipping persists without granting consent", async () => {
+it("only new registrations receive onboarding; skipping preserves the default analysis setting", async () => {
   await as("10000000-0000-0000-0000-000000000001");
   expect((await state()).onboarding_status).toBe("existing");
   await user();
@@ -158,7 +158,7 @@ it("only new registrations receive onboarding; skipping persists without grantin
   await db.exec("select public.skip_preference_onboarding()");
   expect(await state()).toMatchObject({
     onboarding_status: "skipped",
-    analysis_enabled: false,
+    analysis_enabled: true,
     memories: [],
   });
 });
@@ -337,7 +337,7 @@ it("invalid fields and oversized answers fail atomically", async () => {
     "INVALID_PREFERENCES",
   );
   expect((await state()).entries).toEqual([]);
-  expect((await state()).analysis_enabled).toBe(false);
+  expect((await state()).analysis_enabled).toBe(true);
 });
 it("grace period pauses confirmed memory reversibly; private erasure clears answers and does not prompt again", async () => {
   const uid = await user();

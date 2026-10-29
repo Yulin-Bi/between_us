@@ -4,7 +4,7 @@ import { createLLMProvider } from '../_shared/llm.ts';
 import { ApiError } from '../_shared/errors.ts';
 import { generateContinuousReview } from '../_shared/review-context.ts';
 import { SupabaseMemoryProvider } from '../_shared/memory/supabase-provider.ts';
-import { buildPreferences, validatePersonalOutput } from '../_shared/memory/context-builder.ts';
+import { buildMemoryContext, validatePersonalOutput } from '../_shared/memory/context-builder.ts';
 
 const jobSchema=z.object({id:z.uuid(),token:z.uuid()});
 const adviceContextSchema=z.object({emotions:z.array(z.object({content:z.string(),mood:z.string()})).min(1).max(50)});
@@ -31,7 +31,7 @@ Deno.serve(async req=>{
   try {
    const context=await new SupabaseMemoryProvider(db).review({jobId:job.id,token:job.token});
    const result=await generateContinuousReview({...context,
-    confirmed_preferences:buildPreferences(`${context.scope}_review`,context.confirmed_memories)},createLLMProvider());
+    ...buildMemoryContext(`${context.scope}_review`,context.confirmed_memories)},createLLMProvider());
    if(result)validatePersonalOutput([result.title,result.summary,result.advice].join('\n'),context.confirmed_memories);
    const saved=await db.rpc('finish_review_job',{jid:job.id,token:job.token,result,item_count:context.records.length,rids:context.relationship_ids});
    if(saved.error)throw new ApiError('CONFLICT');

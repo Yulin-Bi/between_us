@@ -53,6 +53,9 @@ export type MemoryItem = {
   lifecycle_state: string;
   updated_at: string;
   source_kind: "user_confirmed" | "inferred";
+  factual_basis?: { source_id: string; quote: string }[];
+  operation?: string;
+  related_memory?: string | null;
   source_refs: { table: string; id: string; version: number }[];
 };
 export type PersonalMemory = {
@@ -78,6 +81,9 @@ export interface MemoryProvider {
   ): Promise<PersonalMemory>;
   setAnalysis(enabled: boolean): Promise<PersonalMemory>;
   skipOnboarding(): Promise<void>;
-  manage(id: string, action: "confirm" | "archive" | "forget"): Promise<void>;
+  manage(
+    id: string,
+    action: "confirm" | "archive" | "forget" | "replace",
+  ): Promise<void>;
   restore(sourceTable: string, sourceId: string): Promise<void>;
 }

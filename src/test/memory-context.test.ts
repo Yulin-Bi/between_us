@@ -25,6 +25,15 @@ async function fixture(enabled = true) {
   owner = crypto.randomUUID();
   peer = crypto.randomUUID();
   await db.query("insert into auth.users(id) values($1),($2)", [owner, peer]);
+  // These P2 fixtures exercise manual preferences independently of P3 defaults.
+  await db.query(
+    "delete from public.ai_permissions where owner_id=any($1::uuid[])",
+    [[owner, peer]],
+  );
+  await db.query(
+    "update private.memory_consents set enabled=false,is_default=false where owner_id=any($1::uuid[]) and purpose='source_memory'",
+    [[owner, peer]],
+  );
   await as();
   rid = (
     await v<{ id: string }>(
@@ -45,6 +54,10 @@ async function fixture(enabled = true) {
   await db.query(
     "insert into public.relationship_members(relationship_id,user_id) values($1,$2)",
     [rid, peer],
+  );
+  await db.query(
+    "update private.memory_consents set enabled=false,is_default=false where relationship_id=$1 and purpose='space_memory'",
+    [rid],
   );
 }
 async function begin(
@@ -274,12 +287,27 @@ it("withdrawal invalidates memory-derived history and descendants without deleti
   ).toBe(false);
 });
 it("legacy streaming excludes memory-derived history while current clients can use its checked snapshot", async () => {
-  await fixture(); const request=await begin(); const result=await finish(request); await as();
-  const full=await v<{messages:{role:string}[]}>("select public.chat_context_history($1,$2) v",[rid,result.threadId]);
-  expect(full.messages.map(x=>x.role)).toEqual(["user","assistant"]);
-  const legacy=await v<{snapshot_id:string;messages:{role:string}[]}>("select public.legacy_chat_context_history($1,$2) v",[rid,result.threadId]);
-  expect(legacy.messages.map(x=>x.role)).toEqual(["user"]);
-  await root(); expect(await v("select cardinality(history_ids)::int v from private.chat_input_snapshots where id=$1",[legacy.snapshot_id])).toBe(1);
+  await fixture();
+  const request = await begin();
+  const result = await finish(request);
+  await as();
+  const full = await v<{ messages: { role: string }[] }>(
+    "select public.chat_context_history($1,$2) v",
+    [rid, result.threadId],
+  );
+  expect(full.messages.map((x) => x.role)).toEqual(["user", "assistant"]);
+  const legacy = await v<{ snapshot_id: string; messages: { role: string }[] }>(
+    "select public.legacy_chat_context_history($1,$2) v",
+    [rid, result.threadId],
+  );
+  expect(legacy.messages.map((x) => x.role)).toEqual(["user"]);
+  await root();
+  expect(
+    await v(
+      "select cardinality(history_ids)::int v from private.chat_input_snapshots where id=$1",
+      [legacy.snapshot_id],
+    ),
+  ).toBe(1);
 });
 it("cancel before commit prevents writes; cancel after commit returns the saved result", async () => {
   await fixture();

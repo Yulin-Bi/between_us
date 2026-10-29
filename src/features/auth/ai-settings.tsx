@@ -8,7 +8,8 @@ import { useSpaces } from "../spaces/service";
 import { useConfirm } from "../../components/confirmation";
 import { Button } from "../../components/ui/button";
 import { Icon } from "../../components/ui/icons";
-import { PreferenceAnalysisSetting } from "../memory/analysis-setting";
+import { SourceAnalysisSettings } from "../memory/source-settings";
+import { SharedMemorySetting } from "../memory/shared-setting";
 
 /** 关系建议：点击打开空间选择弹窗（默认开启）。 */
 function AdviceSettingsSection() {
@@ -23,9 +24,13 @@ function AdviceSettingsSection() {
   const activeSpaces = spaces.spaces ?? [];
   // 没有显式设置的空间默认开启。
   const disabledSet = new Set(
-    (settings.data ?? []).filter((s) => !s.enabled).map((s) => s.relationship_id),
+    (settings.data ?? [])
+      .filter((s) => !s.enabled)
+      .map((s) => s.relationship_id),
   );
-  const enabledCount = activeSpaces.filter((s) => !disabledSet.has(s.id)).length;
+  const enabledCount = activeSpaces.filter(
+    (s) => !disabledSet.has(s.id),
+  ).length;
 
   const openDialog = () => {
     const current = new Set(
@@ -56,35 +61,33 @@ function AdviceSettingsSection() {
 
   return (
     <>
-      <div className="settings-rows">
-        <button
-          type="button"
-          className="permission-row"
-          style={{ background: "none", border: "none", cursor: "pointer", width: "100%", textAlign: "left" }}
-          onClick={openDialog}
-        >
-          <span>
-            <strong>关系建议</strong>
-            <small>
-              {settings.isError
-                ? "设置状态读取失败 · 点击重试"
-                : enabledCount > 0
-                  ? `已开启 ${enabledCount} 个空间 · 点击调整`
-                  : "点击选择要开启的空间"}
-            </small>
-          </span>
-          <Icon name="next" size={17} />
-        </button>
-      </div>
+      <button
+        type="button"
+        className="permission-row memory-space-setting"
+        onClick={openDialog}
+      >
+        <span>
+          <strong>关系建议</strong>
+          <small>
+            {settings.isError
+              ? "设置状态读取失败 · 点击重试"
+              : enabledCount > 0
+                ? `为对方提供关怀建议 · 已开启 ${enabledCount} 个空间`
+                : "为对方提供关怀建议 · 点击选择空间"}
+          </small>
+        </span>
+        <Icon name="next" size={17} />
+      </button>
       <dialog
         className="native-sheet"
+        aria-labelledby="advice-setting-title"
         ref={dialog}
         onCancel={(e) => {
           if (busy) e.preventDefault();
         }}
       >
         <div className="form">
-          <h2>关系建议</h2>
+          <h2 id="advice-setting-title">关系建议</h2>
           <p className="tiny-label">
             开启后，狗猫会分析你在该空间的情绪记录，在需要时给对方一条关怀建议。
           </p>
@@ -95,6 +98,9 @@ function AdviceSettingsSection() {
               </span>
               <input
                 type="checkbox"
+                role="switch"
+                aria-label={space.name}
+                disabled={busy || demo}
                 checked={selected.has(space.id)}
                 onChange={(e) => {
                   const next = new Set(selected);
@@ -125,7 +131,7 @@ function AdviceSettingsSection() {
 }
 
 export function GlobalPermissions() {
-  const confirm=useConfirm();
+  const confirm = useConfirm();
   const query = useAIPermissions();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -153,72 +159,83 @@ export function GlobalPermissions() {
           </p>
         </div>
       </div>
-      <PreferenceAnalysisSetting />
+      <SourceAnalysisSettings />
       <section className="settings-group">
         <h2>自动回顾</h2>
-      {!demo && !query.schedulerReady && (
-        <p className="permission-details" role="status">
-          自动回顾暂不可用，记录和日历仍可使用。已开启的回顾仍可关闭。
-        </p>
-      )}
-      <div className="settings-rows">
-        {(
-          [
-            ["memo", "最近生活", "整理待办与随记"],
-            ["emotion", "情绪回顾", "整理情绪海中的记录"],
-          ] as const
-        ).map(([scope, title, description]) => {
-          const p = query.data?.find((p) => p.scope === scope);
-          return (
-            <label className="permission-row" key={scope}>
-              <span>
-                <strong>{title}</strong>
-                <small>{description}{demo ? " · 演示不可用" : ""}</small>
-              </span>
-              <input
-                type="checkbox"
-                role="switch"
-                aria-label={title}
-                checked={p?.auto_enabled ?? false}
-                disabled={
-                  demo ||
-                  busy ||
-                  query.isLoading ||
-                  !!query.error ||
-                  (!query.schedulerReady && !p?.auto_enabled)
-                }
-                onChange={async (event) => {
-                  const enabled = event.target.checked;
-                  if (
-                    !await confirm(
-                      enabled
-                        ? `开启「${title}」？狗猫会定期读取你的记录并写一封信给你。`
-                        : `关闭「${title}」？已生成的回顾会被删除，原始记录保留。`,
+        {!demo && !query.schedulerReady && (
+          <p className="permission-details" role="status">
+            自动回顾暂不可用，记录和日历仍可使用。已开启的回顾仍可关闭。
+          </p>
+        )}
+        <div className="settings-rows">
+          {(
+            [
+              ["memo", "最近生活", "整理待办与随记"],
+              ["emotion", "情绪回顾", "整理情绪海中的记录"],
+            ] as const
+          ).map(([scope, title, description]) => {
+            const p = query.data?.find((p) => p.scope === scope);
+            return (
+              <label className="permission-row" key={scope}>
+                <span>
+                  <strong>{title}</strong>
+                  <small>
+                    {description}
+                    {demo ? " · 演示不可用" : ""}
+                  </small>
+                </span>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label={title}
+                  checked={p?.auto_enabled ?? demo}
+                  disabled={
+                    demo ||
+                    busy ||
+                    query.isLoading ||
+                    !!query.error ||
+                    (!query.schedulerReady && !p?.auto_enabled)
+                  }
+                  onChange={async (event) => {
+                    const enabled = event.target.checked;
+                    if (
+                      !(await confirm(
+                        enabled
+                          ? `开启「${title}」？狗猫会定期读取你的记录并写一封信给你。`
+                          : `关闭「${title}」？已生成的回顾会被删除，原始记录保留。`,
+                      ))
                     )
-                  )
-                    return;
-                  void save(scope, enabled);
-                }}
-              />
-            </label>
-          );
-        })}
-      </div>
-      <h2>关系建议</h2>
-      <AdviceSettingsSection />
-      {(error || query.error) && (
-        <p role="alert">
-          {error || "权限读取失败。"}
-          <button className="text-action" onClick={() => void query.refetch()}>
-            重试
-          </button>
+                      return;
+                    void save(scope, enabled);
+                  }}
+                />
+              </label>
+            );
+          })}
+        </div>
+        {(error || query.error) && (
+          <p role="alert">
+            {error || "权限读取失败。"}
+            <button
+              className="text-action"
+              onClick={() => void query.refetch()}
+            >
+              重试
+            </button>
+          </p>
+        )}
+        <p className="privacy-footnote">
+          <Icon name="lock" size={16} />
+          最近生活整理本人待办和随记；情绪整理情绪海中的记录。
         </p>
-      )}
-      <p className="privacy-footnote">
-        <Icon name="lock" size={16} />
-        最近生活整理本人待办和随记；情绪整理情绪海中的记录。
-      </p>
-    </section>
+      </section>
+      <section className="settings-group">
+        <h2>关系空间</h2>
+        <div className="settings-rows">
+          <AdviceSettingsSection />
+          <SharedMemorySetting />
+        </div>
+      </section>
     </>
   );
 }
@@ -230,9 +247,7 @@ export function AISettings() {
       </Link>
       <small className="page-kicker">DOGCAT & REVIEWS</small>
       <h1>狗猫与回顾</h1>
-      <p className="page-intro">
-        一次设置，对你账号下所有关系空间生效。
-      </p>
+      <p className="page-intro">管理你的分析、回顾与空间权限。</p>
       <GlobalPermissions />
     </div>
   );

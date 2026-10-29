@@ -18,6 +18,14 @@ export function buildPreferences(scene: MemoryScene, items: ConfirmedMemory[]) {
     throw new ApiError("STALE_CONTEXT", 409);
   return items.map(({ field, content }) => ({ field, content }));
 }
+export function buildMemoryContext(scene:MemoryScene,items:ConfirmedMemory[]) {
+  const preferences=items.filter(x=>x.field!=="inferred"&&x.field!=="shared");
+  const inferred=items.filter(x=>x.field==="inferred"),shared=items.filter(x=>x.field==="shared");
+  if(inferred.length>3||shared.length>3||(scene!=="personal_chat"&&shared.length)||items.reduce((n,x)=>n+x.content.length,0)>4200)throw new ApiError("STALE_CONTEXT",409);
+  return {...(preferences.length?{confirmed_preferences:buildPreferences(scene,preferences)}:{}),
+    ...(inferred.length?{personal_patterns:inferred.map(x=>({content:x.content}))}:{}),
+    ...(shared.length?{shared_facts:shared.map(x=>({content:x.content}))}:{})};
+}
 // Personal outputs may mention the owner's dates/quotes. Check size and leaked
 // internal references here; source/consent validity is checked by the commit RPC.
 export function validatePersonalOutput(text: string, items: ConfirmedMemory[]) {

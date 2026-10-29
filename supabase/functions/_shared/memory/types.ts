@@ -5,7 +5,7 @@ export type MemoryScene = "personal_chat" | "memo_review" | "emotion_review";
 export const confirmedMemorySchema = z.object({
   id: z.uuid(),
   version: z.number().int().positive(),
-  field: z.enum(["care", "conflict", "tone", "avoid", "focus"]),
+  field: z.enum(["care", "conflict", "tone", "avoid", "focus", "inferred", "shared"]),
   content: z.string().min(1).max(1200),
 });
 export type ConfirmedMemory = z.infer<typeof confirmedMemorySchema>;

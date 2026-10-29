@@ -15,7 +15,7 @@ type DemoMemory = PersonalMemory & { archived?: string[] };
 const empty = (): DemoMemory => ({
   version: 0,
   onboarding_status: "existing",
-  analysis_enabled: false,
+  analysis_enabled: true,
   paused: false,
   entries: [],
   memories: [],
@@ -108,7 +108,7 @@ const demoProvider: MemoryProvider = {
         e.id === id ? { ...e, suppressed: true } : e,
       );
     next.memories =
-      action === "confirm"
+      action === "confirm" || action === "replace"
         ? next.memories.map((m) =>
             m.id === id ? { ...m, confirmation_state: "confirmed" } : m,
           )

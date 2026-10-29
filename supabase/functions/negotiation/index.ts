@@ -57,8 +57,6 @@ serve(async (req, ctx) => {
     if (error) dbError(error.message);
     return Response.json(data);
   }
-  const { error: budget } = await ctx.supabase.rpc("charge_ai");
-  if (budget) dbError(budget.message);
   const params = {
     actor: ctx.userClaims!.id,
     nid: input.negotiationId,
@@ -66,13 +64,16 @@ serve(async (req, ctx) => {
     request_id: input.requestId,
   };
   const { data: claim, error } = await ctx.supabaseAdmin.rpc(
-    "generation_action",
-    { action: "claim", ...params },
+    "start_negotiation_generation",
+    params,
   );
   if (error) dbError(error.message);
   if (claim.existing) return Response.json({ existing: true });
   try {
-    const proposal = await createLLMProvider().proposal(claim.briefs);
+    const proposal = await createLLMProvider().proposal({
+      briefs: claim.briefs,
+      shared_facts: claim.shared_facts ?? [],
+    });
     const { data, error: finish } = await ctx.supabaseAdmin.rpc(
       "generation_action",
       { action: "finish", ...params, result: proposal },

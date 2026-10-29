@@ -7,7 +7,8 @@ async function as(uid:string,sql:string){await db.exec(`reset role;set role auth
 async function admin<T>(sql:string,args:unknown[]=[]){await db.exec('reset role');return db.query<T>(sql,args);}
 type Job={id:string;token:string};
 async function claim(){return (await admin<{job:Job|null}>('select public.claim_review_job() job')).rows[0].job;}
-async function due(scope='memo'){await admin(`update public.ai_permissions set next_run_at=now()-interval '1 day' where owner_id=$1 and scope=$2`,[A,scope]);}
+// Move the enrolment as well as the due date to simulate an elapsed cycle.
+async function due(scope='memo'){await admin(`update public.ai_permissions set next_run_at=now()-interval '1 day',processing_since=now()-interval '30 days' where owner_id=$1 and scope=$2`,[A,scope]);}
 const answer={title:'生活来信',summary:'合成回顾',advice:'留一点时间休息'};
 beforeAll(async()=>{db=new PGlite();await db.exec(`create role anon;create role authenticated;create role service_role bypassrls;create schema auth;create table auth.users(id uuid primary key,raw_user_meta_data jsonb default '{}'::jsonb);create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;grant usage on schema auth to authenticated;grant execute on function auth.uid() to authenticated;insert into auth.users(id) values('${A}'),('${B}'),('${C}');`);for(const file of readdirSync('supabase/migrations').sort()){
  if(file==='202610210011_fixed_review_cadence.sql'){
@@ -20,7 +21,7 @@ beforeAll(async()=>{db=new PGlite();await db.exec(`create role anon;create role 
  }
  if(file==='202610210012_continuous_reviews.sql') await db.exec(`insert into public.personal_items(owner_id,kind,content) values('${C}','memo',repeat('x',2000));`);
  await db.exec(readFileSync('supabase/migrations/'+file,'utf8'));
-}},30000);
+}await db.exec(`delete from public.ai_permissions where owner_id in ('${A}','${B}')`);},30000);
 afterAll(async()=>{await db?.close();});
 it('legacy long records survive migration and status updates; new text cannot bypass 520',async()=>{
  expect((await as(C,'select char_length(content) as length from public.personal_items')).rows).toEqual([{length:2000}]);
@@ -30,8 +31,8 @@ it('legacy long records survive migration and status updates; new text cannot by
  expect((await as(C,'select char_length(content) as length from public.personal_items')).rows).toEqual([{length:2000}]);
  await as(C,'delete from public.personal_items');
 });
-it('migrates existing schedules without granting consent or deleting completed letters',async()=>{
- expect((await as(C,"select cadence_days,enabled,auto_enabled,version,(next_run_at at time zone 'Asia/Shanghai')::date-(now() at time zone 'Asia/Shanghai')::date as offset from public.ai_permissions")).rows).toEqual([{cadence_days:5,enabled:true,auto_enabled:true,version:1,offset:5}]);
+it('preserves an existing schedule and its completed letters while adding new defaults',async()=>{
+ expect((await as(C,"select cadence_days,enabled,auto_enabled,version,(next_run_at at time zone 'Asia/Shanghai')::date-(now() at time zone 'Asia/Shanghai')::date as offset from public.ai_permissions where scope='emotion'")).rows).toEqual([{cadence_days:5,enabled:true,auto_enabled:true,version:1,offset:5}]);
  expect((await as(C,'select status from public.review_jobs order by period_end')).rows).toEqual([{status:'done'},{status:'cancelled'}]);
  expect((await as(C,'select title from public.personal_reviews')).rows).toEqual([{title:'saved'}]);
  await admin('delete from public.review_jobs where owner_id=$1',[C]);

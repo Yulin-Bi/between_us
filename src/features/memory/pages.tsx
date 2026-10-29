@@ -9,6 +9,9 @@ import { useConfirm } from "../../components/confirmation";
 import type { PersonalMemory, MemoryItem } from "../../lib/memory/types";
 import { memoryProvider, usePersonalMemory } from "./service";
 import { PreferenceDeck } from "./preference-deck";
+import { requireClient } from "../../lib/api";
+import { demo } from "../../lib/client";
+import { SuppressedSources } from "./suppressed-sources";
 
 function MemoryHeader({
   title,
@@ -137,11 +140,13 @@ export function PortraitPage() {
   const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [editing, setEditing] = useState<MemoryItem | null>(null),
+    [correction, setCorrection] = useState("");
   const items =
     query.data?.memories.filter((m) => m.source_kind === "inferred") ?? [];
   const manage = async (
     m: MemoryItem,
-    action: "confirm" | "archive" | "forget",
+    action: "confirm" | "archive" | "forget" | "replace",
   ) => {
     if (
       action === "forget" &&
@@ -155,6 +160,7 @@ export function PortraitPage() {
     setError("");
     try {
       await memoryProvider().manage(m.id, action);
+      await cache.invalidateQueries({ queryKey: ["memory-suppressed"] });
       await cache.invalidateQueries({ queryKey: ["personal-memory"] });
     } catch {
       setError("操作失败，请重试。");
@@ -165,6 +171,7 @@ export function PortraitPage() {
   return (
     <div className="memory-page">
       <MemoryHeader title="个人画像" />
+      <SuppressedSources />
       {query.data ? (
         <>
           {items.length ? (
@@ -187,8 +194,59 @@ export function PortraitPage() {
                     </small>
                   </div>
                   <p>{m.content}</p>
+                  {editing?.id === m.id && (
+                    <form
+                      className="form"
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        setBusy(true);
+                        setError("");
+                        try {
+                          const r = await requireClient().rpc(
+                            "correct_memory",
+                            {
+                              p_id: m.id,
+                              p_version: m.version,
+                              p_content: correction,
+                            },
+                          );
+                          if (r.error) throw r.error;
+                          setEditing(null);
+                          await cache.invalidateQueries({
+                            queryKey: ["personal-memory"],
+                          });
+                        } catch {
+                          setError("更正失败，请刷新后重试。");
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      <textarea
+                        aria-label="修正画像"
+                        maxLength={300}
+                        required
+                        value={correction}
+                        onChange={(e) => setCorrection(e.target.value)}
+                      />
+                      <div className="row">
+                        <Button disabled={busy}>保存更正</Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() => setEditing(null)}
+                        >
+                          取消
+                        </Button>
+                      </div>
+                    </form>
+                  )}
                   <details>
                     <summary>查看依据</summary>
+                    {m.factual_basis?.map((b, index) => (
+                      <p key={index}>{b.quote}</p>
+                    ))}
                     <p>
                       {m.relationship_id ? "来自对应关系空间" : "个人范围"} ·{" "}
                       {new Date(m.updated_at).toLocaleDateString("zh-CN")}
@@ -204,6 +262,38 @@ export function PortraitPage() {
                     ))}
                   </details>
                   <div className="memory-card-actions">
+                    {!demo &&
+                      m.related_memory &&
+                      m.confirmation_state !== "confirmed" && (
+                        <button
+                          disabled={busy || query.data.paused}
+                          onClick={async () => {
+                            const previous = query.data?.memories.find(
+                              (x) => x.id === m.related_memory,
+                            );
+                            if (
+                              await confirm(
+                                `用这条分析替换“${previous?.content ?? "关联的旧分析"}”？手填偏好保持原样。`,
+                                "替换旧分析？",
+                              )
+                            )
+                              void manage(m, "replace");
+                          }}
+                        >
+                          替换旧分析
+                        </button>
+                      )}
+                    {!demo && (
+                      <button
+                        disabled={busy || query.data.paused}
+                        onClick={() => {
+                          setEditing(m);
+                          setCorrection(m.content);
+                        }}
+                      >
+                        更正
+                      </button>
+                    )}
                     {m.confirmation_state !== "confirmed" && (
                       <button
                         disabled={busy || query.data.paused}

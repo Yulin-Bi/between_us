@@ -35,23 +35,21 @@ export function PreferenceAnalysisSetting() {
     }
   };
   return (
-    <section className="settings-group preference-analysis-settings">
-      <h2>个人偏好</h2>
-      <div className="settings-rows">
-        <label className="permission-row">
-          <span>
-            <strong>允许分析你的个人偏好</strong>
-          </span>
-          <input
-            type="checkbox"
-            role="switch"
-            aria-label="允许分析你的个人偏好"
-            checked={query.data?.analysis_enabled ?? false}
-            disabled={busy || !query.data || query.isError || query.data.paused}
-            onChange={(e) => void toggle(e.target.checked)}
-          />
-        </label>
-      </div>
+    <>
+      <label className="permission-row">
+        <span>
+          <strong>允许分析你的个人偏好</strong>
+          <small>使用你主动填写的偏好</small>
+        </span>
+        <input
+          type="checkbox"
+          role="switch"
+          aria-label="允许分析你的个人偏好"
+          checked={query.data?.analysis_enabled ?? false}
+          disabled={busy || !query.data || query.isError || query.data.paused}
+          onChange={(e) => void toggle(e.target.checked)}
+        />
+      </label>
       {(error || query.isError) && (
         <p role="alert">
           {error || "设置读取失败。"}
@@ -60,6 +58,6 @@ export function PreferenceAnalysisSetting() {
           </button>
         </p>
       )}
-    </section>
+    </>
   );
 }

@@ -8,7 +8,7 @@ import {
   type RpcClient,
 } from "./types.ts";
 
-const memories = z.array(confirmedMemorySchema).max(5).default([]);
+const memories = z.array(confirmedMemorySchema).max(11).default([]);
 const chatSchema = z.object({
   mode: z.enum(["stream", "buffered"]),
   history: z

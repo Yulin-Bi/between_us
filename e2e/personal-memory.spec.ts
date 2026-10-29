@@ -46,24 +46,24 @@ test("单题卡片滑动保存，分析开关只在狗猫与回顾即时生效",
   const before = await stored(page);
   await page.goto("/settings/ai");
   const toggle = page.getByRole("switch", { name: "允许分析你的个人偏好" });
-  await expect(toggle).not.toBeChecked();
+  await expect(toggle).toBeChecked();
   await toggle.click();
   await page
     .getByRole("dialog")
     .getByRole("button", { name: "确认", exact: true })
     .click();
-  await expect(toggle).toBeChecked();
+  await expect(toggle).not.toBeChecked();
   const after = await stored(page);
   expect(after.version).toBe(before.version);
   expect(after.entries).toEqual(before.entries);
   await page.reload();
-  await expect(toggle).toBeChecked();
+  await expect(toggle).not.toBeChecked();
   await toggle.click();
   await page
     .getByRole("dialog")
     .getByRole("button", { name: "先不", exact: true })
     .click();
-  await expect(toggle).toBeChecked();
+  await expect(toggle).not.toBeChecked();
   await page.goto("/settings/memory/portrait");
   await expect(
     page.getByRole("heading", { name: "尚未形成画像" }),
@@ -78,7 +78,7 @@ test("单题卡片滑动保存，分析开关只在狗猫与回顾即时生效",
     .getByRole("dialog")
     .getByRole("button", { name: "确认", exact: true })
     .click();
-  await expect(toggle).not.toBeChecked();
+  await expect(toggle).toBeChecked();
   expect((await stored(page)).entries).toEqual(before.entries);
 });
 

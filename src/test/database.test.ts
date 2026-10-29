@@ -263,8 +263,8 @@ describe("PostgreSQL 实际 RLS / A B C", () => {
 it('automatic permissions remain private and retired manual functions are unavailable',async()=>{
  await db.exec('reset role;update public.review_runtime set ready=true');
  await as(A,"select public.configure_review('memo',true)");
- expect((await as(B,'select * from public.ai_permissions')).rows).toHaveLength(0);
- expect((await as(C,'select * from public.ai_permissions')).rows).toHaveLength(0);
+ expect((await as(B,'select distinct owner_id from public.ai_permissions')).rows).toEqual([{owner_id:B}]);
+ expect((await as(C,'select distinct owner_id from public.ai_permissions')).rows).toEqual([{owner_id:C}]);
  await expect(as(B,`update public.ai_permissions set enabled=true where owner_id='${A}'`)).rejects.toThrow();
  await expect(as(A,"select public.set_ai_permission('memo',true)")).rejects.toThrow();
  await expect(as(A,`select public.save_insight_admin('${A}','memo',null,1,'forged',1)`)).rejects.toThrow();

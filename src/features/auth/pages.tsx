@@ -603,6 +603,12 @@ export function Settings() {
         title="个人记忆"
         description="用户偏好与个人画像"
       />
+      <FeatureRow
+        to="/settings/memory/spaces"
+        icon="spaces"
+        title="空间记忆"
+        description="共同事实与双方确认的模式"
+      />
       <div className="section-heading">
         <h2>数据与隐私</h2>
       </div>

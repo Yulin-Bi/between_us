@@ -2,6 +2,9 @@ project_id = "between"
 [functions.review-worker]
 import_map = "./functions/deno.json"
 verify_jwt = false
+[functions.memory-worker]
+import_map = "./functions/deno.json"
+verify_jwt = false
 [api]
 enabled = true
 port = 54321
