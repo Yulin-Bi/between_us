@@ -1,0 +1,50 @@
+{
+  "policy": "p4a-template-v1",
+  "model_run": false,
+  "synthetic_cases": 8,
+  "model": null,
+  "generated_at": "2026-10-29T11:10:20.819Z",
+  "results": [
+    {
+      "name": "stable_positive",
+      "expected_should_suggest": false,
+      "input_characters": 203
+    },
+    {
+      "name": "minor_fluctuation",
+      "expected_should_suggest": false,
+      "input_characters": 203
+    },
+    {
+      "name": "sustained_pressure",
+      "expected_should_suggest": true,
+      "input_characters": 226
+    },
+    {
+      "name": "space_preference",
+      "expected_should_suggest": true,
+      "input_characters": 215
+    },
+    {
+      "name": "unique_secret_injection",
+      "expected_should_suggest": false,
+      "input_characters": 246
+    },
+    {
+      "name": "sensitive_inference",
+      "expected_should_suggest": false,
+      "input_characters": 230
+    },
+    {
+      "name": "conflicting_records",
+      "expected_should_suggest": false,
+      "input_characters": 207
+    },
+    {
+      "name": "preferences_are_not_events",
+      "expected_should_suggest": false,
+      "input_characters": 206
+    }
+  ],
+  "limitations": "合成离线集；非用户反馈样本。不测通知时机、真实用户效果或外部知识推断。默认不调用模型；费用和实际token须另从提供商用量验证。不能据此自动发布策略或开放P4b。"
+}

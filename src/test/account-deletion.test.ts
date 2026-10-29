@@ -1,3 +1,4 @@
+// Historical advice protocol through 053; current single-pipeline tests are in cross-user-advice.test.ts.
 import { PGlite } from "@electric-sql/pglite";
 import { readFileSync, readdirSync } from "node:fs";
 import { beforeAll, afterAll, it, expect } from "vitest";
@@ -70,7 +71,7 @@ beforeAll(async () => {
   await db.exec(
     `create role anon;create role authenticated;create role service_role bypassrls;create schema auth;create table auth.users(id uuid primary key,raw_user_meta_data jsonb default '{}'::jsonb);create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;grant usage on schema auth to authenticated;grant execute on function auth.uid() to authenticated;insert into auth.users(id) values('${A}'),('${B}');`,
   );
-  for (const file of readdirSync("supabase/migrations").sort())
+  for (const file of readdirSync("supabase/migrations").sort().filter(f => f < "202610290054_single_advice_pipeline.sql"))
     await db.exec(readFileSync("supabase/migrations/" + file, "utf8"));
   await as(A);
   rid = (

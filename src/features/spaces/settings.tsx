@@ -29,7 +29,7 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
   const [adviceBusy, setAdviceBusy] = useState(false);
   const [adviceError, setAdviceError] = useState(false);
   const currentName = name ?? space?.name ?? "";
-  // 无设置记录 = 默认开启（与 worker 的 pending_advice_sources 同一语义）。
+  // 无设置记录 = 默认开启；同一个开关控制情绪建议及可用确认偏好的使用。
   const adviceOn =
     (advice.data ?? []).find((s) => s.relationship_id === id)?.enabled ?? true;
   const toggleAdvice = async (enabled: boolean) => {
@@ -167,7 +167,7 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
             <label className="permission-row">
               <span>
                 <strong>关系建议</strong>
-                <small>{demo ? "演示模式不可用" : "仅对此空间生效"}</small>
+                <small>{demo ? "演示模式不可用" : "结合此空间情绪与可用的确认偏好"}</small>
               </span>
               <input
                 type="checkbox"

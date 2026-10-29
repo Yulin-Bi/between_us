@@ -53,6 +53,7 @@ try{
  await sql(`create database ${database}`, 'p0-bootstrap','postgres');created=true;
  await sql(`do $$begin if not exists(select 1 from pg_roles where rolname='anon') then create role anon;end if;if not exists(select 1 from pg_roles where rolname='authenticated') then create role authenticated;end if;if not exists(select 1 from pg_roles where rolname='service_role') then create role service_role bypassrls;end if;end$$;create schema auth;create table auth.users(id uuid primary key,raw_user_meta_data jsonb default '{}');create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;grant usage on schema auth to authenticated;grant execute on function auth.uid() to authenticated;insert into auth.users(id) values(${lit(A)}),(${lit(B)});`);
  for(const file of readdirSync('supabase/migrations').sort()){
+  if(file>='202610290054_single_advice_pipeline.sql')continue; // Historical P0 protocol; current advice concurrency uses test-p4-postgres.mjs.
   if(phase==='p0a'&&file>'202610270040_ai_source_protocol.sql')continue;
   await sql(readFileSync(`supabase/migrations/${file}`,'utf8'));
  }

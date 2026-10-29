@@ -1,3 +1,4 @@
+// Historical advice protocol through 053; current single-pipeline tests are in cross-user-advice.test.ts.
 import { PGlite } from '@electric-sql/pglite';
 import { readFileSync, readdirSync } from 'node:fs';
 import { afterAll, beforeAll, expect, it } from 'vitest';
@@ -37,7 +38,7 @@ async function recall(space:string|null=rid,scene='personal_chat',owner=A){retur
 beforeAll(async()=>{
  db=new PGlite();
  await db.exec(`create role anon;create role authenticated;create role service_role bypassrls;create schema auth;create table auth.users(id uuid primary key,raw_user_meta_data jsonb default '{}');create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;grant usage on schema auth to authenticated;grant execute on function auth.uid() to authenticated;insert into auth.users(id) values('${A}'),('${B}'),('${C}');`);
- for(const file of readdirSync('supabase/migrations').sort())await db.exec(readFileSync('supabase/migrations/'+file,'utf8'));
+ for(const file of readdirSync('supabase/migrations').sort().filter(f => f < '202610290054_single_advice_pipeline.sql'))await db.exec(readFileSync('supabase/migrations/'+file,'utf8'));
  await as(A);
  rid=(await db.query<{v:{id:string}}>(`select public.relationship_action('create','{"name":"AB synthetic","type":"friend"}') v`)).rows[0].v.id;
  other=(await db.query<{v:{id:string}}>(`select public.relationship_action('create','{"name":"AC synthetic","type":"friend"}') v`)).rows[0].v.id;
@@ -154,14 +155,12 @@ it('all new privileged RPCs are denied to clients and service_role cannot direct
  await root();await db.exec('set role anon');await expect(db.query('select public.list_own_memories()')).rejects.toThrow();
 });
 
-it('additional cross-user permission does not purge the underlying personal memory and source categories are enforced',async()=>{
+it('P4 uses the existing advice switch and generic recall cannot open inference sharing',async()=>{
  await baseline();const n=await note();await consent();const {mid}=await memory(n);
  await as(A);await db.query("select public.manage_memory($1,'confirm')",[mid]);
- await consent(A,'cross_user_advice',rid,['personal_items']);
+ await as(A);await db.query("select public.set_advice_setting($1,true)",[rid]);
  expect((await recall()).map(x=>x.id)).toContain(mid);
  expect(await recall(rid,'cross_user_advice')).toEqual([]);
- await consent(A,'cross_user_advice',rid,['private_notes']);
- expect((await recall(rid,'cross_user_advice')).map(x=>x.id)).toContain(mid);
  await consent(A,'cross_user_advice',rid,['private_notes'],false);
  expect((await recall()).map(x=>x.id)).toContain(mid);
 });

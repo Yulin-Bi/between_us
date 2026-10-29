@@ -14,6 +14,7 @@ import { useSpaces } from "../spaces/service";
 import { useConfirm } from "../../components/confirmation";
 import { demo } from "../../lib/client";
 import { requireClient } from "../../lib/api";
+import { AdviceFeedback } from "../insights/feedback";
 
 /** 24 小时内截止的待办（本地提醒用）。 */
 function useDueTodos() {
@@ -188,6 +189,7 @@ function SuggestionCarousel({
                   暂不需要
                 </Button>
               </div>
+              <AdviceFeedback adviceId={item.id} />
             </section>
           </div>
         ))}
@@ -389,6 +391,7 @@ export function PersonalHub() {
                       来自{spaceName(item.relationship_id)} ·{" "}
                       {new Date(item.created_at).toLocaleDateString("zh-CN")}
                     </small>
+                    <AdviceFeedback adviceId={item.id} />
                   </div>
                 </div>
               </article>

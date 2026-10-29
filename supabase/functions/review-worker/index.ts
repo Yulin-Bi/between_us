@@ -5,9 +5,9 @@ import { ApiError } from '../_shared/errors.ts';
 import { generateContinuousReview } from '../_shared/review-context.ts';
 import { SupabaseMemoryProvider } from '../_shared/memory/supabase-provider.ts';
 import { buildMemoryContext, validatePersonalOutput } from '../_shared/memory/context-builder.ts';
+import { runAdviceBatch } from '../_shared/advice/worker.ts';
 
 const jobSchema=z.object({id:z.uuid(),token:z.uuid()});
-const adviceContextSchema=z.object({emotions:z.array(z.object({content:z.string(),mood:z.string()})).min(1).max(50)});
 // Machine-only endpoint. User JWTs do not authorize scheduler access.
 Deno.serve(async req=>{
  if(req.method!=='POST')return new Response(null,{status:405});
@@ -42,26 +42,8 @@ Deno.serve(async req=>{
    failed++;
   }
  }
- // Durable events are acknowledged only with the checked commit, including null advice.
- // A page is bounded at 50; later pages remain pending for the next eligible daily run.
- let adviceGenerated=0;
- for(let index=0;index<2;index++){
-  const claimed=await db.rpc('claim_advice_job',{p_limit:50});
-  if(claimed.error||!claimed.data)break;
-  const job=jobSchema.parse(claimed.data);
-  try{
-   const input=await db.rpc('advice_job_context',{p_job:job.id,p_token:job.token});
-   if(input.error)throw new ApiError('FORBIDDEN');
-   const context=adviceContextSchema.parse(input.data);
-   const advice=await createLLMProvider().relationshipAdvice(context);
-   const saved=await db.rpc('publish_relationship_advice',{
-    p_job:job.id,p_token:job.token,p_title:advice?.title??null,p_body:advice?.body??null});
-   if(saved.error)throw new ApiError('CONFLICT');
-   if(saved.data&&advice)adviceGenerated++;
-  }catch{
-   await db.rpc('fail_advice_job',{p_job:job.id,p_token:job.token});
-  }
- }
+ // One pipeline; the context RPC includes available preferences or an empty list.
+ const advice=await runAdviceBatch(db,createLLMProvider);
  // P0 governance cleanup only. Extraction/embeddings remain disabled until P3.
  const cleanup=await db.rpc('purge_memory_batch',{p_limit:100});
  const memoryPurged=cleanup.error?0:cleanup.data;
@@ -90,5 +72,5 @@ Deno.serve(async req=>{
    }
   }
  }catch{/* best-effort */}
- return Response.json({done,skipped,failed,adviceGenerated,deletions,memoryPurged});
+ return Response.json({done,skipped,failed,adviceGenerated:advice.published,adviceFailed:advice.failed,deletions,memoryPurged});
 });

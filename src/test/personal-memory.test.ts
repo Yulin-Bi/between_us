@@ -255,7 +255,8 @@ it("one global preference grant covers confirmed preferences in future scenes wh
     "insert into public.relationship_members(relationship_id,user_id) values($1,$2)",
     [space.id, b],
   );
-  expect(await recall(a, space.id, "cross_user_advice")).toHaveLength(1);
+  // P4 uses a versioned opt-in and scheduled job; generic recall cannot bypass it.
+  expect(await recall(a, space.id, "cross_user_advice")).toEqual([]);
   expect(await recall(a, space.id, "negotiation")).toHaveLength(1);
   await as(a);
   await db.query("select public.set_advice_setting($1,false)", [space.id]);

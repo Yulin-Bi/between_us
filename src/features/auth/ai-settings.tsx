@@ -33,6 +33,11 @@ function AdviceSettingsSection() {
   ).length;
 
   const openDialog = () => {
+    if (settings.isError || spaces.error) {
+      void settings.refetch();
+      void spaces.refresh();
+      return;
+    }
     const current = new Set(
       activeSpaces.filter((s) => !disabledSet.has(s.id)).map((s) => s.id),
     );
@@ -65,11 +70,12 @@ function AdviceSettingsSection() {
         type="button"
         className="permission-row memory-space-setting"
         onClick={openDialog}
+        disabled={demo || busy || settings.isLoading || spaces.loading}
       >
         <span>
           <strong>关系建议</strong>
           <small>
-            {settings.isError
+            {settings.isError || spaces.error
               ? "设置状态读取失败 · 点击重试"
               : enabledCount > 0
                 ? `为对方提供关怀建议 · 已开启 ${enabledCount} 个空间`
@@ -89,7 +95,10 @@ function AdviceSettingsSection() {
         <div className="form">
           <h2 id="advice-setting-title">关系建议</h2>
           <p className="tiny-label">
-            开启后，狗猫会分析你在该空间的情绪记录，在需要时给对方一条关怀建议。
+            开启后，狗猫会结合你在该空间的情绪记录和可用的确认偏好，在需要时给对方一般性的关怀建议。
+          </p>
+          <p className="tiny-label">
+            原文和个人画像不会公开；对方仍可能从建议推断笼统状态，你可以随时关闭。
           </p>
           {activeSpaces.map((space) => (
             <label className="permission-row" key={space.id}>
