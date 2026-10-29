@@ -7,11 +7,10 @@ import {
   validatePersonalOutput,
 } from "../_shared/memory/context-builder.ts";
 import type { RpcClient } from "../_shared/memory/types.ts";
-import { legacyChat } from "./legacy.ts";
 
 const schema = z
   .object({
-    requestId: z.uuid().optional(),
+    requestId: z.uuid(),
     relationshipId: z.uuid(),
     threadId: z.uuid().optional(),
     message: z.string().trim().min(1).max(2000),
@@ -47,7 +46,6 @@ export async function handlePersonalChat(
 ) {
   const input = schema.parse(await req.json());
   const requestId = input.requestId;
-  if (!requestId) return legacyChat(req, input, deps);
   const claimed = await deps.user.rpc("begin_chat_request", {
     p_request: requestId,
     p_relationship: input.relationshipId,
@@ -144,7 +142,7 @@ export async function handlePersonalChat(
         let full = "";
         for await (const delta of deps
           .provider()
-          .personalStream(prompt, "chat", signal)) {
+          .personalStream(prompt, signal)) {
           if (signal.aborted) return;
           full += delta;
           if (full.length > 8000) throw new ApiError("MODEL_UNAVAILABLE", 502);

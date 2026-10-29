@@ -190,7 +190,8 @@ it("todo changes never consume model quota", async () => {
 it("raw analysis does not enable or overwrite the manual preference control", async () => {
   await fixture();
   await as();
-  await v("select public.save_personal_preferences($1,false,0) v", [
+  await v("select public.set_personal_preference_analysis(false) v");
+  await v("select public.save_personal_preference_answers($1,0,true) v", [
     { care: "manual preference" },
   ]);
   await grant();
@@ -330,7 +331,8 @@ it("an identical candidate merges exact-scope evidence; confirmed preferences ca
     ),
   ).toBe(2);
   await as();
-  await v("select public.save_personal_preferences($1,true,0) v", [
+  await v("select public.set_personal_preference_analysis(true) v");
+  await v("select public.save_personal_preference_answers($1,0,true) v", [
     { care: "explicit manual value" },
   ]);
   await memo("synthetic conflicting evidence");
@@ -488,7 +490,8 @@ it("expiry archives inferred memory while leaving a confirmed questionnaire pref
     [mid],
   );
   await as();
-  await v("select public.save_personal_preferences($1,true,0) v", [
+  await v("select public.set_personal_preference_analysis(true) v");
+  await v("select public.save_personal_preference_answers($1,0,true) v", [
     { care: "manual persistent" },
   ]);
   await root();
@@ -1051,7 +1054,8 @@ it("rate-limited negotiation start rolls back its claim and memory snapshot", as
 it("negotiation receives limited signals, never raw preferences or drafts, and duplicate claims never regenerate", async () => {
   await fixture();
   await as();
-  await v("select public.save_personal_preferences($1,true,0) v", [
+  await v("select public.set_personal_preference_analysis(true) v");
+  await v("select public.save_personal_preference_answers($1,0,true) v", [
     {
       conflict: "先冷静一下，再回来聊",
       tone: "温柔一点，给我鼓励",
@@ -1071,7 +1075,8 @@ it("negotiation receives limited signals, never raw preferences or drafts, and d
 it("preference withdrawal during negotiation rejects the old proposal commit", async () => {
   await fixture();
   await as();
-  await v("select public.save_personal_preferences($1,true,0) v", [
+  await v("select public.set_personal_preference_analysis(true) v");
+  await v("select public.save_personal_preference_answers($1,0,true) v", [
     { tone: "温柔一点，给我鼓励" },
   ]);
   const n = await ready(),
@@ -1086,7 +1091,8 @@ it("preference withdrawal during negotiation rejects the old proposal commit", a
 it("negotiation commits record memory dependencies and subsequent withdrawal stops AI reuse", async () => {
   await fixture();
   await as();
-  await v("select public.save_personal_preferences($1,true,0) v", [
+  await v("select public.set_personal_preference_analysis(true) v");
+  await v("select public.save_personal_preference_answers($1,0,true) v", [
     { tone: "温柔一点，给我鼓励" },
   ]);
   const n = await ready(),

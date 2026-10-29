@@ -93,7 +93,7 @@ async function fixture() {
   await sql(
     user(
       owner,
-      `select public.save_personal_preferences('{"tone":"synthetic concise"}',true,0)`,
+      `select public.set_personal_preference_analysis(true);select public.save_personal_preference_answers('{"tone":"synthetic concise"}',0,true)`,
     ),
   );
   return { owner, rid, id };
@@ -237,8 +237,6 @@ try {
     const state = JSON.parse(await pending);
     assert.equal(state.status, "completed");
     assert.equal(state.answer, "synthetic answer");
-      const legacy=JSON.parse(await sql(user(f.owner,`select public.legacy_chat_context_history(${lit(f.rid)},${lit(state.threadId)})`)));
-      assert.deepEqual(legacy.messages.map(x=>x.role),["user"]);
   });
   await test("finish committed before withdrawal remains history while its future context is invalid", async () => {
     const f = await claimed(),

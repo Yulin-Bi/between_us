@@ -1,4 +1,4 @@
-﻿import { spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
@@ -161,7 +161,6 @@ try {
     "edit",
     "delete",
     "profile",
-    "legacy",
     "membership",
     "feedback",
   ])
@@ -169,7 +168,7 @@ try {
       const f = await prepared();
       let mutation;
       if (kind === "withdraw")
-        mutation = `set local role authenticated;set local "request.jwt.claim.sub"=${lit(f.a)};select public.set_cross_user_advice(${lit(f.rid)},false)`;
+        mutation = `set local role authenticated;set local "request.jwt.claim.sub"=${lit(f.a)};select public.set_advice_setting(${lit(f.rid)},false)`;
       else if (kind === "edit")
         mutation = `update public.private_notes set content='changed' where owner_id=${lit(f.a)}`;
       else if (kind === "delete")
@@ -213,7 +212,7 @@ try {
     const f = await prepared(),
       p = await hold(finish(f));
     const withdrawn = sql(
-      user(f.a, `select public.set_cross_user_advice(${lit(f.rid)},false)`),
+      user(f.a, `select public.set_advice_setting(${lit(f.rid)},false)`),
       "p4-withdraw",
     );
     await waiting("p4-withdraw");

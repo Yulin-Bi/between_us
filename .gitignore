@@ -19,3 +19,6 @@ android
 /playwright-report/
 /playwright/.cache/
 
+
+# 构建产物
+tsconfig.tsbuildinfo

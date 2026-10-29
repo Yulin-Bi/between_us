@@ -98,17 +98,9 @@ try{
   await sql(`delete from public.relationship_members where relationship_id=${lit(rid)} and user_id=${lit(B)};insert into public.relationship_members(relationship_id,user_id) values(${lit(rid)},${lit(B)});`);
   assert.equal(await finish(j,null),false);
  });
- if(phase==='all')await test('a memory write waiting behind a consent withdrawal fails closed',async()=>{
-  const rid=await fixture();await insert(rid);
-  await sql(user(A,`select public.set_memory_consent('profile_memory',true,${lit(rid)},array['private_notes'],'2000-01-01')`));
-  const e=await scalar("select public.claim_memory_event()");assert(e);
-  const held=launch(database,'p0-memory-revoke');held.child.stdin.write(`begin;set local role authenticated;set local "request.jwt.claim.sub"=${lit(A)};select public.set_memory_consent('profile_memory',false,${lit(rid)},array['private_notes']);select 'MEMORY_REVOKE_HELD';\n`);await held.waitFor('MEMORY_REVOKE_HELD');
-  const pending=sql(`select public.commit_memory_event(${lit(e.id)},${lit(e.token)},'synthetic','preference')`,'p0-waiting-memory').then(v=>({ok:true,value:v}),e=>({ok:false,error:e}));
-  await waitForLock('p0-waiting-memory');held.child.stdin.end('commit;');await held.done;
-  const result=await pending;assert.equal(result.ok,false);assert.match(String(result.error),/STALE_CONTEXT/);
-  assert.equal(await scalar('select to_jsonb(count(*)::int) from private.memory_units'),0);
- });
- await test('actual PostgreSQL privileges deny raw memory reads and client worker calls',async()=>{
+ // memory-under-withdrawal concurrency is covered by test-p3-postgres.mjs
+  // through the live extraction claim/finish path.
+  await test('actual PostgreSQL privileges deny raw memory reads and client worker calls',async()=>{
   await assert.rejects(sql(`set role service_role;select * from private.${phase==='all'?'memory_units':'source_revisions'}`),/permission denied/);
   await assert.rejects(sql(user(A,'select public.claim_advice_job()')),/permission denied/);
   await assert.rejects(sql('set role anon;select public.claim_advice_job()'),/permission denied/);

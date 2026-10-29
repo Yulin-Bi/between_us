@@ -99,7 +99,7 @@ Deno.test(
         });
       let rejected = false;
       try {
-        await createLLMProvider().personal({});
+        await createLLMProvider().adviceSignal({});
       } catch {
         rejected = true;
       }
@@ -107,7 +107,7 @@ Deno.test(
       Deno.env.delete("DEEPSEEK_API_KEY");
       rejected = false;
       try {
-        await createLLMProvider().personal({});
+        await createLLMProvider().adviceSignal({});
       } catch (e) {
         rejected = e instanceof Error && e.message === "MODEL_NOT_CONFIGURED";
       }
@@ -124,9 +124,6 @@ Deno.test(
 );
 // Test-only mock. Never imported by deployed handlers and never selected by an env switch.
 class MockLLMProvider implements LLMProvider {
-  async personal() {
-    return "TEST ONLY";
-  }
   async *personalStream() {
     yield "TEST ONLY";
   }
@@ -156,7 +153,7 @@ Deno.test(
     try {
       let failed = false;
       try {
-        await new OpenAIProvider().personal({});
+        await new OpenAIProvider().adviceSignal({});
       } catch (error) {
         failed =
           error instanceof Error && error.message === "MODEL_NOT_CONFIGURED";
@@ -233,15 +230,6 @@ Deno.test(
     }
   },
 );
-
-Deno.test('private reflection uses isolated purpose and validates transport without network',async()=>{
- const original=globalThis.fetch;const previous=['DEEPSEEK_API_KEY','DEEPSEEK_MODEL'].map(name=>Deno.env.get(name));
- try{
-  Deno.env.set('DEEPSEEK_API_KEY','test-placeholder');Deno.env.set('DEEPSEEK_MODEL','test-model');
-  globalThis.fetch=async(_url,init)=>{const request=JSON.parse(String(init?.body));assert(request.messages[0].content.includes('结果仅本人可见'));assert(request.messages[0].content.includes('私人回顾'));return Response.json({choices:[{finish_reason:'stop',message:{content:'测试回顾'}}]});};
-  assert(await new DeepSeekProvider().personal({records:[{content:'synthetic fixture'}]},'reflection')==='测试回顾');
- }finally{globalThis.fetch=original;['DEEPSEEK_API_KEY','DEEPSEEK_MODEL'].forEach((name,index)=>{const value=previous[index];if(value===undefined)Deno.env.delete(name);else Deno.env.set(name,value);});}
-});
 
 Deno.test('advice has one finite-signal transport with optional preferences',async()=>{
  const original=globalThis.fetch;const names=['DEEPSEEK_API_KEY','DEEPSEEK_MODEL'],previous=names.map(n=>Deno.env.get(n));

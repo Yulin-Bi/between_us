@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { ApiError } from "../errors.ts";
-import type { MemoryProvider } from "./provider.ts";
 import {
   confirmedMemorySchema,
   type ChatLease,
@@ -27,7 +26,7 @@ const reviewSchema = z.object({
   period_end: z.string(),
   confirmed_memories: memories,
 });
-export class SupabaseMemoryProvider implements MemoryProvider {
+export class SupabaseMemoryProvider {
   constructor(private db: RpcClient) {}
   private async read(name: string, args: Record<string, unknown>) {
     const result = await this.db.rpc(name, args);

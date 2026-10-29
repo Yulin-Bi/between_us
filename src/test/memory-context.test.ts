@@ -40,7 +40,8 @@ async function fixture(enabled = true) {
       `select public.relationship_action('create','{"name":"synthetic","type":"friend"}') v`,
     )
   ).id;
-  await v("select public.save_personal_preferences($1,$2,0) v", [
+  await v("select public.set_personal_preference_analysis($1) v", [enabled]);
+  await v("select public.save_personal_preference_answers($1,0,true) v", [
     {
       care: "先听我说",
       conflict: "暂停片刻",
@@ -48,7 +49,6 @@ async function fixture(enabled = true) {
       avoid: "不要说教",
       focus: "规律休息",
     },
-    enabled,
   ]);
   await root();
   await db.query(
@@ -150,7 +150,8 @@ it("off grant never enters the memory-body branch; original chat still commits",
 it("only this owner's confirmed questionnaire entries enter chat; request replays do not charge or expose lease", async () => {
   await fixture();
   await as(peer);
-  await v("select public.save_personal_preferences($1,true,0) v", [
+  await v("select public.set_personal_preference_analysis(true) v");
+  await v("select public.save_personal_preference_answers($1,0,true) v", [
     { care: "PEER SECRET" },
   ]);
   const request = await begin();
@@ -286,29 +287,6 @@ it("withdrawal invalidates memory-derived history and descendants without deleti
     ]),
   ).toBe(false);
 });
-it("legacy streaming excludes memory-derived history while current clients can use its checked snapshot", async () => {
-  await fixture();
-  const request = await begin();
-  const result = await finish(request);
-  await as();
-  const full = await v<{ messages: { role: string }[] }>(
-    "select public.chat_context_history($1,$2) v",
-    [rid, result.threadId],
-  );
-  expect(full.messages.map((x) => x.role)).toEqual(["user", "assistant"]);
-  const legacy = await v<{ snapshot_id: string; messages: { role: string }[] }>(
-    "select public.legacy_chat_context_history($1,$2) v",
-    [rid, result.threadId],
-  );
-  expect(legacy.messages.map((x) => x.role)).toEqual(["user"]);
-  await root();
-  expect(
-    await v(
-      "select cardinality(history_ids)::int v from private.chat_input_snapshots where id=$1",
-      [legacy.snapshot_id],
-    ),
-  ).toBe(1);
-});
 it("cancel before commit prevents writes; cancel after commit returns the saved result", async () => {
   await fixture();
   const first = await begin();
@@ -374,7 +352,7 @@ it("deleted threads cannot be resurrected through result recovery", async () => 
   expect(await status(request.id)).toMatchObject({ status: "unavailable" });
   expect((await begin(request.id)).claim.claimed).toBe(false);
 });
-it("service callers cannot forge a legacy snapshot or read private ledgers", async () => {
+it("service callers cannot forge a chat snapshot or read private ledgers", async () => {
   await fixture();
   const request = await begin();
   await root();

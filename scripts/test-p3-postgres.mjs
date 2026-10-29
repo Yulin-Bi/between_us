@@ -296,7 +296,7 @@ try {
     await sql(
       user(
         f.owner,
-        `select public.save_personal_preferences('{"tone":"温柔一点，给我鼓励"}',true,0)`,
+        `select public.set_personal_preference_analysis(true);select public.save_personal_preference_answers('{"tone":"温柔一点，给我鼓励"}',0,true)`,
       ),
     );
     const nid = randomUUID(),

@@ -259,68 +259,6 @@ Deno.test(
   },
 );
 Deno.test(
-  "older clients without requestId keep the checked non-memory SSE path",
-  async () => {
-    const fixture = setup(),
-      wait = gate();
-    const body = await fixture.req.json();
-    delete body.requestId;
-    const calls: string[] = [];
-    const user: RpcClient = {
-      async rpc(name) {
-        calls.push(name);
-        return {
-          data:
-        name === "legacy_chat_context_history"
-              ? { snapshot_id: uuid(), messages: [] }
-              : null,
-          error: null,
-        };
-      },
-    };
-    const admin: RpcClient = {
-      async rpc(name) {
-        calls.push(name);
-        return { data: fixture.answer.threadId, error: null };
-      },
-    };
-    const provider: ChatModel = {
-      async *personalStream(context) {
-        assert(!JSON.stringify(context).includes("confirmed_preferences"));
-        yield "一段";
-        await wait.promise;
-        yield "回复";
-      },
-    };
-    const req = new Request("http://test/chat", {
-      method: "POST",
-      body: JSON.stringify(body),
-    });
-    const response = await handlePersonalChat(req, {
-      ownerId: fixture.ownerId,
-      user,
-      admin,
-      provider: () => provider,
-    });
-    const reader = response.body!.getReader(),
-      decoder = new TextDecoder();
-    assert(
-      decoder.decode((await reader.read()).value).includes('"type":"delta"'),
-    );
-    assert(!calls.includes("save_chat_with_context"));
-    wait.open();
-    let rest = "";
-    for (;;) {
-      const part = await reader.read();
-      if (part.done) break;
-      rest += decoder.decode(part.value);
-    }
-    assert(rest.includes('"type":"done"'));
-    assert(!calls.includes("begin_chat_request"));
-    assert(!calls.includes("chat_request_context"));
-  },
-);
-Deno.test(
   "full review cycle is batched without preferences as facts; final synthesis has preferences",
   async () => {
     const inputs: Record<string, unknown>[] = [];

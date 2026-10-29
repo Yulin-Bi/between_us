@@ -133,7 +133,7 @@ it("one default-on advice switch controls both paths without an additional conse
   ).toBe(false);
   await as(c);
   await expect(
-    v("select public.set_cross_user_advice($1,true,null) v", [rid]),
+    v("select public.set_memory_consent('cross_user_advice',true,$1,array['private_notes']) v", [rid]),
   ).rejects.toThrow("FORBIDDEN");
   await consent();
   expect(
@@ -456,9 +456,9 @@ it("retired enhancement grants neither block advice nor appear as a second contr
   );
   expect(rows.find((x) => x.purpose === "cross_user_advice")).toBeUndefined();
 });
-it("legacy enhancement RPCs only alias the existing switch and create no second consent", async () => {
+it("cross_user_advice consent routing only flips the existing switch and creates no second consent", async () => {
   await as(a);
-  await v("select public.set_cross_user_advice($1,false,null) v", [rid]);
+  await v("select public.set_memory_consent('cross_user_advice',false,$1,array['private_notes']) v", [rid]);
   await root();
   expect(
     await v(

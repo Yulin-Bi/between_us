@@ -25,10 +25,12 @@ async function state() {
   return value<PersonalMemory>("select public.get_personal_memory() v");
 }
 async function save(answers: object, enabled = true, version?: number) {
-  return value<PersonalMemory>(
-    "select public.save_personal_preferences($1,$2,$3) v",
-    [answers, enabled, version ?? (await state()).version],
+  await value<PersonalMemory>(
+    "select public.save_personal_preference_answers($1,$2,true) v",
+    [answers, version ?? (await state()).version],
   );
+  await value("select public.set_personal_preference_analysis($1) v", [enabled]);
+  return state();
 }
 async function recall(
   uid: string,
@@ -37,7 +39,7 @@ async function recall(
 ) {
   await root();
   return value<{ id: string; content: string }[]>(
-    "select public.recall_memory($1,$2,$3) v",
+    "select (private.capture_personal_memory($1,$2,$3,now()+interval '1 hour')->'memories') v",
     [uid, space, scene],
   );
 }
@@ -189,7 +191,6 @@ it("answers save with analysis off; one global opt-in maps confirmed entries wit
   ).toBe(0);
 });
 it("A/B and service role cannot read each other's private answers or bypass the management RPC", async () => {
-  const a = await user();
   const saved = await save({ tone: "synthetic private preference" });
   const b = await user();
   expect((await state()).entries).toEqual([]);
@@ -200,9 +201,6 @@ it("A/B and service role cannot read each other's private answers or bypass the 
     db.query("select public.manage_memory($1,'forget')", [
       saved.memories[0].id,
     ]),
-  ).rejects.toThrow();
-  await expect(
-    db.query("select public.recall_memory($1,null,'personal_chat')", [a]),
   ).rejects.toThrow();
   await root();
   await db.exec("set role service_role");
@@ -243,9 +241,10 @@ it("edits invalidate old memory and descendants; unchanged saves do not duplicat
   ).toBe(false);
   expect((await recall(uid)).some((m) => m.id === mid)).toBe(false);
 });
-it("one global preference grant covers confirmed preferences in future scenes while the old advice off switch still wins", async () => {
+it("one global preference grant keeps confirmed preferences visible while the old advice off switch gates the pipeline", async () => {
   const a = await user();
   await save({ conflict: "synthetic confirmed preference" });
+  expect(await recall(a)).toHaveLength(1);
   const space = await value<{ id: string }>(
     'select public.relationship_action(\'create\',\'{"name":"synthetic","type":"friend"}\') v',
   );
@@ -255,12 +254,17 @@ it("one global preference grant covers confirmed preferences in future scenes wh
     "insert into public.relationship_members(relationship_id,user_id) values($1,$2)",
     [space.id, b],
   );
-  // P4 uses a versioned opt-in and scheduled job; generic recall cannot bypass it.
-  expect(await recall(a, space.id, "cross_user_advice")).toEqual([]);
-  expect(await recall(a, space.id, "negotiation")).toHaveLength(1);
+  // 场景门禁（建议管线、协商信号）由 cross-user-advice / memory-extraction 套件验证。
+  expect(
+    await value("select private.advice_subject_allowed($1,$2) v", [a, space.id]),
+  ).toBe(true);
   await as(a);
   await db.query("select public.set_advice_setting($1,false)", [space.id]);
-  expect(await recall(a, space.id, "cross_user_advice")).toEqual([]);
+  await root();
+  expect(
+    await value("select private.advice_subject_allowed($1,$2) v", [a, space.id]),
+  ).toBe(false);
+  expect(await recall(a)).toHaveLength(1);
 });
 it("opt-out stops recall and clears derived bodies, but retains editable answers", async () => {
   const uid = await user();
