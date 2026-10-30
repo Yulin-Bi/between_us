@@ -27,6 +27,253 @@
 .memory-header h1 {
   margin-top: 12px;
 }
+.memory-intro {
+  max-width: 36em;
+  color: var(--secondary);
+  font-size: 14px;
+  line-height: 1.85;
+  margin: 10px 0 26px;
+  text-wrap: pretty;
+}
+.memory-kicker {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 25px;
+  font-size: 12px;
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+}
+.memory-overview,
+.memory-space-list {
+  display: grid;
+  gap: 16px;
+}
+.memory-overview-card,
+.memory-space-card {
+  display: block;
+  min-width: 0;
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--surface);
+  color: var(--text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.memory-overview-portrait {
+  background: var(--tint);
+}
+.memory-overview-card h2,
+.memory-space-card h2 {
+  margin: 18px 0 8px;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.memory-overview-card > p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  white-space: pre-line;
+  font-size: 14px;
+  line-height: 1.85;
+  color: var(--secondary);
+  margin: 0 0 20px;
+}
+.memory-overview-topline,
+.memory-space-topline,
+.memory-overview-meta,
+.memory-space-summary,
+.memory-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.memory-overview-topline,
+.memory-space-topline {
+  color: var(--secondary);
+  font-size: 12px;
+}
+.memory-overview-topline > span,
+.memory-overview-meta > span,
+.memory-section-heading > span,
+.memory-section-heading > a,
+.memory-category {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.memory-overview-meta {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+.memory-pending-count {
+  color: var(--accent);
+  font-weight: 600;
+}
+.memory-source-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 22px 3px;
+  margin-top: 12px;
+  color: var(--secondary);
+  font-size: 12px;
+  line-height: 1.85;
+}
+.memory-source-note > svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+.memory-source-note strong {
+  color: var(--text);
+  font-weight: 500;
+  font-size: 13px;
+}
+.memory-source-note p {
+  margin: 3px 0 0;
+}
+.memory-source-note a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.memory-space-card h2 {
+  font-size: 20px;
+}
+.memory-space-summary {
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--secondary);
+  margin-top: 18px;
+}
+.memory-space-card > small {
+  display: block;
+  color: var(--secondary);
+  font-size: 11px;
+  margin-top: 12px;
+}
+.memory-section-heading {
+  font-size: 12px;
+  color: var(--secondary);
+  padding: 4px 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+.memory-section-heading > a {
+  min-height: 44px;
+}
+.memory-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.memory-empty-panel,
+.memory-loading {
+  padding: 36px 24px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--surface);
+  margin: 20px 0;
+}
+.memory-empty-panel > svg {
+  color: var(--accent);
+  margin-bottom: 18px;
+}
+.memory-empty-panel h2 {
+  font-size: 19px;
+  line-height: 1.6;
+  font-weight: 500;
+  margin: 0 0 12px;
+}
+.memory-empty-panel p {
+  font-size: 14px;
+  line-height: 1.9;
+  color: var(--secondary);
+  margin: 0 0 22px;
+}
+.memory-loading p {
+  color: var(--secondary);
+  font-size: 13px;
+  margin-top: 24px;
+}
+.memory-loading-line {
+  display: block;
+  height: 12px;
+  background: var(--tint);
+  border-radius: 4px;
+  margin-bottom: 12px;
+}
+.memory-loading-line:nth-child(2) {
+  width: 68%;
+}
+.memory-category {
+  font-size: 12px;
+  color: var(--accent);
+}
+.memory-confirmation {
+  font-size: 11px;
+  color: var(--secondary);
+}
+.memory-confirmation.is-confirmed {
+  color: var(--accent);
+}
+.memory-evidence summary {
+  min-height: 44px;
+  box-sizing: border-box;
+  align-content: center;
+}
+.memory-evidence blockquote {
+  margin: 12px 0;
+  border-left: 2px solid var(--line);
+  padding-left: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.memory-evidence > a {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+}
+.memory-action-note {
+  font-size: 11px;
+  color: var(--secondary);
+  line-height: 1.6;
+}
+.memory-refresh {
+  display: block;
+  min-height: 44px;
+  margin: 0 auto;
+  padding: 0 16px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  color: var(--accent);
+  cursor: pointer;
+}
+.memory-page button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.memory-overview-card:focus-visible,
+.memory-space-card:focus-visible,
+.memory-page button:focus-visible,
+.memory-page summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+@media (min-width: 640px) {
+  .memory-overview,
+  .memory-space-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 .memory-entry-list {
   display: grid;
   gap: 12px;
@@ -63,8 +310,8 @@
   margin-bottom: 16px;
 }
 .preference-progress button {
-  width: 34px;
-  min-height: 34px;
+  width: 44px;
+  min-height: 44px;
   display: grid;
   place-items: center;
   background: none;
@@ -225,24 +472,56 @@
 }
 .memory-card-actions {
   display: flex;
-  gap: 18px;
+  gap: 6px;
+  align-items: center;
   flex-wrap: wrap;
   border-top: 1px solid var(--line);
   margin-top: 12px;
   padding-top: 12px;
 }
 .memory-card-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 60px;
+  min-height: 44px;
   background: none;
   border: 0;
   font: inherit;
   color: var(--accent);
-  font-size: 12px;
-  padding: 6px 0;
+  font-size: 13px;
+  padding: 10px 12px;
+  border-radius: 10px;
   cursor: pointer;
 }
+.memory-card-actions .memory-primary-action {
+  background: var(--tint);
+}
+.shared-pattern-card > p {
+  font-size: 16px;
+  margin-block: 22px 12px;
+}
 .portrait-empty {
-  padding: 70px 16px;
+  padding: 40px 20px;
   text-align: center;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+}
+.portrait-empty > p {
+  color: var(--secondary);
+  font-size: 14px;
+  line-height: 1.9;
+  margin: 12px 0 24px;
+}
+.portrait-permission-link {
+  display: block;
+  min-height: 44px;
+  align-content: center;
+  font-size: 12px;
+  margin-top: 10px;
+  color: var(--secondary);
 }
 .portrait-empty > span {
   display: inline-grid;

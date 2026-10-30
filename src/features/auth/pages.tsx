@@ -607,7 +607,7 @@ export function Settings() {
         to="/settings/memory/spaces"
         icon="spaces"
         title="空间记忆"
-        description="共同事实与双方确认的模式"
+        description="从共同经历中形成的相处模式"
       />
       <div className="section-heading">
         <h2>数据与隐私</h2>

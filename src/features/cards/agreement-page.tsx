@@ -137,6 +137,8 @@ export function AgreementsPage() {
         });
       await cache.invalidateQueries({ queryKey: ["agreements-page"] });
       await cache.invalidateQueries({ queryKey: ["space-summary"] });
+      await cache.invalidateQueries({ queryKey: ["shared-memory"] });
+      await cache.invalidateQueries({ queryKey: ["shared-memory-overview"] });
     } catch (e) {
       setError(e instanceof Error ? e.message : "更新失败，请重试。");
     } finally {
@@ -276,7 +278,7 @@ export function AgreementsPage() {
       <div className="card about-completion">
         <h3>关于完成状态</h3>
         <p>
-          来自小邀请的轻约定需要两个人各自完成。来自协商提案的是共享任务，两者视觉统一，但操作规则不同。
+          小邀请需要两个人分别标记完成；协商方案经双方同意后，会作为已达成的约定留在这里。
           {demo ? "演示不会模拟另一方同意或生成共同约定。" : ""}
         </p>
       </div>

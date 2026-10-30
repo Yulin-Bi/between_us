@@ -17,7 +17,16 @@ export function useNotes(id: string) {
   const { data, update, user } = useApp();
   const client = useQueryClient();
   const key = ["notes", user, id];
-  const validId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+  const refresh = () =>
+    Promise.all([
+      client.invalidateQueries({ queryKey: key }),
+      client.invalidateQueries({
+        queryKey: ["emotion-count", user, id],
+        refetchType: "all",
+      }),
+    ]);
+  const validId =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
   const query = useQuery({
     queryKey: key,
     enabled: !demo && !!user && validId,
@@ -56,7 +65,7 @@ export function useNotes(id: string) {
             .from("private_notes")
             .insert({ ...value, relationship_id: id });
       if (error) throw Error("保存失败");
-      await client.invalidateQueries({ queryKey: key });
+      await refresh();
     },
     remove: async (noteId: string) => {
       if (demo) {
@@ -75,7 +84,7 @@ export function useNotes(id: string) {
         .eq("relationship_id", id)
         .eq("owner_id", user!);
       if (error) throw Error("删除失败");
-      await client.invalidateQueries({ queryKey: key });
+      await refresh();
     },
   };
 }

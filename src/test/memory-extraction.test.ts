@@ -126,10 +126,12 @@ function plan(c: Context, body = "synthetic goal", type = "goal") {
             : "goal",
     confidence: 0.7,
     potential_validity_days: 30,
-    factual_basis: c.records.map((r) => ({
-      source_id: r.source_id,
-      quote: r.content.slice(0, 80),
-    })),
+    factual_basis: c.records
+      .filter((r) => type !== "shared_fact" || r.source_id === c.root_id)
+      .map((r) => ({
+        source_id: r.source_id,
+        quote: r.content.slice(0, 80),
+      })),
   };
 }
 async function finish(j: Job, p: object) {
@@ -146,6 +148,40 @@ async function capture(scene = "memo_review", space: string | null = null) {
     "select private.capture_personal_memory($1,$2,$3,now()+interval '1 minute') v",
     [owner, space, scene],
   );
+}
+async function sharedPattern(extraNeighbour = false) {
+  await fixture();
+  await grant(["relationship_wish_cards"], owner, "space_memory", rid);
+  await grant(["relationship_wish_cards"], peer, "space_memory", rid);
+  const sources = [
+    await card("shared walk after dinner one", "2026-10-20"),
+    await card("shared walk after dinner two", "2026-10-21"),
+    await card("shared walk after dinner three", "2026-10-22"),
+  ];
+  const neighbour = extraNeighbour
+    ? await card("unrelated shared neighbour", "2026-10-23")
+    : null;
+  for (let n = 0; n < 8; n++) {
+    const j = (await claim())!;
+    const c = await context(j);
+    if (c.job_kind === "shared_pattern") {
+      const p = plan(c, "We often choose a short walk together", "pattern");
+      p.context_tag = "communication";
+      p.factual_basis = p.factual_basis.filter((b) =>
+        sources.includes(b.source_id),
+      );
+      return { id: await finish(j, p), sources, neighbour };
+    }
+    await finish(
+      j,
+      plan(
+        c,
+        c.records.find((r) => r.source_id === c.root_id)!.content,
+        "shared_fact",
+      ),
+    );
+  }
+  throw Error("No shared pattern job queued");
 }
 beforeAll(async () => {
   db = new PGlite();
@@ -592,6 +628,211 @@ it("joint patterns require both confirmations, not two votes by the same member"
     ),
   ).toBe("confirmed");
 });
+it("shared pages expose patterns only and overview counts stay scoped to the viewer", async () => {
+  const { id } = await sharedPattern();
+  await as();
+  const state = await v<{
+    member_count: number;
+    items: { id: string; type: string }[];
+  }>("select public.shared_memory_state($1) v", [rid]);
+  expect(state.member_count).toBe(2);
+  expect(state.items).toMatchObject([{ id, type: "pattern" }]);
+  const list = await v<
+    { relationship_id: string; pattern_count: number; pending_count: number }[]
+  >("select public.shared_memory_overview() v");
+  expect(list.find((s) => s.relationship_id === rid)).toMatchObject({
+    pattern_count: 1,
+    pending_count: 1,
+  });
+  await as(third);
+  expect(
+    (
+      await v<{ relationship_id: string }[]>(
+        "select public.shared_memory_overview() v",
+      )
+    ).map((s) => s.relationship_id),
+  ).toEqual([other]);
+});
+it.each(["edit", "delete"])(
+  "a shared pattern follows a source %s without a separate forget action",
+  async (action) => {
+    const { id, sources } = await sharedPattern();
+    await as();
+    await v("select public.manage_shared_memory($1,$2,'confirm',1) v", [
+      rid,
+      id,
+    ]);
+    await as(peer);
+    await v("select public.manage_shared_memory($1,$2,'confirm',1) v", [
+      rid,
+      id,
+    ]);
+    for (const action of ["archive", "forget"]) {
+      await expect(
+        v("select public.manage_shared_memory($1,$2,$3,2) v", [
+          rid,
+          id,
+          action,
+        ]),
+      ).rejects.toThrow("INVALID_ACTION");
+    }
+    expect(
+      (await capture("personal_chat", rid)).memories.some((m) => m.id === id),
+    ).toBe(true);
+    await root();
+    if (action === "delete")
+      await db.query("delete from public.relationship_wish_cards where id=$1", [
+        sources[1],
+      ]);
+    else
+      await db.query(
+        "update public.relationship_wish_cards set public_content='changed shared experience' where id=$1",
+        [sources[1]],
+      );
+    expect(await v("select private.memory_unit_valid($1) v", [id])).toBe(false);
+    await as();
+    expect(
+      await v("select public.shared_memory_state($1)->'items' v", [rid]),
+    ).toEqual([]);
+    expect(
+      (await capture("personal_chat", rid)).memories.some((m) => m.id === id),
+    ).toBe(false);
+    const next = (await claim())!;
+    const fresh = await context(next);
+    expect(
+      fresh.records.some((r) => r.content === "shared walk after dinner two"),
+    ).toBe(false);
+    if (action === "edit") {
+      expect(
+        fresh.records.some((r) => r.content === "changed shared experience"),
+      ).toBe(true);
+      const p = plan(
+        fresh,
+        "Updated pattern based on the changed records",
+        "pattern",
+      );
+      p.context_tag = "communication";
+      // Survivor jobs first rebuild their deterministic root index. The pattern
+      // remains absent until a fresh model candidate has actually been committed.
+      if (fresh.job_kind === "shared_pattern") await finish(next, p);
+      else
+        await finish(
+          next,
+          plan(
+            fresh,
+            fresh.records.find((r) => r.source_id === fresh.root_id)!.content,
+            "shared_fact",
+          ),
+        );
+      let rebuilt = fresh.job_kind === "shared_pattern";
+      for (let n = 0; n < 8 && !rebuilt; n++) {
+        const job = (await claim())!;
+        const input = await context(job);
+        if (input.job_kind === "shared_pattern") {
+          const replacement = plan(
+            input,
+            "Updated pattern based on the changed records",
+            "pattern",
+          );
+          replacement.context_tag = "communication";
+          await finish(job, replacement);
+          rebuilt = true;
+        } else {
+          await finish(
+            job,
+            plan(
+              input,
+              input.records.find((r) => r.source_id === input.root_id)!.content,
+              "shared_fact",
+            ),
+          );
+        }
+      }
+      expect(rebuilt).toBe(true);
+      await as();
+      expect(
+        await v("select public.shared_memory_state($1)->'items' v", [rid]),
+      ).toMatchObject([
+        {
+          content: "Updated pattern based on the changed records",
+          confirmation_state: "candidate",
+          confirmed_by_me: false,
+        },
+      ]);
+    }
+  },
+);
+it("every model input remains a pattern dependency, even when not quoted as evidence", async () => {
+  const { id, neighbour } = await sharedPattern(true);
+  await root();
+  expect(
+    await v(
+      "select count(*)::int v from private.memory_sources where memory_id=$1",
+      [id],
+    ),
+  ).toBe(4);
+  await db.query(
+    "update public.relationship_wish_cards set public_content='edited unrelated neighbour' where id=$1",
+    [neighbour],
+  );
+  expect(await v("select private.memory_unit_valid($1) v", [id])).toBe(false);
+});
+it("one-member shared memory reports membership rather than waiting for a nonexistent peer grant", async () => {
+  await fixture();
+  await root();
+  await db.query(
+    "delete from public.relationship_members where relationship_id=$1 and user_id=$2",
+    [rid, peer],
+  );
+  await as();
+  expect(
+    await v("select public.shared_memory_state($1) v", [rid]),
+  ).toMatchObject({ member_count: 1, peer_enabled: false, items: [] });
+});
+it("a heart message index cites only its root and has no invitation response status", async () => {
+  await fixture();
+  await grant(["relationship_wish_cards"], owner, "space_memory", rid);
+  await grant(["relationship_wish_cards"], peer, "space_memory", rid);
+  const invitation = await card("separate invitation", "2026-10-20");
+  const message = await card("thank you for walking with me", "2026-10-21");
+  await root();
+  await db.query(
+    "update public.relationship_wish_cards set kind='message' where id=$1",
+    [message],
+  );
+  let mid = "";
+  for (let n = 0; n < 4; n++) {
+    const j = (await claim())!;
+    const c = await context(j);
+    const root = c.records.find((r) => r.source_id === c.root_id)!;
+    const saved = await finish(j, plan(c, root.content, "shared_fact"));
+    if (c.root_id === message) {
+      mid = saved;
+      break;
+    }
+  }
+  expect(mid).not.toBe("");
+  expect(
+    await v(
+      "select jsonb_agg(source_id) v from private.memory_sources where memory_id=$1",
+      [mid],
+    ),
+  ).toEqual([message]);
+  expect(
+    await v<string>("select private.shared_memory_text($1) v", [mid]),
+  ).toBe("心里话：thank you for walking with me");
+  expect(
+    await v(
+      "select private.extraction_record('relationship_wish_cards',$1)->>'kind' v",
+      [message],
+    ),
+  ).toBe("message");
+  await db.query(
+    "update public.relationship_wish_cards set public_content='changed separate invitation' where id=$1",
+    [invitation],
+  );
+  expect(await v("select private.memory_unit_valid($1) v", [mid])).toBe(true);
+});
 it("shared memory enters the buffered chat projection and peer withdrawal rejects its atomic commit", async () => {
   await fixture();
   await grant(["relationship_wish_cards"], owner, "space_memory", rid);
@@ -734,7 +975,7 @@ it("accepted agreements are current business indices and completion edits invali
   );
   expect(await v("select private.memory_unit_valid($1) v", [mid])).toBe(false);
 });
-it("forgetting an agreement also suppresses its card alias and the recipient can restore it", async () => {
+it("shared facts stay in the space and old clients cannot independently forget or archive them", async () => {
   await fixture();
   const sources = ["relationship_wish_cards", "lightweight_agreements"];
   await grant(sources, owner, "space_memory", rid);
@@ -749,20 +990,23 @@ it("forgetting an agreement also suppresses its card alias and the recipient can
     c = await context(j),
     mid = await finish(j, plan(c, c.records[0].content, "shared_fact"));
   await as(peer);
-  await v("select public.manage_shared_memory($1,$2,'forget',1) v", [rid, mid]);
+  for (const action of ["forget", "archive"]) {
+    await expect(
+      v("select public.manage_shared_memory($1,$2,$3,1) v", [rid, mid, action]),
+    ).rejects.toThrow("INVALID_ACTION");
+  }
+  expect(
+    await v<{ items: unknown[] }>("select public.shared_memory_state($1) v", [
+      rid,
+    ]),
+  ).toMatchObject({ items: [] });
   await root();
   expect(
     await v(
-      "select private.memory_source_authorization('relationship_wish_cards',$1) v",
-      [source],
+      "select count(*)::int v from private.memory_suppressions where owner_id=$1",
+      [peer],
     ),
-  ).toBeNull();
-  await as(peer);
-  await v(
-    "select public.restore_memory_source('lightweight_agreements',$1) v",
-    [agreement],
-  );
-  await root();
+  ).toBe(0);
   expect(
     await v(
       "select private.memory_source_authorization('relationship_wish_cards',$1) v",

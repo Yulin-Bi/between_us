@@ -67,6 +67,8 @@ function useRefresh(scope: string) {
     const refresh = () => {
       void client.invalidateQueries({ queryKey: ["negotiation"] });
       void client.invalidateQueries({ queryKey: ["tasks"] });
+      void client.invalidateQueries({ queryKey: ["shared-memory"] });
+      void client.invalidateQueries({ queryKey: ["shared-memory-overview"] });
     };
     const channel = supabase
       .channel("negotiation-" + scope)
@@ -108,6 +110,8 @@ function useRefresh(scope: string) {
     const result = await invoke("negotiation", body);
     await client.invalidateQueries({ queryKey: ["negotiation"] });
     await client.invalidateQueries({ queryKey: ["tasks"] });
+    await client.invalidateQueries({ queryKey: ["shared-memory"] });
+    await client.invalidateQueries({ queryKey: ["shared-memory-overview"] });
     return result;
   };
 }

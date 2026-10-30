@@ -82,6 +82,9 @@ export function useSpaces() {
         { event: "*", schema: "public", table: "relationship_members" },
         () => {
           void client.invalidateQueries({ queryKey: ["spaces", user] });
+          void client.invalidateQueries({ queryKey: ["space-members", user] });
+          void client.invalidateQueries({ queryKey: ["shared-memory", user] });
+          void client.invalidateQueries({ queryKey: ["shared-memory-overview", user] });
         },
       )
       .subscribe();

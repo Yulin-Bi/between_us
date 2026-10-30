@@ -88,6 +88,8 @@ export function useCards(id: string) {
         () => {
           void client.invalidateQueries({ queryKey: ["cards"] });
           void client.invalidateQueries({ queryKey: ["light-agreements"] });
+          void client.invalidateQueries({ queryKey: ["shared-memory"] });
+          void client.invalidateQueries({ queryKey: ["shared-memory-overview"] });
         },
       )
       .subscribe();
@@ -136,6 +138,8 @@ export function useCards(id: string) {
         kind,
       });
       await client.invalidateQueries({ queryKey });
+      await client.invalidateQueries({ queryKey: ["shared-memory"] });
+      await client.invalidateQueries({ queryKey: ["shared-memory-overview"] });
     },
     action: async (
       cardId: string,
@@ -203,6 +207,8 @@ export function useCards(id: string) {
       await client.invalidateQueries({ queryKey });
       await client.invalidateQueries({ queryKey: ["light-agreements"] });
       await client.invalidateQueries({ queryKey: ["wish-replies"] });
+      await client.invalidateQueries({ queryKey: ["shared-memory"] });
+      await client.invalidateQueries({ queryKey: ["shared-memory-overview"] });
     },
   };
 }

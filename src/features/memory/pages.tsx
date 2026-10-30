@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { useApp } from "../../app/provider";
-import { FeatureRow } from "../../components/prototype";
 import { Button } from "../../components/ui/button";
 import { Icon } from "../../components/ui/icons";
 import { useConfirm } from "../../components/confirmation";
@@ -27,6 +26,13 @@ function MemoryHeader({
         {home ? "我的" : "个人记忆"}
       </Link>
       <h1>{title}</h1>
+      <p className="memory-intro">
+        {home
+          ? "你主动告诉我的偏好，和日常里慢慢形成的画像。"
+          : title === "个人画像"
+            ? "从你的记录中发现，由你来确认和更正。"
+            : "用舒服的方式，让狗猫更了解你。"}
+      </p>
     </header>
   );
 }
@@ -46,29 +52,88 @@ export function PersonalMemoryPage() {
   const query = usePersonalMemory();
   const portraits =
     query.data?.memories.filter((m) => m.source_kind === "inferred") ?? [];
+  const pending = portraits.filter(
+    (m) => m.confirmation_state !== "confirmed",
+  ).length;
   return (
     <div className="memory-page">
       <MemoryHeader title="个人记忆" home />
-      <div className="memory-entry-list">
-        <FeatureRow
+      <div className="memory-overview">
+        <Link
+          className="memory-overview-card"
           to="/settings/memory/preferences"
-          icon="pencil"
-          title="用户偏好"
-          description={
-            query.data
-              ? `已填写 ${query.data.entries.length} / 5 项`
-              : "填写与修改"
-          }
-        />
-        <FeatureRow
+        >
+          <div className="memory-overview-topline">
+            <span>
+              <Icon name="pencil" size={19} />
+              由你告诉我
+            </span>
+            <Icon name="next" size={18} />
+          </div>
+          <h2>用户偏好</h2>
+          <p>
+            怎样关心你，怎样和你说话，
+            <br />
+            让你的选择成为了解的起点。
+          </p>
+          <div className="memory-overview-meta">
+            <span>
+              {query.data
+                ? `已填写 ${query.data.entries.length} / 5 项`
+                : "填写与修改"}
+            </span>
+            <span>
+              随时可改
+              <Icon name="arrow" size={14} />
+            </span>
+          </div>
+        </Link>
+        <Link
+          className="memory-overview-card memory-overview-portrait"
           to="/settings/memory/portrait"
-          icon="user"
-          title="个人画像"
-          description={
-            portraits.length ? `${portraits.length} 条分析结果` : "尚未形成画像"
-          }
-        />
+        >
+          <div className="memory-overview-topline">
+            <span>
+              <Icon name="agent" size={19} />
+              从日常中发现
+            </span>
+            <Icon name="next" size={18} />
+          </div>
+          <h2>个人画像</h2>
+          <p>
+            {portraits.length
+              ? portraits[0].content
+              : "近期的关注、习惯与偏好，\n随着你的记录慢慢清晰。"}
+          </p>
+          <div className="memory-overview-meta">
+            <span>
+              {query.isPending
+                ? "正在读取…"
+                : portraits.length
+                  ? `${portraits.length} 条分析结果`
+                  : "尚未形成画像"}
+            </span>
+            {pending > 0 ? (
+              <span className="memory-pending-count">{pending} 条待你确认</span>
+            ) : (
+              <span>
+                仅自己可见
+                <Icon name="lock" size={13} />
+              </span>
+            )}
+          </div>
+        </Link>
       </div>
+      <aside className="memory-source-note">
+        <Icon name="lock" size={18} />
+        <div>
+          <strong>了解你，也尊重你的边界</strong>
+          <p>
+            个人画像只对你可见。分析哪些记录，由你在
+            <Link to="/settings/ai">狗猫与回顾</Link>中决定。
+          </p>
+        </div>
+      </aside>
       {query.isError && <QueryState error retry={() => void query.refetch()} />}
     </div>
   );
@@ -242,7 +307,7 @@ export function PortraitPage() {
                       </div>
                     </form>
                   )}
-                  <details>
+                  <details className="memory-evidence">
                     <summary>查看依据</summary>
                     {m.factual_basis?.map((b, index) => (
                       <p key={index}>{b.quote}</p>
@@ -285,6 +350,7 @@ export function PortraitPage() {
                       )}
                     {!demo && (
                       <button
+                        className="memory-primary-action"
                         disabled={busy || query.data.paused}
                         onClick={() => {
                           setEditing(m);
@@ -324,6 +390,16 @@ export function PortraitPage() {
                 <Icon name="agent" size={32} />
               </span>
               <h2>尚未形成画像</h2>
+              <p>
+                画像来自获准分析的记录。需要一点积累，也可能暂时没有值得提炼的发现。
+              </p>
+              <Link className="button outline" to="/memo">
+                去记录日常
+                <Icon name="arrow" size={16} />
+              </Link>
+              <Link className="portrait-permission-link" to="/settings/ai">
+                查看分析范围
+              </Link>
             </div>
           )}
           {query.data.paused && <p role="status">注销期间已暂停。</p>}

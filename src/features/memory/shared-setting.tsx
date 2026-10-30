@@ -78,6 +78,7 @@ export function SharedMemorySetting() {
       await Promise.all([
         cache.invalidateQueries({ queryKey: ["memory-consents"] }),
         cache.invalidateQueries({ queryKey: ["shared-memory"] }),
+        cache.invalidateQueries({ queryKey: ["shared-memory-overview"] }),
       ]);
       setBusy(false);
       lock.current = false;

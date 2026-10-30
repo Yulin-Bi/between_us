@@ -128,10 +128,14 @@ function plan(c, pattern = false) {
         : "goal",
     confidence: 0.7,
     potential_validity_days: 30,
-    factual_basis: c.records.map((r) => ({
-      source_id: r.source_id,
-      quote: r.content.slice(0, 80),
-    })),
+    factual_basis: c.records
+      .filter(
+        (r) => pattern || c.scope !== "shared" || r.source_id === c.root_id,
+      )
+      .map((r) => ({
+        source_id: r.source_id,
+        quote: r.content.slice(0, 80),
+      })),
   };
 }
 const finish = (j, p) =>
