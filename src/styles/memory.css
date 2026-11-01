@@ -444,6 +444,30 @@
   align-items: center;
   gap: 6px;
 }
+.portrait-topic + .portrait-topic {
+  margin-top: 30px;
+}
+.portrait-topic-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 2px 0;
+}
+.portrait-topic-heading h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.portrait-topic-heading > span,
+.portrait-card > .portrait-updated {
+  font-size: 11px;
+  color: var(--secondary);
+}
+.portrait-card > .portrait-updated {
+  margin: 12px 0 0;
+  line-height: 1.6;
+}
 .portrait-card {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -496,7 +520,7 @@
   cursor: pointer;
 }
 .memory-card-actions .memory-primary-action {
-  background: var(--tint);
+  background: color-mix(in srgb, var(--accent) 13%, var(--surface));
 }
 .shared-pattern-card > p {
   font-size: 16px;

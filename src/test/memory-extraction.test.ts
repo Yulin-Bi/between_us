@@ -19,6 +19,14 @@ type Context = {
   scope: string;
   job_kind: string;
   records: RecordInput[];
+  observation_date?: string;
+  comparisons: {
+    id: string;
+    version: number;
+    content?: string;
+    type: string;
+    tag: string;
+  }[];
 };
 const uuid = () => crypto.randomUUID();
 async function root() {
@@ -102,7 +110,10 @@ async function card(
 }
 async function claim() {
   await root();
-  return v<Job | null>("select public.claim_extraction_job() v");
+  const fact = await v<Job | null>("select public.claim_extraction_job() v");
+  if (fact) return fact;
+  await beforeDailyWindow();
+  return dailyClaim();
 }
 async function context(j: Job) {
   await root();
@@ -128,6 +139,7 @@ function plan(c: Context, body = "synthetic goal", type = "goal") {
     potential_validity_days: 30,
     factual_basis: c.records
       .filter((r) => type !== "shared_fact" || r.source_id === c.root_id)
+      .slice(0, 12)
       .map((r) => ({
         source_id: r.source_id,
         quote: r.content.slice(0, 80),
@@ -136,6 +148,14 @@ function plan(c: Context, body = "synthetic goal", type = "goal") {
 }
 async function finish(j: Job, p: object) {
   await root();
+  const daily = await v<boolean>(
+    "select exists(select 1 from private.memory_daily_batches where event_id=$1 and token=$2) v",
+    [j.id, j.token],
+  );
+  if (daily) {
+    const plans = (p as { operation: string }).operation === "NO_OP" ? [] : [p];
+    return (await dailyFinish(j, plans))[0] ?? null;
+  }
   return v<string>("select public.finish_extraction_job($1,$2,$3) v", [
     j.id,
     j.token,
@@ -193,6 +213,684 @@ beforeAll(async () => {
 }, 30000);
 afterAll(async () => {
   await db?.close();
+});
+
+// Simulate records arriving before the current daily cutoff, without a public
+// clock override or a production bypass for source/consent checks.
+async function beforeDailyWindow() {
+  await root();
+  await db.query(
+    "update private.source_revisions set changed_at=private.memory_daily_cutoff()-interval '1 minute' where owner_id=any($1::uuid[]) and changed_at>private.memory_daily_cutoff()",
+    [[owner, peer]],
+  );
+  await db.exec(
+    "update private.memory_outbox set created_at=private.memory_daily_cutoff()-interval '1 minute',retry_at=clock_timestamp()-interval '1 second' where status='pending'",
+  );
+}
+async function dailyClaim() {
+  await root();
+  return v<Job | null>("select public.claim_daily_memory_job() v");
+}
+async function dailyFinish(j: Job, plans: object[] = []) {
+  await root();
+  return v<string[]>("select public.finish_daily_memory_job($1,$2,$3) v", [
+    j.id,
+    j.token,
+    plans,
+  ]);
+}
+async function dailyPrepared(count = 3) {
+  await fixture();
+  await grant();
+  for (let n = 0; n < count; n++) await memo(`daily source evidence ${n}`);
+  await beforeDailyWindow();
+  const job = (await dailyClaim())!;
+  expect(job).not.toBeNull();
+  return { job, input: await context(job) };
+}
+
+it("daily cutoff is 08:00 Beijing, including midnight, month and year boundaries", async () => {
+  await root();
+  for (const [at, expected] of [
+    ["2026-11-01T07:59:59+08:00", "2026-10-31T00:00:00.000Z"],
+    ["2026-11-01T08:00:00+08:00", "2026-11-01T00:00:00.000Z"],
+    ["2027-01-01T00:10:00+08:00", "2026-12-31T00:00:00.000Z"],
+  ]) {
+    const got = await v<Date>("select private.memory_daily_cutoff($1) v", [at]);
+    expect(new Date(got).toISOString()).toBe(expected);
+  }
+});
+it("production claims keep personal changes out of the immediate fact path and wait for the daily cutoff", async () => {
+  await fixture();
+  await grant();
+  await memo();
+  await root();
+  expect(await v("select public.claim_extraction_job() v")).toBeNull();
+  await db.exec(
+    "update private.memory_outbox set created_at=private.memory_daily_cutoff()+interval '1 minute' where status='pending'",
+  );
+  expect(await dailyClaim()).toBeNull();
+  expect(await v("select count(*)::int v from private.extraction_usage")).toBe(
+    0,
+  );
+  await beforeDailyWindow();
+  expect(await dailyClaim()).not.toBeNull();
+});
+it("one daily model input acknowledges multiple events and atomically stores several evidence-backed candidates", async () => {
+  const { job, input } = await dailyPrepared();
+  expect(input.records).toHaveLength(3);
+  expect(await dailyClaim()).toBeNull(); // One active batch per person/space.
+  await context(job); // A repeated read does not charge twice.
+  const ids = await dailyFinish(job, [
+    plan(input, "first daily observation"),
+    plan(input, "second daily observation", "preference"),
+  ]);
+  expect(new Set(ids).size).toBe(2);
+  expect(await dailyFinish(job, [])).toEqual(ids); // Commit replay is idempotent.
+  expect(
+    await v("select calls v from private.extraction_usage where owner_id=$1", [
+      owner,
+    ]),
+  ).toBe(1);
+  expect(
+    await v(
+      "select count(*)::int v from private.memory_outbox where status='done' and id in(select unnest(event_ids) from private.memory_daily_batches where event_id=$1)",
+      [job.id],
+    ),
+  ).toBe(3);
+  for (const id of ids)
+    expect(await v("select private.memory_unit_valid($1) v", [id])).toBe(true);
+  await expect(
+    v("select public.finish_extraction_job($1,$2,$3) v", [
+      job.id,
+      job.token,
+      plan(input),
+    ]),
+  ).rejects.toThrow("DAILY_JOB_REQUIRED");
+  expect(await dailyClaim()).toBeNull();
+});
+it("one hundred short changes share one daily model context", async () => {
+  const { job, input } = await dailyPrepared(100);
+  expect(input.records).toHaveLength(100);
+  expect(
+    await v(
+      "select cardinality(event_ids) v from private.memory_daily_batches where event_id=$1",
+      [job.id],
+    ),
+  ).toBe(100);
+  await dailyFinish(job, []);
+  expect(await dailyClaim()).toBeNull();
+  expect(
+    await v("select calls v from private.extraction_usage where owner_id=$1", [
+      owner,
+    ]),
+  ).toBe(1);
+});
+it("a large candidate merges new evidence without a historical source-count ceiling", async () => {
+  const { job, input } = await dailyPrepared(100);
+  const [mid] = await dailyFinish(job, [plan(input)]);
+  await memo("a later independent observation");
+  await beforeDailyWindow();
+  const next = (await dailyClaim())!;
+  const c = await context(next);
+  expect(await dailyFinish(next, [plan(c)])).toEqual([mid]);
+  expect(
+    await v(
+      "select count(*)::int v from private.memory_sources where memory_id=$1",
+      [mid],
+    ),
+  ).toBe(101);
+  expect(await v("select private.memory_unit_valid($1) v", [mid])).toBe(true);
+});
+it.each([
+  ["ASCII", "x", 480],
+  ["Chinese", "中", 200],
+  ["emoji", "🌱", 200],
+])(
+  "%s content size splits a busy window and all overflow changes are acknowledged across more than four batches",
+  async (_label, character, total) => {
+    await fixture();
+    await grant();
+    await root();
+    await db.query(
+      "insert into public.personal_items(owner_id,kind,content) select $1,'memo',lpad(n::text,5,'0')||repeat($2,515) from generate_series(1,$3::int) n",
+      [owner, character, total],
+    );
+    await beforeDailyWindow();
+    let handled = 0,
+      batches = 0;
+    for (;;) {
+      const j = await dailyClaim();
+      if (!j) break;
+      const c = await context(j);
+      expect(
+        new TextEncoder().encode(JSON.stringify(c.records)).length,
+      ).toBeLessThan(57344);
+      handled += await v<number>(
+        "select cardinality(event_ids) v from private.memory_daily_batches where event_id=$1 and token=$2",
+        [j.id, j.token],
+      );
+      batches++;
+      await dailyFinish(j, []);
+    }
+    expect(handled).toBe(total);
+    expect(batches).toBeGreaterThan(4);
+    expect(
+      await v(
+        "select calls v from private.extraction_usage where owner_id=$1",
+        [owner],
+      ),
+    ).toBe(batches);
+    expect(
+      await v(
+        "select count(*)::int v from private.memory_outbox where status='pending' and authorization_snapshot->>'owner_id'=$1",
+        [owner],
+      ),
+    ).toBe(0);
+  },
+);
+it.each([1, 3])(
+  "%s same-day emotion records remain pending with no context bodies or model charge",
+  async (count) => {
+    await fixture();
+    await grant(["private_notes"]);
+    for (let n = 0; n < count; n++)
+      await note(`emotion evidence ${n}`, "2026-10-28");
+    await beforeDailyWindow();
+    expect(await dailyClaim()).toBeNull();
+    expect(
+      await v(
+        "select count(*)::int v from private.extraction_snapshots s join private.memory_outbox e on e.id=s.event_id where e.authorization_snapshot->>'owner_id'=$1",
+        [owner],
+      ),
+    ).toBe(0);
+    expect(
+      await v(
+        "select count(*)::int v from private.extraction_usage where owner_id=$1",
+        [owner],
+      ),
+    ).toBe(0);
+    expect(
+      await v(
+        "select count(*)::int v from private.memory_outbox where status='pending' and authorization_snapshot->>'owner_id'=$1 and retry_at=private.memory_daily_cutoff()+interval '1 day'",
+        [owner],
+      ),
+    ).toBe(count);
+    await note("evidence from another Beijing day", "2026-10-29");
+    if (count === 1)
+      await note("third distinct supporting record", "2026-10-29");
+    await beforeDailyWindow();
+    const j = (await dailyClaim())!;
+    expect((await context(j)).records.length).toBeGreaterThanOrEqual(3);
+  },
+);
+it("a busy day reserves historical support so repeated same-day records cannot hide a second evidence date", async () => {
+  await fixture();
+  await grant(["private_notes"]);
+  await note("old supporting emotion", "2026-10-27");
+  for (let n = 0; n < 7; n++) await note(`new emotion ${n}`, "2026-10-28");
+  await beforeDailyWindow();
+  const input = await context((await dailyClaim())!);
+  expect(input.records).toHaveLength(8);
+  expect(new Set(input.records.map((r) => r.at.slice(0, 10))).size).toBe(2);
+});
+it("a malformed second daily candidate rolls back the first and does not acknowledge any events", async () => {
+  const { job, input } = await dailyPrepared();
+  const bad = {
+    ...plan(input, "bad second"),
+    factual_basis: [{ source_id: input.root_id, quote: "fabricated quote" }],
+  };
+  await expect(
+    dailyFinish(job, [plan(input, "must roll back"), bad]),
+  ).rejects.toThrow("INVALID_EVIDENCE");
+  expect(
+    await v(
+      "select count(*)::int v from private.memory_units where owner_id=$1",
+      [owner],
+    ),
+  ).toBe(0);
+  expect(
+    await v(
+      "select status v from private.memory_daily_batches where event_id=$1",
+      [job.id],
+    ),
+  ).toBe("running");
+  await v("select public.fail_daily_memory_job($1,$2,'INVALID_OUTPUT') v", [
+    job.id,
+    job.token,
+  ]);
+  expect(
+    await v(
+      "select count(*)::int v from private.memory_outbox where status='pending' and authorization_snapshot->>'owner_id'=$1",
+      [owner],
+    ),
+  ).toBe(3);
+});
+it.each(["edit", "revoke", "lease"])(
+  "daily %s prevents the entire stale batch from publishing",
+  async (action) => {
+    const { job, input } = await dailyPrepared();
+    if (action === "edit")
+      await db.query(
+        "update public.personal_items set content='changed while model is running' where id=$1",
+        [input.records[0].source_id],
+      );
+    if (action === "revoke") {
+      await as();
+      await v(
+        "select public.set_memory_consent('source_memory',false,null,array['personal_items']) v",
+      );
+    }
+    if (action === "lease") {
+      await root();
+      await db.query(
+        "update private.memory_daily_batches set lease_until=clock_timestamp()-interval '1 second' where event_id=$1",
+        [job.id],
+      );
+    }
+    await expect(
+      dailyFinish(job, [plan(input, "stale daily output")]),
+    ).rejects.toThrow("STALE_CONTEXT");
+    await root();
+    expect(
+      await v(
+        "select count(*)::int v from private.memory_units where owner_id=$1",
+        [owner],
+      ),
+    ).toBe(0);
+  },
+);
+it("expired daily leases recover every member and the old token cannot commit", async () => {
+  const { job } = await dailyPrepared();
+  await db.query(
+    "update private.memory_daily_batches set lease_until=clock_timestamp()-interval '1 second' where event_id=$1",
+    [job.id],
+  );
+  const next = (await dailyClaim())!;
+  expect(next.token).not.toBe(job.token);
+  await expect(dailyFinish(job, [])).rejects.toThrow("STALE_CONTEXT");
+  expect(
+    await v(
+      "select count(*)::int v from private.memory_outbox where status='running' and lease_token=$1",
+      [next.token],
+    ),
+  ).toBe(3);
+  await context(next);
+  await dailyFinish(next, []);
+});
+
+it("daily source groups preserve private space boundaries for the same person", async () => {
+  await fixture();
+  await grant(["private_notes"]);
+  const spaces = [];
+  for (const space of [rid, other]) {
+    const ids = [];
+    for (let n = 0; n < 3; n++)
+      ids.push(
+        await note(
+          `private ${space} evidence ${n}`,
+          `2026-10-${27 + (n % 2)}`,
+          space,
+        ),
+      );
+    spaces.push(ids);
+  }
+  await beforeDailyWindow();
+  const seen = [];
+  for (let n = 0; n < 2; n++) {
+    const j = (await dailyClaim())!;
+    const c = await context(j);
+    const ids = c.records.map((r) => r.source_id);
+    expect(spaces.some((group) => ids.every((id) => group.includes(id)))).toBe(
+      true,
+    );
+    expect(ids).toHaveLength(3);
+    seen.push(...ids);
+    await dailyFinish(j, []);
+  }
+  expect(new Set(seen).size).toBe(6);
+});
+it("a multi-candidate batch can merge a comparison and retain the current dependency version for its next candidate", async () => {
+  const first = await dailyPrepared();
+  const [previous] = await dailyFinish(first.job, [
+    plan(first.input, "existing daily interpretation"),
+  ]);
+  await memo("new source for another daily batch");
+  await beforeDailyWindow();
+  const j = (await dailyClaim())!,
+    input = await context(j);
+  expect(input.comparisons.some((c) => c.id === previous)).toBe(true);
+  const ids = await dailyFinish(j, [
+    plan(input, "existing daily interpretation"),
+    plan(input, "a new distinct interpretation"),
+  ]);
+  expect(ids[0]).toBe(previous);
+  for (const id of ids)
+    expect(await v("select private.memory_unit_valid($1) v", [id])).toBe(true);
+});
+it("edits after cutoff invalidate old memory immediately and remain outside today's inference input", async () => {
+  const { job, input } = await dailyPrepared();
+  const [id] = await dailyFinish(job, [plan(input, "old daily observation")]);
+  await db.query(
+    "update public.personal_items set content='after-cutoff change' where id=$1",
+    [input.records[0].source_id],
+  );
+  expect(await v("select private.memory_unit_valid($1) v", [id])).toBe(false);
+  await db.exec(
+    "update private.memory_outbox set created_at=private.memory_daily_cutoff()+interval '1 minute' where status='pending'",
+  );
+  expect(await dailyClaim()).toBeNull();
+});
+it("shared daily patterns leave factual content, quotes, source links and original rows untouched", async () => {
+  const { id: old } = await sharedPattern();
+  // This helper created a historical pattern via owner-level fixture APIs;
+  // queue another real source change for the production daily path.
+  await card("another joint walk", "2026-10-24");
+  for (let n = 0; n < 5; n++) {
+    const j = await v<Job | null>("select public.claim_extraction_job() v");
+    if (!j) break;
+    const c = await context(j);
+    await finish(
+      j,
+      plan(
+        c,
+        c.records.find((r) => r.source_id === c.root_id)!.content,
+        "shared_fact",
+      ),
+    );
+  }
+  const snapshot = () =>
+    v(
+      "select jsonb_agg(jsonb_build_object('id',m.id,'content',m.content,'basis',m.factual_basis,'sources',(select jsonb_agg(to_jsonb(s) order by source_id) from private.memory_sources s where s.memory_id=m.id)) order by m.id) v from private.memory_units m where relationship_id=$1 and memory_type='shared_fact'",
+      [rid],
+    );
+  const before = await snapshot();
+  const raw = await v(
+    "select jsonb_agg(to_jsonb(c) order by id) v from public.relationship_wish_cards c where relationship_id=$1",
+    [rid],
+  );
+  await beforeDailyWindow();
+  const j = (await dailyClaim())!;
+  const c = await context(j);
+  const p = plan(c, "new joint daily pattern", "pattern");
+  p.context_tag = "communication";
+  await expect(dailyFinish(j, [{ ...p, type: "shared_fact" }])).rejects.toThrow(
+    "INVALID_MEMORY",
+  );
+  await dailyFinish(j, [p]);
+  expect(await snapshot()).toEqual(before);
+  expect(
+    await v(
+      "select jsonb_agg(to_jsonb(c) order by id) v from public.relationship_wish_cards c where relationship_id=$1",
+      [rid],
+    ),
+  ).toEqual(raw);
+  expect(await v("select private.memory_unit_valid($1) v", [old])).toBe(true);
+  expect(
+    await v(
+      "select confirmation_state v from private.memory_units where content='new joint daily pattern' and relationship_id=$1",
+      [rid],
+    ),
+  ).toBe("candidate");
+});
+it("daily tables and maintenance helpers are unavailable to signed-in users or direct service-role table reads", async () => {
+  await dailyPrepared();
+  await as();
+  await expect(v("select public.claim_daily_memory_job() v")).rejects.toThrow(
+    "permission denied",
+  );
+  await expect(v("select private.memory_daily_cutoff() v")).rejects.toThrow(
+    "permission denied",
+  );
+  await root();
+  await db.exec("set role service_role");
+  await expect(
+    v("select count(*) v from private.memory_daily_batches"),
+  ).rejects.toThrow("permission denied");
+  await root();
+  expect(
+    await v(
+      "select to_regprocedure('private.claim_extraction_source_job()') v",
+    ),
+  ).toBeNull();
+});
+
+async function comparisonChain() {
+  await fixture();
+  await grant();
+  await root();
+  const firstSource = await v<string>(
+    "insert into public.personal_items(owner_id,kind,content,created_at) values($1,'memo','first private source for old interpretation',now()-interval '31 days') returning id v",
+    [owner],
+  );
+  const firstJob = (await claim())!;
+  const a = await finish(
+    firstJob,
+    plan(await context(firstJob), "first tentative interpretation"),
+  );
+  // The old source is outside the 30-day supporting-evidence window. Its
+  // comparison prose is a separate input, not an arbitrary six-record split.
+  for (let i = 0; i < 7; i++) await memo(`new supporting source ${i}`);
+  const job = (await claim())!;
+  const input = await context(job);
+  expect(input.records.some((r) => r.source_id === firstSource)).toBe(false);
+  expect(input.comparisons).toMatchObject([
+    { id: a, content: "first tentative interpretation" },
+  ]);
+  const b = await finish(job, plan(input, "second tentative interpretation"));
+  return { a, b, firstSource, job };
+}
+
+it("comparison snapshots keep references only and return bounded same-scope candidate prose", async () => {
+  const { a, b, job } = await comparisonChain();
+  const snapshot = await v<{ id: string; content?: string }[]>(
+    "select comparisons v from private.extraction_snapshots where event_id=$1",
+    [job.id],
+  );
+  expect(snapshot).toMatchObject([{ id: a }]);
+  expect(snapshot.every((m) => m.content === undefined)).toBe(true);
+  expect(
+    await v(
+      "select count(*)::int v from private.memory_comparison_dependencies where memory_id=$1 and input_memory_id=$2",
+      [b, a],
+    ),
+  ).toBe(1);
+  await as();
+  await expect(
+    v("select * from private.memory_comparison_dependencies"),
+  ).rejects.toThrow("permission denied");
+});
+it.each(["correct", "archive", "delete"])(
+  "comparison %s invalidates a derivative even when its old source is outside the new records",
+  async (action) => {
+    const { a, b, firstSource } = await comparisonChain();
+    const revision = await v(
+      "select revision v from public.personal_items where id=$1",
+      [firstSource],
+    );
+    if (action === "correct") {
+      await as();
+      await v(
+        "select public.correct_memory($1,1,'user corrected interpretation') v",
+        [a],
+      );
+    } else if (action === "archive") {
+      await as();
+      await v("select public.manage_memory($1,'archive') v", [a]);
+    } else {
+      await root();
+      await db.query("delete from private.memory_units where id=$1", [a]);
+    }
+    await root();
+    expect(await v("select private.memory_unit_valid($1) v", [b])).toBe(false);
+    expect(
+      await v(
+        "select lifecycle_state v from private.memory_units where id=$1",
+        [b],
+      ),
+    ).toBe("inactive");
+    expect(
+      await v("select revision v from public.personal_items where id=$1", [
+        firstSource,
+      ]),
+    ).toBe(revision);
+    expect(
+      await v(
+        "select count(*)::int v from private.memory_outbox where generation_key like '%:comparison:%' and status='pending'",
+      ),
+    ).toBeGreaterThan(0);
+  },
+);
+it("comparison changes propagate transitively without leaving a valid grandchild", async () => {
+  const { a, b } = await comparisonChain();
+  await memo("third generation supporting source");
+  const j = (await claim())!;
+  const c = await finish(
+    j,
+    plan(await context(j), "third tentative interpretation"),
+  );
+  expect(await v("select private.memory_depends_on($1,$2) v", [c, b])).toBe(
+    true,
+  );
+  await as();
+  await v("select public.correct_memory($1,1,'corrected ancestor') v", [a]);
+  await root();
+  expect(await v("select private.memory_unit_valid($1) v", [c])).toBe(false);
+});
+it("confirmation does not supersede same-topic candidates, and grace remains reversible", async () => {
+  const { a, b } = await comparisonChain();
+  await as();
+  await v("select public.manage_memory($1,'confirm') v", [a]);
+  await v("select public.manage_memory($1,'confirm') v", [b]);
+  await root();
+  expect(await v("select private.memory_unit_valid($1) v", [a])).toBe(true);
+  expect(await v("select private.memory_unit_valid($1) v", [b])).toBe(true);
+  await as();
+  await v("select public.request_account_deletion() v");
+  await root();
+  expect(
+    await v("select lifecycle_state v from private.memory_units where id=$1", [
+      b,
+    ]),
+  ).toBe("paused");
+  await as();
+  await v("select public.withdraw_account_deletion() v");
+  await root();
+  expect(await v("select private.memory_unit_valid($1) v", [b])).toBe(true);
+});
+it("an explicit replacement keeps source erasure boundaries without invalidating itself", async () => {
+  const { a, b, firstSource } = await comparisonChain();
+  await as();
+  await v("select public.manage_memory($1,'replace') v", [b]);
+  await root();
+  expect(
+    await v("select lifecycle_state v from private.memory_units where id=$1", [
+      a,
+    ]),
+  ).toBe("archived");
+  expect(await v("select private.memory_unit_valid($1) v", [b])).toBe(true);
+  expect(
+    await v(
+      "select count(*)::int v from private.memory_sources where memory_id=$1 and source_id=$2",
+      [b, firstSource],
+    ),
+  ).toBe(1);
+  await db.query("delete from public.personal_items where id=$1", [
+    firstSource,
+  ]);
+  expect(await v("select private.memory_unit_valid($1) v", [b])).toBe(false);
+});
+it("a replacement cannot silently retire an old analysis whose version has changed", async () => {
+  const { a, b } = await comparisonChain();
+  await as();
+  await v("select public.manage_memory($1,'confirm') v", [a]);
+  await expect(
+    v("select public.manage_memory($1,'replace') v", [b]),
+  ).rejects.toThrow("STALE_CONTEXT");
+  await root();
+  expect(
+    await v("select lifecycle_state v from private.memory_units where id=$1", [
+      a,
+    ]),
+  ).toBe("active");
+});
+it("exact-body merges cannot create a comparison cycle", async () => {
+  const { a, b } = await comparisonChain();
+  await memo("another supporting record");
+  const j = (await claim())!;
+  const fresh = await finish(
+    j,
+    plan(await context(j), "first tentative interpretation"),
+  );
+  expect(fresh).not.toBe(a);
+  expect(await v("select private.memory_depends_on($1,$2) v", [a, b])).toBe(
+    false,
+  );
+  expect(await v("select private.memory_unit_valid($1) v", [fresh])).toBe(true);
+});
+it("a changed comparison rejects an already running context, including NO_OP", async () => {
+  const { a } = await comparisonChain();
+  await memo("queued third input");
+  const j = (await claim())!;
+  await context(j);
+  await as();
+  await v("select public.correct_memory($1,1,'new comparison body') v", [a]);
+  await expect(finish(j, { operation: "NO_OP" })).rejects.toThrow(
+    "STALE_CONTEXT",
+  );
+});
+it("shared extraction never receives private candidate prose", async () => {
+  await comparisonChain();
+  await grant(["relationship_wish_cards"], owner, "space_memory", rid);
+  await grant(["relationship_wish_cards"], peer, "space_memory", rid);
+  await root();
+  await db.exec(
+    "update private.memory_outbox set status='cancelled' where status='pending'",
+  );
+  await card("joint-only source");
+  const input = await context((await claim())!);
+  expect(input.comparisons).toEqual([]);
+  expect(JSON.stringify(input)).not.toContain("first tentative interpretation");
+});
+it("change audit records versions and fields without keeping either private body", async () => {
+  await fixture();
+  await grant();
+  await memo("source private marker");
+  const j = (await claim())!;
+  const id = await finish(
+    j,
+    plan(await context(j), "OLD_PRIVATE_HISTORY_MARKER"),
+  );
+  await as();
+  await v("select public.correct_memory($1,1,'NEW_PRIVATE_HISTORY_MARKER') v", [
+    id,
+  ]);
+  await root();
+  const audit = await v<{ change_summary: object }[]>(
+    "select jsonb_agg(jsonb_build_object('change_summary',change_summary)) v from private.memory_audit where memory_id=$1 and change_summary is not null",
+    [id],
+  );
+  expect(audit).toMatchObject([
+    {
+      change_summary: {
+        from_version: 1,
+        to_version: 2,
+        fields: expect.arrayContaining(["content"]),
+      },
+    },
+  ]);
+  expect(JSON.stringify(audit)).not.toContain("PRIVATE_HISTORY_MARKER");
+  await db.query("delete from private.memory_units where id=$1", [id]);
+  expect(
+    await v(
+      "select count(*)::int v from private.memory_audit where memory_id=$1 and change_summary is not null",
+      [id],
+    ),
+  ).toBe(1);
+  await as();
+  await expect(
+    v("select change_summary v from private.memory_audit"),
+  ).rejects.toThrow("permission denied");
 });
 
 it("an explicitly closed source grant cannot be bypassed by old profile grants", async () => {
@@ -304,7 +1002,7 @@ it("evidence must quote a real input; an unrelated source ID cannot be laundered
   ];
   await expect(finish(j, p)).rejects.toThrow("INVALID_EVIDENCE");
 });
-it("a repeated context call charges once; the fifth model context hits the per-owner ceiling", async () => {
+it("context reads are metered once and a fifth batch is allowed without a user quota", async () => {
   await fixture();
   await grant();
   for (let n = 0; n < 4; n++) {
@@ -316,15 +1014,15 @@ it("a repeated context call charges once; the fifth model context hits the per-o
   }
   await memo("synthetic fifth");
   const j = (await claim())!;
-  await expect(context(j)).rejects.toThrow("RATE_LIMITED");
+  await context(j);
   await root();
   expect(
     await v("select calls v from private.extraction_usage where owner_id=$1", [
       owner,
     ]),
-  ).toBe(4);
+  ).toBe(5);
 });
-it("site-wide extraction ceiling is atomic and separate from existing chat/review quotas", async () => {
+it("large memory usage counters never block a new context or alter chat/review quotas", async () => {
   await fixture();
   await grant();
   await memo();
@@ -334,7 +1032,7 @@ it("site-wide extraction ceiling is atomic and separate from existing chat/revie
     [peer],
   );
   const j = (await claim())!;
-  await expect(context(j)).rejects.toThrow("RATE_LIMITED");
+  await context(j);
   await root();
   await db.query("delete from private.extraction_usage where owner_id=$1", [
     peer,
@@ -394,20 +1092,11 @@ it("a single emotion or three inputs with only one evidence quote cannot become 
   await fixture();
   await grant(["private_notes"]);
   await note();
-  let j = (await claim())!,
-    c = await context(j);
-  await expect(finish(j, plan(c, "recent pattern", "pattern"))).rejects.toThrow(
-    "INSUFFICIENT_EVIDENCE",
-  );
-  await root();
-  await db.query(
-    "update private.memory_outbox set status='cancelled' where id=$1",
-    [j.id],
-  );
+  expect(await claim()).toBeNull();
   await note("synthetic second", "2026-10-21");
   await note("synthetic third", "2026-10-22");
-  j = (await claim())!;
-  c = await context(j);
+  const j = (await claim())!;
+  const c = await context(j);
   const p = plan(c, "recent pattern", "pattern");
   p.factual_basis = p.factual_basis.slice(0, 1);
   await expect(finish(j, p)).rejects.toThrow("INSUFFICIENT_EVIDENCE");
@@ -441,21 +1130,23 @@ it("forget survives raw edits and grant off/on; only explicit restoration permit
   ]);
   expect(await claim()).not.toBeNull();
 });
-it("insufficient emotion history skips bodies and model quota before a checked NO_OP", async () => {
+it("insufficient emotion history never creates a model context or acknowledges its pending changes", async () => {
   await fixture();
   await grant(["private_notes"]);
   await note();
-  const j = (await claim())!,
-    c = await context(j);
-  expect(c.records).toEqual([]);
-  await root();
+  expect(await claim()).toBeNull();
   expect(
     await v(
       "select count(*)::int v from private.extraction_usage where owner_id=$1",
       [owner],
     ),
   ).toBe(0);
-  expect(await finish(j, { operation: "NO_OP" })).toBeNull();
+  expect(
+    await v(
+      "select count(*)::int v from private.memory_outbox where status='pending' and authorization_snapshot->>'owner_id'=$1",
+      [owner],
+    ),
+  ).toBe(1);
 });
 it("a confirmed long-term inferred preference is not aged out merely for being old", async () => {
   await fixture();
@@ -703,9 +1394,10 @@ it.each(["edit", "delete"])(
       fresh.records.some((r) => r.content === "shared walk after dinner two"),
     ).toBe(false);
     if (action === "edit") {
-      expect(
-        fresh.records.some((r) => r.content === "changed shared experience"),
-      ).toBe(true);
+      if (fresh.job_kind === "shared_pattern")
+        expect(
+          fresh.records.some((r) => r.content === "changed shared experience"),
+        ).toBe(true);
       const p = plan(
         fresh,
         "Updated pattern based on the changed records",
@@ -729,6 +1421,11 @@ it.each(["edit", "delete"])(
         const job = (await claim())!;
         const input = await context(job);
         if (input.job_kind === "shared_pattern") {
+          expect(
+            input.records.some(
+              (r) => r.content === "changed shared experience",
+            ),
+          ).toBe(true);
           const replacement = plan(
             input,
             "Updated pattern based on the changed records",

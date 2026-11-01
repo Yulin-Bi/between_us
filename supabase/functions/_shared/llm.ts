@@ -2,7 +2,7 @@ import { z } from "zod";
 import { ApiError } from "./errors.ts";
 import { buildReviewPrompt } from "./review-prompt.ts";
 import { containsPrivateDisclosure } from "./privacy-filter.ts";
-import { extractionSchema, extractionInstructions } from "./memory/extraction-contract.ts";
+import { dailyExtractionSchema, dailyExtractionInstructions } from "./memory/extraction-contract.ts";
 import { adviceSignalSchema, adviceSignalInstructions, type AdviceSignal } from "./advice/contract.ts";
 export const reviewSchema = z.object({
   title: z.string().trim().min(1).max(40),
@@ -60,9 +60,9 @@ export class OpenAIProvider implements LLMProvider {
     try { return adviceSignalSchema.parse(JSON.parse(raw)); }
     catch { throw new ApiError("MODEL_UNAVAILABLE", 502); }
   }
-  async extractMemory(context:unknown) {
-    const raw=await this.response(context,extractionInstructions,z.toJSONSchema(extractionSchema));
-    try{return extractionSchema.parse(JSON.parse(raw));}catch{throw new ApiError("MODEL_UNAVAILABLE",502);}
+  async extractDailyMemory(context:unknown) {
+    const raw=await this.response(context,dailyExtractionInstructions,z.toJSONSchema(dailyExtractionSchema),8192,50000);
+    try{return dailyExtractionSchema.parse(JSON.parse(raw));}catch{throw new ApiError("MODEL_UNAVAILABLE",502);}
   }
   async review(context: unknown) {
     const { scope, stage } = z.object({
@@ -79,6 +79,8 @@ export class OpenAIProvider implements LLMProvider {
     context: unknown,
     instructions: string,
     schema?: Record<string, unknown>,
+    maxOutputTokens = 1800,
+    maxResponseChars = 8000,
   ): Promise<string> {
     const key = Deno.env.get("OPENAI_API_KEY"),
       model = Deno.env.get("OPENAI_MODEL");
@@ -94,7 +96,7 @@ export class OpenAIProvider implements LLMProvider {
         body: JSON.stringify({
           model,
           store: false,
-          max_output_tokens: 1800,
+          max_output_tokens: maxOutputTokens,
           instructions,
           input: JSON.stringify(context),
           ...(schema
@@ -142,7 +144,7 @@ export class OpenAIProvider implements LLMProvider {
       .filter((item) => item.type === "output_text")
       .map((item) => item.text ?? "")
       .join("");
-    if (!text || text.length > 8000)
+    if (!text || text.length > maxResponseChars)
       throw new ApiError("MODEL_UNAVAILABLE", 502);
     return text;
   }
@@ -243,6 +245,8 @@ export class DeepSeekProvider extends OpenAIProvider {
     context: unknown,
     instructions: string,
     schema?: Record<string, unknown>,
+    maxOutputTokens = 1800,
+    maxResponseChars = 8000,
   ): Promise<string> {
     const key = Deno.env.get("DEEPSEEK_API_KEY");
     const model = Deno.env.get("DEEPSEEK_MODEL");
@@ -257,7 +261,7 @@ export class DeepSeekProvider extends OpenAIProvider {
         },
         body: JSON.stringify({
           model,
-          max_tokens: 1800,
+          max_tokens: maxOutputTokens,
           stream: false,
           messages: [
             {
@@ -290,7 +294,7 @@ export class DeepSeekProvider extends OpenAIProvider {
             .array(
               z.object({
                 finish_reason: z.literal("stop"),
-                message: z.object({ content: z.string().min(1).max(8000) }),
+                message: z.object({ content: z.string().min(1).max(maxResponseChars) }),
               }),
             )
             .length(1),

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
-const container = "between-p3-validation",
+const container = process.env.P3_TEST_CONTAINER || "between-p3-validation",
   database = `p3_validation_${Date.now()}`;
 const lit = (x) => `'${String(x).replaceAll("'", "''")}'`;
 function launch(app = "p3-test", db = database) {
@@ -77,7 +77,7 @@ async function sql(text, app = "p3-test", db = database) {
   p.child.stdin.end(text);
   return p.done;
 }
-const scalar = async (text) => JSON.parse(await sql(text));
+const scalar = async (text) => JSON.parse((await sql(text)) || "null");
 const user = (uid, text) =>
   `begin;set local role authenticated;set local "request.jwt.claim.sub"=${lit(uid)};${text};commit;`;
 async function fixture(shared = false, reset = true) {
@@ -100,16 +100,25 @@ async function fixture(shared = false, reset = true) {
     );
   return { owner, peer, rid, shared };
 }
-async function source(f, text = "synthetic evidence", n = 0) {
+async function source(f, text = "synthetic evidence", n = 0, old = false) {
   const id = randomUUID();
   await sql(
     f.shared
       ? `insert into public.relationship_wish_cards(id,relationship_id,sender_id,recipient_id,public_content,created_at) values(${lit(id)},${lit(f.rid)},${lit(f.owner)},${lit(f.peer)},${lit(text)},'2026-10-${20 + n}T12:00:00Z')`
-      : `insert into public.personal_items(id,owner_id,kind,content) values(${lit(id)},${lit(f.owner)},'memo',${lit(text)})`,
+      : `insert into public.personal_items(id,owner_id,kind,content,created_at) values(${lit(id)},${lit(f.owner)},'memo',${lit(text)},now()-interval '${old ? 31 : 0} days')`,
   );
   return id;
 }
-const claim = () => scalar("select public.claim_extraction_job()");
+async function claim() {
+  const fact = await scalar("select public.claim_extraction_job()");
+  if (fact) return fact;
+  // Synthetic event metadata is moved into the current window; production
+  // keeps the real timestamps and waits for the daily cutoff.
+  await sql(
+    "update private.source_revisions v set changed_at=private.memory_daily_cutoff()-interval '1 minute' where changed_at>private.memory_daily_cutoff() and exists(select 1 from private.memory_outbox q where q.status='pending' and q.source_table=v.source_table and q.source_id=v.source_id);update private.memory_outbox set created_at=private.memory_daily_cutoff()-interval '1 minute',retry_at=now()-interval '1 second' where status='pending'",
+  );
+  return scalar("select public.claim_daily_memory_job()");
+}
 const context = (j) =>
   scalar(`select public.extraction_job_context(${lit(j.id)},${lit(j.token)})`);
 function plan(c, pattern = false) {
@@ -132,6 +141,7 @@ function plan(c, pattern = false) {
       .filter(
         (r) => pattern || c.scope !== "shared" || r.source_id === c.root_id,
       )
+      .slice(0, 12)
       .map((r) => ({
         source_id: r.source_id,
         quote: r.content.slice(0, 80),
@@ -139,11 +149,43 @@ function plan(c, pattern = false) {
   };
 }
 const finish = (j, p) =>
-  `select to_jsonb(public.finish_extraction_job(${lit(j.id)},${lit(j.token)},${lit(JSON.stringify(p))}::jsonb))`;
+  p.type === "shared_fact"
+    ? `select to_jsonb(public.finish_extraction_job(${lit(j.id)},${lit(j.token)},${lit(JSON.stringify(p))}::jsonb))`
+    : `select to_jsonb((public.finish_daily_memory_job(${lit(j.id)},${lit(j.token)},${lit(JSON.stringify(p.operation === "NO_OP" ? [] : [p]))}::jsonb))[1])`;
 async function prepared(shared = false) {
   const f = await fixture(shared);
   f.source = await source(f);
   f.job = await claim();
+  f.context = await context(f.job);
+  assert.equal(f.context.root_id, f.source);
+  return f;
+}
+async function preparedComparison() {
+  const f = await fixture();
+  f.source = await source(f, "synthetic evidence", 0, true);
+  f.job = await claim();
+  f.context = await context(f.job);
+  f.previous = await scalar(finish(f.job, plan(f.context)));
+  for (let n = 0; n < 7; n++) await source(f, `comparison support ${n}`);
+  f.job = await claim();
+  f.context = await context(f.job);
+  assert(!f.context.records.some((r) => r.source_id === f.source));
+  assert.equal(f.context.comparisons[0].id, f.previous);
+  return f;
+}
+const dailyClaim = () => scalar("select public.claim_daily_memory_job()");
+const dailyFinish = (f, plans) =>
+  `select to_jsonb(public.finish_daily_memory_job(${lit(f.job.id)},${lit(f.job.token)},${lit(JSON.stringify(plans))}::jsonb))`;
+async function dailyPrepared() {
+  const f = await fixture();
+  f.source = await source(f, "daily concurrent source one");
+  await source(f, "daily concurrent source two");
+  await source(f, "daily concurrent source three");
+  await sql(
+    `update private.source_revisions set changed_at=private.memory_daily_cutoff()-interval '1 minute' where owner_id=${lit(f.owner)};update private.memory_outbox set created_at=private.memory_daily_cutoff()-interval '1 minute',retry_at=now()-interval '1 second' where status='pending'`,
+  );
+  f.job = await dailyClaim();
+  assert(f.job);
   f.context = await context(f.job);
   return f;
 }
@@ -169,9 +211,9 @@ async function locked(app) {
   }
   throw Error("Expected waiting transaction");
 }
-async function loses(f, mutation) {
+async function loses(f, mutation, proposed = plan(f.context)) {
   const p = await held(mutation),
-    result = sql(finish(f.job, plan(f.context)), "p3-waiting-finish").then(
+    result = sql(finish(f.job, proposed), "p3-waiting-finish").then(
       (value) => ({ value }),
       (error) => ({ error }),
     );
@@ -196,6 +238,110 @@ try {
   );
   for (const file of readdirSync("supabase/migrations").sort())
     await sql(readFileSync("supabase/migrations/" + file, "utf8"));
+  await test("daily concurrent claims cannot split one scope's active batch", async () => {
+    const f = await dailyPrepared();
+    assert.deepEqual(await Promise.all([dailyClaim(), dailyClaim()]), [
+      null,
+      null,
+    ]);
+    const ids = await scalar(
+      dailyFinish(f, [
+        plan(f.context),
+        { ...plan(f.context), concise_content: "another daily finding" },
+      ]),
+    );
+    assert.equal(new Set(ids).size, 2);
+    assert.equal(
+      await scalar(
+        `select to_jsonb(count(*)::int) from private.memory_outbox where id in(select unnest(event_ids) from private.memory_daily_batches where event_id=${lit(f.job.id)}) and status='done'`,
+      ),
+      3,
+    );
+    assert.deepEqual(await scalar(dailyFinish(f, [])), ids);
+    assert.equal(
+      await scalar(
+        `select to_jsonb(calls) from private.extraction_usage where owner_id=${lit(f.owner)}`,
+      ),
+      1,
+    );
+  });
+  for (const revoke of [false, true]) {
+    await test(`daily ${revoke ? "withdrawal" : "source edit"} wins over a waiting multi-candidate commit`, async () => {
+      const f = await dailyPrepared();
+      const mutation = revoke
+        ? `set local role authenticated;set local "request.jwt.claim.sub"=${lit(f.owner)};select public.set_memory_consent('source_memory',false,null,array['personal_items'])`
+        : `update public.personal_items set content='edited during daily model' where id=${lit(f.source)}`;
+      const p = await held(mutation);
+      const pending = sql(
+        dailyFinish(f, [plan(f.context)]),
+        "daily-waiting-finish",
+      ).then(
+        () => null,
+        (error) => error,
+      );
+      await locked("daily-waiting-finish");
+      await release(p);
+      assert.match((await pending).message, /STALE_CONTEXT/);
+      assert.equal(
+        await scalar(
+          `select to_jsonb(count(*)::int) from private.memory_units where owner_id=${lit(f.owner)}`,
+        ),
+        0,
+      );
+    });
+  }
+  await test("daily invalid second candidate rolls back all earlier writes and event acknowledgements", async () => {
+    const f = await dailyPrepared();
+    await assert.rejects(
+      sql(
+        dailyFinish(f, [
+          plan(f.context),
+          {
+            ...plan(f.context),
+            concise_content: "invalid second",
+            factual_basis: [
+              { source_id: f.source, quote: "invented source quote" },
+            ],
+          },
+        ]),
+      ),
+      /INVALID_EVIDENCE/,
+    );
+    assert.equal(
+      await scalar(
+        `select to_jsonb(count(*)::int) from private.memory_units where owner_id=${lit(f.owner)}`,
+      ),
+      0,
+    );
+    assert.equal(
+      await scalar(
+        `select to_jsonb(count(*)::int) from private.memory_outbox where status='running' and lease_token=${lit(f.job.token)}`,
+      ),
+      3,
+    );
+  });
+  await test("a source edit after a daily commit invalidates every new candidate", async () => {
+    const f = await dailyPrepared();
+    const p = await held(
+      dailyFinish(f, [
+        plan(f.context),
+        { ...plan(f.context), concise_content: "second derivative" },
+      ]),
+    );
+    const pending = sql(
+      `update public.personal_items set content='edited after commit' where id=${lit(f.source)}`,
+      "daily-waiting-edit",
+    );
+    await locked("daily-waiting-edit");
+    await release(p);
+    await pending;
+    assert.equal(
+      await scalar(
+        `select to_jsonb(count(*)::int) from private.memory_units where owner_id=${lit(f.owner)} and private.memory_unit_valid(id)`,
+      ),
+      0,
+    );
+  });
   await test("source withdrawal wins over a waiting extraction commit", async () => {
     const f = await prepared();
     await loses(
@@ -217,6 +363,77 @@ try {
       `delete from public.personal_items where id=${lit(f.source)}`,
     );
   });
+  for (const action of ["correct", "archive", "delete"]) {
+    await test(`comparison ${action} wins over a waiting NO_OP commit`, async () => {
+      const f = await preparedComparison();
+      const mutation =
+        action === "delete"
+          ? `delete from private.memory_units where id=${lit(f.previous)}`
+          : `set local role authenticated;set local "request.jwt.claim.sub"=${lit(f.owner)};select public.${action === "correct" ? "correct_memory" : "manage_memory"}(${lit(f.previous)},${action === "correct" ? "1,'corrected interpretation'" : "'archive'"})`;
+      await loses(f, mutation, { operation: "NO_OP" });
+    });
+  }
+  await test("a comparison correction invalidates a derivative that committed first", async () => {
+    const f = await preparedComparison();
+    const proposed = {
+      ...plan(f.context),
+      concise_content: "new derivative interpretation",
+    };
+    const p = await held(finish(f.job, proposed));
+    const correction = sql(
+      user(
+        f.owner,
+        `select public.correct_memory(${lit(f.previous)},1,'corrected ancestor')`,
+      ),
+      "p3-waiting-comparison",
+    );
+    await locked("p3-waiting-comparison");
+    await release(p);
+    await correction;
+    assert.deepEqual(
+      await scalar(
+        `select jsonb_build_object('valid',private.memory_unit_valid(id),'state',lifecycle_state) from private.memory_units where owner_id=${lit(f.owner)} and content=${lit(proposed.concise_content)}`,
+      ),
+      { valid: false, state: "inactive" },
+    );
+    assert(
+      (await scalar(
+        "select to_jsonb(count(*)::int) from private.memory_outbox where generation_key like '%:comparison:%' and status='pending'",
+      )) > 0,
+    );
+  });
+  await test("target confirmation wins over a waiting explicit replacement", async () => {
+    const f = await preparedComparison();
+    const next = await scalar(
+      finish(f.job, {
+        ...plan(f.context),
+        concise_content: "replacement interpretation",
+      }),
+    );
+    const p = await held(
+      `set local role authenticated;set local "request.jwt.claim.sub"=${lit(f.owner)};select public.manage_memory(${lit(f.previous)},'confirm')`,
+    );
+    const replacement = sql(
+      user(f.owner, `select public.manage_memory(${lit(next)},'replace')`),
+      "p3-waiting-replace",
+    ).then(
+      () => null,
+      (error) => error,
+    );
+    await locked("p3-waiting-replace");
+    await release(p);
+    assert.match((await replacement).message, /STALE_CONTEXT/);
+    assert.equal(
+      await scalar(
+        `select to_jsonb(lifecycle_state) from private.memory_units where id=${lit(f.previous)}`,
+      ),
+      "active",
+    );
+    assert.equal(
+      await scalar(`select to_jsonb(private.memory_unit_valid(${lit(next)}))`),
+      true,
+    );
+  });
   await test("either shared member can revoke before an index commit", async () => {
     const f = await prepared(true);
     await loses(
@@ -224,26 +441,24 @@ try {
       `set local role authenticated;set local "request.jwt.claim.sub"=${lit(f.peer)};select public.set_memory_consent('space_memory',false,${lit(f.rid)},array['relationship_wish_cards'])`,
     );
   });
-  await test("simultaneous claims are disjoint and identical candidate writes merge without lost evidence", async () => {
+  await test("simultaneous claims coalesce same-scope changes without losing evidence", async () => {
     const f = await fixture();
     await source(f, "synthetic first");
     await source(f, "synthetic second");
     const [a, b] = await Promise.all([claim(), claim()]);
-    assert(a && b && a.id !== b.id);
-    const [ca, cb] = await Promise.all([context(a), context(b)]);
-    const ids = await Promise.all([
-      scalar(finish(a, plan(ca))),
-      scalar(finish(b, plan(cb))),
-    ]);
-    assert.equal(ids[0], ids[1]);
+    assert.equal([a, b].filter(Boolean).length, 1);
+    const job = a || b;
+    const c = await context(job);
+    assert.equal(c.records.length, 2);
+    const id = await scalar(finish(job, plan(c)));
     assert.equal(
       await scalar(
-        `select to_jsonb(count(*)::int) from private.memory_sources where memory_id=${lit(ids[0])}`,
+        `select to_jsonb(count(*)::int) from private.memory_sources where memory_id=${lit(id)}`,
       ),
       2,
     );
   });
-  await test("parallel model contexts cannot exceed the global 40-call budget", async () => {
+  await test("parallel daily contexts meter calls without a global call ceiling", async () => {
     const a = await fixture();
     await source(a);
     const ja = await claim();
@@ -255,12 +470,12 @@ try {
       `insert into auth.users(id) values(${lit(extra)});insert into private.extraction_usage(owner_id,calls) values(${lit(extra)},39)`,
     );
     const outcomes = await Promise.allSettled([context(ja), context(jb)]);
-    assert.equal(outcomes.filter((x) => x.status === "fulfilled").length, 1);
+    assert.equal(outcomes.filter((x) => x.status === "fulfilled").length, 2);
     assert.equal(
       await scalar(
         "select to_jsonb(sum(calls)::int) from private.extraction_usage where day=current_date",
       ),
-      40,
+      41,
     );
   });
   await test("joint confirmation serializes two members without treating a duplicate vote as a second member", async () => {

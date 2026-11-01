@@ -1,4 +1,6 @@
 -- Hosted setup, after deploying memory-worker and configuring its dedicated secret.
+-- Keep this heartbeat for facts, cleanup and bounded retries. Migration 060
+-- gates inferred-memory inputs at the daily 08:00 Asia/Shanghai cutoff.
 create extension if not exists pg_cron with schema pg_catalog;
 create extension if not exists pg_net with schema extensions;
 create extension if not exists supabase_vault with schema vault;

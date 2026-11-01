@@ -56,6 +56,8 @@ export type MemoryItem = {
   factual_basis?: { source_id: string; quote: string }[];
   operation?: string;
   related_memory?: string | null;
+  related_memory_version?: number | null;
+  context_tag?: string | null;
   source_refs: { table: string; id: string; version: number }[];
 };
 export type PersonalMemory = {

@@ -61,7 +61,7 @@ const personal = {
   ],
 };
 
-async function fixture(page: Page) {
+async function fixture(page: Page, portrait: typeof personal = personal) {
   const state: SharedMemoryState = {
     enabled: true,
     peer_enabled: true,
@@ -110,7 +110,7 @@ async function fixture(page: Page) {
     if (req.method() === "OPTIONS")
       return route.fulfill({ status: 204, headers });
     let data: unknown = [];
-    if (path === "get_personal_memory") data = personal;
+    if (path === "get_personal_memory") data = portrait;
     if (path === "shared_memory_state") {
       if (gate) await gate;
       if (failed)
@@ -308,6 +308,64 @@ test("新增和删除情绪后，空间数量立即刷新", async ({ page }) => 
   ).toHaveCount(0);
   await page.locator(".journal-page .back").click();
   await expect(page.locator(".door-count")).toHaveText("0 条记录");
+});
+
+test("画像按主题组织、同主题保留多条发现，日期使用北京时间", async ({
+  page,
+}, info) => {
+  const portrait = {
+    ...personal,
+    memories: [
+      {
+        ...personal.memories[0],
+        context_tag: "goal",
+        content: "最近想为晚上的自己留出一点安静的时间。",
+        updated_at: "2026-10-29T16:30:00Z",
+      },
+      {
+        ...personal.memories[0],
+        id: "40000000-0000-4000-8000-000000000003",
+        type: "preference",
+        context_tag: "care",
+        content: "心情低落时，你更希望先有人耐心听完。",
+      },
+      {
+        ...personal.memories[0],
+        id: "40000000-0000-4000-8000-000000000004",
+        type: "preference",
+        context_tag: "care",
+        content: "忙碌的日子里，一句简短的问候也能让你安心。",
+        updated_at: "2026-10-28T03:00:00Z",
+      },
+      personal.memories[1],
+    ],
+  };
+  await fixture(page, portrait);
+  await page.goto("/settings/memory/portrait");
+  const care = page.getByRole("region", { name: "关心与支持" });
+  await expect(care.locator(".portrait-card")).toHaveCount(2);
+  await expect(care.locator(".portrait-card").first()).toContainText(
+    "心情低落时",
+  );
+  await expect(page.getByRole("region", { name: "近期关注" })).toContainText(
+    "整理于 2026/10/30",
+  );
+  await expect(page.locator(".portrait-card")).toHaveCount(3);
+  await expect(page.getByText("不能重复展示的原始偏好")).toHaveCount(0);
+  await expect(page.getByText("提及于", { exact: false })).toHaveCount(0);
+  for (const theme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    await page.screenshot({
+      path: `doc/audit-assets/2026-10-30-learning/${info.project.name}-portrait-${theme}.png`,
+      fullPage: true,
+      animations: "disabled",
+    });
+  }
 });
 
 test("记忆页面明暗主题与小屏布局", async ({ page }, info) => {
