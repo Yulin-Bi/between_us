@@ -26,10 +26,6 @@ export function Assistant() {
       <div className="chat-empty">
         <BrandIllustration name="private-writing" /><span className="pill">{demo ? "演示 · 未调用 Mango" : "云端助手"}</span>
         <h2>今天，想从哪里说起？</h2>
-        <p>
-          你可以整理心情、想清楚自己的需要。Mango
-          不会替你发言，也不判断对方的真实想法。
-        </p>
       </div>
       {sent && (
         <div className="chat-empty">

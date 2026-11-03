@@ -11,11 +11,15 @@ export function CardReply({
   isRecipient,
   onSend,
   busy,
+  open,
+  onClose,
 }: {
   cardId: string;
   isRecipient: boolean;
   onSend: (content: string) => Promise<void>;
   busy: boolean;
+  open: boolean;
+  onClose: () => void;
 }) {
   const replies = useWishReplies(cardId);
   const [text, setText] = useState("");
@@ -28,7 +32,7 @@ export function CardReply({
         <p>{reply.content}</p>
       </div>
     );
-  if (!isRecipient) return null;
+  if (!isRecipient || replies.isLoading || !open) return null;
   return (
     <form
       className="wish-reply-form"
@@ -45,6 +49,8 @@ export function CardReply({
     >
       <div className="wish-reply-row">
         <textarea
+          aria-label="回复心里话"
+          autoFocus
           maxLength={600}
           rows={1}
           value={text}
@@ -53,7 +59,50 @@ export function CardReply({
         />
         <Button disabled={busy || !text.trim()}>回复</Button>
       </div>
+      <Button
+        type="button"
+        variant="ghost"
+        className="wish-reply-cancel"
+        disabled={busy}
+        onClick={onClose}
+      >
+        取消
+      </Button>
       {error && <p role="alert">{error}</p>}
     </form>
+  );
+}
+
+export function CardReplyAction({
+  cardId,
+  isRecipient,
+  busy,
+  open,
+  onClick,
+}: {
+  cardId: string;
+  isRecipient: boolean;
+  busy: boolean;
+  open: boolean;
+  onClick: () => void;
+}) {
+  const replies = useWishReplies(cardId);
+  if (
+    !isRecipient ||
+    replies.isLoading ||
+    replies.isError ||
+    replies.data?.length ||
+    open
+  )
+    return null;
+  return (
+    <button
+      type="button"
+      className="wish-header-action"
+      disabled={busy}
+      onClick={onClick}
+    >
+      回复
+    </button>
   );
 }

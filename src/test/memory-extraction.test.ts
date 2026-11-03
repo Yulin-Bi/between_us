@@ -1188,6 +1188,56 @@ it("corrections retain provenance and a stale edit cannot overwrite a newer conf
   ).rejects.toThrow();
   expect((await capture()).memories[0].content).toBe("user correction");
 });
+it("archived portraits remain owner-readable without becoming active inputs and disappear after source deletion", async () => {
+  await fixture(); await grant();
+  const source = await memo();
+  const j = (await claim())!, c = await context(j), mid = await finish(j, plan(c));
+  await as();
+  await v("select public.manage_memory($1,'archive') v", [mid]);
+  const archived = await v<{ id: string; source_kind: string }[]>("select public.get_archived_personal_memories() v");
+  expect(archived.map((m) => m.id)).toContain(mid);
+  expect(archived[0].source_kind).toBe("inferred");
+  expect((await capture()).memories.map((m) => m.id)).not.toContain(mid);
+  await as(peer);
+  expect(await v("select public.get_archived_personal_memories() v")).toEqual([]);
+  await root(); await db.query("delete from public.personal_items where id=$1", [source]);
+  await as();
+  expect(await v("select public.get_archived_personal_memories() v")).toEqual([]);
+});
+it("full source detail is owner-only and remains gated after archival and source deletion", async () => {
+  await fixture(); await grant();
+  const body = "synthetic full original record ".repeat(12);
+  const source = await memo(body);
+  const j = (await claim())!, c = await context(j), mid = await finish(j, plan(c));
+  await as();
+  const records = await v<{ content: string }[]>("select public.get_memory_sources($1) v", [mid]);
+  expect(records[0].content).toBe(body);
+  await as(peer);
+  await expect(v("select public.get_memory_sources($1) v", [mid])).rejects.toThrow("FORBIDDEN");
+  await as(); await v("select public.manage_memory($1,'archive') v", [mid]);
+  expect((await v<{ content: string }[]>("select public.get_memory_sources($1) v", [mid]))[0].content).toBe(body);
+  await root(); await db.query("delete from public.personal_items where id=$1", [source]);
+  await as();
+  await expect(v("select public.get_memory_sources($1) v", [mid])).rejects.toThrow("STALE_CONTEXT");
+});
+it("shared source detail contains only shared records and is inaccessible to non-members", async () => {
+  const { id } = await sharedPattern();
+  await as(peer);
+  const records = await v<{ table: string; content: string }[]>("select public.get_memory_sources($1) v", [id]);
+  expect(records.length).toBe(3);
+  expect(records.every((r) => r.table === "relationship_wish_cards" && r.content.startsWith("shared walk"))).toBe(true);
+  await as(third);
+  await expect(v("select public.get_memory_sources($1) v", [id])).rejects.toThrow("FORBIDDEN");
+});
+it("revoking source consent removes archived prose from the owner read API", async () => {
+  await fixture(); await grant(); await memo();
+  const j = (await claim())!, c = await context(j), mid = await finish(j, plan(c));
+  await as(); await v("select public.manage_memory($1,'archive') v", [mid]);
+  expect((await v<unknown[]>("select public.get_archived_personal_memories() v")).length).toBe(1);
+  await v("select public.set_memory_consent('source_memory',false,null,array['personal_items'],'2000-01-01') v");
+  expect(await v("select public.get_archived_personal_memories() v")).toEqual([]);
+  await expect(v("select public.get_memory_sources($1) v", [mid])).rejects.toThrow("STALE_CONTEXT");
+});
 it("a changed/deleted member source queues surviving evidence without copying the stale summary", async () => {
   await fixture();
   await grant();

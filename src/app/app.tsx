@@ -77,6 +77,7 @@ import { Guide } from "../features/auth/guide";
 import { ReviewsPage, LifeCalendar } from "../features/reviews/pages";
 import { Loading } from "../components/ui/loading";
 import { PersonalMemoryPage, PreferencesPage, PortraitPage, PreferenceOnboarding } from "../features/memory/pages";
+import { MemoryDetailPage } from "../features/memory/detail-page";
 import { SharedMemoryPage } from "../features/memory/shared-page";
 import { SpaceMemoriesPage, LegacySharedMemoryRedirect } from "../features/memory/spaces-page";
 function Guard() {
@@ -172,6 +173,8 @@ export function App() {
                 <Route path="/spaces/:id/memory" element={<LegacySharedMemoryRedirect />} />
                 <Route path="/settings/memory/preferences" element={<PreferencesPage />} />
                 <Route path="/settings/memory/portrait" element={<PortraitPage />} />
+                <Route path="/settings/memory/portrait/:memoryId" element={<MemoryDetailPage />} />
+                <Route path="/settings/memory/spaces/:id/:memoryId" element={<MemoryDetailPage shared />} />
               </Route>
               <Route path="/" element={<Navigate to="/spaces" replace />} />
               <Route

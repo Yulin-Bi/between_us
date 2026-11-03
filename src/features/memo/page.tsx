@@ -365,23 +365,13 @@ export function PersonalHub() {
             <p>开启关系建议后，Mango 会在这里给你温和的提示。</p>
           </div>
         ) : (
-          <div className="personal-list">
+          <div className="space-advice-list">
             {adviceList.map((item) => (
-              <article className="personal-record" key={item.id} data-kind="advice">
-                <div className="personal-record-main">
-                  <Icon name="agent" />
-                  <div className="personal-record-body">
-                    <p style={{ fontWeight: 650 }}>{item.title || "一个小建议"}</p>
-                    <small>
-                      {item.advice}
-                    </small>
-                    <small style={{ marginTop: 2, display: "block", color: "var(--secondary)" }}>
-                      来自{spaceName(item.relationship_id)} ·{" "}
-                      {new Date(item.created_at).toLocaleDateString("zh-CN")}
-                    </small>
-                    <AdviceFeedback adviceId={item.id} />
-                  </div>
-                </div>
+              <article className="space-advice-card" key={item.id}>
+                <header><span><Icon name="agent" size={15} />{spaceName(item.relationship_id)}</span><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai" })}</time></header>
+                <h3>{item.title || "一个小建议"}</h3>
+                <p className="space-advice-content">{item.advice}</p>
+                <AdviceFeedback adviceId={item.id} />
               </article>
             ))}
           </div>

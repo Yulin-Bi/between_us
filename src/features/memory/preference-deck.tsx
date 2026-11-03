@@ -1,14 +1,22 @@
-import { useId, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useId, useRef, useState, type PointerEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "../../components/ui/button";
 import { Icon } from "../../components/ui/icons";
-import { useConfirm } from "../../components/confirmation";
+import { AnswerSaveQueue } from "./answer-save-queue";
+import { useApp } from "../../app/provider";
 import {
   preferenceFields,
   type PersonalMemory,
   type PreferenceAnswers,
 } from "../../lib/memory/types";
 import { memoryProvider } from "./service";
+
+type PreferenceDraft = {
+  answers: PreferenceAnswers;
+  queue: AnswerSaveQueue;
+  dirty: boolean;
+  error: string;
+};
 
 export function PreferenceDeck({
   data,
@@ -22,50 +30,99 @@ export function PreferenceDeck({
   onSkip?: () => Promise<void>;
 }) {
   const cache = useQueryClient();
-  const confirm = useConfirm();
-  const id = useId();
-  const [answers, setAnswers] = useState<PreferenceAnswers>(() =>
-    Object.fromEntries(data.entries.map((e) => [e.field, e.value])),
+  const { user } = useApp();
+  const [draftKey] = useState(() => ["preference-draft", user]);
+  const [session] = useState<PreferenceDraft>(
+    () =>
+      cache.getQueryData<PreferenceDraft>(draftKey) ?? {
+        answers: Object.fromEntries(
+          data.entries.map((e) => [e.field, e.value]),
+        ),
+        queue: new AnswerSaveQueue(data.version, (...args) =>
+          memoryProvider().saveAnswers(...args),
+        ),
+        dirty: false,
+        error: "",
+      },
   );
-  const [version, setVersion] = useState(data.version);
+  const id = useId();
+  const [answers, setAnswers] = useState(session.answers);
   const [step, setStep] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const [error, setError] = useState("");
-  const lock = useRef(false);
+  const [error, setError] = useState(session.error);
+  const queue = session.queue;
+  const draft = useRef(answers);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const paused = useRef(data.paused);
+  useEffect(() => {
+    paused.current = data.paused;
+  }, [data.paused]);
+  useEffect(
+    () => () => {
+      clearTimeout(timer.current);
+      if (session.dirty && !paused.current) {
+        const snapshot = session.answers;
+        void queue
+          .save(snapshot, !onboarding)
+          .then(() => {
+            if (session.answers === snapshot) {
+              session.dirty = false;
+              cache.removeQueries({ queryKey: draftKey, exact: true });
+            }
+            void cache.invalidateQueries({ queryKey: ["personal-memory"] });
+          })
+          .catch((e: unknown) => {
+            session.error =
+              e instanceof Error ? e.message : "未能保存，请重试。";
+            cache.setQueryData(draftKey, session);
+          });
+      }
+    },
+    [queue, cache, onboarding, session, draftKey],
+  );
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const field = preferenceFields[step];
-  // Draft answers and their base version remain paired, including after reconnect/refetch.
+  // A network round trip never holds up swiping or disables the choices.
   const persist = async (
     nextStep: number,
     complete = false,
-    nextAnswers = answers,
+    nextAnswers = draft.current,
     skip = false,
+    retry = false,
   ) => {
-    if (lock.current || data.paused) return;
-    lock.current = true;
-    setBusy(true);
-    setError("");
-    setSaved(false);
+    if (data.paused) return;
+    clearTimeout(timer.current);
+    if (!complete && !skip) setStep(nextStep);
+    if (complete || skip) setBusy(true);
     try {
-      const result = await memoryProvider().saveAnswers(
-        nextAnswers,
-        version,
-        complete || !onboarding,
-      );
-      setVersion(result.version);
-      setAnswers(nextAnswers);
+      await queue.save(nextAnswers, complete || !onboarding, retry);
+      if (JSON.stringify(draft.current) === JSON.stringify(nextAnswers)) {
+        session.dirty = false;
+        cache.removeQueries({ queryKey: draftKey, exact: true });
+      }
+      session.error = "";
+      setError("");
       if (skip && onSkip) await onSkip();
-      await cache.invalidateQueries({ queryKey: ["personal-memory"] });
-      setStep(nextStep);
-      setSaved(true);
+      void cache.invalidateQueries({ queryKey: ["personal-memory"] });
       if (complete) onComplete?.();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "未能保存，请重试。");
+      session.error = e instanceof Error ? e.message : "未能保存，请重试。";
+      cache.setQueryData(draftKey, session);
+      setError(session.error);
     } finally {
-      lock.current = false;
       setBusy(false);
     }
+  };
+  const change = (next: PreferenceAnswers) => {
+    draft.current = next;
+    session.answers = next;
+    session.dirty = true;
+    cache.setQueryData(draftKey, session);
+    setAnswers(next);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      void persist(step, false, next);
+    }, 650);
   };
   const forward = () => void persist(Math.min(step + 1, 4), step === 4);
   const start = (e: PointerEvent<HTMLElement>) => {
@@ -132,18 +189,15 @@ export function PreferenceDeck({
                   key={option}
                   aria-pressed={answers[field.key] === option}
                   onClick={() => {
-                    setAnswers((a) => ({
-                      ...a,
-                      [field.key]: a[field.key] === option ? "" : option,
-                    }));
-                    setSaved(false);
+                    change({
+                      ...draft.current,
+                      [field.key]:
+                        draft.current[field.key] === option ? "" : option,
+                    });
                   }}
                 >
                   <span>{option}</span>
-                  <Icon
-                    name={answers[field.key] === option ? "check" : "circle"}
-                    size={18}
-                  />
+                  <span className="preference-choice-dot" aria-hidden="true" />
                 </button>
               ))}
             </div>
@@ -154,8 +208,7 @@ export function PreferenceDeck({
               placeholder="用自己的话说…"
               value={answers[field.key] ?? ""}
               onChange={(e) => {
-                setAnswers((a) => ({ ...a, [field.key]: e.target.value }));
-                setSaved(false);
+                change({ ...draft.current, [field.key]: e.target.value });
               }}
             />
             <button
@@ -163,8 +216,7 @@ export function PreferenceDeck({
               type="button"
               aria-pressed={!answers[field.key]}
               onClick={() => {
-                setAnswers((a) => ({ ...a, [field.key]: "" }));
-                setSaved(false);
+                change({ ...draft.current, [field.key]: "" });
               }}
             >
               暂不确定
@@ -181,40 +233,34 @@ export function PreferenceDeck({
             <Icon name="back" size={16} />
             上一题
           </Button>
-          <span role="status" aria-live="polite">
-            {busy ? "保存中…" : saved ? "已自动保存" : ""}
-          </span>
           <Button type="submit">
             {step === 4 ? "完成" : "下一题"}
             <Icon name={step === 4 ? "check" : "next"} size={16} />
           </Button>
         </div>
-        {onSkip ? (
+        {onSkip && (
           <Button
             type="button"
             data-preference-skip
             variant="ghost"
-            onClick={() => void persist(step, false, answers, true)}
+            onClick={() => void persist(step, false, draft.current, true)}
           >
             以后再说
-          </Button>
-        ) : (
-          <Button
-            className="preference-clear"
-            type="button"
-            variant="ghost"
-            onClick={async () => {
-              if (await confirm("清空全部偏好？", "清空答案"))
-                void persist(0, false, {});
-            }}
-          >
-            清空答案
           </Button>
         )}
       </fieldset>
       {error && (
         <div className="memory-error" role="alert">
-          <p>{error}</p>
+          <p>{error} 本次输入仍保留在当前页面。</p>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() =>
+              void persist(step, false, draft.current, false, true)
+            }
+          >
+            重试保存
+          </Button>
           <Button
             type="button"
             variant="ghost"

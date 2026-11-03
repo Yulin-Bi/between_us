@@ -59,14 +59,12 @@ export function Postcard({
   date,
   preview = false,
   signer,
-  status,
 }: {
   content: string;
   template?: CardTemplate;
   date?: string;
   preview?: boolean;
   signer?: string;
-  status?: string;
 }) {
   const invite = template !== "words";
   const meta = invite ? splitInviteMeta(content) : { text: content, when: "", where: "" };
@@ -74,16 +72,6 @@ export function Postcard({
     ? "这周找个下午，一起喝杯咖啡好吗？"
     : "最近想起你，想问问你的近况。";
   const message = meta.text || sample;
-  const inviteState =
-    status === "accepted"
-      ? "已接受"
-      : status === "declined"
-        ? "已婉拒"
-        : status === "revise"
-          ? "需调整"
-          : status === "withdrawn"
-            ? "已撤回"
-            : "需要回应";
   return (
     <div
       className={`postcard postcard-${template}${preview ? " live-postcard" : ""}`}
@@ -117,9 +105,6 @@ export function Postcard({
         </div>
       )}
       <footer>
-        <span className="postcard-kind">
-          {invite ? `小邀请 · ${inviteState}` : "心意卡 · 无需确认"}
-        </span>
         <div className="letter-sign">
           <span>{signer || "知间朋友"}</span>
           <MoodSticker mood={invite ? "期待" : "开心"} decorative />

@@ -157,27 +157,24 @@ test("跳过问卷保留当前已填内容，偏好不会隐式开启分析", as
   await expect(dialog).not.toBeVisible();
 });
 
-test("保存失败停在原卡片，输入保留且可以重试", async ({ page }) => {
+test("后台保存失败不阻塞切题，草稿保留并能重试", async ({ page }) => {
   await page.goto("/settings/memory/preferences");
   await page.getByRole("textbox").fill("重试后保存的偏好");
   await page.evaluate(() => {
     const set = Storage.prototype.setItem;
     let fail = true;
     Storage.prototype.setItem = function (k, v) {
-      if (k === "between-demo-personal-memory-v1" && fail) {
-        fail = false;
-        throw Error("模拟保存失败");
-      }
+      if (k === "between-demo-personal-memory-v1" && fail) { fail = false; throw Error("模拟保存失败"); }
       return set.call(this, k, v);
     };
   });
   await page.getByRole("button", { name: "下一题", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("模拟保存失败");
+  await expect(page.getByRole("heading", { name: "发生分歧时，什么节奏更舒服？" })).toBeVisible();
+  await page.getByRole("button", { name: "重试保存", exact: true }).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.getByRole("button", { name: "上一题", exact: true }).click();
   await expect(page.getByRole("textbox")).toHaveValue("重试后保存的偏好");
-  await page.getByRole("button", { name: "下一题", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "发生分歧时，什么节奏更舒服？" }),
-  ).toBeVisible();
   expect((await stored(page)).entries[0].value).toBe("重试后保存的偏好");
 });
 
@@ -229,6 +226,7 @@ test("联网刷新不能让旧草稿覆盖另一个设备的答案", async ({ pa
   ).toBeVisible();
   await page.getByRole("button", { name: "下一题", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("偏好已更新");
+  await page.getByRole("button", { name: "上一题", exact: true }).click();
   await expect(page.getByRole("textbox")).toHaveValue("本页尚未保存的草稿");
   expect((await stored(page)).entries[1].value).toBe("另一设备的新目标");
 });
@@ -280,22 +278,20 @@ test("画像仅显示分析来源，确认后仍保留在画像中", async ({ pa
   const cards = page.locator(".portrait-card");
   await expect(cards).toHaveCount(2);
   await expect(page.getByText("不应重复展示的手填偏好")).toHaveCount(0);
-  await cards.first().getByRole("button", { name: "符合我的情况" }).click();
-  await expect(cards.first()).toContainText("已确认");
-  await expect(cards).toHaveCount(2);
-  await cards
-    .first()
-    .getByRole("button", { name: "归档", exact: true })
-    .click();
+  await cards.first().click();
+  await page.getByRole("button", { name: "符合我的情况" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "确认", exact: true }).click();
+  await expect(page.locator(".memory-detail-conclusion")).toContainText("已确认");
+  await page.getByRole("button", { name: /^归档/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "确认", exact: true }).click();
   await expect(cards).toHaveCount(1);
-  await cards
-    .first()
-    .getByRole("button", { name: "不再记忆", exact: true })
-    .click();
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: "确认", exact: true })
-    .click();
+  await page.getByRole("button", { name: "已归档", exact: true }).click();
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText("用于测试的分析结果一");
+  await page.getByRole("button", { name: "当前画像", exact: true }).click();
+  await cards.first().click();
+  await page.getByRole("button", { name: /^不再记忆/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "确认", exact: true }).click();
   await expect(cards).toHaveCount(0);
 });
 

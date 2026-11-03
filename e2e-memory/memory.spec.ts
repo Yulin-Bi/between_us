@@ -62,6 +62,8 @@ const personal = {
 };
 
 async function fixture(page: Page, portrait: typeof personal = personal) {
+  portrait = structuredClone(portrait);
+  const archived: typeof portrait.memories = [];
   const state: SharedMemoryState = {
     enabled: true,
     peer_enabled: true,
@@ -72,6 +74,9 @@ async function fixture(page: Page, portrait: typeof personal = personal) {
   let failed = false;
   let notes: object[] = [];
   const calls: string[] = [];
+  const adviceItems: { id: string; relationship_id: string; title: string; advice: string; accepted: boolean; is_read: boolean; created_at: string }[] = [];
+  let feedback: object[] = [];
+  let feedbackFailed = false;
   const token = `${Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url")}.${Buffer.from(JSON.stringify({ sub: owner, role: "authenticated", exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url")}.fixture`;
   await page.addInitScript(
     ({ token, owner }) => {
@@ -110,7 +115,37 @@ async function fixture(page: Page, portrait: typeof personal = personal) {
     if (req.method() === "OPTIONS")
       return route.fulfill({ status: 204, headers });
     let data: unknown = [];
+    if (path === "relationship_advice") data = adviceItems;
+    if (path === "advice_feedback") data = feedback;
+    if (path === "submit_advice_feedback") {
+      if (feedbackFailed) return route.fulfill({ status: 500, headers, json: { message: "synthetic failed save" } });
+      const { p_advice, p_feedback, p_reason } = req.postDataJSON();
+      feedback = [{ advice_id: p_advice, feedback: p_feedback, reason: p_reason, updated_at: new Date().toISOString() }];
+      data = null;
+    }
     if (path === "get_personal_memory") data = portrait;
+    if (path === "get_memory_sources") {
+      const { p_id } = req.postDataJSON();
+      const entry = [...portrait.memories, ...archived, ...state.items].find((m) => m.id === p_id);
+      data = (entry?.source_refs ?? []).map((s, index) => ({ table: s.table, id: s.id, content: `完整来源记录 ${index + 1}：晚饭后一起去散步，慢慢聊今天的小事。回家后，我给自己留了一段安静的时间，读完了喜欢的那本书。`, created_at: stamp }));
+    }
+    if (path === "get_archived_personal_memories") data = archived;
+    if (path === "manage_memory") {
+      const { p_id, p_action } = req.postDataJSON();
+      const item = portrait.memories.find((m) => m.id === p_id)!;
+      if (p_action === "confirm") item.confirmation_state = "confirmed";
+      else {
+        if (p_action === "archive") archived.push({ ...item, lifecycle_state: "archived" });
+        portrait.memories = portrait.memories.filter((m) => m.id !== p_id);
+      }
+      data = null;
+    }
+    if (path === "correct_memory") {
+      const { p_id, p_content } = req.postDataJSON();
+      const item = portrait.memories.find((m) => m.id === p_id)!;
+      item.content = p_content; item.confirmation_state = "confirmed"; item.version++;
+      data = null;
+    }
     if (path === "shared_memory_state") {
       if (gate) await gate;
       if (failed)
@@ -185,6 +220,8 @@ async function fixture(page: Page, portrait: typeof personal = personal) {
   return {
     state,
     calls,
+    adviceItems,
+    failFeedback: (value: boolean) => { feedbackFailed = value; },
     fail: (value: boolean) => {
       failed = value;
     },
@@ -217,18 +254,23 @@ test("加载、错误与空态互斥，重试能恢复", async ({ page }) => {
 test("共同页仅展示模式，只允许确认且触控区足够", async ({ page }) => {
   const app = await fixture(page);
   await page.goto(`/settings/memory/spaces/${space}`);
-  await expect(page.locator(".shared-pattern-card")).toHaveCount(1);
+  await expect(page.locator(".memory-entry-card")).toHaveCount(1);
   await expect(page.getByText(fact.content)).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: /归档|不再记忆|重新允许记忆/ }),
   ).toHaveCount(0);
+  await expect(page.getByText("双方已开启", { exact: true })).toHaveCount(0);
+  await expect(page.locator(".memory-entry-card button")).toHaveCount(0);
+  await page.locator(".memory-entry-card").click();
+  await expect(page.getByRole("heading", { name: "从哪些经历中发现" })).toBeVisible();
   const confirm = page.getByRole("button", { name: "符合我们的情况" });
   const box = (await confirm.boundingBox())!;
   expect(box.height).toBeGreaterThanOrEqual(44);
   expect(box.width).toBeGreaterThanOrEqual(44);
   await confirm.click();
+  await page.getByRole("dialog").getByRole("button", { name: "确认", exact: true }).click();
   await expect(page.getByText("等待对方确认", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "你已确认" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "符合我们的情况" })).toBeDisabled();
   expect(
     app.calls.filter((c) => c === "POST manage_shared_memory"),
   ).toHaveLength(1);
@@ -347,9 +389,7 @@ test("画像按主题组织、同主题保留多条发现，日期使用北京�
   await expect(care.locator(".portrait-card").first()).toContainText(
     "心情低落时",
   );
-  await expect(page.getByRole("region", { name: "近期关注" })).toContainText(
-    "整理于 2026/10/30",
-  );
+  await expect(page.getByRole("region", { name: "近期关注" })).not.toContainText("整理于");
   await expect(page.locator(".portrait-card")).toHaveCount(3);
   await expect(page.getByText("不能重复展示的原始偏好")).toHaveCount(0);
   await expect(page.getByText("提及于", { exact: false })).toHaveCount(0);
@@ -361,8 +401,8 @@ test("画像按主题组织、同主题保留多条发现，日期使用北京�
       ),
     ).toBe(true);
     await page.screenshot({
-      path: `doc/audit-assets/2026-10-30-learning/${info.project.name}-portrait-${theme}.png`,
-      fullPage: true,
+      path: `doc/audit-assets/2026-11-03-ui/${info.project.name}-portrait-${theme}.png`,
+      fullPage: true, animations: "disabled",
       animations: "disabled",
     });
   }
@@ -381,7 +421,7 @@ test("记忆页面明暗主题与小屏布局", async ({ page }, info) => {
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       if (name === "shared")
-        await expect(page.locator(".shared-pattern-card")).toHaveCount(1);
+        await expect(page.locator(".memory-entry-card")).toHaveCount(1);
       if (name === "spaces")
         await expect(
           page.getByText("等待对方加入", { exact: true }),
@@ -392,9 +432,114 @@ test("记忆页面明暗主题与小屏布局", async ({ page }, info) => {
         ),
       ).toBe(true);
       await page.screenshot({
-        path: `doc/audit-assets/2026-10-30-fixes/${info.project.name}-${name}-${theme}.png`,
-        fullPage: true,
+        path: `doc/audit-assets/2026-11-03-ui/${info.project.name}-${name}-${theme}.png`,
+        fullPage: true, animations: "disabled",
       });
     }
   }
+});
+
+test("画像详情收纳依据和管理操作，更正与归档需要确认", async ({ page }, info) => {
+  const portrait = structuredClone(personal);
+  portrait.memories[0].source_refs = [1, 2, 3].map((n) => ({ table: "personal_items", id: `source-${n}`, version: 1 }));
+  portrait.memories[0].factual_basis = [pattern.factual_basis[0], pattern.factual_basis[0]];
+  await fixture(page, portrait);
+  await page.goto("/settings/memory/portrait");
+  await expect(page.getByRole("button", { name: "更正", exact: true })).toHaveCount(0);
+  await expect(page.getByText("查看依据", { exact: true })).toHaveCount(0);
+  await page.locator(".memory-entry-card").click();
+  await expect(page.getByRole("heading", { name: "记忆详情" })).toBeVisible();
+  await expect(page.locator(".memory-source-tags span")).toHaveText(["个人备忘 · 3 条"]);
+  await expect(page.locator(".memory-source-records article")).toHaveCount(3);
+  await expect(page.getByText(/回家后，我给自己留了一段安静的时间/).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: /前往原记录|前往关系空间/ })).toHaveCount(0);
+  await expect(page.locator(".memory-management-buttons > .button")).toHaveCount(3);
+  const styles = await page.locator(".memory-management-buttons > .button").evaluateAll((buttons) => buttons.map((button) => ({ height: getComputedStyle(button).height, background: getComputedStyle(button).backgroundColor, radius: getComputedStyle(button).borderRadius })));
+  expect(styles[0]).toEqual(styles[1]); expect(styles[1]).toEqual(styles[2]);
+  await expect(page.locator(".memory-detail-conclusion time")).toHaveText("整理于 2026/10/30");
+  for (const theme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: `doc/audit-assets/2026-11-03-ui/${info.project.name}-detail-${theme}.png`, fullPage: true, animations: "disabled" });
+  }
+  await page.getByRole("button", { name: /^不再记忆/ }).click();
+  await expect(page.getByRole("dialog")).toContainText("原记录不会删除");
+  await page.getByRole("dialog").getByRole("button", { name: "先不", exact: true }).click();
+  await page.getByRole("button", { name: "更正", exact: true }).click();
+  await page.getByRole("textbox", { name: "修正画像" }).fill("希望晚饭后留一点安静的时间");
+  await page.getByRole("button", { name: "保存更正" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "确认", exact: true }).click();
+  await expect(page.locator(".memory-detail-conclusion")).toContainText("希望晚饭后留一点安静的时间");
+  await page.getByRole("button", { name: /^归档/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "先不", exact: true }).click();
+  await expect(page).toHaveURL(/portrait\//);
+  await page.getByRole("button", { name: /^归档/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "确认", exact: true }).click();
+  await expect(page).toHaveURL(/portrait$/);
+  await page.getByRole("button", { name: "已归档", exact: true }).click();
+  await expect(page.locator(".memory-entry-card")).toHaveCount(1);
+  await page.locator(".memory-entry-card").click();
+  await expect(page.locator(".memory-detail-conclusion")).toContainText("已归档");
+  await expect(page.getByRole("button", { name: /^不再记忆/ })).toHaveCount(0);
+});
+
+test("偏好切题不等待慢保存，也不显示保存状态", async ({ page }) => {
+  await fixture(page);
+  let calls = 0;
+  const versions: number[] = [];
+  await page.route("**/rpc/save_personal_preference_answers", async (route) => {
+    const input = route.request().postDataJSON();
+    versions.push(input.p_version);
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    calls++;
+    await route.fulfill({ json: { ...personal, version: input.p_version + 1, entries: Object.entries(input.p_answers).map(([field, value]) => ({ id: field, field, value, version: 1, suppressed: false })) } });
+  });
+  await page.goto("/settings/memory/preferences");
+  await page.getByRole("textbox").fill("慢网络第一题");
+  await page.getByRole("button", { name: "下一题", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "发生分歧时，什么节奏更舒服？" })).toBeVisible({ timeout: 700 });
+  await expect(page.getByRole("textbox")).toBeEnabled();
+  await page.getByRole("textbox").fill("慢网络第二题");
+  await page.getByRole("button", { name: "下一题", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "你喜欢怎样的建议语气？" })).toBeVisible({ timeout: 700 });
+  await expect(page.getByText(/保存中|已自动保存|清空答案/)).toHaveCount(0);
+  await expect.poll(() => calls).toBe(2);
+  expect(versions).toEqual([1, 2]);
+});
+
+test("空间建议正文与反馈有清晰层级，展开反馈可重试保存", async ({ page }, info) => {
+  const app = await fixture(page);
+  app.adviceItems.push({ id: "advice-ui", relationship_id: space, title: "给彼此留一个轻松的晚间时刻", advice: "今晚可以试着邀请对方一起散步，不急着讨论要解决的事。\n\n先听一听彼此今天的小事，让交流从轻松的陪伴开始。", accepted: true, is_read: true, created_at: stamp });
+  await page.addInitScript((owner) => { localStorage.setItem(`zhijian-welcome-suggestion-${owner}`, "hidden"); }, owner);
+  await page.goto("/memo?filter=advice");
+  const card = page.locator(".space-advice-card");
+  await expect(card.getByRole("heading", { name: "给彼此留一个轻松的晚间时刻" })).toBeVisible();
+  const summary = card.locator(".advice-feedback > summary");
+  expect(await summary.evaluate((node) => parseFloat(getComputedStyle(node).fontSize))).toBeLessThanOrEqual(12);
+  for (const theme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    await page.screenshot({ path: `doc/audit-assets/2026-11-03-ui/${info.project.name}-advice-collapsed-${theme}.png`, fullPage: true, animations: "disabled" });
+  }
+  await summary.click();
+  await expect(card.getByRole("combobox")).toHaveCount(0);
+  await card.getByRole("button", { name: "没帮助", exact: true }).click();
+  await card.getByRole("button", { name: "不符合当下", exact: true }).click();
+  await expect(card.getByRole("button", { name: "不符合当下", exact: true })).toHaveAttribute("aria-pressed", "true");
+  for (const theme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: `doc/audit-assets/2026-11-03-ui/${info.project.name}-advice-expanded-${theme}.png`, fullPage: true, animations: "disabled" });
+  }
+  app.failFeedback(true);
+  await card.getByRole("button", { name: "保存反馈", exact: true }).click();
+  await expect(card.getByRole("alert")).toContainText("反馈保存失败");
+  await expect(card.getByRole("button", { name: "没帮助", exact: true })).toHaveAttribute("aria-pressed", "true");
+  app.failFeedback(false);
+  await card.getByRole("button", { name: "保存反馈", exact: true }).click();
+  await expect(summary).toContainText("反馈已保存");
+  await expect(card.locator(".advice-feedback")).not.toHaveAttribute("open");
+  await summary.click();
+  await expect(card.getByRole("button", { name: "没帮助", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(card.getByRole("button", { name: "不符合当下", exact: true })).toHaveAttribute("aria-pressed", "true");
 });

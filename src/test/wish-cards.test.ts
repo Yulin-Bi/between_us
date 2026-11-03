@@ -57,6 +57,25 @@ afterAll(async () => {
   await db?.close();
 });
 describe("v2.1 意愿卡主动分享与轻约定", () => {
+  it("message withdrawal atomically removes both sides, replies and source context, while invitations retain their lifecycle", async () => {
+    const id = crypto.randomUUID();
+    await action(A, "send", { relationshipId: rid, requestId: id, content: "synthetic mistaken note", confirm: true, kind: "message" });
+    await expect(action(A, "delete", { cardId: id })).rejects.toThrow("CONFLICT");
+    await action(B, "respond", { cardId: id, content: "synthetic reply" });
+    await expect(action(B, "withdraw", { cardId: id })).rejects.toThrow("FORBIDDEN");
+    await expect(action(C, "withdraw", { cardId: id })).rejects.toThrow("FORBIDDEN");
+    await action(A, "withdraw", { cardId: id });
+    await action(A, "withdraw", { cardId: id });
+    await user(B);
+    expect((await db.query("select id from public.relationship_wish_cards where id=$1", [id])).rows).toHaveLength(0);
+    expect((await db.query("select id from public.relationship_wish_cards where id=$1", [id])).rows).toHaveLength(0);
+    expect((await db.query("select id from public.wish_card_replies where card_id=$1", [id])).rows).toHaveLength(0);
+    await db.exec("reset role");
+    expect((await db.query<{ deleted: boolean }>("select deleted from private.source_revisions where source_table='relationship_wish_cards' and source_id=$1", [id])).rows[0].deleted).toBe(true);
+    const invitation = await send();
+    await action(A, "withdraw", { cardId: invitation });
+    await expect(action(A, "delete", { cardId: invitation })).rejects.toThrow("FORBIDDEN");
+  });
   it("未确认、无对方、第三人都不能发送", async () => {
     await expect(
       action(A, "send", {

@@ -11,7 +11,10 @@ import {
 } from "../../lib/memory/types";
 
 export const demoMemoryKey = "between-demo-personal-memory-v1";
-type DemoMemory = PersonalMemory & { archived?: string[] };
+type DemoMemory = PersonalMemory & {
+  archived?: string[];
+  archivedMemories?: MemoryItem[];
+};
 const empty = (): DemoMemory => ({
   version: 0,
   onboarding_status: "existing",
@@ -101,8 +104,13 @@ const demoProvider: MemoryProvider = {
   async manage(id, action) {
     const next = readDemo();
     const item = next.memories.find((m) => m.id === id);
-    if (action === "archive" && item)
+    if (action === "archive" && item) {
       next.archived = [...(next.archived ?? []), item.id + ":" + item.version];
+      next.archivedMemories = [
+        ...(next.archivedMemories ?? []),
+        { ...item, lifecycle_state: "archived" },
+      ];
+    }
     if (action === "forget")
       next.entries = next.entries.map((e) =>
         e.id === id ? { ...e, suppressed: true } : e,
@@ -126,12 +134,31 @@ const demoProvider: MemoryProvider = {
 export function memoryProvider(): MemoryProvider {
   return demo ? demoProvider : new SupabaseMemoryProvider(requireClient());
 }
-export function usePersonalMemory() {
+export function usePersonalMemory(enabled = true) {
   const { user } = useApp();
   return useQuery({
     queryKey: ["personal-memory", user],
-    enabled: !!user,
+    enabled: !!user && enabled,
     queryFn: () => memoryProvider().load(),
     refetchOnWindowFocus: false,
+    refetchOnReconnect: "always",
+  });
+}
+
+export function useArchivedMemory(enabled = true) {
+  const { user } = useApp();
+  return useQuery<MemoryItem[]>({
+    queryKey: ["archived-memory", user],
+    enabled: !!user && enabled,
+    staleTime: 0,
+    gcTime: 0,
+    queryFn: async () => {
+      if (demo) return readDemo().archivedMemories ?? [];
+      const { data, error } = await requireClient().rpc(
+        "get_archived_personal_memories",
+      );
+      if (error) throw error;
+      return data;
+    },
   });
 }

@@ -6,7 +6,7 @@ import { BrandIllustration } from "../../components/brand/assets";
 import { DogcatScene } from "../../components/brand/dogcat";
 import { PageIntro } from "../../components/prototype";
 import { Postcard, splitInviteMeta, formatWhen } from "./postcard";
-import { CardReply } from "./thread";
+import { CardReply, CardReplyAction } from "./thread";
 import { useCards, useMemberNames, useWishReplies } from "./service";
 import { useSpaces } from "../spaces/service";
 import { useProfile } from "../auth/profile";
@@ -65,6 +65,7 @@ export function Cards() {
   const { cards, user, action, loading, error, refresh } = useCards(id);
   const names = useMemberNames(id).data;
   const myProfile = useProfile().data;
+  const [replyCard, setReplyCard] = useState<string | null>(null);
   const [reviseCard, setReviseCard] = useState<string | null>(null);
   const [reviseWhen, setReviseWhen] = useState("");
   const [reviseWhere, setReviseWhere] = useState("");
@@ -91,11 +92,13 @@ export function Cards() {
   ).length;
   const act = async (
     cardId: string,
-    name: "reply" | "withdraw" | "respond" | "repropose",
+    name: "reply" | "withdraw" | "respond" | "repropose" | "delete",
     decision?: string,
     content?: string,
   ) => {
-    if(name==="withdraw"&&!await confirm("撤回后，对方不能再接受这张邀请。","撤回邀请？"))return;
+    const card = cards.find((c) => c.id === cardId);
+    if (name === "withdraw" && !await confirm(card?.kind === "message" ? "撤回后，这句心里话和回复将从双方列表中移除，无法恢复。" : "撤回后，对方不能再接受这张邀请。", card?.kind === "message" ? "撤回心里话？" : "撤回邀请？")) return;
+    if (name === "delete" && !await confirm("删除这张已撤回的心里话及其回复，双方列表都会移除，无法恢复。", "删除心里话？")) return;
     setBusy(true);
     setFailure("");
     try {
@@ -175,17 +178,18 @@ export function Cards() {
                 (c.kind === "message" ? "心里话" : "邀请")}
               {demo ? " · 演示" : ""}
             </span>
-            <span className={"pill" + (c.status === "sent" && c.kind !== "message" ? " warm" : "")}>
-              {statusNames(c.status, c.sender_id === user, c.kind)}
-            </span>
+            <div className="wish-status-side">
+              <span className={"wish-delivery" + (c.status === "sent" && c.kind !== "message" ? " is-waiting" : "")}>{statusNames(c.status, c.sender_id === user, c.kind)}</span>
+              {c.kind === "message" && c.status !== "withdrawn" && <CardReplyAction cardId={c.id} isRecipient={c.recipient_id === user} busy={busy} open={replyCard === c.id} onClick={() => setReplyCard(c.id)} />}
+              {c.sender_id === user && (c.status === "sent" || (c.kind === "message" && c.status === "withdrawn")) && <button className="wish-header-action" disabled={busy} onClick={() => void act(c.id, "withdraw")}>撤回</button>}
+            </div>
           </div>
-          <Postcard
+          {c.kind === "message" && c.status === "withdrawn" ? <p className="withdrawn-message">这句心里话已撤回</p> : <Postcard
             content={c.public_content}
             date={c.created_at}
             template={c.kind === "message" ? "words" : "plan"}
             signer={signerOf(c)}
-            status={c.status}
-          />
+          />}
           {c.status === "sent" && c.recipient_id === user && c.kind !== "message" && (
             reviseCard === c.id ? (
               <form
@@ -350,21 +354,13 @@ export function Cards() {
             <CardReply
               cardId={c.id}
               isRecipient={c.recipient_id === user}
+              open={replyCard === c.id}
+              onClose={() => setReplyCard(null)}
               busy={busy}
               onSend={async (content) => {
                 await act(c.id, "respond", undefined, content);
               }}
             />
-          )}
-          {c.status === "sent" && c.sender_id === user && c.kind !== "message" && (
-            <Button
-              variant="ghost"
-              className="wish-single-action"
-              disabled={busy}
-              onClick={() => void act(c.id, "withdraw")}
-            >
-              撤回
-            </Button>
           )}
         </article>
       ))}

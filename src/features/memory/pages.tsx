@@ -1,17 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { useApp } from "../../app/provider";
 import { Button } from "../../components/ui/button";
 import { Icon } from "../../components/ui/icons";
-import { useConfirm } from "../../components/confirmation";
-import type { PersonalMemory, MemoryItem } from "../../lib/memory/types";
+import type { PersonalMemory } from "../../lib/memory/types";
 import { memoryProvider, usePersonalMemory } from "./service";
 import { PreferenceDeck } from "./preference-deck";
-import { requireClient } from "../../lib/api";
-import { demo } from "../../lib/client";
 import { SuppressedSources } from "./suppressed-sources";
-import { groupPortraits, portraitUpdatedDate } from "./portrait-model";
+import { groupPortraits } from "./portrait-model";
+import { MemoryEntryCard } from "./entry-card";
+import { useArchivedMemory } from "./service";
 
 const memoryKickers: Record<string, string> = {
   个人记忆: "PERSONAL MEMORY",
@@ -59,9 +58,6 @@ export function PersonalMemoryPage() {
   const query = usePersonalMemory();
   const portraits =
     query.data?.memories.filter((m) => m.source_kind === "inferred") ?? [];
-  const pending = portraits.filter(
-    (m) => m.confirmation_state !== "confirmed",
-  ).length;
   return (
     <div className="memory-page">
       <MemoryHeader title="个人记忆" home />
@@ -72,28 +68,23 @@ export function PersonalMemoryPage() {
         >
           <div className="memory-overview-topline">
             <span>
-              <Icon name="pencil" size={19} />
+              <Icon name="pencil" size={18} />
               由你告诉我
             </span>
-            <Icon name="next" size={18} />
-          </div>
-          <h2>用户偏好</h2>
-          <p>
-            怎样关心你，怎样和你说话，
-            <br />
-            让你的选择成为了解的起点。
-          </p>
-          <div className="memory-overview-meta">
             <span>
               {query.data
                 ? `已填写 ${query.data.entries.length} / 5 项`
                 : "填写与修改"}
             </span>
-            <span>
-              随时可改
-              <Icon name="arrow" size={14} />
-            </span>
           </div>
+          <h2>
+            用户偏好 <Icon name="next" size={16} />
+          </h2>
+          <p>
+            怎样关心你，怎样和你说话，
+            <br />
+            让你的选择成为了解的起点。
+          </p>
         </Link>
         <Link
           className="memory-overview-card memory-overview-portrait"
@@ -101,34 +92,21 @@ export function PersonalMemoryPage() {
         >
           <div className="memory-overview-topline">
             <span>
-              <Icon name="agent" size={19} />
+              <Icon name="agent" size={18} />
               从日常中发现
             </span>
-            <Icon name="next" size={18} />
-          </div>
-          <h2>个人画像</h2>
-          <p>
-            {portraits.length
-              ? portraits[0].content
-              : "近期的关注、习惯与偏好，\n随着你的记录慢慢清晰。"}
-          </p>
-          <div className="memory-overview-meta">
             <span>
-              {query.isPending
-                ? "正在读取…"
-                : portraits.length
-                  ? `${portraits.length} 条分析结果`
-                  : "尚未形成画像"}
+              {query.isPending ? "正在读取…" : `${portraits.length} 条分析结果`}
             </span>
-            {pending > 0 ? (
-              <span className="memory-pending-count">{pending} 条待你确认</span>
-            ) : (
-              <span>
-                仅自己可见
-                <Icon name="lock" size={13} />
-              </span>
-            )}
           </div>
+          <h2>
+            个人画像 <Icon name="next" size={16} />
+          </h2>
+          <p>
+            近期的关注、习惯与偏好，
+            <br />
+            随着你的记录慢慢清晰。
+          </p>
         </Link>
       </div>
       <aside className="memory-source-note">
@@ -199,244 +177,81 @@ function SuppressedEntries({ data }: { data: PersonalMemory }) {
     </section>
   );
 }
-const typeLabels: Record<MemoryItem["type"], string> = {
-  preference: "偏好",
-  goal: "近期关注",
-  episode: "生活经历",
-  pattern: "习惯与模式",
-  shared_fact: "共同经历",
-};
 export function PortraitPage() {
   const query = usePersonalMemory();
-  const cache = useQueryClient();
-  const confirm = useConfirm();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [editing, setEditing] = useState<MemoryItem | null>(null),
-    [correction, setCorrection] = useState("");
+  const [params, setParams] = useSearchParams();
+  const archived = params.get("archived") === "1";
+  const setArchived = (value: boolean) =>
+    setParams(value ? { archived: "1" } : {});
+  const archiveQuery = useArchivedMemory(archived);
   const items =
-    query.data?.memories.filter((m) => m.source_kind === "inferred") ?? [];
-  const manage = async (
-    m: MemoryItem,
-    action: "confirm" | "archive" | "forget" | "replace",
-  ) => {
-    if (
-      action === "forget" &&
-      !(await confirm(
-        "停止使用这条画像，并阻止从这些来源再次提炼。",
-        "不再记忆？",
-      ))
-    )
-      return;
-    setBusy(true);
-    setError("");
-    try {
-      await memoryProvider().manage(m.id, action);
-      await cache.invalidateQueries({ queryKey: ["memory-suppressed"] });
-      await cache.invalidateQueries({ queryKey: ["personal-memory"] });
-    } catch {
-      setError("画像或关联的旧分析可能已更新，请刷新后重试。");
-    } finally {
-      setBusy(false);
-    }
-  };
+    (archived ? archiveQuery.data : query.data?.memories)?.filter(
+      (m) => m.source_kind === "inferred",
+    ) ?? [];
+  const current = archived ? archiveQuery : query;
   return (
     <div className="memory-page">
       <MemoryHeader title="个人画像" />
-      <SuppressedSources />
-      {query.data ? (
-        <>
-          {items.length ? (
-            <section className="portrait-section">
-              <div className="portrait-caption">
-                <span>{items.length} 条分析结果</span>
-                <span>
-                  <Icon name="lock" size={13} />
-                  仅自己
-                </span>
-              </div>
-              {groupPortraits(items).map((topic) => (
-                <section
-                  className="portrait-topic"
-                  key={topic.key}
-                  aria-labelledby={`portrait-topic-${topic.key}`}
-                >
-                  <header className="portrait-topic-heading">
-                    <h2 id={`portrait-topic-${topic.key}`}>{topic.label}</h2>
-                    <span>{topic.items.length} 条</span>
-                  </header>
-                  {topic.items.map((m) => (
-                    <article className="portrait-card" key={m.id}>
-                      <div className="portrait-card-head">
-                        <span className="pill">{typeLabels[m.type]}</span>
-                        <span
-                          className={
-                            "portrait-state" +
-                            (m.confirmation_state === "confirmed"
-                              ? " is-confirmed"
-                              : "")
-                          }
-                        >
-                          {m.confirmation_state === "confirmed"
-                            ? "已确认"
-                            : "待确认"}
-                        </span>
-                        <span className="portrait-updated">
-                          整理于 {portraitUpdatedDate(m.updated_at)}
-                        </span>
-                      </div>
-                      <p className="portrait-content">{m.content}</p>
-                      {editing?.id === m.id && (
-                        <form
-                          className="form"
-                          onSubmit={async (e) => {
-                            e.preventDefault();
-                            setBusy(true);
-                            setError("");
-                            try {
-                              const r = await requireClient().rpc(
-                                "correct_memory",
-                                {
-                                  p_id: m.id,
-                                  p_version: m.version,
-                                  p_content: correction,
-                                },
-                              );
-                              if (r.error) throw r.error;
-                              setEditing(null);
-                              await cache.invalidateQueries({
-                                queryKey: ["personal-memory"],
-                              });
-                            } catch {
-                              setError("更正失败，请刷新后重试。");
-                            } finally {
-                              setBusy(false);
-                            }
-                          }}
-                        >
-                          <textarea
-                            aria-label="修正画像"
-                            maxLength={300}
-                            required
-                            value={correction}
-                            onChange={(e) => setCorrection(e.target.value)}
-                          />
-                          <div className="row">
-                            <Button disabled={busy}>保存更正</Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              disabled={busy}
-                              onClick={() => setEditing(null)}
-                            >
-                              取消
-                            </Button>
-                          </div>
-                        </form>
-                      )}
-                      <details className="memory-evidence">
-                        <summary>查看依据</summary>
-                        {m.factual_basis?.map((b, index) => (
-                          <p key={index}>{b.quote}</p>
-                        ))}
-                        <p>
-                          {m.relationship_id ? "来自对应关系空间" : "个人范围"}
-                        </p>
-                        {m.source_refs.map((s) => (
-                          <p key={s.table + s.id}>
-                            {s.table === "private_notes"
-                              ? "情绪海"
-                              : s.table === "personal_items"
-                                ? "个人备忘"
-                                : "获准记录"}
-                          </p>
-                        ))}
-                      </details>
-                      <div className="memory-card-actions">
-                        {!demo &&
-                          m.related_memory &&
-                          m.related_memory_version != null &&
-                          m.confirmation_state !== "confirmed" && (
-                            <button
-                              disabled={busy || query.data.paused}
-                              onClick={async () => {
-                                const previous = query.data?.memories.find(
-                                  (x) => x.id === m.related_memory,
-                                );
-                                if (
-                                  await confirm(
-                                    `用这条分析替换“${previous?.content ?? "关联的旧分析"}”？手填偏好保持原样。`,
-                                    "替换旧分析？",
-                                  )
-                                )
-                                  void manage(m, "replace");
-                              }}
-                            >
-                              替换旧分析
-                            </button>
-                          )}
-                        {!demo && (
-                          <button
-                            className="memory-primary-action"
-                            disabled={busy || query.data.paused}
-                            onClick={() => {
-                              setEditing(m);
-                              setCorrection(m.content);
-                            }}
-                          >
-                            更正
-                          </button>
-                        )}
-                        {m.confirmation_state !== "confirmed" && (
-                          <button
-                            disabled={busy || query.data.paused}
-                            onClick={() => void manage(m, "confirm")}
-                          >
-                            符合我的情况
-                          </button>
-                        )}
-                        <button
-                          disabled={busy || query.data.paused}
-                          onClick={() => void manage(m, "archive")}
-                        >
-                          归档
-                        </button>
-                        <button
-                          disabled={busy || query.data.paused}
-                          onClick={() => void manage(m, "forget")}
-                        >
-                          不再记忆
-                        </button>
-                      </div>
-                    </article>
-                  ))}
-                </section>
+      <div className="memory-list-tabs" aria-label="画像状态">
+        <button aria-pressed={!archived} onClick={() => setArchived(false)}>
+          当前画像
+        </button>
+        <button aria-pressed={archived} onClick={() => setArchived(true)}>
+          已归档
+        </button>
+      </div>
+      {archived && (
+        <p className="memory-archive-note">
+          归档的画像保留在这里，不再用于建议。新的记录仍可能形成新的分析。
+        </p>
+      )}
+      {current.isPending ? (
+        <QueryState error={false} retry={() => void current.refetch()} />
+      ) : current.isError ? (
+        <QueryState error retry={() => void current.refetch()} />
+      ) : items.length ? (
+        <section className="portrait-section">
+          {groupPortraits(items).map((topic) => (
+            <section
+              className="portrait-topic"
+              key={topic.key}
+              aria-labelledby={`portrait-topic-${topic.key}`}
+            >
+              <header className="portrait-topic-heading">
+                <h2 id={`portrait-topic-${topic.key}`}>{topic.label}</h2>
+                <span>{topic.items.length} 条</span>
+              </header>
+              {topic.items.map((m) => (
+                <MemoryEntryCard
+                  key={m.id}
+                  item={m}
+                  to={`/settings/memory/portrait/${m.id}${archived ? "?archived=1" : ""}`}
+                  archived={archived}
+                />
               ))}
             </section>
-          ) : (
-            <div className="portrait-empty">
-              <span>
-                <Icon name="agent" size={32} />
-              </span>
-              <h2>尚未形成画像</h2>
-              <p>
-                画像来自获准分析的记录。需要一点积累，也可能暂时没有值得提炼的发现。
-              </p>
-              <Link className="button outline" to="/memo">
-                去记录日常
-                <Icon name="arrow" size={16} />
-              </Link>
-              <Link className="portrait-permission-link" to="/settings/ai">
-                查看分析范围
-              </Link>
-            </div>
-          )}
-          {query.data.paused && <p role="status">注销期间已暂停。</p>}
-        </>
+          ))}
+        </section>
       ) : (
-        <QueryState error={query.isError} retry={() => void query.refetch()} />
+        <div className="portrait-empty">
+          <span>
+            <Icon name="agent" size={32} />
+          </span>
+          <h2>{archived ? "还没有归档的画像" : "尚未形成画像"}</h2>
+          <p>
+            {archived
+              ? "归档后，你可以在这里重新查看结论和依据。原记录或授权变化后，失效的画像会自动移除。"
+              : "画像来自获准分析的记录。需要一点积累，也可能暂时没有值得提炼的发现。"}
+          </p>
+          {!archived && (
+            <Link className="button outline" to="/memo">
+              去记录日常
+              <Icon name="arrow" size={16} />
+            </Link>
+          )}
+        </div>
       )}
-      {error && <p role="alert">{error}</p>}
+      <SuppressedSources />
     </div>
   );
 }

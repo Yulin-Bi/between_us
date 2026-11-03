@@ -1,47 +1,19 @@
-import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
-import { useApp } from "../../app/provider";
-import { requireClient } from "../../lib/api";
 import { demo } from "../../lib/client";
 import { Button } from "../../components/ui/button";
 import { Icon } from "../../components/ui/icons";
 import { useSpaces } from "../spaces/service";
-import { useSharedMemory, type SharedMemoryItem } from "./shared-service";
+import { useSharedMemory } from "./shared-service";
+import { MemoryEntryCard } from "./entry-card";
 
 export function SharedMemoryPage() {
   const { id = "" } = useParams();
-  const { user } = useApp();
-  const cache = useQueryClient();
   const { spaces } = useSpaces();
   const space = spaces.find((s) => s.id === id);
   const query = useSharedMemory(id);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
   const state = query.data;
   const ready =
     !!state && state.member_count === 2 && state.enabled && state.peer_enabled;
-  const confirmPattern = async (item: SharedMemoryItem) => {
-    setBusy(true);
-    setError("");
-    try {
-      const r = await requireClient().rpc("manage_shared_memory", {
-        p_relationship: id,
-        p_id: item.id,
-        p_version: item.version,
-        p_action: "confirm",
-      });
-      if (r.error) throw r.error;
-      await Promise.all([
-        cache.invalidateQueries({ queryKey: ["shared-memory", user, id] }),
-        cache.invalidateQueries({ queryKey: ["shared-memory-overview", user] }),
-      ]);
-    } catch {
-      setError("这条记忆可能已随原记录更新，请刷新后再确认。");
-    } finally {
-      setBusy(false);
-    }
-  };
   return (
     <div className="memory-page shared-memory-page">
       <header className="memory-header">
@@ -105,70 +77,15 @@ export function SharedMemoryPage() {
         </div>
       ) : (
         <>
-          <div className="memory-section-heading">
-            <span>
-              <span className="memory-status-dot" />
-              双方已开启
-            </span>
-            <Link to="/settings/ai">
-              管理授权
-              <Icon name="next" size={13} />
-            </Link>
-          </div>
           {state.items.length ? (
             <section aria-label="共同模式">
               {state.items.map((item) => (
-                <article
-                  className="portrait-card shared-pattern-card"
+                <MemoryEntryCard
                   key={item.id}
-                >
-                  <div className="row">
-                    <span className="memory-category">
-                      <Icon name="waves" size={16} />
-                      相处模式
-                    </span>
-                    <span
-                      className={
-                        "memory-confirmation" +
-                        (item.confirmation_state === "confirmed"
-                          ? " is-confirmed"
-                          : "")
-                      }
-                    >
-                      {item.confirmation_state === "confirmed"
-                        ? "双方已确认"
-                        : item.confirmed_by_me
-                          ? "等待对方确认"
-                          : "待双方确认"}
-                    </span>
-                  </div>
-                  <p>{item.content}</p>
-                  <details className="memory-evidence">
-                    <summary>从哪些经历中发现</summary>
-                    {item.factual_basis.map((b, index) => (
-                      <blockquote key={index}>{b.quote}</blockquote>
-                    ))}
-                    <Link to={`/spaces/${id}`}>
-                      回到空间查看原记录
-                      <Icon name="arrow" size={14} />
-                    </Link>
-                  </details>
-                  {item.confirmation_state !== "confirmed" && (
-                    <div className="memory-card-actions">
-                      <button
-                        className="memory-primary-action"
-                        disabled={busy || item.confirmed_by_me}
-                        onClick={() => void confirmPattern(item)}
-                      >
-                        <Icon name="check" size={16} />
-                        {item.confirmed_by_me ? "你已确认" : "符合我们的情况"}
-                      </button>
-                      <span className="memory-action-note">
-                        双方确认后才会用于建议
-                      </span>
-                    </div>
-                  )}
-                </article>
+                  item={item}
+                  shared
+                  to={`/settings/memory/spaces/${id}/${item.id}`}
+                />
               ))}
             </section>
           ) : (
@@ -195,17 +112,12 @@ export function SharedMemoryPage() {
           </aside>
           <button
             className="memory-refresh"
-            disabled={busy || query.isFetching}
+            disabled={query.isFetching}
             onClick={() => void query.refetch()}
           >
             {query.isFetching ? "正在更新…" : "刷新共同记忆"}
           </button>
         </>
-      )}
-      {error && (
-        <p className="memory-error" role="alert">
-          {error}
-        </p>
       )}
     </div>
   );

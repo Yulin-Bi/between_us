@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
 import { demo } from "../../lib/client";
+import { Icon } from "../../components/ui/icons";
 import { Button } from "../../components/ui/button";
 
 const schema = z.object({
@@ -15,6 +16,7 @@ const schema = z.object({
 type Feedback = z.infer<typeof schema>;
 export function AdviceFeedback({ adviceId }: { adviceId: string }) {
   const { user } = useApp();
+  const details = useRef<HTMLDetailsElement>(null);
   const query = useQuery({
     queryKey: ["advice-feedback", user],
     enabled: !demo && !!user,
@@ -31,8 +33,11 @@ export function AdviceFeedback({ adviceId }: { adviceId: string }) {
   });
   const saved = query.data?.find((f) => f.advice_id === adviceId);
   return (
-    <details className="advice-feedback">
-      <summary>{saved ? "查看或修改我的反馈" : "这条建议有帮助吗？"}</summary>
+    <details className="advice-feedback" ref={details}>
+      <summary>
+        <span>{saved ? "反馈已保存 · 修改" : "这条建议有帮助吗？"}</span>
+        <Icon name="next" size={13} />
+      </summary>
       {query.isError ? (
         <p role="alert">
           反馈读取失败。
@@ -46,6 +51,9 @@ export function AdviceFeedback({ adviceId }: { adviceId: string }) {
           adviceId={adviceId}
           saved={saved}
           disabled={demo || query.isLoading}
+          onSaved={() => {
+            if (details.current) details.current.open = false;
+          }}
         />
       )}
     </details>
@@ -55,10 +63,12 @@ function FeedbackEditor({
   adviceId,
   saved,
   disabled,
+  onSaved,
 }: {
   adviceId: string;
   saved?: Feedback;
   disabled: boolean;
+  onSaved: () => void;
 }) {
   const cache = useQueryClient();
   const [feedback, setFeedback] = useState(saved?.feedback),
@@ -77,6 +87,7 @@ function FeedbackEditor({
       });
       if (result.error) throw result.error;
       await cache.invalidateQueries({ queryKey: ["advice-feedback"] });
+      onSaved();
     } catch {
       setError("反馈保存失败，请重试。");
     } finally {
@@ -84,7 +95,7 @@ function FeedbackEditor({
     }
   };
   return (
-    <div className="form">
+    <div className="advice-feedback-editor">
       <div
         className="advice-feedback-choices"
         role="group"
@@ -102,43 +113,64 @@ function FeedbackEditor({
             key={value}
             disabled={disabled || busy}
             aria-pressed={feedback === value}
-            onClick={() => setFeedback(value)}
+            onClick={() => {
+              setFeedback(value);
+              if (value === "helpful") setReason("");
+            }}
           >
             {label}
           </button>
         ))}
       </div>
-      <label>
-        补充原因（可选）
-        <select
+      {feedback && feedback !== "helpful" && (
+        <div
+          className="advice-feedback-reasons"
+          role="group"
           aria-label="补充原因"
-          disabled={disabled || busy}
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
         >
-          <option value="">不补充</option>
-          <option value="too_generic">太笼统</option>
-          <option value="not_relevant">不符合当下</option>
-          <option value="offensive">有点冒犯</option>
-        </select>
-      </label>
-      <p className="tiny-label">
-        反馈只调整给你的建议，不改变对方画像。“暂时不需要”暂停此类关怀建议 7
-        天；“有点冒犯”暂停 14 天。
-      </p>
-      {saved && (
-        <p role="status" className="tiny-label">
-          反馈已保存，可以修改。已开始的暂停不会因修改而提前结束。
-        </p>
+          <span>
+            想补充原因吗 <small>可选</small>
+          </span>
+          <div>
+            {(
+              [
+                ["too_generic", "太笼统"],
+                ["not_relevant", "不符合当下"],
+                ["offensive", "有点冒犯"],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                disabled={disabled || busy}
+                aria-pressed={reason === value}
+                onClick={() => setReason(reason === value ? "" : value)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
       )}
+      <div className="advice-feedback-footer">
+        <p className="advice-feedback-note">
+          {reason === "offensive"
+            ? "暂停此类建议 14 天，给你留些空间。"
+            : feedback === "not_now"
+              ? "此类建议会暂停 7 天。"
+              : saved
+                ? "可以随时修改，已开始的暂停会继续生效。"
+                : "只用于调整给你的建议。"}
+        </p>
+        <Button
+          variant="outline"
+          disabled={disabled || busy || !feedback}
+          onClick={() => void submit()}
+        >
+          {busy ? "保存中…" : "保存反馈"}
+        </Button>
+      </div>
       {error && <p role="alert">{error}</p>}
-      <Button
-        variant="outline"
-        disabled={disabled || busy || !feedback}
-        onClick={() => void submit()}
-      >
-        {busy ? "保存中…" : "保存反馈"}
-      </Button>
     </div>
   );
 }

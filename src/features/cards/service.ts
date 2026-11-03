@@ -143,16 +143,27 @@ export function useCards(id: string) {
     },
     action: async (
       cardId: string,
-      action: "reply" | "withdraw" | "respond" | "repropose",
+      action: "reply" | "withdraw" | "respond" | "repropose" | "delete",
       decision?: string,
       content?: string,
     ) => {
       if (demo) {
         const card = local.find((c) => c.id === cardId);
         if (!card) throw Error("卡片不存在，请刷新后重试。");
+        if (action === "delete") {
+          if (card.sender_id !== "demo" || card.kind !== "message" || card.status !== "withdrawn") throw Error("只能删除自己已撤回的心里话。");
+          update(local.filter((c) => c.id !== cardId));
+          client.removeQueries({ queryKey: ["wish-replies", "demo", cardId] });
+          return;
+        }
         if (action === "withdraw") {
           if (card.sender_id !== "demo")
             throw Error("只能撤回自己发出的卡片。");
+          if (card.kind === "message") {
+            update(local.filter((c) => c.id !== cardId));
+            client.removeQueries({ queryKey: ["wish-replies", "demo", cardId] });
+            return;
+          }
           update(
             local.map((c) =>
               c.id === cardId && c.status === "sent"
