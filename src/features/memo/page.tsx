@@ -8,7 +8,6 @@ import { BrandIllustration } from "../../components/brand/assets";
 import { FeatureRow } from "../../components/prototype";
 import { useApp } from "../../app/provider";
 import { usePersonalItems } from "./service";
-import { useAIPermissions } from "../insights/service";
 import { useAdvice, markAdviceRead, acceptAdvice } from "../insights/advice";
 import { useSpaces } from "../spaces/service";
 import { useConfirm } from "../../components/confirmation";
@@ -40,7 +39,7 @@ function useDueTodos() {
   });
 }
 
-/** 狗猫建议轮播：欢迎卡 + 关系建议 + 截止提醒，滑动或点箭头切换。 */
+/** Mango 建议轮播：欢迎卡 + 关系建议 + 截止提醒，滑动或点箭头切换。 */
 function SuggestionCarousel({
   welcomeVisible,
   onWelcomeAdd,
@@ -145,11 +144,11 @@ function SuggestionCarousel({
           <div className="advice-carousel-slide">
             <section className="dogcat-welcome-suggestion">
               <div className="dogcat-welcome-source">
-                <Icon name="agent" size={16} /> 来自狗猫
+                <Icon name="agent" size={16} /> 来自 Mango
               </div>
               <div className="dogcat-welcome-inner">
                 <div className="dogcat-welcome-copy">
-                  <h2>欢迎来到狗猫的知间APP</h2>
+                  <h2>欢迎来到 Mango 的知间APP</h2>
                   <p>希望你在这里收获温暖和成长。</p>
                 </div>
                 <img src="/assets/dogcat/dogcat-v15/moods/dogcat-happy.webp" width={72} height={72} alt="" />
@@ -197,7 +196,7 @@ function SuggestionCarousel({
           <div className="advice-carousel-slide" key={"due-" + item.id}>
             <section className="dogcat-welcome-suggestion">
               <div className="dogcat-welcome-source">
-                <Icon name="agent" size={16} /> 来自狗猫
+                <Icon name="agent" size={16} /> 来自 Mango
               </div>
               <div className="dogcat-welcome-inner">
                 <div className="dogcat-welcome-copy">
@@ -267,9 +266,6 @@ export function PersonalHub() {
     }
     return 0;
   });
-  const permissions = useAIPermissions();
-  const analysis =
-    permissions.data?.find((item) => item.scope === "memo")?.enabled ?? false;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const advice = useAdvice();
@@ -281,15 +277,7 @@ export function PersonalHub() {
     <div className="personal-hub">
       <small className="page-kicker">PERSONAL · PRIVATE</small>
       <h1>个人备忘</h1>
-      <p className="page-intro">
-        {analysis
-          ? "记录事实、随记和待办 · 狗猫分析已在「我的」全局开启。"
-          : "记录事实、随记和待办 · 狗猫默认不分析。"}
-      </p>
-      <p className="privacy-footnote">
-        <Icon name="lock" size={16} />
-        仅自己可见 · 狗猫分析在「我的」中统一设置
-      </p>
+      <p className="page-intro">记录事实、随记和待办。</p>
       <SuggestionCarousel
         welcomeVisible={welcomeVisible}
         onWelcomeAdd={async () => {
@@ -299,7 +287,7 @@ export function PersonalHub() {
             await query.save(
               {
                 kind: "todo",
-                content: "欢迎来到狗猫的知间APP，希望你在这里收获温暖和成长。",
+                content: "欢迎来到 Mango 的知间APP，希望你在这里收获温暖和成长。",
                 due_at: null,
                 completed_at: null,
               },
@@ -332,7 +320,7 @@ export function PersonalHub() {
         <h2>我的记录</h2>
         <Button asChild>
           <Link
-            aria-label="新增"
+            aria-label="新建"
             to={"/memo/new?kind=" + (filter === "memo" ? "memo" : "todo")}
           >
             <Icon name="plus" size={17} />
@@ -374,7 +362,7 @@ export function PersonalHub() {
           <div className="journal-empty">
             <BrandIllustration name="empty-notes" />
             <h2>还没有建议</h2>
-            <p>开启关系建议后，狗猫会在这里给你温和的提示。</p>
+            <p>开启关系建议后，Mango 会在这里给你温和的提示。</p>
           </div>
         ) : (
           <div className="personal-list">

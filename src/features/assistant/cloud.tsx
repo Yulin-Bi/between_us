@@ -287,7 +287,7 @@ export function CloudAssistant() {
     <div className="chat-empty">
       <BrandIllustration name="private-writing" />
       <h2>想从哪里说起？</h2>
-      <p>先理一理自己的需要，再决定要不要与对方商量。狗猫会听，但不会替你发言。</p>
+      <p>先理一理自己的需要，再决定要不要与对方商量。Mango 会听，但不会替你发言。</p>
       <div className="chat-suggests">
         {suggestions.map((suggestion) => (
           <button
@@ -335,9 +335,10 @@ export function CloudAssistant() {
         </div>
       </div>
       <header className="chat-heading">
+        <small className="page-kicker">PRIVATE ASSISTANT</small>
         <h1>私人助手</h1>
         <p>
-          <Icon name="lock" size={12} /> 只有你能看到 · 狗猫不诊断、不裁决，也不替你发送任何内容
+          <Icon name="lock" size={12} /> 只有你能看到 · Mango 不诊断、不裁决，也不替你发送任何内容
         </p>
       </header>
 

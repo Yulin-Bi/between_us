@@ -39,7 +39,8 @@ test("reviews display default pending and a separate welcome letter on demand", 
 
 test("privacy export/remove share a card structure", async ({ page }) => {
   await page.goto("/settings/privacy");
-  await expect(page.locator(".privacy-action-card")).toBeVisible();
+  // Demo 模式下隐私页提供"清空本机演示数据"与"退出登录"两张操作卡。
+  await expect(page.locator(".privacy-action-card")).toHaveCount(2);
   await expect(page.getByRole("button", { name: /退出登录/ })).toBeVisible();
   await page.goto("/settings/profile");
   await expect(page.getByRole("button", { name: "保存资料" })).toBeVisible();
@@ -52,13 +53,19 @@ test("calendar does not contain redundant memo redirect", async ({ page }) => {
   await expect(page.getByRole("link", { name: "去个人备忘" })).toHaveCount(0);
 });
 
-test("mobile screens have no horizontal overflow", async ({ page }) => {
+test("mobile screens have no horizontal overflow", async ({ browser }) => {
+  // dev 服务器偶发卡死单个请求（OneDrive 同步锁嫌疑）会永久占用浏览器对源站的
+  // 6 个连接；长循环按宽度轮次换新 context，重置连接池避免累积卡死。
+  test.setTimeout(120000);
   for (const width of [320,375,390,430]) {
-    await page.setViewportSize({ width, height: 844 });
+    const context = await browser.newContext({ viewport: { width, height: 844 } });
+    const page = await context.newPage();
     for (const route of ["/login", "/register", "/spaces", "/spaces/garden", "/spaces/garden/cards", "/settings", "/settings/privacy", "/settings/reviews/memo", "/settings/calendar"]) {
-      await page.goto(route);
+      await page.goto(route, { waitUntil: "domcontentloaded" });
+      await page.locator("main h1").first().waitFor();
       const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
       expect(fits, `${route} at ${width}px`).toBeTruthy();
     }
+    await context.close();
   }
 });

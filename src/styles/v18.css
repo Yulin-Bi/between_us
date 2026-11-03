@@ -229,6 +229,9 @@
 .permission-row input[role="switch"]:checked,.theme-setting input[role="switch"]:checked{background:#8da996!important;border-color:#8da996!important}
 :root[data-theme="dark"] .permission-row input[role="switch"],:root[data-theme="dark"] .theme-setting input[role="switch"]{background:#53635a!important;border-color:#6b776e!important}
 :root[data-theme="dark"] .permission-row input[role="switch"]:checked,:root[data-theme="dark"] .theme-setting input[role="switch"]:checked{background:#6c927a!important;border-color:#6c927a!important}
+/* 外观：直接复用 .prototype-feature 的卡片尺寸（padding / 圆角 / 图标块），
+   这里只补 <label> 需要的横向排列与指针，保证和上方入口卡完全等宽等高。 */
+.app-main .theme-setting-row{flex-direction:row;font-weight:400;line-height:1.6;cursor:pointer}
 @media(max-width:370px){
   .auth-frame .welcome{padding-inline:16px!important}.auth-frame .welcome .auth-artscene{margin-inline:-16px!important;width:calc(100% + 32px)!important;height:219px!important}
   .auth-frame .welcome .auth-artscene img{height:186px!important}

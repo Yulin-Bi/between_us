@@ -13,6 +13,11 @@ import { demo } from "../../lib/client";
 import { SuppressedSources } from "./suppressed-sources";
 import { groupPortraits, portraitUpdatedDate } from "./portrait-model";
 
+const memoryKickers: Record<string, string> = {
+  个人记忆: "PERSONAL MEMORY",
+  用户偏好: "PREFERENCES",
+  个人画像: "PORTRAIT",
+};
 function MemoryHeader({
   title,
   home = false,
@@ -26,13 +31,14 @@ function MemoryHeader({
         <Icon name="back" size={16} />
         {home ? "我的" : "个人记忆"}
       </Link>
+      <small className="page-kicker">{memoryKickers[title]}</small>
       <h1>{title}</h1>
       <p className="memory-intro">
         {home
           ? "你主动告诉我的偏好，和日常里慢慢形成的画像。"
           : title === "个人画像"
             ? "从你的记录中发现，由你来确认和更正。"
-            : "用舒服的方式，让狗猫更了解你。"}
+            : "用舒服的方式，让 Mango 更了解你。"}
       </p>
     </header>
   );
@@ -131,7 +137,7 @@ export function PersonalMemoryPage() {
           <strong>了解你，也尊重你的边界</strong>
           <p>
             个人画像只对你可见。分析哪些记录，由你在
-            <Link to="/settings/ai">狗猫与回顾</Link>中决定。
+            <Link to="/settings/ai">分析与回顾</Link>中决定。
           </p>
         </div>
       </aside>
@@ -261,15 +267,25 @@ export function PortraitPage() {
                   </header>
                   {topic.items.map((m) => (
                     <article className="portrait-card" key={m.id}>
-                      <div className="row">
+                      <div className="portrait-card-head">
                         <span className="pill">{typeLabels[m.type]}</span>
-                        <small>
+                        <span
+                          className={
+                            "portrait-state" +
+                            (m.confirmation_state === "confirmed"
+                              ? " is-confirmed"
+                              : "")
+                          }
+                        >
                           {m.confirmation_state === "confirmed"
                             ? "已确认"
                             : "待确认"}
-                        </small>
+                        </span>
+                        <span className="portrait-updated">
+                          整理于 {portraitUpdatedDate(m.updated_at)}
+                        </span>
                       </div>
-                      <p>{m.content}</p>
+                      <p className="portrait-content">{m.content}</p>
                       {editing?.id === m.id && (
                         <form
                           className="form"
@@ -392,9 +408,6 @@ export function PortraitPage() {
                           不再记忆
                         </button>
                       </div>
-                      <p className="portrait-updated">
-                        整理于 {portraitUpdatedDate(m.updated_at)}
-                      </p>
                     </article>
                   ))}
                 </section>

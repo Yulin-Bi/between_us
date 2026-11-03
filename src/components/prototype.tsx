@@ -52,6 +52,7 @@ export function PageIntro({
     修改记录: "JUST FOR ME",
     我的资料: "MY PROFILE",
     隐私与数据: "DATA & SAFETY",
+    我的数据: "DATA & SAFETY",
   };
   return (
     <>
@@ -81,7 +82,7 @@ export function DecisionHero() {
           <br />
           都舒服的答案。
         </h2>
-        <p>狗猫提供建议，最后由你们决定。</p>
+        <p>Mango 提供建议，最后由你们决定。</p>
       </div>
       <DogcatScene name="decision" />
     </div>

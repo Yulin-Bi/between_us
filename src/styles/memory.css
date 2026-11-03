@@ -24,8 +24,16 @@
 .memory-header {
   margin-bottom: 16px;
 }
+.memory-header .page-kicker {
+  margin: 12px 0 0;
+}
 .memory-header h1 {
-  margin-top: 12px;
+  margin-top: 3px;
+}
+.memory-header .memory-kicker {
+  margin-top: 0;
+  color: var(--accent);
+  font-size: 12px;
 }
 .memory-intro {
   max-width: 36em;
@@ -53,9 +61,9 @@
 .memory-space-card {
   display: block;
   min-width: 0;
-  padding: 22px;
+  padding: 20px;
   border: 1px solid var(--line);
-  border-radius: 20px;
+  border-radius: 18px;
   background: var(--surface);
   color: var(--text);
   text-decoration: none;
@@ -64,10 +72,14 @@
 .memory-overview-portrait {
   background: var(--tint);
 }
+.memory-overview-card {
+  display: flex;
+  flex-direction: column;
+}
 .memory-overview-card h2,
 .memory-space-card h2 {
-  margin: 18px 0 8px;
-  font-size: 22px;
+  margin: 14px 0 7px;
+  font-size: 19px;
   font-weight: 600;
   letter-spacing: -0.02em;
 }
@@ -77,10 +89,10 @@
   -webkit-line-clamp: 3;
   overflow: hidden;
   white-space: pre-line;
-  font-size: 14px;
-  line-height: 1.85;
+  font-size: 13.5px;
+  line-height: 1.8;
   color: var(--secondary);
-  margin: 0 0 20px;
+  margin: 0 0 16px;
 }
 .memory-overview-topline,
 .memory-space-topline,
@@ -109,6 +121,7 @@
 .memory-overview-meta {
   border-top: 1px solid var(--line);
   padding-top: 16px;
+  margin-top: auto;
   font-size: 12px;
   flex-wrap: wrap;
 }
@@ -143,19 +156,27 @@
   text-underline-offset: 3px;
 }
 .memory-space-card h2 {
-  font-size: 20px;
+  font-size: 18px;
 }
 .memory-space-summary {
   flex-wrap: wrap;
-  font-size: 13px;
+  font-size: 12px;
   color: var(--secondary);
-  margin-top: 18px;
+  margin-top: 10px;
+}
+.memory-space-summary > span:first-child {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--tint);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
 }
 .memory-space-card > small {
   display: block;
   color: var(--secondary);
   font-size: 11px;
-  margin-top: 12px;
+  margin-top: 10px;
 }
 .memory-section-heading {
   font-size: 12px;
@@ -221,11 +242,6 @@
 }
 .memory-confirmation.is-confirmed {
   color: var(--accent);
-}
-.memory-evidence summary {
-  min-height: 44px;
-  box-sizing: border-box;
-  align-content: center;
 }
 .memory-evidence blockquote {
   margin: 12px 0;
@@ -437,7 +453,7 @@
   justify-content: space-between;
   color: var(--secondary);
   font-size: 12px;
-  margin: 24px 0 14px;
+  margin: 20px 0 10px;
 }
 .portrait-caption > span {
   display: inline-flex;
@@ -445,38 +461,77 @@
   gap: 6px;
 }
 .portrait-topic + .portrait-topic {
-  margin-top: 30px;
+  margin-top: 26px;
 }
 .portrait-topic-heading {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 2px 0;
+  padding: 10px 2px 0;
 }
 .portrait-topic-heading h2 {
   margin: 0;
   font-size: 15px;
   font-weight: 600;
 }
-.portrait-topic-heading > span,
-.portrait-card > .portrait-updated {
+.portrait-topic-heading > span {
   font-size: 11px;
   color: var(--secondary);
 }
-.portrait-card > .portrait-updated {
-  margin: 12px 0 0;
-  line-height: 1.6;
-}
+/* 一条画像 = 一行元信息 + 正文 + 一行紧凑操作，避免把时间单独占一行。 */
 .portrait-card {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 18px;
-  padding: 20px;
-  margin: 14px 0;
+  padding: 15px 17px 13px;
+  margin: 10px 0;
 }
-.portrait-card > p {
-  line-height: 1.85;
+.portrait-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.portrait-card-head .pill {
+  flex-shrink: 0;
+  padding: 3px 9px;
+  font-size: 0.66rem;
+}
+.portrait-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--secondary);
+  white-space: nowrap;
+}
+.portrait-state::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.4;
+}
+.portrait-state.is-confirmed {
+  color: var(--accent);
+}
+.portrait-state.is-confirmed::before {
+  opacity: 1;
+}
+.portrait-updated {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--secondary);
+  white-space: nowrap;
+}
+.portrait-card .portrait-content {
+  margin: 10px 0 0;
+  font-size: 0.88rem;
+  line-height: 1.8;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -490,37 +545,82 @@
   font-size: 12px;
   line-height: 1.8;
 }
-.portrait-card summary {
+.memory-evidence {
+  margin-top: 0;
+}
+.memory-evidence summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 4px 2px;
+  border: 0;
+  background: none;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--secondary);
+  list-style: none;
   cursor: pointer;
-  padding-block: 8px;
+  transition: color 160ms;
+}
+.memory-evidence summary::-webkit-details-marker {
+  display: none;
+}
+.memory-evidence summary::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-right: 1.4px solid currentColor;
+  border-bottom: 1.4px solid currentColor;
+  transform: rotate(45deg) translate(-1px, -1px);
+  transition: transform 160ms;
+}
+.memory-evidence[open] summary {
+  color: var(--accent);
+}
+.memory-evidence[open] summary::after {
+  transform: rotate(-135deg) translate(-1px, -1px);
+}
+.memory-evidence summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .memory-card-actions {
   display: flex;
-  gap: 6px;
-  align-items: center;
   flex-wrap: wrap;
-  border-top: 1px solid var(--line);
-  margin-top: 12px;
-  padding-top: 12px;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
 }
 .memory-card-actions button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  min-width: 60px;
+  gap: 5px;
   min-height: 44px;
-  background: none;
-  border: 0;
+  padding: 0 13px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: transparent;
   font: inherit;
-  color: var(--accent);
-  font-size: 13px;
-  padding: 10px 12px;
-  border-radius: 10px;
+  color: var(--secondary);
+  font-size: 12px;
+  line-height: 1;
   cursor: pointer;
+  transition: background 160ms, border-color 160ms, color 160ms;
+}
+.memory-card-actions button:hover:not(:disabled) {
+  background: var(--tint);
+  color: var(--text);
 }
 .memory-card-actions .memory-primary-action {
-  background: color-mix(in srgb, var(--accent) 13%, var(--surface));
+  background: var(--tint);
+  border-color: transparent;
+  color: var(--accent);
+  font-weight: 650;
+}
+.memory-card-actions .memory-primary-action:hover:not(:disabled) {
+  color: var(--accent);
 }
 .shared-pattern-card > p {
   font-size: 16px;

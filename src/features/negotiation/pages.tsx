@@ -84,7 +84,7 @@ export function Negotiations({ compose = false }: { compose?: boolean }) {
             <span className="step-index">2</span>
             <div>
               <strong>各自整理想法</strong>
-              <p>按个人预设权限决定狗猫可以使用哪些内容。</p>
+              <p>按个人预设权限决定 Mango 可以使用哪些内容。</p>
             </div>
           </div>
           <div className="step-row">

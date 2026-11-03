@@ -1,4 +1,4 @@
-﻿import { test, expect } from "@playwright/test";
+import { test, expect } from "@playwright/test";
 
 test("日记编辑聚焦、取消不修改原文、保存保持空间隔离", async ({ page }) => {
   await page.goto("/spaces/garden/notes");
@@ -59,18 +59,15 @@ test("展开邀请后插画加载，协商标识不模拟双方授权", async ({
   await page.getByRole("link", { name: /评审协商测试/ }).click();
   await expect(page.locator('[aria-current="step"]')).toHaveText(/邀请参与/);
   await expect(
-    page.getByRole("button", { name: "确认本次授权（演示）" }),
+    page.getByRole("button", { name: "提交我的想法（演示）" }),
   ).toBeDisabled();
-  await page.getByLabel("我的授权摘要").fill("希望周末一起商量安排");
-  await page.getByRole("checkbox").check();
-  await page.getByRole("button", { name: "确认本次授权（演示）" }).click();
+  await page.getByLabel("我对这件事的看法").fill("希望周末一起商量安排");
+  await page.getByRole("button", { name: "提交我的想法（演示）" }).click();
   await expect(
     page.getByText("等待另一方明确授权。Demo 不会代替对方同意。"),
   ).toBeVisible();
-  await page.getByRole("button", { name: "撤销我的授权" }).click();
-  await expect(
-    page.getByRole("button", { name: "确认本次授权（演示）" }),
-  ).toBeDisabled();
+  await page.getByRole("button", { name: "撤回我的想法" }).click();
+  await expect(page.getByText("双方均可自由选择是否参与。")).toBeVisible();
 });
 
 for (const width of [320, 375, 390, 430, 1440])

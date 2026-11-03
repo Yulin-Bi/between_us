@@ -532,7 +532,7 @@ export function PrivacyPage() {
       <FeatureRow
         to="/settings/ai"
         icon="lock"
-        title="查看狗猫授权设置"
+        title="查看 Mango 授权设置"
         description="一次设置，随时调整"
       />
       <section className="settings-group privacy-actions-group">
@@ -615,7 +615,7 @@ export function Settings() {
       <FeatureRow
         to="/settings/ai"
         icon="agent"
-        title="狗猫与回顾"
+        title="分析与回顾"
         description="开启或关闭 AI 分析与来信"
       />
       <FeatureRow
@@ -625,10 +625,6 @@ export function Settings() {
         description="导出记录、删除数据并注销"
       />
       <div className="section-heading">
-        <h2>外观</h2>
-      </div>
-      <ThemeSetting />
-      <div className="section-heading">
         <h2>反馈与说明</h2>
       </div>
       <FeatureRow
@@ -637,6 +633,10 @@ export function Settings() {
         title="开发阶段说明"
         description="服务器情况与反馈邮箱"
       />
+      <div className="section-heading">
+        <h2>外观</h2>
+      </div>
+      <ThemeSetting />
       <div className="line" />
       <Button asChild variant="ghost">
         <Link to="/guide">

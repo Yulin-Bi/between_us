@@ -1,6 +1,7 @@
 /* 知间 v17 — final presentation layer. Does not modify API, state, RLS or permissions. */
 :root { --v17-soft-green: #e8f0e6; --v17-soft-peach:#f7ece6; --v17-neutral-switch:#d6dfd8; }
 :root[data-theme="dark"] { --v17-soft-green:#29372e; --v17-soft-peach:#3a302d; --v17-neutral-switch:#536358; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --v17-soft-green:#29372e; --v17-soft-peach:#3a302d; --v17-neutral-switch:#536358; } }
 .app-main .page-kicker { display:block; font-size:.64rem; letter-spacing:.16em; line-height:1.45; font-weight:750; text-align:left; color:var(--accent); }
 .app-main .back { display:inline-flex;align-items:center;gap:6px;font-size:.75rem!important;font-weight:650;min-height:40px;padding:8px 0;text-decoration:none; }
 .app-main .back svg, .text-action svg, .entry-action svg, .choice-action svg { flex:0 0 16px;width:16px;height:16px;transform:none!important;vertical-align:middle; }

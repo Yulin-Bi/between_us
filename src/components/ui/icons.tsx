@@ -34,6 +34,8 @@ import {
   Scroll,
   Stop,
   Circle,
+  MoonStars,
+  Sun,
   type Icon as PhosphorIcon,
   type IconProps,
 } from "@phosphor-icons/react";
@@ -74,6 +76,8 @@ export const iconMap = {
   scroll: Scroll,
   stop: Stop,
   circle: Circle,
+  moon: MoonStars,
+  sun: Sun,
 } satisfies Record<string, PhosphorIcon>;
 export type IconName = keyof typeof iconMap;
 export function Icon({

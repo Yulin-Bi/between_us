@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Icon } from "../../components/ui/icons";
 type Theme = "light" | "dark";
 export function ThemeSetting() {
   const [dark, setDark] = useState(() =>
@@ -12,11 +13,14 @@ export function ThemeSetting() {
   }, [dark]);
   return (
     <>
-      <div className="settings-rows">
-        <label className="permission-row">
+      <div className="theme-setting">
+        <label className="theme-setting-row prototype-feature">
+          <span className="feature-figure" aria-hidden="true">
+            <Icon name={dark ? "moon" : "sun"} size={22} />
+          </span>
           <span>
             <strong>夜间模式</strong>
-            <small>为夜晚留一点柔和的光</small>
+            <small>{dark ? "已经为夜晚调暗了光线" : "为夜晚留一点柔和的光"}</small>
           </span>
           <input
             type="checkbox"

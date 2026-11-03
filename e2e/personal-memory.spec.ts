@@ -12,7 +12,7 @@ async function stored(page: Page) {
   return page.evaluate((k) => JSON.parse(localStorage.getItem(k)!), key);
 }
 
-test("单题卡片滑动保存，分析开关只在狗猫与回顾即时生效", async ({ page }) => {
+test("单题卡片滑动保存，分析开关只在分析与回顾即时生效", async ({ page }) => {
   await page.goto("/settings/memory");
   await expect(page.locator(".memory-cover")).toHaveCount(0);
   await page.getByRole("link", { name: /用户偏好/ }).click();

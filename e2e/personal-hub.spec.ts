@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 test("个人备忘创建、完成、编辑、分页与删除", async ({ page }) => {
   await page.goto("/memo");
-  await page.getByRole("link", { name: "新增", exact: true }).click();
+  await page.getByRole("link", { name: "新建", exact: true }).click();
   await expect(page).toHaveURL(/\/memo\/new/);
   await expect(page.getByRole("checkbox")).toHaveCount(0);
   await page.getByLabel("个人记录内容").fill("个人待办验收");
@@ -53,10 +53,10 @@ test("个人备忘创建、完成、编辑、分页与删除", async ({ page }) 
 test("旧笔记兼容情绪海与协商所属空间导航", async ({ page }) => {
   await page.goto("/spaces/garden/notes");
   await page.getByLabel("此刻的想法", { exact: true }).fill("旧入口写入的心情");
-  await page.getByRole("button", { name: /选择狗猫表情/ }).click();
+  await page.getByRole("button", { name: /选择 Mango 表情/ }).click();
   await page.getByRole("button", { name: "期待", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "选择狗猫表情：期待" }),
+    page.getByRole("button", { name: "选择 Mango 表情：期待" }),
   ).toHaveAttribute("aria-expanded", "false");
   await page.getByRole("button", { name: "保存给自己" }).click();
   await page.goto("/spaces/garden/emotions");
@@ -75,11 +75,23 @@ test("旧笔记兼容情绪海与协商所属空间导航", async ({ page }) => 
   ).toHaveClass(/active/);
   await expect(page.locator(".app-dock a")).toHaveCount(3);
   await page.goto("/settings/ai");
-  await expect(page.getByRole("switch")).toHaveCount(4);
-  for (const checkbox of await page.getByRole("switch").all()) {
-    await expect(checkbox).not.toBeChecked();
-    await expect(checkbox).toBeDisabled();
+  // 演示模式：偏好分析可交互；来源分析（随记/情绪）与自动回顾默认开启且不可操作。
+  await expect(page.getByRole("switch")).toHaveCount(5);
+  for (const name of [
+    "随记中的目标与偏好",
+    "近期情绪模式",
+    "最近生活",
+    "情绪回顾",
+  ]) {
+    await expect(page.getByRole("switch", { name })).toBeChecked();
+    await expect(page.getByRole("switch", { name })).toBeDisabled();
   }
+  await expect(
+    page.getByRole("switch", { name: "允许分析你的个人偏好" }),
+  ).toBeChecked();
+  await expect(
+    page.getByRole("switch", { name: "允许分析你的个人偏好" }),
+  ).toBeEnabled();
 });
 for (const width of [320, 375, 390, 430, 1440])
   for (const colorScheme of ["light", "dark"] as const)

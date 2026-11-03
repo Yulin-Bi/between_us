@@ -95,7 +95,7 @@ function AdviceSettingsSection() {
         <div className="form">
           <h2 id="advice-setting-title">关系建议</h2>
           <p className="tiny-label">
-            开启后，狗猫会结合你在该空间的情绪记录和可用的确认偏好，在需要时给对方一般性的关怀建议。
+            开启后，Mango 会结合你在该空间的情绪记录和可用的确认偏好，在需要时给对方一般性的关怀建议。
           </p>
           <p className="tiny-label">
             原文和个人画像不会公开；对方仍可能从建议推断笼统状态，你可以随时关闭。
@@ -210,7 +210,7 @@ export function GlobalPermissions() {
                     if (
                       !(await confirm(
                         enabled
-                          ? `开启「${title}」？狗猫会定期读取你的记录并写一封信给你。`
+                          ? `开启「${title}」？Mango 会定期读取你的记录并写一封信给你。`
                           : `关闭「${title}」？已生成的回顾会被删除，原始记录保留。`,
                       ))
                     )
@@ -254,8 +254,8 @@ export function AISettings() {
       <Link className="back" to="/settings">
         <Icon name="back" size={17} /> 我的
       </Link>
-      <small className="page-kicker">DOGCAT & REVIEWS</small>
-      <h1>狗猫与回顾</h1>
+      <small className="page-kicker">ANALYSIS & REVIEWS</small>
+      <h1>分析与回顾</h1>
       <p className="page-intro">管理你的分析、回顾与空间权限。</p>
       <GlobalPermissions />
     </div>

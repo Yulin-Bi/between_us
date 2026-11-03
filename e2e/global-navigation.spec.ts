@@ -1,4 +1,4 @@
-﻿import { test, expect } from "@playwright/test";
+import { test, expect } from "@playwright/test";
 test("全局导航固定，备忘按筛选新增，资料持久化", async ({ page }, info) => {
   for (const path of [
     "/spaces",
@@ -19,7 +19,7 @@ test("全局导航固定，备忘按筛选新增，资料持久化", async ({ pa
   }
   await page.goto("/memo");
   await page.getByRole("button", { name: "随记", exact: true }).click();
-  await page.getByRole("link", { name: "新增", exact: true }).click();
+  await page.getByRole("link", { name: "新建", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "随记", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
@@ -29,7 +29,7 @@ test("全局导航固定，备忘按筛选新增，资料持久化", async ({ pa
     "筛选随记后新增",
   );
   await page.getByRole("button", { name: "待办", exact: true }).click();
-  await page.getByRole("link", { name: "新增", exact: true }).click();
+  await page.getByRole("link", { name: "新建", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "待办", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");

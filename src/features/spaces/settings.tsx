@@ -128,7 +128,9 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
           <div className="section-heading">
             <h2>空间成员</h2>
           </div>
-          {!demo && members.data && members.data.length > 0 ? (
+          {demo ? (
+            <p className="quiet-note">演示模式不读取成员资料。</p>
+          ) : members.data && members.data.length > 0 ? (
             <div className="space-members-row">
               {members.data.map((m) => (
                 <span className="space-member" key={m.user_id}>
@@ -137,6 +139,17 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
                 </span>
               ))}
             </div>
+          ) : members.isError ? (
+            <p className="quiet-note">
+              成员资料暂时读取失败。
+              <button
+                type="button"
+                className="text-action"
+                onClick={() => void members.refetch()}
+              >
+                重试
+              </button>
+            </p>
           ) : (
             <p className="quiet-note">成员资料加载中。</p>
           )}
@@ -189,7 +202,7 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
           <FeatureRow
             to="/settings/ai"
             icon="lock"
-            title="狗猫权限"
+            title="Mango 权限"
             description="私人分析与关系建议分别管理"
           />
           {demo ? (

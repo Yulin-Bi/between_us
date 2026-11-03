@@ -335,7 +335,7 @@ export function CloudNegotiations({ compose = false }: { compose?: boolean }) {
             <span className="step-index">2</span>
             <div>
               <strong>各自整理想法</strong>
-              <p>按个人预设权限决定狗猫可以使用哪些内容。</p>
+              <p>按个人预设权限决定 Mango 可以使用哪些内容。</p>
             </div>
           </div>
           <div className="step-row">
@@ -367,7 +367,7 @@ export function CloudNegotiations({ compose = false }: { compose?: boolean }) {
               <span className="pill warm">等待你的决定</span>
               <h3>{pendingTopic.topic}</h3>
               <p>
-                有一份共同建议。看看是否合适，或者告诉狗猫还想怎么调整。
+                有一份共同建议。看看是否合适，或者告诉 Mango 还想怎么调整。
               </p>
               <span className="source">
                 查看这份建议
@@ -394,7 +394,7 @@ export function CloudNegotiations({ compose = false }: { compose?: boolean }) {
             >
               <span className="pill warm">等你的想法</span>
               <h3>{collectingTopic.topic}</h3>
-              <p>写下你对这件事的想法，双方都提交后狗猫会整理共同建议。</p>
+              <p>写下你对这件事的想法，双方都提交后 Mango 会整理共同建议。</p>
               <span className="source">
                 去写想法
                 <Icon name="next" size={17} />
@@ -689,7 +689,7 @@ export function CloudNegotiation() {
           </h3>
           <p>
             {iRequestedRevision
-              ? "写下你希望调整的部分，提交后狗猫会重新整理共同建议。"
+              ? "写下你希望调整的部分，提交后 Mango 会重新整理共同建议。"
               : "先写下自己愿意表达的部分；授权之前，这段内容不会用于生成任何共享建议。"}
           </p>
         </div>
@@ -739,7 +739,7 @@ export function CloudNegotiation() {
                   </Button>
                 </div>
                 <p className="negotiation-sharing-hint">
-                  提交后狗猫会用这段文字整理共同建议，建议可能反映你的偏好；提交前可随时只存草稿。
+                  提交后 Mango 会用这段文字整理共同建议，建议可能反映你的偏好；提交前可随时只存草稿。
                 </p>
               </>
             )}

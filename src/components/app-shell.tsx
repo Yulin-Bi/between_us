@@ -132,7 +132,7 @@ export function Layout() {
       </a>
       {demo && (
         <div className="demo-banner">
-          DEMO MODE · 仅本机演示，不发送真实消息或调用 狗猫
+          DEMO MODE · 仅本机演示，不发送真实消息或调用 Mango
         </div>
       )}
       {!online && (

@@ -17,7 +17,7 @@ export function PreferenceAnalysisSetting() {
       if (
         !(await confirm(
           enabled
-            ? "允许狗猫分析已填写的偏好，用于回复、协商和关系建议；答案与画像仅自己可见。"
+            ? "允许 Mango 分析已填写的偏好，用于回复、协商和关系建议；答案与画像仅自己可见。"
             : "停止使用并清理派生记忆，保留填写的答案。",
           enabled ? "开启个人偏好分析" : "关闭个人偏好分析",
         ))

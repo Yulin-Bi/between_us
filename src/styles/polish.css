@@ -86,9 +86,6 @@
 .profile-summary .cartoon-avatar img{max-width:100%;max-height:100%;object-fit:contain}
 .avatar-picker button{display:grid;place-items:center;overflow:hidden}
 .avatar-picker button img{width:49px;height:49px;object-fit:contain}
-.theme-setting{margin:10px 0 16px;padding:15px 16px;border-radius:17px}
-.theme-setting input{flex:0 0 46px}
-.theme-setting strong{font-weight:700}
 
 /* Life review cards: common eyebrow, baseline, illustration size and arrows. */
 .review-entry-pair{gap:10px}
@@ -109,7 +106,8 @@
 /* Emotion sea: useful writing space without overlapping expression stamp. */
 .journal-page>.prototype-top{margin-bottom:4px}
 .journal-page .emotion-intro{min-height:138px;padding:16px;border-radius:21px;gap:8px}
-.journal-page .emotion-intro h2{font-size:1.05rem;line-height:1.5}
+.journal-page .emotion-intro h2{line-height:1.5}
+.journal-page .emotion-intro>div>small{display:block;font-size:.72rem;line-height:1.7;color:var(--secondary);margin:0 0 4px}
 .journal-page .emotion-intro .dogcat-scene{width:106px;height:102px;object-fit:contain;flex-shrink:0}
 .journal-page .journal-editor{display:flex;flex-direction:column;gap:0}
 .journal-page .journal-editor>label{display:block;padding:16px 16px 3px;border-radius:18px 18px 0 0}
@@ -120,8 +118,6 @@
 .journal-page .mood-picker button{background:transparent;border:0;min-height:57px;border-radius:14px;display:grid;place-items:center}
 .journal-page .mood-picker button[aria-pressed="true"]{background:var(--tint);outline:1px solid var(--accent);outline-offset:0}
 .journal-page .mood-picker img{width:47px;height:47px;object-fit:contain}
-.journal-page .emotion-settings{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;min-height:37px}
-.journal-page .emotion-settings small,.journal-page .emotion-settings .text-action{font-size:.70rem!important;line-height:1.55}
 .journal-page .plain-review-hint{padding:16px;border:1px solid var(--line);border-radius:19px;background:var(--surface);margin:18px 0}
 .journal-page .plain-review-hint>.row{display:flex;align-items:center;justify-content:flex-start;gap:7px}
 .journal-page .plain-review-hint>.row strong{font-size:.86rem}

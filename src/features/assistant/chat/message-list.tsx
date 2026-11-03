@@ -138,9 +138,9 @@ export function MessageList({
     <>
       <p className="sr-only" role="status" aria-live="polite">
         {status === "submitted"
-          ? "狗猫正在思考"
+          ? "Mango 正在思考"
           : status === "streaming"
-            ? "狗猫正在回复"
+            ? "Mango 正在回复"
             : status === "error"
               ? "回复中断"
               : status === "stopped"

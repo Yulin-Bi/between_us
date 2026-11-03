@@ -55,7 +55,7 @@ export function ChatComposer({
         ref={textareaRef}
         rows={1}
         aria-label="给私人助手的话"
-        placeholder={disabled ? "正在恢复私人会话……" : "想和狗猫聊聊……"}
+        placeholder={disabled ? "正在恢复私人会话……" : "想和 Mango 聊聊……"}
         enterKeyHint="send"
         required
         maxLength={2000}

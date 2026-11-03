@@ -48,12 +48,13 @@ export function SharedMemoryPage() {
         <Link className="back" to="/settings/memory/spaces">
           <Icon name="back" size={16} /> 空间记忆
         </Link>
+        <small className="page-kicker">SHARED MEMORY</small>
+        <h1>共同记忆</h1>
+        <p className="memory-intro">从共同经历里，慢慢看见你们的相处习惯。</p>
         <div className="memory-kicker">
           <Icon name="spaces" size={15} />
           {space?.name ?? "属于你们的空间"}
         </div>
-        <h1>共同记忆</h1>
-        <p className="memory-intro">从共同经历里，慢慢看见你们的相处习惯。</p>
       </header>
 
       {demo ? (

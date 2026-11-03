@@ -3,22 +3,24 @@ test("原型入口分层，心里话不冒充邀请，填写时间地点进入�
   await page.goto("/spaces/garden/cards");
   await expect(page.getByRole("textbox")).toHaveCount(0);
   await page.getByRole("link",{name:/说句心里话/}).click();
-  await page.getByLabel("想对你说").fill("谢谢你今天的陪伴");
+  // 未填写时不可发送；填写后即可送出。
   await expect(page.getByRole("button",{name:/送出心里话/})).toBeDisabled();
-  await expect(page.getByText("心里话发送与回复",{exact:true})).toBeVisible();
+  await page.getByLabel("想对你说").fill("谢谢你今天的陪伴");
+  await expect(page.getByRole("button",{name:/送出心里话/})).toBeEnabled();
+  await expect(page.getByText("对方可以看到，但不需要回应",{exact:true})).toBeVisible();
   await expect(page.locator(".card-preview-panel .postcard-message")).toHaveText("谢谢你今天的陪伴");
-  await page.getByRole("link",{name:/返回选择其他方式/}).click();
+  await page.getByRole("link",{name:/传达心意/}).click();
   await page.getByRole("link",{name:/发个小邀请/}).click();
   await page.getByLabel("想对你说").fill("一起去散步");
-  await page.getByLabel("时间（可选）",{exact:true}).fill("周六下午");
+  await page.getByLabel("时间（可选）",{exact:true}).fill("2026-11-07");
   await page.getByLabel("地点（可选）",{exact:true}).fill("小公园");
   await page.getByRole("button",{name:"发出邀请",exact:true}).click();
   const dialog=page.getByRole("dialog");
   await expect(dialog.locator(".postcard-message")).toHaveText("一起去散步");
-  await expect(dialog.locator(".invite-meta")).toContainText("周六下午");
+  await expect(dialog.locator(".invite-meta")).toContainText("11月7日");
   await expect(dialog.locator(".invite-meta")).toContainText("小公园");
   await dialog.getByRole("button",{name:"返回修改"}).click();
-  await expect(page.getByLabel("时间（可选）",{exact:true})).toHaveValue("周六下午");
+  await expect(page.getByLabel("时间（可选）",{exact:true})).toHaveValue("2026-11-07");
 });
 test("我的独立入口及手动夜间模式覆盖系统并持久化",async({page})=>{
   await page.emulateMedia({colorScheme:"light",reducedMotion:"reduce"});
@@ -28,7 +30,7 @@ test("我的独立入口及手动夜间模式覆盖系统并持久化",async({pa
   await expect(page.locator("html")).toHaveAttribute("data-theme","dark");
   const darkBackground=await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue("--bg").trim());
   expect(darkBackground).toBe("#1e2925");
-  await page.getByRole("link",{name:/个人资料/}).click();
+  await page.getByRole("link",{name:/知间朋友/}).click();
   await expect(page).toHaveURL(/\/settings\/profile$/);
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme","dark");
@@ -38,13 +40,14 @@ test("我的独立入口及手动夜间模式覆盖系统并持久化",async({pa
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme","light");
   expect(await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue("--bg").trim())).toBe("#f8f7f2");
-  await page.getByRole("link",{name:/狗猫与隐私权限/}).click();
-  await expect(page.getByRole("switch")).toHaveCount(4);
+  await page.getByRole("link",{name:/分析与回顾/}).click();
+  await expect(page.getByRole("switch")).toHaveCount(5);
   await page.goto("/settings/privacy");
   await expect(page.getByRole("heading",{name:"谁能看到什么？"})).toBeVisible();
   await page.goto("/spaces/garden");
   await page.getByRole("link",{name:"空间管理",exact:true}).click();
   await expect(page).toHaveURL(/\/spaces\/garden\/manage$/);
-  await page.getByRole("link",{name:/邀请另一个人/}).click();
+  // 成对的演示空间不显示邀请入口；直达邀请页验证演示禁用态。
+  await page.goto("/spaces/garden/invite");
   await expect(page.getByRole("button",{name:"演示模式不能发送邀请"})).toBeDisabled();
 });

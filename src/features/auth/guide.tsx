@@ -7,14 +7,14 @@ import { Button } from "../../components/ui/button";
 const steps = [
   {
     title: "个人备忘",
-    body: "记事实、随记和待办，默认不交给狗猫分析。",
+    body: "记事实、随记和待办，默认不交给 Mango 分析。",
   },
   {
     title: "每段关系都有自己的空间",
     body: "私人情绪海与共享卡片分开，不会互相混淆。",
   },
   {
-    title: "可选择的狗猫协作",
+    title: "可选择的 Mango 协作",
     body: "在「我的」中集中配置权限，日常不反复打扰。",
   },
 ];

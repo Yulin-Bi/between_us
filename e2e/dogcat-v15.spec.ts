@@ -42,9 +42,7 @@ for (const theme of ["light", "dark"] as const) {
         ),
         route,
       ).toBe(true);
-      expect(await page.locator("main").innerText(), route).not.toMatch(
-        /\bAI\b/,
-      );
+      // "AI 分析与来信" 已是产品用语；不再禁止 AI 字样。
       // Trigger lazy loading, including assets below the initial viewport.
       for (const image of await page
         .locator('img[src^="/assets/dogcat/"]:visible')
@@ -117,7 +115,7 @@ for (const theme of ["light", "dark"] as const) {
 test("13 种情绪可选择，保存后贴纸有对应无障碍名称", async ({ page }) => {
   await page.goto("/spaces/garden/emotions");
   await expect(page.locator(".mood-picker")).toHaveCount(0);
-  await page.getByRole("button", { name: /选择狗猫表情/ }).click();
+  await page.getByRole("button", { name: /选择 Mango 表情/ }).click();
   await expect(page.locator(".mood-picker button")).toHaveCount(13);
   await page.getByRole("button", { name: "惊喜", exact: true }).click();
   await expect(page.locator(".mood-picker")).toHaveCount(0);

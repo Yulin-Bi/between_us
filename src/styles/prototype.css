@@ -43,8 +43,6 @@
   --theme-ink: #e0eadf;
   --window-fill: #465442;
   --window-second: #253025;
-  --art-paper: #edf0e7;
-  --art-padding: 10px;
 }
 :root[data-theme="light"] .theme-sage {
   --theme-bg: #e9eee5;
@@ -77,12 +75,6 @@
 :root[data-theme="dark"] .theme-apricot {
   --theme-bg: #3b382d;
   --theme-ink: #f4e9d9;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --art-paper: #edf0e7;
-    --art-padding: 10px;
-  }
 }
 .app-main {
   max-width: 680px;
@@ -441,11 +433,6 @@
 .calendar-door small {
   font-size: 0.72rem;
 }
-.theme-setting {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 17px;
-}
 .settings-home > .button {
   width: 100%;
   margin-top: 20px;
@@ -682,6 +669,16 @@
 .decision-hero h2 {
   font-size: 1.35rem;
   margin: 8px 0;
+}
+/* 两处 hero 共用同一套标题字号：窄屏保持紧凑，桌面端与页面标题形成层级。 */
+.emotion-intro h2,
+.decision-hero h2 {
+  font-size: clamp(1.05rem, 3.6vw + 0.3rem, 1.35rem);
+}
+.emotion-intro small,
+.decision-hero small {
+  font-size: 0.72rem;
+  line-height: 1.7;
 }
 .decision-hero p {
   font-size: 0.72rem;

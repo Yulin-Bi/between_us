@@ -18,13 +18,16 @@ export function Assistant() {
         <Icon name="back" size={17} /> 回到空间
       </Link>
 
+      <small className="page-kicker">PRIVATE ASSISTANT</small>
       <h1>私人助手</h1>
-      <p>私人助手只可使用你在当前空间授权的内容，不会读取对方笔记。</p>
+      <p className="page-intro">
+        私人助手只可使用你在当前空间授权的内容，不会读取对方笔记。
+      </p>
       <div className="chat-empty">
-        <BrandIllustration name="private-writing" /><span className="pill">{demo ? "演示 · 未调用狗猫" : "云端助手"}</span>
+        <BrandIllustration name="private-writing" /><span className="pill">{demo ? "演示 · 未调用 Mango" : "云端助手"}</span>
         <h2>今天，想从哪里说起？</h2>
         <p>
-          你可以整理心情、想清楚自己的需要。狗猫
+          你可以整理心情、想清楚自己的需要。Mango
           不会替你发言，也不判断对方的真实想法。
         </p>
       </div>

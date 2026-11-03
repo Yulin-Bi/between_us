@@ -16,6 +16,7 @@ export function SpaceMemoriesPage() {
         <Link className="back" to="/settings">
           <Icon name="back" size={16} /> 我的
         </Link>
+        <small className="page-kicker">SHARED MEMORY</small>
         <h1>空间记忆</h1>
         <p className="memory-intro">每段关系，都有慢慢形成的相处方式。</p>
       </header>

@@ -11,7 +11,8 @@ test("login/register hero and actions have consistent hierarchy", async ({ page 
   expect(a && b && Math.abs(a.y - b.y) <= 14).toBeTruthy();
   await page.getByRole("button", { name: "创建账号" }).click();
   await expect(page).toHaveURL(/\/register$/);
-  await expect(page.locator(".auth-artscene img")).toHaveCount(1);
+  // 明暗两套 logo 与场景图同时渲染，由 CSS 按主题切换显示。
+  await expect(page.locator(".auth-artscene img")).toHaveCount(4);
 });
 
 test("memo editor keeps only primary save CTA", async ({ page }) => {
@@ -39,14 +40,19 @@ test("private pages have consistent actions and invite join route", async ({ pag
   await expect(page.getByRole("heading", { name: /有一份邀请/ })).toBeVisible();
 });
 
-test("phone widths do not overflow", async ({ page }) => {
+test("phone widths do not overflow", async ({ browser }) => {
+  // 同 v17-ui：按宽度轮次换新 context，避免 dev 服务器偶发卡死请求耗尽连接池。
+  test.setTimeout(120000);
   for (const width of [320,375,390,430]) {
-    await page.setViewportSize({width,height:844});
+    const context = await browser.newContext({ viewport: { width, height: 844 } });
+    const page = await context.newPage();
     for (const route of ["/login","/register","/spaces","/spaces/garden/cards","/memo/new","/settings/privacy","/join"]) {
-      await page.goto(route);
+      await page.goto(route, { waitUntil: "domcontentloaded" });
+      await page.locator("main h1").first().waitFor();
       const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
       expect(scrollWidth, `${route} width ${width}`).toBeLessThanOrEqual(width + 1);
     }
+    await context.close();
   }
 });
 
@@ -64,7 +70,7 @@ test("a completed invitation has its own agreement link while pending ones do no
   const pending = page.locator(".sent-card").filter({hasText:"下周见面好吗？"});
   await expect(accepted.getByRole("link",{name:/查看这项共同约定/})).toBeVisible();
   await expect(pending.getByRole("link",{name:/查看这项共同约定/})).toHaveCount(0);
-  await expect(pending.getByRole("button",{name:/愿意，一起去/})).toBeVisible();
-  await expect(pending.getByRole("button",{name:/换个时间/})).toBeVisible();
-  await expect(pending.getByRole("button",{name:/暂不/})).toBeVisible();
+  await expect(pending.getByRole("button",{name:"愿意", exact:true})).toBeVisible();
+  await expect(pending.getByRole("button",{name:"需要调整"})).toBeVisible();
+  await expect(pending.getByRole("button",{name:"拒绝"})).toBeVisible();
 });

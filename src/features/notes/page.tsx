@@ -11,10 +11,14 @@ import { useConfirm } from "../../components/confirmation";
 import { useAIPermissions } from "../insights/service";
 import { recordLength, RECORD_LIMIT } from "../../lib/record-content";
 import { Loading } from "../../components/ui/loading";
+import { demo } from "../../lib/client";
 export function Notes() {
   const confirm = useConfirm();
   const { id = "" } = useParams();
-  const validId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+  // Demo 空间使用 garden/home 这类可读 id，演示模式下不按 UUID 拒绝。
+  const validId =
+    demo ||
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
   const permissions = useAIPermissions();
   const { spaces } = useSpaces();
   const backLabel = spaces.find((space) => space.id === id)?.name ?? "回到空间";
@@ -53,9 +57,11 @@ export function Notes() {
         </Link>
 
       </div>
+      <small className="page-kicker">PRIVATE · REFLECTION</small><h1>情绪海</h1>
+      <p className="page-intro">你在这段关系里的感受，只属于自己。</p>
       <div className="emotion-intro">
         <div>
-          <small className="page-kicker">MY EMOTION SEA</small>
+          <small>写给自己的话</small>
           <h2>
             把心情写成一封，
             <br />
@@ -65,8 +71,6 @@ export function Notes() {
         </div>
         <DogcatScene name="letter" />
       </div>
-      <small className="page-kicker">PRIVATE · REFLECTION</small><h1>情绪海</h1>
-      <p className="page-intro">你在这段关系里的感受，只属于自己。</p>
       <div className="section-heading">
         <h2>写一段心情</h2>
       </div>
@@ -113,7 +117,7 @@ export function Notes() {
             <button
               className="mood-trigger"
               type="button"
-              aria-label={"选择狗猫表情：" + mood}
+              aria-label={"选择 Mango 表情：" + mood}
               aria-expanded={picker}
               aria-controls="emotion-moods"
               onClick={() => setPicker(!picker)}
@@ -163,12 +167,6 @@ export function Notes() {
         </div>
         {error && <p role="alert">{error}</p>}
       </form>
-      <div className="row emotion-settings">
-        <small>狗猫权限在「我的」统一设置</small>
-        <Link className="text-action" to="/settings/ai">
-          设置
-        </Link>
-      </div>
       <div className="section-heading">
         <h2>我的情绪记录</h2>
         <span>{notes.length} 篇</span>
@@ -179,7 +177,7 @@ export function Notes() {
         <div className="journal-empty">
           <BrandIllustration name="private-writing" />
           <h3>这里还是空的</h3>
-          <p>选一个狗猫表情，把心情记下来。</p>
+          <p>选一个 Mango 表情，把心情记下来。</p>
         </div>
       )}
       {notes.map((note) => (
@@ -250,7 +248,7 @@ export function Notes() {
         to={"/spaces/" + id + "/assistant"}
         icon="discuss"
         title="想多聊一点？"
-        description="和当前关系的狗猫私人助手聊聊"
+        description="和当前关系的 Mango 私人助手聊聊"
       />
     </div>
   );
