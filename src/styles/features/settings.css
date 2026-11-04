@@ -19,9 +19,9 @@
 .permission-space {
   border: 1px solid var(--line);
   background: var(--surface);
-  border-radius: 18px;
+  border-radius: var(--radius-18);
   padding: 20px;
-  margin-block: 16px;
+  margin-block: var(--space-4);
 }
 .permission-space .checkbox {
   margin-block: 18px;
@@ -39,7 +39,7 @@
   min-width: 0;
 }
 .profile-summary h2 {
-  font-size: 1.15rem;
+  font-size: var(--text-19);
 }
 .profile-summary p {
   margin: 5px 0 0;
@@ -48,25 +48,25 @@
   margin-top: 20px;
   padding: 18px;
   background: var(--surface);
-  border-radius: 16px;
+  border-radius: var(--radius-16);
 }
 .avatar-picker {
   border: 0;
   padding: 0;
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .avatar-picker legend {
-  font-size: 0.82rem;
-  margin-bottom: 8px;
+  font-size: var(--text-14);
+  margin-bottom: var(--space-2);
 }
 .avatar-picker button {
   width: 52px;
   height: 52px;
-  font-size: 30px;
+  font-size: var(--text-29);
   border: 2px solid transparent;
-  border-radius: 16px;
+  border-radius: var(--radius-16);
   background: var(--bg);
 }
 .avatar-picker button[aria-pressed="true"] {
@@ -77,13 +77,13 @@
   margin-top: 26px;
 }
 .settings-group h2 {
-  font-size: 1rem;
+  font-size: var(--text-17);
   margin: 24px 0 14px;
 }
 .settings-rows {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 17px;
+  border-radius: var(--radius-16);
   overflow: hidden;
 }
 .permission-row {
@@ -92,7 +92,7 @@
   text-align: left;
   align-items: center;
   gap: 14px;
-  padding: 16px;
+  padding: var(--space-4);
   border-bottom: 1px solid var(--line);
 }
 .permission-row:last-child {
@@ -105,11 +105,11 @@
 .permission-row strong {
   display: block;
   font-weight: 550;
-  font-size: 0.88rem;
+  font-size: var(--text-15);
 }
 .permission-row small {
   display: block;
-  margin-top: 4px;
+  margin-top: var(--space-1);
 }
 .permission-row input {
   appearance: none;
@@ -135,8 +135,8 @@
   left: 20px;
 }
 .permission-details {
-  font-size: 0.765rem;
-  margin: 8px 0;
+  font-size: var(--text-13);
+  margin: var(--space-2) 0;
   color: var(--secondary);
 }
 .permission-details summary {
@@ -153,7 +153,7 @@
   background: var(--surface);
   padding: 20px;
   border: 1px solid var(--line);
-  border-radius: 20px;
+  border-radius: var(--radius-20);
   margin-block: 20px;
 }
 .permission-row input {
@@ -170,7 +170,7 @@
 }
 @media (max-width: 350px) {
   .profile-section {
-    padding: 16px;
+    padding: var(--space-4);
   }
 }
 .settings-home > .button {
@@ -182,13 +182,13 @@
 }
 .privacy-explainer h3 {
   margin-top: 18px;
-  font-size: 0.9rem;
+  font-size: var(--text-15);
 }
 .privacy-footnote {
-  font-size: var(--type-meta);
+  font-size: var(--text-13);
   line-height: 1.75;
   padding: 0.65rem 0.71rem;
-  border-radius: 0.59rem;
+  border-radius: var(--radius-10);
   gap: 0.41rem;
   margin: 1.06rem 0;
 }
@@ -205,12 +205,12 @@
 }
 .permission-overview strong {
   display: block;
-  font-size: var(--type-label);
+  font-size: var(--text-14);
   font-weight: 700;
 }
 .permission-overview p {
   margin: 0.24rem 0 0;
-  font-size: var(--type-meta);
+  font-size: var(--text-13);
   line-height: 1.75;
   color: var(--secondary);
 }
@@ -220,7 +220,7 @@
   width: 2.82rem;
   height: 2.82rem;
   flex-shrink: 0;
-  border-radius: 0.82rem;
+  border-radius: var(--radius-14);
   background: var(--surface);
   color: var(--accent);
 }
@@ -232,7 +232,7 @@
   margin: 17px 0 18px;
   padding: 13px 15px;
   border: 1px solid var(--line);
-  border-radius: 19px;
+  border-radius: var(--radius-18);
   background: var(--surface);
   text-decoration: none;
   color: var(--text);
@@ -245,7 +245,7 @@
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  border-radius: 18px;
+  border-radius: var(--radius-18);
   background: var(--tint);
 }
 .profile-summary-avatar img {
@@ -262,17 +262,17 @@
   gap: 5px;
 }
 .profile-summary-details strong {
-  font-size: 0.96rem;
+  font-size: var(--text-16);
   font-weight: 760;
   overflow-wrap: anywhere;
 }
 .profile-summary-details small {
-  font-size: 0.71rem;
+  font-size: var(--text-12);
   color: var(--secondary);
   line-height: 1.5;
 }
 .profile-summary-chevron {
-  font-size: 0.68rem;
+  font-size: var(--text-12);
   color: var(--accent);
   white-space: nowrap;
 }
@@ -303,7 +303,7 @@
   background: var(--control-sage);
   color: var(--accent);
   border: 1px solid transparent;
-  border-radius: 13px;
+  border-radius: var(--radius-12);
   margin-top: 11px;
 }
 .permission-row input[role="switch"] {
@@ -313,7 +313,7 @@
   min-width: 46px;
   height: 27px;
   flex: 0 0 46px;
-  border-radius: 20px;
+  border-radius: var(--radius-20);
   cursor: pointer;
   transition: background 0.18s ease;
 }
@@ -348,13 +348,13 @@
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-3);
   text-align: left;
   padding: 13px 14px;
   min-height: 76px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 17px;
+  border-radius: var(--radius-16);
   box-shadow: none;
   color: var(--text);
   cursor: pointer;
@@ -365,7 +365,7 @@
   flex: 0 0 43px;
   width: 43px;
   height: 43px;
-  border-radius: 13px;
+  border-radius: var(--radius-12);
   background: var(--control-sage);
   color: var(--accent);
 }
@@ -380,11 +380,11 @@
   gap: 5px;
 }
 .privacy-action-copy strong {
-  font-size: 0.84rem;
+  font-size: var(--text-14);
   font-weight: 680;
 }
 .privacy-action-copy small {
-  font-size: 0.7rem;
+  font-size: var(--text-12);
   color: var(--secondary);
   line-height: 1.5;
 }
@@ -400,7 +400,7 @@
 .privacy-signout {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   align-self: flex-start;
   padding: 10px 8px;
   margin: 12px 0 6px;
@@ -408,7 +408,7 @@
   background: transparent;
   border: 0;
   cursor: pointer;
-  font-size: 0.79rem;
+  font-size: var(--text-13);
 }
 :root[data-theme="dark"] .privacy-action-card {
   background: var(--surface);
@@ -422,7 +422,7 @@
   }
 }
 .privacy-management-copy {
-  font-size: 0.78rem !important;
+  font-size: var(--text-13) !important;
   line-height: 1.7;
   margin: 0 0 10px;
 }
@@ -430,7 +430,7 @@
   display: flex;
   flex-direction: column;
   gap: 9px;
-  margin: 0 0 24px !important;
+  margin: 0 0 var(--space-5) !important;
 }
 .privacy-actions-group .privacy-action-card {
   display: flex !important;
@@ -438,10 +438,10 @@
   align-items: center;
   text-align: left;
   width: 100%;
-  gap: 12px;
+  gap: var(--space-3);
   padding: 13px 14px !important;
   border: 1px solid var(--line) !important;
-  border-radius: 16px !important;
+  border-radius: var(--radius-16) !important;
   background: var(--surface) !important;
   box-shadow: none !important;
   color: var(--text) !important;
@@ -454,10 +454,10 @@
   align-items: center;
   text-align: left;
   width: 100%;
-  gap: 12px;
+  gap: var(--space-3);
   padding: 13px 14px !important;
   border: 1px solid var(--line) !important;
-  border-radius: 16px !important;
+  border-radius: var(--radius-16) !important;
   background: var(--surface) !important;
   box-shadow: none !important;
   color: var(--text) !important;
@@ -470,23 +470,23 @@
   min-width: 44px;
   background: var(--surface-sage) !important;
   color: var(--surface-sage-ink);
-  border-radius: 13px;
+  border-radius: var(--radius-12);
   display: grid;
   place-items: center;
 }
 .privacy-actions-group .privacy-action-copy {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
   flex: 1;
   min-width: 0;
 }
 .privacy-actions-group .privacy-action-copy strong {
-  font-size: 0.84rem;
+  font-size: var(--text-14);
   color: var(--text);
 }
 .privacy-actions-group .privacy-action-copy small {
-  font-size: 0.68rem;
+  font-size: var(--text-12);
   line-height: 1.45;
   color: var(--secondary);
 }
@@ -518,8 +518,8 @@
 }
 .app-main .privacy-explainer ~ .prototype-feature {
   padding: 13px 14px !important;
-  gap: 12px;
-  border-radius: 16px;
+  gap: var(--space-3);
+  border-radius: var(--radius-16);
   border: 1px solid var(--line);
   background: var(--surface);
   min-height: 76px;
@@ -530,17 +530,17 @@
   width: 44px;
   min-width: 44px;
   height: 44px;
-  border-radius: 13px;
+  border-radius: var(--radius-12);
   background: var(--surface-sage);
   color: var(--surface-sage-ink);
   display: grid;
   place-items: center;
 }
 .app-main .privacy-explainer ~ .prototype-feature strong {
-  font-size: 0.84rem;
+  font-size: var(--text-14);
 }
 .app-main .privacy-explainer ~ .prototype-feature small {
-  font-size: 0.68rem;
+  font-size: var(--text-12);
   line-height: 1.45;
 }
 .settings-rows > .memory-space-setting:last-of-type {

@@ -4,8 +4,8 @@
   margin-inline: auto;
 }
 .topic-composer {
-  padding-block: 24px;
-  margin-block: 24px;
+  padding-block: var(--space-5);
+  margin-block: var(--space-5);
   border-block: 1px solid var(--line);
 }
 .topic-row {
@@ -23,10 +23,10 @@
 }
 .negotiation-progress li {
   color: var(--secondary);
-  padding-top: 12px;
+  padding-top: var(--space-3);
 }
 .negotiation-progress li span {
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
   font-weight: 600;
 }
 .negotiation-progress [aria-current="step"] {
@@ -45,7 +45,7 @@
 }
 .negotiation-stage details {
   border-block: 1px solid var(--line);
-  padding-block: 8px;
+  padding-block: var(--space-2);
 }
 @media (max-width: 500px) {
   .negotiation-progress {
@@ -54,10 +54,10 @@
   }
   .negotiation-progress li {
     display: flex;
-    gap: 12px;
+    gap: var(--space-3);
     border-top: 0;
     border-left: 2px solid var(--line);
-    padding: 8px 12px;
+    padding: var(--space-2) var(--space-3);
   }
   .negotiation-progress li span {
     margin: 0;
@@ -68,24 +68,24 @@
   }
 }
 .topic-composer {
-  border-radius: 17px;
+  border-radius: var(--radius-16);
   margin: 20px 0;
   gap: 14px;
 }
 .topic-row {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-16);
   margin: 10px 0;
   padding: 16px 18px;
 }
 .topic-row h3 {
-  font-size: 0.94rem;
-  margin-top: 8px;
+  font-size: var(--text-16);
+  margin-top: var(--space-2);
 }
 .topic-row p {
-  font-size: 0.765rem;
-  margin: 8px 0 0;
+  font-size: var(--text-13);
+  margin: var(--space-2) 0 0;
 }
 .negotiation-page > p {
   margin: 10px 0 20px;
@@ -93,16 +93,16 @@
 .negotiation-page > .empty {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 17px;
+  border-radius: var(--radius-16);
   padding: 24px 18px;
-  font-size: 0.88rem;
+  font-size: var(--text-15);
 }
 .negotiation-page .empty .brand-illustration {
   width: 140px;
-  margin: 12px auto;
+  margin: var(--space-3) auto;
 }
 .negotiation-page .empty h2 {
-  font-size: 1rem;
+  font-size: var(--text-17);
 }
 .negotiation-progress {
   display: flex;
@@ -116,7 +116,7 @@
   border: 0;
   border-top: 3px solid var(--line);
   padding: 10px 0 0;
-  font-size: 0.7rem;
+  font-size: var(--text-12);
 }
 .negotiation-progress li span {
   display: inline-grid;
@@ -132,22 +132,22 @@
 }
 .negotiation-stage {
   padding: 20px;
-  border-radius: 17px;
-  margin: 16px 0;
+  border-radius: var(--radius-16);
+  margin: var(--space-4) 0;
   gap: 14px;
 }
 .negotiation-stage h2 {
-  font-size: 1.05rem;
+  font-size: var(--text-17);
 }
 .negotiation-stage p {
-  font-size: 0.82rem;
+  font-size: var(--text-14);
   line-height: 1.75;
   margin: 6px 0;
 }
 .negotiation-history {
   margin: 14px 0;
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-16);
   background: var(--surface);
   overflow: hidden;
 }
@@ -155,11 +155,11 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
   min-height: 46px;
-  padding: 0 16px;
+  padding: 0 var(--space-4);
   font-weight: 650;
-  font-size: 0.82rem;
+  font-size: var(--text-14);
   color: var(--accent);
   cursor: pointer;
   list-style: none;
@@ -178,26 +178,26 @@
   padding: 13px 16px 15px;
   border-top: 1px solid var(--line);
   display: grid;
-  gap: 12px;
+  gap: var(--space-3);
 }
 .history-brief {
   background: var(--bg);
   border-left: 3px solid var(--accent);
-  border-radius: 0 12px 12px 0;
+  border-radius: 0 var(--radius-12) var(--radius-12) 0;
   padding: 10px 14px;
   display: grid;
   gap: 6px;
 }
 .history-brief small {
   color: var(--secondary);
-  font-size: 0.66rem;
+  font-size: var(--text-11);
 }
 .history-brief p {
   margin: 0;
   white-space: pre-wrap;
   line-height: 1.75;
   color: var(--text);
-  font-size: 0.78rem;
+  font-size: var(--text-13);
 }
 .history-versions {
   display: grid;
@@ -205,7 +205,7 @@
 .history-version {
   display: grid;
   gap: 5px;
-  padding: 12px 0 4px;
+  padding: var(--space-3) 0 var(--space-1);
   border-top: 1px solid var(--line);
 }
 .history-versions .history-version:first-child {
@@ -213,17 +213,17 @@
   padding-top: 0;
 }
 .history-version strong {
-  font-size: 0.82rem;
+  font-size: var(--text-14);
 }
 .history-version p {
   margin: 0;
-  font-size: 0.76rem;
+  font-size: var(--text-13);
   color: var(--secondary);
   line-height: 1.65;
 }
 .history-version small {
   color: var(--secondary);
-  font-size: 0.66rem;
+  font-size: var(--text-11);
 }
 .negotiation-actions {
   display: flex;
@@ -241,7 +241,7 @@
 }
 .negotiation-alerts {
   display: grid;
-  gap: 8px;
+  gap: var(--space-2);
   margin: 10px 0 4px;
 }
 .negotiation-alert-row {
@@ -250,7 +250,7 @@
   gap: 10px;
   padding: 12px 14px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-14);
   background: var(--surface);
   color: var(--text);
 }
@@ -260,7 +260,7 @@
 .negotiation-alert-topic {
   flex: 1;
   min-width: 0;
-  font-size: 0.8rem;
+  font-size: var(--text-14);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -277,7 +277,7 @@
   box-shadow: var(--shadow-paper);
 }
 .decision-hero h2 {
-  margin: 8px 0;
+  margin: var(--space-2) 0;
   font-size: clamp(1.05rem, 3.6vw + 0.3rem, 1.35rem);
 }
 .decision-hero p {
@@ -307,39 +307,39 @@
   height: 7px;
   appearance: none;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-10);
   background: var(--line);
   color: var(--accent);
 }
 .decision-progress progress::-webkit-progress-bar {
   background: var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-10);
 }
 .decision-progress progress::-webkit-progress-value {
   background: var(--accent);
-  border-radius: 10px;
+  border-radius: var(--radius-10);
 }
 .decision-progress .row {
-  margin-top: 8px;
-  font-size: 0.72rem;
+  margin-top: var(--space-2);
+  font-size: var(--text-12);
   color: var(--secondary);
 }
 .negotiation-page .negotiation-stage h2 {
-  font-size: 0.94rem;
+  font-size: var(--text-16);
   margin-bottom: 10px;
 }
 .negotiation-page .negotiation-stage label {
-  font-size: 0.78rem;
+  font-size: var(--text-13);
 }
 .negotiation-page .negotiation-sharing-hint {
-  font-size: 0.7rem;
+  font-size: var(--text-12);
   line-height: 1.65;
   color: var(--secondary);
   margin: 10px 0 4px;
 }
 .negotiation-page .negotiation-stage textarea {
   min-height: 145px;
-  font-size: 0.85rem;
+  font-size: var(--text-14);
   line-height: 1.7;
 }
 .negotiation-page .negotiation-stage .button:not(.ghost) {

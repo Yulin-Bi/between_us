@@ -38,16 +38,7 @@
   --theme-ink: #365343;
   --window-second: #f9f8f1;
 
-  /* 字号 */
-  --type-caption: 0.7rem; /* 11.9px：日期、状态等最小说明 */
-  --type-meta: 0.76rem; /* 12.9px：元信息、区块动作 */
-  --type-body-compact: 0.82rem; /* 13.9px：正文与引导语 */
-  --type-label: 0.82rem; /* 13.9px：表单标签 */
-  --type-section: 0.94rem; /* 16px：区块标题 */
-  --type-card-title: 1.29rem;
-  --type-page-title: 1.7rem;
-
-  /* 字号刻度：按 px 命名，供逐值迁移时一一对应（迁移完成后删除旧 --type-*） */
+  /* 字号刻度：全站只使用这一组值（原 103 个不同字号已收敛） */
   --text-10: 10px;
   --text-11: 11px;
   --text-12: 12px;
@@ -58,8 +49,10 @@
   --text-17: 17px;
   --text-19: 19px;
   --text-21: 21px;
+  --text-22: 22px;
   --text-24: 24px;
   --text-28: 28px;
+  --text-29: 29px;
   --text-32: 32px;
   /* 圆角刻度：6/8/10/12/14/16/18/20/22/24/28 */
   --radius-6: 6px;

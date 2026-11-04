@@ -1,6 +1,6 @@
 /* foundation/base: canonical production styles. */
 :root {
-  font-size: 17px;
+  font-size: var(--text-17);
   line-height: 1.6;
   font-synthesis: none;
   color-scheme: light dark;
@@ -29,13 +29,13 @@ h1 {
   font-weight: 700;
 }
 h2 {
-  font-size: 1.3rem;
+  font-size: var(--text-22);
   line-height: 1.4;
   font-weight: 650;
   letter-spacing: -0.01em;
 }
 h3 {
-  font-size: 1.1rem;
+  font-size: var(--text-19);
   font-weight: 600;
 }
 p {
@@ -43,7 +43,7 @@ p {
   margin: 12px 0 20px;
 }
 small {
-  font-size: 0.765rem;
+  font-size: var(--text-13);
   color: var(--secondary);
 }
 a {
@@ -153,7 +153,7 @@ input {
   color: var(--text);
   background: var(--bg);
   border: 1px solid var(--line-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-12);
   padding: 12px 14px;
   min-height: 48px;
   width: 100%;
@@ -163,7 +163,7 @@ select {
   color: var(--text);
   background: var(--bg);
   border: 1px solid var(--line-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-12);
   padding: 12px 14px;
   min-height: 48px;
   width: 100%;
@@ -173,7 +173,7 @@ textarea {
   color: var(--text);
   background: var(--bg);
   border: 1px solid var(--line-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-12);
   padding: 12px 14px;
   width: 100%;
   min-width: 0;
@@ -184,8 +184,8 @@ textarea {
 label {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  font-size: 0.882rem;
+  gap: var(--space-2);
+  font-size: var(--text-15);
   font-weight: 500;
 }
 input[type="checkbox"] {
@@ -199,9 +199,9 @@ input[type="checkbox"] {
 .checkbox {
   flex-direction: row;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-3);
   min-height: 44px;
-  padding-block: 8px;
+  padding-block: var(--space-2);
   line-height: 1.6;
   font-weight: 400;
 }
@@ -260,7 +260,7 @@ input[type="checkbox"] {
   padding-inline: clamp(24px, 5vw, 80px);
 }
 .header-caption {
-  font-size: 0.765rem;
+  font-size: var(--text-13);
   color: var(--secondary);
 }
 .app-body {
@@ -277,7 +277,7 @@ input[type="checkbox"] {
   min-height: 70vh;
 }
 .sidebar-label {
-  font-size: 0.765rem;
+  font-size: var(--text-13);
   color: var(--secondary);
   padding: 0 16px 15px;
 }
@@ -285,10 +285,10 @@ input[type="checkbox"] {
   min-height: 48px;
   display: flex;
   align-items: center;
-  gap: 12px;
-  border-radius: 13px;
-  padding: 12px 16px;
-  font-size: 0.882rem;
+  gap: var(--space-3);
+  border-radius: var(--radius-12);
+  padding: var(--space-3) var(--space-4);
+  font-size: var(--text-15);
   color: var(--secondary);
 }
 @media (hover: hover) and (pointer: fine) {
@@ -303,12 +303,12 @@ input[type="checkbox"] {
 }
 .app-sidebar .switch-space {
   margin-top: 18px;
-  font-size: 0.765rem;
+  font-size: var(--text-13);
 }
 .sidebar-foot {
   margin-top: auto;
   padding: 40px 16px 0;
-  font-size: 0.765rem;
+  font-size: var(--text-13);
 }
 .sidebar-foot a {
   display: inline-flex;
@@ -339,12 +339,12 @@ input[type="checkbox"] {
   align-items: flex-start;
 }
 .quiet-note strong {
-  font-size: 0.882rem;
+  font-size: var(--text-15);
   font-weight: 500;
   color: var(--text);
 }
 .quiet-note p {
-  font-size: 0.765rem;
+  font-size: var(--text-13);
   margin: 5px 0 0;
   max-width: 38em;
 }
@@ -381,7 +381,7 @@ input[type="checkbox"] {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--space-4);
   flex-wrap: wrap;
 }
 .row label {
@@ -401,22 +401,22 @@ input[type="checkbox"] {
 }
 .tiny-label {
   color: var(--secondary);
-  font-size: 0.765rem;
+  font-size: var(--text-13);
 }
 summary {
   cursor: pointer;
   min-height: 48px;
-  padding: 12px 0;
+  padding: var(--space-3) 0;
   color: var(--accent);
-  font-size: 0.882rem;
+  font-size: var(--text-15);
 }
 .back {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
   color: var(--accent);
-  font-size: 0.882rem;
-  margin-bottom: 16px;
+  font-size: var(--text-15);
+  margin-bottom: var(--space-4);
 }
 .card {
   border: 1px solid var(--line);
@@ -426,7 +426,7 @@ summary {
   margin-bottom: 10px;
 }
 .card .button + .button {
-  margin-left: 8px;
+  margin-left: var(--space-2);
 }
 .note p {
   white-space: pre-wrap;
@@ -445,14 +445,14 @@ summary {
 .empty a {
   display: block;
   min-height: 44px;
-  padding-top: 12px;
+  padding-top: var(--space-3);
   color: var(--accent);
 }
 .icon-text {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 0.882rem;
+  gap: var(--space-2);
+  font-size: var(--text-15);
 }
 .eyebrow {
   display: none;
@@ -460,9 +460,9 @@ summary {
 .steps {
   display: flex;
   flex-wrap: wrap;
-  gap: 16px;
+  gap: var(--space-4);
   justify-content: space-between;
-  font-size: 0.765rem;
+  font-size: var(--text-13);
   color: var(--secondary);
   margin: 22px 0;
 }
@@ -505,11 +505,11 @@ summary {
   transform: none;
 }
 .preview-note {
-  font-size: 0.765rem;
+  font-size: var(--text-13);
 }
 .segmented {
   display: flex;
-  border-radius: 14px;
+  border-radius: var(--radius-14);
 }
 .segmented button {
   border: 0;
@@ -529,7 +529,7 @@ summary {
     padding-inline: 28px;
   }
   .app-sidebar > a {
-    padding-inline: 12px;
+    padding-inline: var(--space-3);
   }
 }
 @media (max-width: 700px) {
@@ -546,36 +546,36 @@ summary {
     display: none;
   }
   .native-heading h1 {
-    font-size: 1.88rem;
+    font-size: var(--text-32);
   }
   .overline {
-    font-size: 0.765rem;
-    margin-bottom: 8px;
+    font-size: var(--text-13);
+    margin-bottom: var(--space-2);
   }
   .page-intro {
-    font-size: 0.882rem;
+    font-size: var(--text-15);
     margin: 12px 0 25px;
   }
   .quiet-note {
     padding: 25px 2px;
   }
   .quiet-note strong {
-    font-size: 0.8235rem;
+    font-size: var(--text-14);
   }
   .quiet-note p {
-    font-size: 0.765rem;
+    font-size: var(--text-13);
   }
   .section-heading {
     margin-top: 28px;
   }
   .section-heading h2 {
-    font-size: 1.06rem;
+    font-size: var(--text-19);
   }
   .card {
     padding: 22px;
   }
   .card p {
-    font-size: 0.882rem;
+    font-size: var(--text-15);
   }
   .app-dock {
     position: fixed;
@@ -601,7 +601,7 @@ summary {
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 4px;
+    gap: var(--space-1);
     padding: 6px 9px;
     flex: 1;
     color: var(--secondary);
@@ -620,14 +620,14 @@ summary {
     }
   }
   .native-sheet {
-    border-radius: 24px;
+    border-radius: var(--radius-24);
     max-height: 85dvh;
   }
   .card .button + .button {
     margin-left: 0;
   }
   .row {
-    gap: 12px;
+    gap: var(--space-3);
   }
   .row > .button {
     flex-shrink: 1;
@@ -639,7 +639,7 @@ summary {
     max-width: 100%;
   }
   .app-main > h1 {
-    font-size: 1.7rem;
+    font-size: var(--text-29);
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -735,15 +735,15 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--space-4);
 }
 .page-heading h1 {
-  font-size: 1.76rem;
+  font-size: var(--text-29);
   font-weight: 650;
 }
 .overline {
   text-decoration: none;
-  font-size: 0.765rem;
+  font-size: var(--text-13);
   margin-bottom: 7px;
   letter-spacing: 0.04em;
 }
@@ -764,17 +764,17 @@ body {
 }
 .page-intro {
   color: var(--secondary);
-  font-size: 0.94rem;
-  margin: 8px 0 24px;
+  font-size: var(--text-16);
+  margin: var(--space-2) 0 var(--space-5);
 }
 .text-action {
   display: inline-flex;
-  gap: 4px;
+  gap: var(--space-1);
   align-items: center;
   min-height: 44px;
   padding: 5px 0;
   color: var(--accent);
-  font-size: 0.82rem;
+  font-size: var(--text-14);
   border: 0;
   background: none;
 }
@@ -805,14 +805,14 @@ select {
       max(20px, var(--safe-left));
   }
   .page-heading h1 {
-    font-size: 1.76rem;
+    font-size: var(--text-29);
   }
   .app-main {
-    padding-bottom: 12px;
+    padding-bottom: var(--space-3);
   }
   .app-dock a {
     min-width: 44px;
-    padding-inline: 4px;
+    padding-inline: var(--space-1);
   }
   .app-frame[data-keyboard="true"] .app-dock {
     visibility: hidden;
@@ -823,7 +823,7 @@ select {
     padding: 22px;
   }
   .page-intro {
-    margin-bottom: 24px;
+    margin-bottom: var(--space-5);
   }
 }
 @media (hover: none) and (max-width: 700px) {
@@ -857,7 +857,7 @@ select {
 }
 .feature-asset {
   flex: 0 0 44px;
-  border-radius: 12px;
+  border-radius: var(--radius-12);
 }
 .daily-doors > a > .feature-asset ~ svg {
   top: 26px;
@@ -891,10 +891,10 @@ select {
   padding: 26px 20px;
 }
 .first-space h2 {
-  font-size: 1.2rem;
+  font-size: var(--text-21);
 }
 .first-space p {
-  font-size: 0.88rem;
+  font-size: var(--text-15);
 }
 .theme-control {
   display: flex;
@@ -907,7 +907,7 @@ select {
 }
 .theme-control summary {
   color: var(--theme-ink);
-  font-size: 0.7059rem;
+  font-size: var(--text-12);
   text-align: right;
 }
 .theme-control fieldset {
@@ -916,24 +916,24 @@ select {
   border: 0;
 }
 .theme-control legend {
-  font-size: 0.7059rem;
+  font-size: var(--text-12);
   margin: 0 0 10px;
 }
 .theme-options {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .theme-swatch {
   display: flex;
   align-items: center;
   gap: 5px;
   min-width: 62px;
-  padding: 4px 8px;
+  padding: var(--space-1) var(--space-2);
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius-8);
 }
 .theme-swatch[aria-pressed="true"] {
   outline: 2px solid var(--accent);
@@ -954,7 +954,7 @@ select {
   display: flex;
   align-items: center;
   min-width: 0;
-  border-radius: 16px;
+  border-radius: var(--radius-16);
   border: 1px solid var(--line);
   background: var(--surface);
 }
@@ -971,7 +971,7 @@ select {
   color: var(--secondary);
 }
 .daily-doors h2 {
-  margin: 0 0 4px;
+  margin: 0 0 var(--space-1);
 }
 .daily-doors p {
   margin: 0;
@@ -987,7 +987,7 @@ select {
 }
 .send-card-link strong {
   font-weight: 550;
-  font-size: 0.94rem;
+  font-size: var(--text-16);
   display: block;
 }
 .send-card-link small {
@@ -1009,23 +1009,23 @@ select {
 }
 .send-card-link {
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-16);
   margin-top: 10px;
   gap: 14px;
 }
 .envelope-icon {
   width: 44px;
   height: 44px;
-  border-radius: 12px;
+  border-radius: var(--radius-12);
 }
 @media (max-width: 700px) {
   .daily-doors > a {
-    padding: 16px;
-    gap: 12px;
+    padding: var(--space-4);
+    gap: var(--space-3);
   }
   .send-card-link {
-    padding: 16px;
-    gap: 12px;
+    padding: var(--space-4);
+    gap: var(--space-3);
   }
 }
 .card-template-picker {
@@ -1035,9 +1035,9 @@ select {
   min-width: 0;
 }
 .card-template-picker legend {
-  font-size: 0.765rem;
+  font-size: var(--text-13);
   color: var(--secondary);
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 .card-template-picker > div {
   display: grid;
@@ -1048,14 +1048,14 @@ select {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--space-2);
   min-height: 90px;
   min-width: 0;
-  padding: 16px;
+  padding: var(--space-4);
   text-align: left;
   color: var(--secondary);
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-14);
 }
 .card-template-picker button[aria-pressed="true"] {
   color: var(--accent);
@@ -1063,11 +1063,11 @@ select {
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 .card-template-picker strong {
-  font-size: 0.88rem;
+  font-size: var(--text-15);
   font-weight: 600;
 }
 .card-template-picker small {
-  font-size: 0.65rem;
+  font-size: var(--text-11);
 }
 .card-workbench {
   display: grid;
@@ -1077,29 +1077,29 @@ select {
   border-bottom: 1px solid var(--line);
 }
 .preview-caption {
-  font-size: 0.65rem;
-  margin: 12px 0 0;
+  font-size: var(--text-11);
+  margin: var(--space-3) 0 0;
   text-align: center;
 }
 .withdrawn-message {
   padding: 20px 0;
   text-align: center;
   color: var(--secondary);
-  font-size: 13px;
+  font-size: var(--text-13);
 }
 .time-picker {
-  font-size: 0.8rem;
+  font-size: var(--text-14);
   width: 100%;
   padding: 9px 12px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-10);
   background: var(--surface);
   color: var(--text);
 }
 @media (max-width: 900px) {
   .card-workbench {
     grid-template-columns: 1fr;
-    gap: 24px;
+    gap: var(--space-5);
   }
 }
 @media (max-width: 700px) {
@@ -1115,42 +1115,42 @@ select {
     display: none;
   }
   .card-template-picker strong {
-    font-size: 0.765rem;
+    font-size: var(--text-13);
   }
 }
 .filter-empty {
-  padding: 32px 16px;
+  padding: var(--space-6) var(--space-4);
   text-align: center;
   color: var(--secondary);
 }
 .invite-panel {
-  padding: 24px 0;
+  padding: var(--space-5) 0;
   border-block: 1px solid var(--line);
 }
 .pending-invite {
-  margin-top: 24px;
+  margin-top: var(--space-5);
 }
 .invite-panel .invite-history {
   border-top: 1px solid var(--line);
-  padding-top: 16px;
+  padding-top: var(--space-4);
 }
 .invite-panel .invite-history-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-3);
   margin-bottom: 10px;
 }
 .invite-panel .invite-history-head h4 {
   margin: 0;
-  font-size: 0.88rem;
+  font-size: var(--text-15);
   font-weight: 700;
   letter-spacing: -0.01rem;
   line-height: 1.4;
   color: var(--text);
 }
 .invite-panel .invite-history-head small {
-  font-size: 0.65rem;
+  font-size: var(--text-11);
   color: var(--secondary);
 }
 .invite-panel .invite-history ul {
@@ -1165,7 +1165,7 @@ select {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px 12px;
+  gap: var(--space-1) var(--space-3);
   padding: 10px 14px;
 }
 .invite-panel .invite-history li + li {
@@ -1181,7 +1181,7 @@ select {
   gap: 2px;
   text-align: right;
   color: var(--secondary);
-  font-size: 0.65rem;
+  font-size: var(--text-11);
   line-height: 1.55;
   font-variant-numeric: tabular-nums;
 }
@@ -1190,19 +1190,19 @@ select {
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 4px 12px;
-  margin-block: 16px;
-  font-size: 0.765rem;
+  gap: var(--space-1) var(--space-3);
+  margin-block: var(--space-4);
+  font-size: var(--text-13);
   color: var(--secondary);
 }
 .group-caption {
-  margin: 4px 0 12px;
-  font-size: 0.765rem;
+  margin: var(--space-1) 0 var(--space-3);
+  font-size: var(--text-13);
 }
 .next-review {
   display: block;
   margin: 10px 16px 0;
-  font-size: 0.7rem;
+  font-size: var(--text-12);
 }
 .postmark {
   position: absolute;
@@ -1219,7 +1219,7 @@ select {
   border-radius: 50%;
   color: var(--secondary);
   transform: rotate(12deg);
-  font-size: 0.65rem;
+  font-size: var(--text-11);
   line-height: 1.5;
 }
 .dot-record {
@@ -1239,7 +1239,7 @@ select {
 }
 .entry-mood {
   float: right;
-  margin: 0 0 0 12px;
+  margin: 0 0 0 var(--space-3);
 }
 .card-template-picker button {
   background: var(--surface);
@@ -1299,7 +1299,7 @@ select option {
   height: 64px;
 }
 .app-body {
-  padding-top: 16px;
+  padding-top: var(--space-4);
   gap: 40px;
 }
 .prototype-top {
@@ -1334,22 +1334,22 @@ select option {
 .unavailable-feature {
   padding: 15px;
   background: var(--tint);
-  border-radius: 17px;
+  border-radius: var(--radius-16);
   margin: 18px 0;
 }
 .unavailable-feature strong {
   display: inline;
-  font-size: 0.85rem;
+  font-size: var(--text-14);
   margin-left: 10px;
 }
 .unavailable-feature p {
-  margin: 8px 0 0;
-  font-size: 0.73rem;
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-12);
   line-height: 1.7;
 }
 .unavailable-feature .pill {
   background: var(--surface);
-  font-size: 0.65rem;
+  font-size: var(--text-11);
 }
 .segmented {
   width: fit-content;
@@ -1371,10 +1371,10 @@ select option {
   margin: 0;
 }
 .confirmation-sheet h2 {
-  font-size: 1.2rem;
+  font-size: var(--text-21);
 }
 .confirmation-sheet p {
-  font-size: 0.85rem;
+  font-size: var(--text-14);
   white-space: pre-wrap;
 }
 .confirmation-actions {
@@ -1385,8 +1385,8 @@ select option {
   flex: 1;
 }
 .type-picker legend {
-  margin-bottom: 8px;
-  font-size: 0.88rem;
+  margin-bottom: var(--space-2);
+  font-size: var(--text-15);
 }
 .daily-doors {
   gap: 10px;
@@ -1396,17 +1396,17 @@ select option {
   box-shadow: none;
 }
 .send-card-link {
-  padding: 16px;
+  padding: var(--space-4);
   box-shadow: none;
 }
 .daily-doors h2 {
-  font-size: 0.94rem;
+  font-size: var(--text-16);
 }
 .daily-doors p {
-  font-size: 0.72rem;
+  font-size: var(--text-12);
 }
 .send-card-link small {
-  font-size: 0.72rem;
+  font-size: var(--text-12);
 }
 .send-card-link {
   background: var(--rose);
@@ -1417,26 +1417,26 @@ select option {
 }
 .theme-options legend {
   margin-bottom: 10px;
-  font-size: 0.74rem;
+  font-size: var(--text-13);
   color: var(--secondary);
 }
 .theme-swatch {
   min-height: 48px;
-  font-size: 0.75rem;
+  font-size: var(--text-13);
 }
 .invitation-card {
   border: 1px solid var(--line);
-  border-radius: 20px;
+  border-radius: var(--radius-20);
   background: var(--surface);
   padding: 20px;
 }
 .invitation-card h2 {
-  font-size: 1.2rem;
+  font-size: var(--text-21);
   margin-top: 14px;
 }
 .invitation-card .invite-panel {
   border: 0;
-  padding: 16px 0 0;
+  padding: var(--space-4) 0 0;
 }
 .invitation-card .form > .button {
   width: 100%;
@@ -1444,9 +1444,9 @@ select option {
 .entry-action {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   color: var(--accent);
-  font-size: 0.7rem;
+  font-size: var(--text-12);
   font-weight: 600;
   margin-top: auto;
 }
@@ -1456,7 +1456,7 @@ select option {
   align-items: center;
   justify-content: space-between;
   background: var(--tint);
-  border-radius: 22px;
+  border-radius: var(--radius-22);
   padding: 20px;
   margin: 8px 0 20px;
 }
@@ -1472,17 +1472,17 @@ select option {
   background: var(--surface);
   border: 1px solid var(--line);
   border-top: 0;
-  border-radius: 0 0 19px 19px;
+  border-radius: 0 0 var(--radius-18) var(--radius-18);
 }
 .composer-mode {
-  font-size: 0.75rem;
+  font-size: var(--text-13);
   background: var(--tint);
   padding: 11px 14px;
-  border-radius: 12px;
+  border-radius: var(--radius-12);
 }
 .next-steps {
   padding-left: 22px;
-  font-size: 0.85rem;
+  font-size: var(--text-14);
   line-height: 2.5;
 }
 .is-complete {
@@ -1507,25 +1507,25 @@ select option {
   }
   .app-dock {
     min-height: 64px;
-    border-radius: 24px;
+    border-radius: var(--radius-24);
     bottom: calc(12px + var(--safe-bottom));
   }
   .app-dock a {
     min-height: 50px;
-    border-radius: 19px;
-    font-size: 0.68rem;
+    border-radius: var(--radius-18);
+    font-size: var(--text-12);
   }
   .app-main h1 {
-    font-size: 1.65rem;
+    font-size: var(--text-28);
   }
 }
 @media (max-width: 350px) {
   .app-body {
-    padding-inline: 16px;
+    padding-inline: var(--space-4);
   }
   .prototype-hero {
-    padding: 16px;
-    gap: 8px;
+    padding: var(--space-4);
+    gap: var(--space-2);
   }
 }
 :root {
@@ -1537,21 +1537,21 @@ select option {
 .page-kicker {
   display: block;
   margin: 0.25rem 0 0.53rem;
-  font-size: var(--type-caption);
+  font-size: var(--text-12);
   font-weight: 750;
   letter-spacing: 0.106rem;
   text-transform: uppercase;
   color: var(--secondary);
 }
 .app-main h1 {
-  font-size: var(--type-page-title);
+  font-size: var(--text-29);
   font-weight: 780;
   line-height: 1.24;
   letter-spacing: -0.065rem;
   margin: 0.47rem 0 0.41rem;
 }
 .app-main .page-intro {
-  font-size: var(--type-body-compact);
+  font-size: var(--text-14);
   line-height: 1.8;
   margin: 0 0 1.06rem;
   color: var(--secondary);
@@ -1565,24 +1565,24 @@ select option {
   margin: 1.47rem 0 0.7rem;
 }
 .section-heading h2 {
-  font-size: var(--type-section);
+  font-size: var(--text-16);
   font-weight: 740;
   letter-spacing: -0.015rem;
   margin: 0;
 }
 .section-heading small {
-  font-size: var(--type-meta);
+  font-size: var(--text-13);
   color: var(--secondary);
 }
 .section-heading span {
-  font-size: var(--type-meta);
+  font-size: var(--text-13);
   color: var(--secondary);
 }
 .section-heading > :last-child:not(:only-child) {
   margin-left: auto;
 }
 .section-heading a {
-  font-size: var(--type-meta);
+  font-size: var(--text-13);
   font-weight: 650;
   color: var(--accent);
   display: inline-flex;
@@ -1590,12 +1590,12 @@ select option {
   gap: 0.18rem;
   background: none;
   border: 0;
-  padding: 12px 0;
+  padding: var(--space-3) 0;
   margin-block: -12px;
   min-height: 44px;
 }
 .section-heading button {
-  font-size: var(--type-meta);
+  font-size: var(--text-13);
   font-weight: 650;
   color: var(--accent);
   display: inline-flex;
@@ -1603,51 +1603,51 @@ select option {
   gap: 0.18rem;
   background: none;
   border: 0;
-  padding: 12px 0;
+  padding: var(--space-3) 0;
   margin-block: -12px;
   min-height: 44px;
 }
 .app-main p {
-  font-size: var(--type-body-compact);
+  font-size: var(--text-14);
   line-height: 1.8;
 }
 .app-main li {
-  font-size: var(--type-body-compact);
+  font-size: var(--text-14);
   line-height: 1.8;
 }
 .app-main label {
   line-height: 1.8;
 }
 .app-main small {
-  font-size: var(--type-body-compact);
+  font-size: var(--text-14);
   line-height: 1.8;
 }
 .card p {
-  font-size: var(--type-body-compact);
+  font-size: var(--text-14);
   line-height: 1.8;
 }
 .card h2 {
-  font-size: var(--type-label);
+  font-size: var(--text-14);
   font-weight: 700;
   letter-spacing: -0.01rem;
 }
 .card h3 {
-  font-size: var(--type-label);
+  font-size: var(--text-14);
   font-weight: 700;
   letter-spacing: -0.01rem;
 }
 .button {
   min-height: 2.6rem;
   padding: 0.7rem 0.88rem;
-  border-radius: 0.76rem;
-  font-size: var(--type-body-compact);
+  border-radius: var(--radius-12);
+  font-size: var(--text-14);
   font-weight: 700;
   gap: 0.35rem;
 }
 .pill {
   padding: 0.35rem 0.59rem;
   border-radius: 2.35rem;
-  font-size: var(--type-caption);
+  font-size: var(--text-12);
   font-weight: 600;
   line-height: 1.35;
   gap: 0.29rem;
@@ -1672,7 +1672,7 @@ select option {
   min-width: 64px;
   padding: 0.41rem 0.82rem;
   border-radius: 2.35rem;
-  font-size: var(--type-meta);
+  font-size: var(--text-13);
   font-weight: 600;
 }
 .card {
@@ -1690,20 +1690,20 @@ select option {
   border-radius: 0;
   padding: 1.5rem 0.88rem;
   margin: 1.06rem 0;
-  font-size: var(--type-body-compact);
+  font-size: var(--text-14);
   line-height: 1.8;
   color: var(--secondary);
 }
 .empty h3 {
   display: block;
-  font-size: var(--type-section);
+  font-size: var(--text-16);
   font-weight: 700;
   margin: 0.47rem 0 0.24rem;
   color: var(--text);
 }
 .empty strong {
   display: block;
-  font-size: var(--type-section);
+  font-size: var(--text-16);
   font-weight: 700;
   margin: 0.47rem 0 0.24rem;
   color: var(--text);
@@ -1721,11 +1721,11 @@ select option {
   border-color: var(--line);
 }
 .prototype-feature strong {
-  font-size: var(--type-label);
+  font-size: var(--text-14);
   font-weight: 700;
 }
 .prototype-feature small {
-  font-size: var(--type-meta);
+  font-size: var(--text-13);
   margin-top: 0.24rem;
   line-height: 1.7;
   color: var(--secondary);
@@ -1748,19 +1748,19 @@ select option {
   padding: var(--padding-card);
   margin: 0.65rem 0;
   border: 1px solid var(--line);
-  border-radius: 1.18rem;
+  border-radius: var(--radius-20);
   background: var(--surface);
   color: var(--text);
 }
 .timeline-card h3 {
-  font-size: 1rem;
+  font-size: var(--text-17);
   font-weight: 700;
   letter-spacing: -0.02rem;
   margin: 0.82rem 0 0.41rem;
 }
 .timeline-card p {
   margin: 0;
-  font-size: var(--type-body-compact);
+  font-size: var(--text-14);
   line-height: 1.8;
   color: var(--secondary);
 }
@@ -1770,18 +1770,18 @@ select option {
   width: 100%;
 }
 .help {
-  font-size: var(--type-meta);
+  font-size: var(--text-13);
   line-height: 1.7;
   margin: 0.53rem 0;
   color: var(--secondary);
 }
 .card-caption {
-  font-size: var(--type-meta);
+  font-size: var(--text-13);
   line-height: 1.7;
   color: var(--secondary);
 }
 .tiny {
-  font-size: var(--type-meta);
+  font-size: var(--text-13);
   line-height: 1.7;
   color: var(--secondary);
 }
@@ -1792,14 +1792,14 @@ select option {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  font-size: var(--type-caption);
+  font-size: var(--text-12);
   font-weight: 700;
   color: var(--accent);
 }
 .progress-mini {
   display: block;
   margin-top: 0.41rem;
-  font-size: var(--type-caption);
+  font-size: var(--text-12);
   color: var(--accent);
 }
 .inbox-pulse {
@@ -1808,17 +1808,17 @@ select option {
   gap: 0.53rem;
   margin: 1rem 0 0.35rem;
   padding: 0.71rem 0.76rem;
-  border-radius: 0.71rem;
+  border-radius: var(--radius-12);
   background: var(--ochre);
   color: var(--text);
-  font-size: var(--type-meta);
+  font-size: var(--text-13);
 }
 .card-type-tag {
   display: flex;
   align-items: center;
   gap: 0.35rem;
   margin: 0 0 0.7rem;
-  font-size: var(--type-caption);
+  font-size: var(--text-12);
   color: var(--secondary);
 }
 .card-type-tag svg {
@@ -1844,7 +1844,7 @@ select option {
   border-radius: 50%;
   background: var(--tint);
   color: var(--accent);
-  font-size: var(--type-meta);
+  font-size: var(--text-13);
   font-weight: 750;
 }
 .step-index.active {
@@ -1853,19 +1853,19 @@ select option {
 }
 .step-row strong {
   display: block;
-  font-size: var(--type-body-compact);
+  font-size: var(--text-14);
   font-weight: 700;
 }
 .step-row p {
   margin: 0.18rem 0 0;
-  font-size: var(--type-meta);
+  font-size: var(--text-13);
   line-height: 1.75;
   color: var(--secondary);
 }
 .plain-review-hint {
   margin: 1.18rem 0;
   padding: 0.94rem;
-  border-radius: 0.94rem;
+  border-radius: var(--radius-16);
   background: var(--tint);
   color: var(--text);
 }
@@ -1873,12 +1873,12 @@ select option {
   gap: 0.41rem;
 }
 .plain-review-hint strong {
-  font-size: var(--type-body-compact);
+  font-size: var(--text-14);
   font-weight: 700;
 }
 .plain-review-hint p {
   margin: 0.41rem 0 0.53rem;
-  font-size: var(--type-meta);
+  font-size: var(--text-13);
   line-height: 1.75;
 }
 .guide-hero {
@@ -1887,7 +1887,7 @@ select option {
   gap: 0.47rem;
   height: 12.8rem;
   margin: 0.47rem 0 1.06rem;
-  border-radius: 1.35rem;
+  border-radius: var(--radius-22);
   background: var(--theme-bg);
   overflow: hidden;
 }
@@ -1911,25 +1911,25 @@ select option {
 }
 /* 输入控件固定 16px：iOS Safari 对小于 16px 的输入框聚焦时会缩放页面且不自动回弹。 */
 .app-main input {
-  font-size: 16px;
+  font-size: var(--text-16);
   padding: 0.71rem 0.82rem;
-  border-radius: 0.76rem;
+  border-radius: var(--radius-12);
 }
 .app-main textarea {
-  font-size: 16px;
+  font-size: var(--text-16);
   padding: 0.71rem 0.82rem;
-  border-radius: 0.76rem;
+  border-radius: var(--radius-12);
 }
 .app-main select {
-  font-size: 16px;
+  font-size: var(--text-16);
   padding: 0.71rem 0.82rem;
-  border-radius: 0.76rem;
+  border-radius: var(--radius-12);
 }
 .app-main label {
-  font-size: var(--type-meta);
+  font-size: var(--text-13);
   font-weight: 650;
 }
 .shared-pattern-card > p {
-  font-size: 16px;
+  font-size: var(--text-16);
   margin-block: 22px 12px;
 }

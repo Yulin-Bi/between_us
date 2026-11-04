@@ -2,7 +2,7 @@
 .wordmark {
   display: flex;
   align-items: center;
-  font-size: 1.18rem;
+  font-size: var(--text-21);
   font-weight: 650;
 }
 @keyframes loading-pulse {
@@ -23,7 +23,7 @@
   color: var(--accent);
 }
 .wordmark {
-  gap: 8px;
+  gap: var(--space-2);
   letter-spacing: 0.08em;
 }
 .brand-symbol {
@@ -53,7 +53,7 @@
   place-items: center;
   width: 68px;
   height: 68px;
-  border-radius: 23px;
+  border-radius: var(--radius-22);
   background: var(--tint);
   font-size: 40px;
   flex-shrink: 0;
@@ -79,12 +79,12 @@
 @media (prefers-color-scheme: dark) {
   .brand-symbol img {
     background: #edf0e7;
-    border-radius: 9px;
+    border-radius: var(--radius-8);
   }
   .brand-illustration[src*="/scenes-new/"] {
     background: #edf0e7;
-    padding: 12px;
-    border-radius: 16px;
+    padding: var(--space-3);
+    border-radius: var(--radius-16);
   }
 }
 .feature-figure {
@@ -109,7 +109,7 @@
 .brand-illustration[src*="/scenes-new/"] {
   background: var(--art-paper);
   padding: var(--art-padding);
-  border-radius: 15px;
+  border-radius: var(--radius-14);
 }
 @media (max-width: 350px) {
   .prototype-hero .dogcat-scene {
@@ -126,7 +126,7 @@
   width: 2.6rem;
   height: 2.6rem;
   flex: 0 0 auto;
-  border-radius: 0.82rem;
+  border-radius: var(--radius-14);
 }
 .feature-figure .feature-asset {
   width: 1.35rem;
@@ -163,7 +163,7 @@
   height: 44px !important;
   min-width: 44px !important;
   flex: 0 0 44px !important;
-  border-radius: 13px;
+  border-radius: var(--radius-12);
   background: var(--surface-sage);
   color: var(--surface-sage-ink);
   display: grid;

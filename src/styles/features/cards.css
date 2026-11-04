@@ -31,8 +31,8 @@
   margin: 18px 0 8px;
 }
 .agreement-count {
-  font-size: 0.765rem;
-  margin: 0 0 8px;
+  font-size: var(--text-13);
+  margin: 0 0 var(--space-2);
 }
 .agreement-overview ul {
   list-style: none;
@@ -42,10 +42,10 @@
 .agreement-overview li {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-3);
   border-bottom: 1px solid var(--line);
   min-height: 52px;
-  font-size: 0.88rem;
+  font-size: var(--text-15);
 }
 .agreement-overview li a {
   display: flex;
@@ -62,28 +62,28 @@
 }
 .agreement-empty {
   display: flex;
-  gap: 16px;
+  gap: var(--space-4);
   color: var(--secondary);
 }
 .agreement-empty > svg {
-  margin-top: 4px;
+  margin-top: var(--space-1);
 }
 .agreement-empty strong {
-  font-size: 0.82rem;
+  font-size: var(--text-14);
   font-weight: 500;
   color: var(--text);
 }
 .agreement-empty p {
-  font-size: 0.765rem;
+  font-size: var(--text-13);
   margin: 5px 0 0;
   max-width: 32em;
 }
 .agreement-overview {
-  margin-top: 24px;
+  margin-top: var(--space-5);
 }
 .agreement-empty {
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-16);
   background: var(--surface);
 }
 .card-preview-panel {
@@ -100,12 +100,12 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-3);
 }
 .postcard-stamp {
   display: grid;
   place-items: center;
-  padding: 4px;
+  padding: var(--space-1);
   border: 1px dashed var(--secondary);
   width: 42px;
   height: 47px;
@@ -136,7 +136,7 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
   color: var(--secondary);
   border-top: 1px solid var(--line);
 }
@@ -173,7 +173,7 @@
   display: flex;
   align-items: flex-start;
   gap: 7px;
-  font-size: 0.765rem;
+  font-size: var(--text-13);
   color: var(--secondary);
 }
 .recipient-line svg {
@@ -186,11 +186,11 @@
 .card-editor .row > .button {
   padding: 0;
   text-align: left;
-  font-size: 0.765rem;
+  font-size: var(--text-13);
   min-height: 44px;
 }
 .card-editor .preview-note {
-  font-size: 0.7059rem;
+  font-size: var(--text-12);
   line-height: 1.7;
 }
 .cards-page .sent-card {
@@ -206,33 +206,33 @@
   min-height: 0;
 }
 .sent-card .preview-note {
-  font-size: 0.7059rem;
+  font-size: var(--text-12);
 }
 .wish-reply-display {
-  margin-top: 4px;
-  padding: 0 0 0 8px;
+  margin-top: var(--space-1);
+  padding: 0 0 0 var(--space-2);
   border-left: 2px solid var(--line);
 }
 .wish-reply-display small {
-  font-size: 0.64rem;
+  font-size: var(--text-11);
   color: var(--secondary);
   letter-spacing: 0.04em;
 }
 .wish-reply-display p {
   margin: 0;
-  font-size: 0.74rem;
+  font-size: var(--text-13);
   line-height: 1.4;
   white-space: pre-wrap;
   color: var(--secondary);
 }
 .wish-reply-form {
-  margin-top: 12px;
+  margin-top: var(--space-3);
   display: grid;
   gap: 6px;
 }
 .wish-reply-row {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: stretch;
 }
 .wish-reply-row textarea {
@@ -240,8 +240,8 @@
   min-width: 0;
   min-height: 44px;
   max-height: 120px;
-  border-radius: 12px;
-  font-size: 0.8rem;
+  border-radius: var(--radius-12);
+  font-size: var(--text-14);
   resize: none;
   padding: 12px 14px;
 }
@@ -259,34 +259,34 @@
 }
 .wish-single-action {
   width: 100%;
-  margin-top: 4px;
+  margin-top: var(--space-1);
 }
 .wish-reply-cancel {
-  margin-top: 4px;
+  margin-top: var(--space-1);
   justify-self: end;
-  font-size: 12px;
+  font-size: var(--text-12);
 }
 .cards-page .postcard .letter-sign {
   margin-left: auto;
 }
 .cards-page .wish-status {
   align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
 }
 .wish-status > .tiny-label {
   min-width: 0;
-  font-size: 10px;
+  font-size: var(--text-10);
 }
 .wish-status-side {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   flex-shrink: 0;
 }
 .wish-delivery {
   color: var(--secondary);
-  font-size: 10px;
+  font-size: var(--text-10);
   white-space: nowrap;
 }
 .wish-delivery.is-waiting {
@@ -295,13 +295,13 @@
 .wish-header-action {
   min-width: 44px;
   min-height: 44px;
-  padding: 0 4px;
+  padding: 0 var(--space-1);
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   background: none;
   color: var(--accent);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-12);
   cursor: pointer;
 }
 .wish-header-action:hover:not(:disabled) {
@@ -320,11 +320,11 @@
   gap: 10px;
   padding: 14px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-14);
   background: var(--surface);
 }
 .wish-revise-form label {
-  font-size: 0.73rem;
+  font-size: var(--text-12);
   color: var(--secondary);
   display: grid;
   gap: 5px;
@@ -333,13 +333,13 @@
   min-height: 60px;
 }
 .wish-revise-form input {
-  font-size: 0.8rem;
+  font-size: var(--text-14);
 }
 .cards-page .segmented {
   background: transparent;
   border-bottom: 1px solid var(--line);
   border-radius: 0;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .cards-page .segmented button[aria-pressed="true"] {
   box-shadow: none;
@@ -353,10 +353,10 @@
 }
 @media (max-width: 700px) {
   .postcard {
-    padding: 24px;
+    padding: var(--space-5);
   }
   .postcard .postcard-message {
-    font-size: 1.05rem;
+    font-size: var(--text-17);
     min-height: 70px;
     margin-block: 18px 24px;
   }
@@ -409,7 +409,7 @@
 }
 .agreement-item {
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-16);
 }
 .agreement-item::before {
   display: none;
@@ -419,10 +419,10 @@
   padding: 4px 10px;
 }
 .agreement-item p {
-  margin: 12px 0;
+  margin: var(--space-3) 0;
 }
 .agreements-page > h2 {
-  font-size: 1rem;
+  font-size: var(--text-17);
   margin-top: 26px;
 }
 .agreement-item input[type="checkbox"] {
@@ -430,7 +430,7 @@
   width: 22px;
   height: 22px;
   border: 1.5px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   background: transparent;
   cursor: pointer;
   position: relative;
@@ -471,7 +471,7 @@
 }
 .postcard-art {
   justify-content: flex-end;
-  margin: 12px 0;
+  margin: var(--space-3) 0;
 }
 .postcard-art > .dogcat-scene {
   width: 126px;
@@ -484,7 +484,7 @@
   justify-content: flex-end;
 }
 .postcard-plan {
-  border-radius: 18px;
+  border-radius: var(--radius-18);
   border-top: 1px solid var(--line);
 }
 .postcard-words {
@@ -496,12 +496,12 @@
 @media (prefers-color-scheme: dark) {
   .postcard-art .dogcat-scene {
     background: #edf0e7;
-    padding: 12px;
-    border-radius: 16px;
+    padding: var(--space-3);
+    border-radius: var(--radius-16);
   }
 }
 .agreement-empty {
-  padding: 16px;
+  padding: var(--space-4);
 }
 .agreement-hero {
   display: flex;
@@ -509,7 +509,7 @@
   align-items: center;
   justify-content: space-between;
   background: var(--tint);
-  border-radius: 22px;
+  border-radius: var(--radius-22);
   padding: 20px;
   margin: 8px 0 20px;
 }
@@ -540,9 +540,9 @@
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: 0.7rem;
+  font-size: var(--text-12);
   color: var(--accent);
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 .cards-page .segmented {
   border: 0;
@@ -573,7 +573,7 @@
   background: var(--rose);
 }
 .postcard-top {
-  font-size: 0.7rem;
+  font-size: var(--text-12);
   color: var(--secondary);
 }
 .postcard .postcard-message {
@@ -591,7 +591,7 @@
   bottom: 12px;
   gap: 5px;
   color: var(--secondary);
-  font-size: 0.68rem;
+  font-size: var(--text-12);
 }
 .letter-sign .mood-sticker {
   width: 46px;
@@ -600,7 +600,7 @@
 .compose-meta-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  gap: var(--space-3);
 }
 .card-compose-page .form > .button {
   width: 100%;
@@ -609,7 +609,7 @@
   min-height: 140px;
 }
 .agreement-hero h2 {
-  font-size: 1.2rem;
+  font-size: var(--text-21);
   line-height: 1.5;
 }
 .agreement-hero p {
@@ -636,23 +636,23 @@
 .choice-card .dogcat-scene {
   background: var(--art-paper);
   padding: var(--art-padding);
-  border-radius: 15px;
+  border-radius: var(--radius-14);
 }
 .agreement-hero .dogcat-scene {
   background: var(--art-paper);
   padding: var(--art-padding);
-  border-radius: 15px;
+  border-radius: var(--radius-14);
 }
 @media (max-width: 350px) {
   .choice-card {
     padding: 15px 10px;
   }
   .choice-card strong {
-    font-size: 0.88rem;
+    font-size: var(--text-15);
   }
   .agreement-hero {
-    padding: 16px;
-    gap: 8px;
+    padding: var(--space-4);
+    gap: var(--space-2);
   }
   .agreement-hero .dogcat-scene {
     width: 90px;
@@ -663,7 +663,7 @@
   }
 }
 .letter-cap {
-  font-size: var(--type-caption);
+  font-size: var(--text-12);
   font-weight: 750;
   letter-spacing: 0.09rem;
   color: var(--secondary);
@@ -679,7 +679,7 @@
   display: flex;
   align-items: center;
   gap: 0.47rem;
-  font-size: var(--type-meta);
+  font-size: var(--text-13);
   color: var(--text);
 }
 .invite-meta svg {
@@ -695,12 +695,12 @@
 }
 .agreement-item strong {
   display: block;
-  font-size: var(--type-body-compact);
+  font-size: var(--text-14);
   font-weight: 600;
 }
 .agreement-item small {
   display: block;
-  font-size: var(--type-meta);
+  font-size: var(--text-13);
   margin-top: 0.41rem;
 }
 .agreement-stats {
@@ -709,17 +709,17 @@
 .agreement-stats > div {
   text-align: left;
   padding: 0.82rem;
-  border-radius: 0.88rem;
+  border-radius: var(--radius-14);
   border-color: var(--line);
 }
 .agreement-stats strong {
-  font-size: 1.41rem;
+  font-size: var(--text-24);
   font-weight: 750;
   line-height: 1.15;
   letter-spacing: -0.06rem;
 }
 .agreement-stats small {
-  font-size: var(--type-caption);
+  font-size: var(--text-12);
 }
 .card-choice-grid {
   gap: 0.71rem;
@@ -735,32 +735,32 @@
   min-height: 6.9rem;
 }
 .choice-card strong {
-  font-size: 0.94rem;
+  font-size: var(--text-16);
   font-weight: 700;
 }
 .choice-card small {
-  font-size: var(--type-meta);
+  font-size: var(--text-13);
   line-height: 1.7;
 }
 .choice-action {
-  font-size: var(--type-caption);
+  font-size: var(--text-12);
   font-weight: 750;
   color: var(--accent);
   margin-top: auto;
 }
 .postcard {
   padding: 1.29rem 1.18rem 1.06rem;
-  border-radius: 0.41rem 1.29rem 0.41rem 1.29rem;
+  border-radius: var(--radius-6) var(--radius-22) var(--radius-6) var(--radius-22);
   min-height: 11.2rem;
 }
 .postcard .postcard-message {
-  font-size: 0.94rem;
+  font-size: var(--text-16);
   line-height: 1.85;
   margin: 1.06rem 0 1.18rem;
   min-height: 3.8rem;
 }
 .postcard footer {
-  font-size: var(--type-caption);
+  font-size: var(--text-12);
   padding-top: 0.82rem;
 }
 .choice-action svg {
@@ -780,7 +780,7 @@
   min-width: 0;
   min-height: 216px;
   padding: 14px;
-  border-radius: 20px;
+  border-radius: var(--radius-20);
   box-sizing: border-box;
   border: 1px solid var(--line);
   box-shadow: var(--shadow-subtle);
@@ -804,21 +804,21 @@
   background: transparent;
 }
 .cards-page .choice-card > strong {
-  font-size: 0.89rem;
+  font-size: var(--text-15);
   line-height: 1.4;
   margin-top: 2px;
 }
 .cards-page .choice-card > small {
-  font-size: 0.67rem;
+  font-size: var(--text-11);
   line-height: 1.6;
 }
 .cards-page .choice-card > .choice-action {
   margin-top: auto;
   display: inline-flex;
-  gap: 4px;
+  gap: var(--space-1);
   align-items: center;
   min-height: 25px;
-  font-size: 0.7rem;
+  font-size: var(--text-12);
 }
 .agreements-page .agreement-hero {
   background: var(--tint);
@@ -858,17 +858,17 @@
   min-width: 0;
 }
 .cards-page .sent-card .wish-status .tiny-label {
-  font-size: 0.71rem;
+  font-size: var(--text-12);
   overflow-wrap: anywhere;
 }
 .cards-page .sent-card .wish-status .pill {
   flex-shrink: 0;
   text-align: center;
-  font-size: 0.63rem;
+  font-size: var(--text-11);
 }
 .cards-page .sent-card .card-type-tag {
   margin: 8px 0 11px;
-  font-size: 0.7rem;
+  font-size: var(--text-12);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -889,7 +889,7 @@
   color: var(--text);
 }
 .cards-page .postcard .letter-cap {
-  font-size: 0.59rem;
+  font-size: var(--text-10);
   letter-spacing: 0.11em;
 }
 .cards-page .postcard footer {
@@ -924,7 +924,7 @@
   gap: 6px;
   margin: 3px 0 12px;
   color: var(--accent);
-  font-size: 0.75rem;
+  font-size: var(--text-13);
   font-weight: 650;
 }
 .cards-page .choice-card.note-choice {
@@ -959,15 +959,15 @@
     padding: 12px 10px;
   }
   .cards-page .sent-card .wish-actions {
-    gap: 4px;
+    gap: var(--space-1);
   }
   .cards-page .sent-card .wish-actions .button {
-    font-size: 0.65rem;
-    padding: 8px 4px;
+    font-size: var(--text-11);
+    padding: var(--space-2) var(--space-1);
   }
 }
 .app-main .card-editor label {
-  font-size: 0.85rem;
+  font-size: var(--text-14);
   font-weight: 680;
   line-height: 1.5;
 }
@@ -979,7 +979,7 @@
 .agreements-page .agreement-list-card {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 17px;
+  border-radius: var(--radius-16);
   overflow: hidden;
 }
 .agreements-page .agreement-item {
@@ -995,12 +995,12 @@
 }
 .agreements-page .agreement-item .grow {
   display: grid;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
   flex: 1;
 }
 .agreements-page .agreement-item strong {
-  font-size: 0.84rem;
+  font-size: var(--text-14);
   font-weight: 650;
   line-height: 1.5;
 }
@@ -1014,13 +1014,13 @@
 }
 .cards-page .sent-card {
   padding: 15px 14px 17px !important;
-  border-radius: 21px;
+  border-radius: var(--radius-20);
   overflow: visible;
 }
 .cards-page .sent-card .wish-status {
   margin: 0 0 10px !important;
   min-height: 32px;
-  gap: 8px;
+  gap: var(--space-2);
   justify-content: space-between;
 }
 .cards-page .sent-card .wish-status .tiny-label {
@@ -1048,7 +1048,7 @@
   box-sizing: border-box;
   padding: 22px 17px 16px !important;
   margin: 0 0 14px !important;
-  border-radius: 18px !important;
+  border-radius: var(--radius-18) !important;
   min-height: 150px !important;
   box-shadow: none !important;
   border: 1px solid rgba(80, 104, 83, 0.12) !important;
@@ -1061,7 +1061,7 @@
   box-sizing: border-box;
   padding: 22px 17px 16px !important;
   margin: 0 0 14px !important;
-  border-radius: 18px !important;
+  border-radius: var(--radius-18) !important;
   min-height: 150px !important;
   box-shadow: none !important;
   border: 1px solid rgba(80, 104, 83, 0.12) !important;
@@ -1082,7 +1082,7 @@
   background: var(--surface-apricot) !important;
 }
 .cards-page .postcard .postcard-message {
-  font-size: 0.91rem !important;
+  font-size: var(--text-15) !important;
   line-height: 1.72 !important;
   min-height: 45px !important;
   margin: 18px 0 18px !important;
@@ -1109,7 +1109,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 3px 16px;
-  font-size: 0.73rem !important;
+  font-size: var(--text-12) !important;
   padding-right: 0;
   margin: -14px 0 2px;
 }
@@ -1122,14 +1122,14 @@
   overflow-wrap: anywhere;
 }
 .cards-page .postcard footer {
-  padding: 12px 0 0 !important;
-  margin: 4px 0 0 !important;
+  padding: var(--space-3) 0 0 !important;
+  margin: var(--space-1) 0 0 !important;
   border-top: 1px solid rgba(72, 101, 75, 0.17);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  font-size: 0.63rem !important;
+  gap: var(--space-3);
+  font-size: var(--text-11) !important;
   line-height: 1.45;
 }
 .cards-page .postcard .postcard-kind {
@@ -1141,8 +1141,8 @@
   flex-direction: row !important;
   align-items: center !important;
   justify-content: flex-end !important;
-  gap: 4px !important;
-  font-size: 0.54rem !important;
+  gap: var(--space-1) !important;
+  font-size: var(--text-10) !important;
   white-space: nowrap !important;
   line-height: 1.2 !important;
   flex-shrink: 0;
@@ -1163,7 +1163,7 @@
 }
 .cards-page .sent-card .wish-actions {
   display: flex !important;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
   align-items: center;
   width: 100%;
@@ -1172,8 +1172,8 @@
   flex: 1 1 80px;
   white-space: normal;
   min-height: 46px;
-  font-size: 0.72rem;
-  border-radius: 14px;
+  font-size: var(--text-12);
+  border-radius: var(--radius-14);
   padding: 9px 8px;
 }
 .cards-page .sent-card .wish-actions .button.primary {
@@ -1189,12 +1189,12 @@
   display: flex;
   justify-content: center;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   min-height: 48px;
-  border-radius: 15px;
+  border-radius: var(--radius-14);
   background: var(--surface-sage);
   color: var(--surface-sage-ink);
-  font-size: 0.78rem;
+  font-size: var(--text-13);
   font-weight: 700;
   width: 100%;
 }
@@ -1228,21 +1228,21 @@
   color: var(--surface-sage-ink) !important;
 }
 .cards-page .compose-meta-grid input {
-  font-size: 0.8rem;
+  font-size: var(--text-14);
   background: var(--surface);
 }
 .cards-page .compose-meta-grid {
-  gap: 8px;
+  gap: var(--space-2);
 }
 .card-compose-page .compose-meta-grid label {
-  font-size: 0.72rem;
+  font-size: var(--text-12);
 }
 @media (max-width: 370px) {
   .cards-page .sent-card {
-    padding: 12px !important;
+    padding: var(--space-3) !important;
   }
   .cards-page .sent-card .wish-actions .button {
-    font-size: 0.69rem;
+    font-size: var(--text-12);
   }
   .cards-page .postcard .letter-sign img {
     width: 34px !important;

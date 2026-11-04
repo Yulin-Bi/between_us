@@ -60,8 +60,8 @@
 .pending-invite {
   background: var(--tint);
   border: 1px dashed var(--line);
-  border-radius: 18px;
-  padding: 8px 12px;
+  border-radius: var(--radius-18);
+  padding: var(--space-2) var(--space-3);
   margin: 14px 0;
 }
 .entry-action svg {
@@ -88,7 +88,7 @@
   color: var(--accent);
 }
 .app-main .back {
-  font-size: 0.75rem !important;
+  font-size: var(--text-13) !important;
   min-height: 44px;
   padding: 10px 0;
 }
@@ -114,7 +114,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-3);
   margin-top: 5px;
 }
 .app-main .page-heading h1 {
@@ -127,7 +127,7 @@
   min-width: 46px;
   height: 27px;
   flex: 0 0 46px;
-  border-radius: 20px;
+  border-radius: var(--radius-20);
   cursor: pointer;
   transition: background 0.18s ease;
 }
@@ -164,45 +164,45 @@
   }
 }
 .app-main .form > label {
-  font-size: 0.85rem;
+  font-size: var(--text-14);
   font-weight: 680;
   line-height: 1.5;
 }
 .app-main .form fieldset > legend {
-  font-size: 0.85rem;
+  font-size: var(--text-14);
   font-weight: 680;
   line-height: 1.5;
 }
 .app-main .form label {
-  font-size: 0.85rem;
+  font-size: var(--text-14);
   font-weight: 680;
   line-height: 1.5;
 }
 .app-main .type-picker legend {
-  font-size: 0.85rem;
+  font-size: var(--text-14);
   font-weight: 680;
   line-height: 1.5;
 }
 .app-main .form input {
-  font-size: 16px;
+  font-size: var(--text-16);
   line-height: 1.55;
 }
 .app-main .form textarea {
-  font-size: 16px;
+  font-size: var(--text-16);
   line-height: 1.55;
 }
 .app-main .form select {
-  font-size: 16px;
+  font-size: var(--text-16);
   line-height: 1.55;
 }
 .app-main .form > label input {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 .app-main .form > label textarea {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 .app-main .page-kicker {
-  font-size: 0.65rem;
+  font-size: var(--text-11);
   letter-spacing: 0.15em;
   text-align: left !important;
 }
@@ -235,7 +235,7 @@
   }
   .app-dock.glass-dock-v18 a.active {
     background: var(--surface-sage) !important;
-    border-radius: 22px;
+    border-radius: var(--radius-22);
     color: var(--surface-sage-ink) !important;
   }
 }
