@@ -1,7 +1,6 @@
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { demo } from "../../lib/client";
 import { useAIPermissions, type InsightScope } from "../insights/service";
 import { useAdviceSettings, saveAdviceSettings } from "../insights/advice";
 import { useSpaces } from "../spaces/service";
@@ -10,7 +9,6 @@ import { Button } from "../../components/ui/button";
 import { Icon } from "../../components/ui/icons";
 import { SourceAnalysisSettings } from "../memory/source-settings";
 import { SharedMemorySetting } from "../memory/shared-setting";
-
 /** 关系建议：点击打开空间选择弹窗（默认开启）。 */
 function AdviceSettingsSection() {
   const settings = useAdviceSettings();
@@ -20,7 +18,6 @@ function AdviceSettingsSection() {
   const [error, setError] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-
   const activeSpaces = spaces.spaces ?? [];
   // 没有显式设置的空间默认开启。
   const disabledSet = new Set(
@@ -31,7 +28,6 @@ function AdviceSettingsSection() {
   const enabledCount = activeSpaces.filter(
     (s) => !disabledSet.has(s.id),
   ).length;
-
   const openDialog = () => {
     if (settings.isError || spaces.error) {
       void settings.refetch();
@@ -44,7 +40,6 @@ function AdviceSettingsSection() {
     setSelected(current);
     dialog.current?.showModal();
   };
-
   const saveSelection = async () => {
     setBusy(true);
     setError("");
@@ -63,14 +58,13 @@ function AdviceSettingsSection() {
       setBusy(false);
     }
   };
-
   return (
     <>
       <button
         type="button"
         className="permission-row memory-space-setting"
         onClick={openDialog}
-        disabled={demo || busy || settings.isLoading || spaces.loading}
+        disabled={busy || settings.isLoading || spaces.loading}
       >
         <span>
           <strong>关系建议</strong>
@@ -95,7 +89,8 @@ function AdviceSettingsSection() {
         <div className="form">
           <h2 id="advice-setting-title">关系建议</h2>
           <p className="tiny-label">
-            开启后，Mango 会结合你在该空间的情绪记录和可用的确认偏好，在需要时给对方一般性的关怀建议。
+            开启后，Mango
+            会结合你在该空间的情绪记录和可用的确认偏好，在需要时给对方一般性的关怀建议。
           </p>
           <p className="tiny-label">
             原文和个人画像不会公开；对方仍可能从建议推断笼统状态，你可以随时关闭。
@@ -109,7 +104,7 @@ function AdviceSettingsSection() {
                 type="checkbox"
                 role="switch"
                 aria-label={space.name}
-                disabled={busy || demo}
+                disabled={busy}
                 checked={selected.has(space.id)}
                 onChange={(e) => {
                   const next = new Set(selected);
@@ -138,7 +133,6 @@ function AdviceSettingsSection() {
     </>
   );
 }
-
 export function GlobalPermissions() {
   const confirm = useConfirm();
   const query = useAIPermissions();
@@ -171,7 +165,7 @@ export function GlobalPermissions() {
       <SourceAnalysisSettings />
       <section className="settings-group">
         <h2>自动回顾</h2>
-        {!demo && !query.schedulerReady && (
+        {!query.schedulerReady && (
           <p className="permission-details" role="status">
             自动回顾暂不可用，记录和日历仍可使用。已开启的回顾仍可关闭。
           </p>
@@ -190,16 +184,15 @@ export function GlobalPermissions() {
                   <strong>{title}</strong>
                   <small>
                     {description}
-                    {demo ? " · 演示不可用" : ""}
+                    {""}
                   </small>
                 </span>
                 <input
                   type="checkbox"
                   role="switch"
                   aria-label={title}
-                  checked={p?.auto_enabled ?? demo}
+                  checked={p?.auto_enabled ?? false}
                   disabled={
-                    demo ||
                     busy ||
                     query.isLoading ||
                     !!query.error ||

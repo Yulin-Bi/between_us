@@ -1,7 +1,11 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
     "module": "ESNext",
     "moduleResolution": "bundler",
     "allowImportingTsExtensions": true,
@@ -14,7 +18,9 @@
     "noUnusedParameters": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["vite/client"]
+    "types": [
+      "vite/client"
+    ]
   },
   "include": [
     "src",
@@ -22,6 +28,9 @@
     "e2e",
     "e2e-live",
     "playwright.live.config.ts",
-    "playwright.config.ts"
+    "playwright.config.ts",
+    "e2e-shared",
+    "e2e-styles",
+    "playwright.styles.config.ts"
   ]
 }

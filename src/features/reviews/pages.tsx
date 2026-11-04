@@ -8,7 +8,7 @@ import { Loading } from "../../components/ui/loading";
 import { Icon } from "../../components/ui/icons";
 import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
-import { demo, supabase } from "../../lib/client";
+import { supabase } from "../../lib/client";
 import { useAIPermissions, type InsightScope } from "../insights/service";
 import {
   reviewSchema,
@@ -16,12 +16,7 @@ import {
   useLifeCalendar,
   type Review,
 } from "./service";
-import {
-  dayKey,
-  monthDays,
-  monthOffset,
-  monthShift,
-} from "./dates";
+import { dayKey, monthDays, monthOffset, monthShift } from "./dates";
 const titles = { memo: "最近生活", emotion: "情绪回顾" };
 export function ReviewEntrypoints() {
   return (
@@ -33,7 +28,9 @@ export function ReviewEntrypoints() {
             key={scope}
             to={"/settings/reviews/" + scope}
           >
-            <small className="review-eyebrow">{scope === "memo" ? "LIFE NOTES" : "FEELINGS"}</small>
+            <small className="review-eyebrow">
+              {scope === "memo" ? "LIFE NOTES" : "FEELINGS"}
+            </small>
             <strong>{titles[scope]}</strong>
             <small>
               {scope === "memo"
@@ -119,7 +116,13 @@ const welcomeLetters = {
  * follows the original v15 paper-envelope treatment with the IP sign-off in
  * the lower-right corner of the *same* sheet.
  */
-function WelcomeLetter({ scope, joined }: { scope: "memo" | "emotion"; joined: string }) {
+function WelcomeLetter({
+  scope,
+  joined,
+}: {
+  scope: "memo" | "emotion";
+  joined: string;
+}) {
   const letter = welcomeLetters[scope];
   return (
     <article
@@ -130,7 +133,10 @@ function WelcomeLetter({ scope, joined }: { scope: "memo" | "emotion"; joined: s
         <span>{letter.eyebrow}</span>
         <time dateTime={joined}>{dayKey(joined).replaceAll("-", " / ")}</time>
       </header>
-      <LetterStamp kind="welcome" stableId={`welcome-${scope}-${joined.slice(0, 10)}`} />
+      <LetterStamp
+        kind="welcome"
+        stableId={`welcome-${scope}-${joined.slice(0, 10)}`}
+      />
       <div className="first-letter-body">
         <h2>{letter.title}</h2>
         <p className="review-summary">{letter.body}</p>
@@ -139,7 +145,10 @@ function WelcomeLetter({ scope, joined }: { scope: "memo" | "emotion"; joined: s
       <footer className="first-letter-ending">
         <span className="dc-review-sign">
           <span>你的狗猫</span>
-          <MoodSticker mood={scope === "emotion" ? "想念" : "开心"} decorative />
+          <MoodSticker
+            mood={scope === "emotion" ? "想念" : "开心"}
+            decorative
+          />
         </span>
       </footer>
     </article>
@@ -159,22 +168,26 @@ export function ReviewsPage() {
       const today = new Date().toISOString();
       localStorage.setItem("zhijian-first-letter-date", today);
       return today;
-    } catch { return new Date().toISOString(); }
+    } catch {
+      return new Date().toISOString();
+    }
   });
   useEffect(() => {
-    if (demo || !supabase) return;
+    if (!supabase) return;
     let live = true;
     void supabase.auth.getUser().then(({ data }) => {
       if (live && data.user?.created_at) setJoinedDate(data.user.created_at);
     });
-    return () => { live = false; };
+    return () => {
+      live = false;
+    };
   }, [user]);
   const permissions = useAIPermissions();
   const permission = permissions.data?.find((p) => p.scope === scope);
   const query = useReviews(scope);
   const selected = useQuery({
     queryKey: ["personal-reviews", user, scope, "selected", selectedId],
-    enabled: !demo && !!selectedId && !isWelcomeLetter,
+    enabled: !!selectedId && !isWelcomeLetter,
     queryFn: async () => {
       const { data, error } = await requireClient()
         .from("personal_reviews")
@@ -190,7 +203,7 @@ export function ReviewsPage() {
   });
   const latestJob = useQuery({
     queryKey: ["review-status", user, scope],
-    enabled: !demo && !!permission?.auto_enabled,
+    enabled: !!permission?.auto_enabled,
     refetchInterval: 30000,
     queryFn: async () => {
       const { data, error } = await requireClient()
@@ -204,7 +217,11 @@ export function ReviewsPage() {
     },
   });
   const reviews = query.data?.pages.flat() ?? [];
-  const review = selectedId ? (isWelcomeLetter ? null : selected.data) : reviews[0];
+  const review = selectedId
+    ? isWelcomeLetter
+      ? null
+      : selected.data
+    : reviews[0];
   if (routeScope !== "memo" && routeScope !== "emotion")
     return <p>没有这个回顾入口。</p>;
   return (
@@ -212,7 +229,9 @@ export function ReviewsPage() {
       <Link className="back" to="/settings">
         <Icon name="back" size={17} /> 我的
       </Link>
-      <small className="page-kicker">{scope === "memo" ? "LIFE NOTES" : "FEELINGS"}</small>
+      <small className="page-kicker">
+        {scope === "memo" ? "LIFE NOTES" : "FEELINGS"}
+      </small>
       <header className="page-heading">
         <h1>{titles[scope]}</h1>
         <Link className="text-action" to="/settings/calendar">
@@ -233,7 +252,7 @@ export function ReviewsPage() {
         </p>
       ) : (
         <p className="review-schedule">
-          {demo ? "演示不会自动分析或调用模型。" : "自动回顾尚未开启。"}
+          {"自动回顾尚未开启。"}
           <Link className="text-action" to="/settings/ai">
             设置自动回顾
           </Link>
@@ -271,7 +290,7 @@ export function ReviewsPage() {
       )}
       {isWelcomeLetter ? (
         <WelcomeLetter scope={scope} joined={joinedDate} />
-      ) : review && (permission?.enabled || demo) ? (
+      ) : review && (permission?.enabled) ? (
         <ReviewPostcard review={review} />
       ) : (
         !query.isLoading &&
@@ -283,7 +302,10 @@ export function ReviewsPage() {
             <h2>{selectedId ? "这封回顾已不可用" : "下一封来信，正在路上"}</h2>
             {selectedId && <p>它可能已删除或不再有访问权限。</p>}
             {selectedId && (
-              <button className="text-action" onClick={() => setParams({}, { replace: true })}>
+              <button
+                className="text-action"
+                onClick={() => setParams({}, { replace: true })}
+              >
                 查看最新回顾
               </button>
             )}
@@ -291,41 +313,41 @@ export function ReviewsPage() {
         )
       )}
       <section className="review-history">
-          <h2>往期来信</h2>
+        <h2>往期来信</h2>
+        <button
+          type="button"
+          className="review-history-row"
+          aria-current={isWelcomeLetter ? "true" : undefined}
+          onClick={() => setParams({ review: "welcome" }, { replace: true })}
+        >
+          <time>{dayKey(joinedDate)}</time>
+          <span>来自狗猫 · 初次见面</span>
+          <Icon name="next" size={18} />
+        </button>
+        {reviews.map((r) => (
           <button
-            type="button"
+            key={r.id}
             className="review-history-row"
-            aria-current={isWelcomeLetter ? "true" : undefined}
-            onClick={() => setParams({ review: "welcome" }, { replace: true })}
+            onClick={() => {
+              setParams({ review: r.id }, { replace: true });
+              window.scrollTo({ top: 0, behavior: "instant" });
+            }}
           >
-            <time>{dayKey(joinedDate)}</time>
-            <span>来自狗猫 · 初次见面</span>
+            <time>{dayKey(r.created_at)}</time>
+            <span>{r.title}</span>
             <Icon name="next" size={18} />
           </button>
-          {reviews.map((r) => (
-            <button
-              key={r.id}
-              className="review-history-row"
-              onClick={() => {
-                setParams({ review: r.id }, { replace: true });
-                window.scrollTo({ top: 0, behavior: "instant" });
-              }}
-            >
-              <time>{dayKey(r.created_at)}</time>
-              <span>{r.title}</span>
-              <Icon name="next" size={18} />
-            </button>
-          ))}
-          {query.hasNextPage && (
-            <Button
-              variant="ghost"
-              disabled={query.isFetchingNextPage}
-              onClick={() => void query.fetchNextPage()}
-            >
-              更早的回顾
-            </Button>
-          )}
-        </section>
+        ))}
+        {query.hasNextPage && (
+          <Button
+            variant="ghost"
+            disabled={query.isFetchingNextPage}
+            onClick={() => void query.fetchNextPage()}
+          >
+            更早的回顾
+          </Button>
+        )}
+      </section>
       <Button asChild variant="outline" className="review-permission-button">
         <Link to="/settings/ai">管理自动回顾权限</Link>
       </Button>
@@ -480,7 +502,6 @@ export function LifeCalendar() {
           </article>
         ))}
       </div>
-
     </div>
   );
 }

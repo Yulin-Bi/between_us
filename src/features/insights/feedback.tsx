@@ -3,10 +3,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
-import { demo } from "../../lib/client";
 import { Icon } from "../../components/ui/icons";
 import { Button } from "../../components/ui/button";
-
 const schema = z.object({
   advice_id: z.string(),
   feedback: z.enum(["helpful", "not_helpful", "not_now"]),
@@ -19,7 +17,7 @@ export function AdviceFeedback({ adviceId }: { adviceId: string }) {
   const details = useRef<HTMLDetailsElement>(null);
   const query = useQuery({
     queryKey: ["advice-feedback", user],
-    enabled: !demo && !!user,
+    enabled: !!user,
     queryFn: async () => {
       const result = await requireClient()
         .from("advice_feedback")
@@ -50,7 +48,7 @@ export function AdviceFeedback({ adviceId }: { adviceId: string }) {
           key={saved?.updated_at ?? adviceId}
           adviceId={adviceId}
           saved={saved}
-          disabled={demo || query.isLoading}
+          disabled={query.isLoading}
           onSaved={() => {
             if (details.current) details.current.open = false;
           }}

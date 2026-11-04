@@ -45,7 +45,7 @@ test("收到的心里话只在主动回复时展开输入", async ({ page }, inf
     0,
   );
   await page.screenshot({
-    path: `doc/audit-assets/2026-11-03-ui/${info.project.name}-received-note.png`,
+    path: `docs/audit-assets/2026-11-03-ui/${info.project.name}-received-note.png`,
     fullPage: true,
   });
   await card.getByRole("button", { name: "回复", exact: true }).click();

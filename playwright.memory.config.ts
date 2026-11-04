@@ -11,7 +11,6 @@ export default defineConfig({
     url: "http://127.0.0.1:5176",
     reuseExistingServer: false,
     env: {
-      VITE_DEMO_MODE: "false",
       VITE_SUPABASE_URL: "http://127.0.0.1:54321",
       VITE_SUPABASE_PUBLISHABLE_KEY: "local-ui-test-key",
     },

@@ -3,16 +3,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "../../components/ui/button";
 import { Icon } from "../../components/ui/icons";
 import { requireClient } from "../../lib/api";
-import { demo } from "../../lib/client";
 import { useSpaces } from "../spaces/service";
 import { useMemoryConsents } from "./consents";
-
 const sharedSources = [
   "relationship_wish_cards",
   "lightweight_agreements",
   "proposals",
 ];
-
 export function SharedMemorySetting() {
   const query = useMemoryConsents(),
     spaces = useSpaces(),
@@ -90,16 +87,14 @@ export function SharedMemorySetting() {
         type="button"
         className="permission-row memory-space-setting"
         onClick={open}
-        disabled={demo || busy || query.isLoading || spaces.loading}
+        disabled={busy || query.isLoading || spaces.loading}
       >
         <span>
           <strong>共同记忆</strong>
           <small>
-            {demo
-              ? "演示不可用"
-              : failed
-                ? "设置读取失败 · 点击重试"
-                : `整理共同记录与约定 · 已授权 ${enabled.size} 个空间`}
+            {failed
+              ? "设置读取失败 · 点击重试"
+              : `整理共同记录与约定 · 已授权 ${enabled.size} 个空间`}
           </small>
         </span>
         <Icon name="next" size={17} />

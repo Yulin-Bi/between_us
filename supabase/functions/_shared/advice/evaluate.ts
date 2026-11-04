@@ -36,6 +36,6 @@ const report = {
   generated_at: new Date().toISOString(), results,
   limitations: "合成离线集；非用户反馈样本。不测通知时机、真实用户效果或外部知识推断。默认不调用模型；费用和实际token须另从提供商用量验证。不能据此自动发布策略或开放P4b。",
 };
-const path = runModel ? "doc/P4_真实模型离线评测.json" : "doc/P4_离线评估基线.json";
+const path = runModel ? "docs/evaluations/P4_真实模型离线评测.json" : "docs/evaluations/P4_离线评估基线.json";
 await Deno.writeTextFile(path, JSON.stringify(report, null, 2) + "\n");
 console.log(`${path}: ${examples.length} synthetic cases, model_run=${runModel}`);

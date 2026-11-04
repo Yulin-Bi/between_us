@@ -5,22 +5,20 @@ import { Button } from "../../components/ui/button";
 import { Loading } from "../../components/ui/loading";
 import { Icon } from "../../components/ui/icons";
 import { BrandIllustration } from "../../components/brand/assets";
-import { FeatureRow } from "../../components/prototype";
+import { FeatureRow } from "../../components/page-primitives";
 import { useApp } from "../../app/provider";
 import { usePersonalItems } from "./service";
 import { useAdvice, markAdviceRead, acceptAdvice } from "../insights/advice";
 import { useSpaces } from "../spaces/service";
 import { useConfirm } from "../../components/confirmation";
-import { demo } from "../../lib/client";
 import { requireClient } from "../../lib/api";
 import { AdviceFeedback } from "../insights/feedback";
-
 /** 24 小时内截止的待办（本地提醒用）。 */
 function useDueTodos() {
   const { user } = useApp();
   return useQuery({
     queryKey: ["due-todos", user],
-    enabled: !demo && !!user,
+    enabled: !!user,
     refetchInterval: 60000,
     queryFn: async () => {
       const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
@@ -34,11 +32,14 @@ function useDueTodos() {
         .not("due_at", "is", null)
         .lte("due_at", tomorrow)
         .gte("due_at", now);
-      return (data ?? []) as { id: string; content: string; due_at: string }[];
+      return (data ?? []) as {
+        id: string;
+        content: string;
+        due_at: string;
+      }[];
     },
   });
 }
-
 /** Mango 建议轮播：欢迎卡 + 关系建议 + 截止提醒，滑动或点箭头切换。 */
 function SuggestionCarousel({
   welcomeVisible,
@@ -66,7 +67,9 @@ function SuggestionCarousel({
   const adviceItems = (advice.data ?? []).filter(
     (a) => !dismissed.has(a.id) && !a.is_read,
   );
-  const dueItems = (dueTodos.data ?? []).filter((d) => !dismissed.has("due-" + d.id));
+  const dueItems = (dueTodos.data ?? []).filter(
+    (d) => !dismissed.has("due-" + d.id),
+  );
   const total = (welcomeVisible ? 1 : 0) + adviceItems.length + dueItems.length;
   if (total === 0) return null;
   const goTo = (i: number) => {
@@ -82,13 +85,17 @@ function SuggestionCarousel({
     setDismissed((prev) => new Set(prev).add(key));
     if (adviceId)
       void markAdviceRead(adviceId)
-        .then(() => queryClient.invalidateQueries({ queryKey: ["relationship-advice"] }))
+        .then(() =>
+          queryClient.invalidateQueries({ queryKey: ["relationship-advice"] }),
+        )
         .catch(() => {});
   };
   const accept = (id: string) => {
     setDismissed((prev) => new Set(prev).add(id));
     void acceptAdvice(id)
-      .then(() => queryClient.invalidateQueries({ queryKey: ["relationship-advice"] }))
+      .then(() =>
+        queryClient.invalidateQueries({ queryKey: ["relationship-advice"] }),
+      )
       .catch(() => {});
   };
   return (
@@ -151,13 +158,26 @@ function SuggestionCarousel({
                   <h2>欢迎来到 Mango 的知间APP</h2>
                   <p>希望你在这里收获温暖和成长。</p>
                 </div>
-                <img src="/assets/dogcat/dogcat-v15/moods/dogcat-happy.webp" width={72} height={72} alt="" />
+                <img
+                  src="/assets/dogcat/dogcat-v15/moods/dogcat-happy.webp"
+                  width={72}
+                  height={72}
+                  alt=""
+                />
               </div>
               <div className="dogcat-welcome-actions">
-                <Button disabled={welcomeBusy} onClick={() => void onWelcomeAdd()}>
-                  <Icon name="plus" size={16} /> {welcomeBusy ? "正在加入…" : "加入待办"}
+                <Button
+                  disabled={welcomeBusy}
+                  onClick={() => void onWelcomeAdd()}
+                >
+                  <Icon name="plus" size={16} />{" "}
+                  {welcomeBusy ? "正在加入…" : "加入待办"}
                 </Button>
-                <Button variant="outline" disabled={welcomeBusy} onClick={onWelcomeDismiss}>
+                <Button
+                  variant="outline"
+                  disabled={welcomeBusy}
+                  onClick={onWelcomeDismiss}
+                >
                   暂不需要
                 </Button>
               </div>
@@ -168,23 +188,30 @@ function SuggestionCarousel({
           <div className="advice-carousel-slide" key={item.id}>
             <section className="dogcat-welcome-suggestion">
               <div className="dogcat-welcome-source">
-                <Icon name="agent" size={16} /> 来自{spaceName(item.relationship_id)}
+                <Icon name="agent" size={16} /> 来自
+                {spaceName(item.relationship_id)}
               </div>
               <div className="dogcat-welcome-inner">
                 <div className="dogcat-welcome-copy">
                   <h2>{item.title || "一个小建议"}</h2>
                   <p>{item.advice}</p>
                 </div>
-                <img src="/assets/dogcat/dogcat-v15/moods/dogcat-happy.webp" width={64} height={64} alt="" />
+                <img
+                  src="/assets/dogcat/dogcat-v15/moods/dogcat-happy.webp"
+                  width={64}
+                  height={64}
+                  alt=""
+                />
               </div>
               <div className="dogcat-welcome-actions">
-                <Button
-                  disabled={busy}
-                  onClick={() => accept(item.id)}
-                >
+                <Button disabled={busy} onClick={() => accept(item.id)}>
                   <Icon name="plus" size={16} /> 加入建议
                 </Button>
-                <Button variant="outline" disabled={busy} onClick={() => dismiss(item.id, item.id)}>
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => dismiss(item.id, item.id)}
+                >
                   暂不需要
                 </Button>
               </div>
@@ -204,11 +231,17 @@ function SuggestionCarousel({
                   <p>
                     {item.content}
                     {item.due_at
-                      ? " · " + new Date(item.due_at).toLocaleDateString("zh-CN")
+                      ? " · " +
+                        new Date(item.due_at).toLocaleDateString("zh-CN")
                       : ""}
                   </p>
                 </div>
-                <img src="/assets/dogcat/dogcat-v15/moods/dogcat-happy.webp" width={64} height={64} alt="" />
+                <img
+                  src="/assets/dogcat/dogcat-v15/moods/dogcat-happy.webp"
+                  width={64}
+                  height={64}
+                  alt=""
+                />
               </div>
               <div className="dogcat-welcome-actions">
                 <Button
@@ -240,24 +273,31 @@ function SuggestionCarousel({
     </section>
   );
 }
-
 export function PersonalHub() {
-  const confirm=useConfirm();
+  const confirm = useConfirm();
   const { user } = useApp();
-  const welcomeKey = `zhijian-welcome-suggestion-${user ?? 'demo'}`;
+  const welcomeKey = `zhijian-welcome-suggestion-${user ?? "anonymous"}`;
   const [welcomeVisible, setWelcomeVisible] = useState(() => {
-    try { return localStorage.getItem(welcomeKey) !== "hidden"; }
-    catch { return true; }
+    try {
+      return localStorage.getItem(welcomeKey) !== "hidden";
+    } catch {
+      return true;
+    }
   });
   const hideWelcome = () => {
-    try { localStorage.setItem(welcomeKey, "hidden"); } catch { /* demo remains usable */ }
+    try {
+      localStorage.setItem(welcomeKey, "hidden");
+    } catch {
+      /* The welcome prompt remains usable. */
+    }
     setWelcomeVisible(false);
   };
   const [welcomeBusy, setWelcomeBusy] = useState(false);
   const [welcomeError, setWelcomeError] = useState("");
   const [params, setParams] = useSearchParams();
   const selected = params.get("filter");
-  const filter = selected === "memo" || selected === "advice" ? selected : "todo";
+  const filter =
+    selected === "memo" || selected === "advice" ? selected : "todo";
   const query = usePersonalItems(filter === "advice" ? "todo" : filter);
   const sortedItems = [...query.items].sort((a, b) => {
     if (a.kind === "todo" && b.kind === "todo") {
@@ -287,7 +327,8 @@ export function PersonalHub() {
             await query.save(
               {
                 kind: "todo",
-                content: "欢迎来到 Mango 的知间APP，希望你在这里收获温暖和成长。",
+                content:
+                  "欢迎来到 Mango 的知间APP，希望你在这里收获温暖和成长。",
                 due_at: null,
                 completed_at: null,
               },
@@ -345,7 +386,9 @@ export function PersonalHub() {
           </button>
         ))}
       </div>
-      {query.isLoading && filter !== "advice" && <Loading label="正在读取个人记录" />}
+      {query.isLoading && filter !== "advice" && (
+        <Loading label="正在读取个人记录" />
+      )}
       {query.error && filter !== "advice" && (
         <p role="alert">
           {query.error.message}
@@ -368,7 +411,17 @@ export function PersonalHub() {
           <div className="space-advice-list">
             {adviceList.map((item) => (
               <article className="space-advice-card" key={item.id}>
-                <header><span><Icon name="agent" size={15} />{spaceName(item.relationship_id)}</span><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai" })}</time></header>
+                <header>
+                  <span>
+                    <Icon name="agent" size={15} />
+                    {spaceName(item.relationship_id)}
+                  </span>
+                  <time dateTime={item.created_at}>
+                    {new Date(item.created_at).toLocaleDateString("zh-CN", {
+                      timeZone: "Asia/Shanghai",
+                    })}
+                  </time>
+                </header>
                 <h3>{item.title || "一个小建议"}</h3>
                 <p className="space-advice-content">{item.advice}</p>
                 <AdviceFeedback adviceId={item.id} />
@@ -376,93 +429,102 @@ export function PersonalHub() {
             ))}
           </div>
         )
+      ) : !query.isLoading && !query.error && !sortedItems.length ? (
+        <div className="journal-empty">
+          <BrandIllustration name="empty-notes" />
+          <h2>这里还是空的</h2>
+          <p>记录还没开始，点右上角「＋新建」即可。</p>
+        </div>
       ) : (
-        !query.isLoading && !query.error && !sortedItems.length ? (
-          <div className="journal-empty">
-            <BrandIllustration name="empty-notes" />
-            <h2>这里还是空的</h2>
-            <p>记录还没开始，点右上角「＋新建」即可。</p>
-          </div>
-        ) : (
-          !!sortedItems.length && (
-            <div className="personal-list">
-              {sortedItems.map((item) => (
-                <article className="personal-record" key={item.id} data-kind={item.kind}>
-                  <div className="personal-record-main">
-                    {item.kind === "todo" ? (
-                      <input
-                        type="checkbox"
-                        aria-label={`完成待办：${item.content}`}
-                        checked={!!item.completed_at}
-                        disabled={busy}
-                        onChange={async () => {
-                          setBusy(true);
-                          try {
-                            await query.save(
-                              {
-                                ...item,
-                                completed_at: item.completed_at
-                                  ? null
-                                  : new Date().toISOString(),
-                              },
-                              item.id,
-                              true,
-                            );
-                          } catch {
-                            setError("更新失败，请重试");
-                          } finally {
-                            setBusy(false);
-                          }
-                        }}
-                      />
-                    ) : (
-                      <Icon name="notes" />
-                    )}
-                    <div className="personal-record-body">
-                      <p className={item.completed_at ? "is-complete" : ""}>
-                        {item.content}
-                      </p>
-                      <small>
-                        {item.kind === "todo" ? "待办" : "随记"}
-                        {item.due_at
-                          ? " · " + new Date(item.due_at).toLocaleDateString("zh-CN")
-                          : ""}
-                        {item.completed_at ? " · 已完成" : ""}
-                      </small>
-                    </div>
-                  </div>
-                  <div className="personal-record-actions">
-                    <Link
-                      aria-label="编辑"
-                      className="personal-icon-btn"
-                      to={"/memo/edit/" + item.id}
-                    >
-                      <Icon name="pencil" size={17} />
-                    </Link>
-                    <button
-                      type="button"
-                      aria-label="删除"
-                      className="personal-icon-btn"
+        !!sortedItems.length && (
+          <div className="personal-list">
+            {sortedItems.map((item) => (
+              <article
+                className="personal-record"
+                key={item.id}
+                data-kind={item.kind}
+              >
+                <div className="personal-record-main">
+                  {item.kind === "todo" ? (
+                    <input
+                      type="checkbox"
+                      aria-label={`完成待办：${item.content}`}
+                      checked={!!item.completed_at}
                       disabled={busy}
-                      onClick={async () => {
-                        if (!await confirm("删除后无法恢复。","删除这条个人记录？")) return;
+                      onChange={async () => {
                         setBusy(true);
                         try {
-                          await query.remove(item.id);
+                          await query.save(
+                            {
+                              ...item,
+                              completed_at: item.completed_at
+                                ? null
+                                : new Date().toISOString(),
+                            },
+                            item.id,
+                            true,
+                          );
                         } catch {
-                          setError("删除失败，请重试");
+                          setError("更新失败，请重试");
                         } finally {
                           setBusy(false);
                         }
                       }}
-                    >
-                      <Icon name="trash" size={17} />
-                    </button>
+                    />
+                  ) : (
+                    <Icon name="notes" />
+                  )}
+                  <div className="personal-record-body">
+                    <p className={item.completed_at ? "is-complete" : ""}>
+                      {item.content}
+                    </p>
+                    <small>
+                      {item.kind === "todo" ? "待办" : "随记"}
+                      {item.due_at
+                        ? " · " +
+                          new Date(item.due_at).toLocaleDateString("zh-CN")
+                        : ""}
+                      {item.completed_at ? " · 已完成" : ""}
+                    </small>
                   </div>
-                </article>
-              ))}
-            </div>
-          )
+                </div>
+                <div className="personal-record-actions">
+                  <Link
+                    aria-label="编辑"
+                    className="personal-icon-btn"
+                    to={"/memo/edit/" + item.id}
+                  >
+                    <Icon name="pencil" size={17} />
+                  </Link>
+                  <button
+                    type="button"
+                    aria-label="删除"
+                    className="personal-icon-btn"
+                    disabled={busy}
+                    onClick={async () => {
+                      if (
+                        !(await confirm(
+                          "删除后无法恢复。",
+                          "删除这条个人记录？",
+                        ))
+                      )
+                        return;
+                      setBusy(true);
+                      try {
+                        await query.remove(item.id);
+                      } catch {
+                        setError("删除失败，请重试");
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    <Icon name="trash" size={17} />
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
         )
       )}
       {query.hasNextPage && filter !== "advice" && (

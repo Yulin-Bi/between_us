@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { PageIntro, FeatureRow } from "../../components/prototype";
+import { PageIntro, FeatureRow } from "../../components/page-primitives";
 import { renameRelationship, useSpaces, useSpaceMembers } from "./service";
 import { useAdviceSettings, saveAdviceSetting } from "../insights/advice";
 import { avatarCatalog } from "../auth/avatar-catalog";
@@ -10,7 +10,6 @@ import { Invite } from "./invite";
 import { Leave } from "./leave";
 import { themes, useRelationshipTheme, type Theme } from "./theme";
 import { kinds } from "../../lib/domain";
-import { demo } from "../../lib/client";
 import { useSpaceSummary } from "./summary";
 import { Loading } from "../../components/ui/loading";
 export function SpaceSettings({ invite = false }: { invite?: boolean }) {
@@ -44,7 +43,7 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
       setAdviceBusy(false);
     }
   };
-  const needsInvite = demo ? !["garden","home"].includes(id) : summary.data?.members===1;
+  const needsInvite = summary.data?.members === 1;
   if (loading) return <Loading label="正在读取空间" />;
   if (error || !space)
     return (
@@ -78,12 +77,7 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
           <div className="section-heading">
             <h2>空间信息</h2>
           </div>
-          {demo ? (
-            <div className="card">
-              <strong>{space.name}</strong>
-              <p>{kinds[space.type]} · 私人内容各自保管</p>
-            </div>
-          ) : (
+          {
             <form
               className="card form space-name-form"
               onSubmit={async (e) => {
@@ -124,17 +118,18 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
               </label>
               {nameError && <p role="alert">空间改名失败，请重试。</p>}
             </form>
-          )}
+          }
           <div className="section-heading">
             <h2>空间成员</h2>
           </div>
-          {demo ? (
-            <p className="quiet-note">演示模式不读取成员资料。</p>
-          ) : members.data && members.data.length > 0 ? (
+          {members.data && members.data.length > 0 ? (
             <div className="space-members-row">
               {members.data.map((m) => (
                 <span className="space-member" key={m.user_id}>
-                  <img src={avatarCatalog[m.avatar] ?? avatarCatalog[0]} alt="" />
+                  <img
+                    src={avatarCatalog[m.avatar] ?? avatarCatalog[0]}
+                    alt=""
+                  />
                   <span>{m.name}</span>
                 </span>
               ))}
@@ -180,36 +175,34 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
             <label className="permission-row">
               <span>
                 <strong>关系建议</strong>
-                <small>{demo ? "演示模式不可用" : "结合此空间情绪与可用的确认偏好"}</small>
+                <small>{"结合此空间情绪与可用的确认偏好"}</small>
               </span>
               <input
                 type="checkbox"
                 role="switch"
                 aria-label="此空间的关系建议"
                 checked={adviceOn}
-                disabled={demo || adviceBusy || advice.isLoading}
+                disabled={adviceBusy || advice.isLoading}
                 onChange={(e) => void toggleAdvice(e.target.checked)}
               />
             </label>
           </div>
           {adviceError && <p role="alert">建议设置保存失败，请重试。</p>}
-          {needsInvite && <FeatureRow
-            to={"/spaces/" + id + "/invite"}
-            icon="custom"
-            title="邀请另一个人"
-            description="生成邀请，加入需要对方同意"
-          />}
+          {needsInvite && (
+            <FeatureRow
+              to={"/spaces/" + id + "/invite"}
+              icon="custom"
+              title="邀请另一个人"
+              description="生成邀请，加入需要对方同意"
+            />
+          )}
           <FeatureRow
             to="/settings/ai"
             icon="lock"
             title="Mango 权限"
             description="私人分析与关系建议分别管理"
           />
-          {demo ? (
-            <p className="permission-details">演示模式不执行真实退出或删除。</p>
-          ) : (
-            <Leave id={id} />
-          )}
+          {<Leave id={id} />}
         </>
       )}
     </div>

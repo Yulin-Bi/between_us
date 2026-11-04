@@ -20,7 +20,7 @@
 ## 历史
 
 以下迁移曾在 2026-10-24/25 作为临时数据操作混入正式迁移链，2026-10-25
-按 P0-01（doc/PROJECT_REVIEW_2026-10-25.md）移出；东京库已执行过、
+按 P0-01（docs/reports/PROJECT_REVIEW_2026-10-25.md）移出；东京库已执行过、
 效果保留（测试数据即当前状态），本地迁移链已与其对齐（migration repair）：
 
 - `202610240022_clear_replies.sql` —— 清空 wish_card_replies（旧测试数据）

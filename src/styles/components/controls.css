@@ -1,0 +1,271 @@
+/* components/controls: canonical production styles. */
+.sr-only {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+.app-main .back {
+  vertical-align: middle;
+  line-height: 1.3;
+  margin: 0;
+  color: var(--accent);
+}
+.app-main .back svg {
+  flex-shrink: 0;
+  stroke-linecap: round;
+}
+.app-main .prototype-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 43px;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.prototype-feature > svg:last-child {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  vertical-align: middle;
+  transform: none !important;
+}
+.text-action > svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  vertical-align: middle;
+  transform: none !important;
+}
+.entry-action svg {
+  flex-shrink: 0;
+}
+.prototype-feature > svg:last-child {
+  align-self: center;
+  margin-left: auto;
+}
+.app-main a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.app-main button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.pending-invite {
+  background: var(--tint);
+  border: 1px dashed var(--line);
+  border-radius: 18px;
+  padding: 8px 12px;
+  margin: 14px 0;
+}
+.entry-action svg {
+  margin: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-main * {
+    scroll-behavior: auto !important;
+    transition-duration: 0ms !important;
+  }
+  .app-main *::before {
+    scroll-behavior: auto !important;
+    transition-duration: 0ms !important;
+  }
+  .app-main *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0ms !important;
+  }
+}
+.app-main .page-kicker {
+  display: block;
+  line-height: 1.45;
+  font-weight: 750;
+  color: var(--accent);
+}
+.app-main .back {
+  font-size: 0.75rem !important;
+  min-height: 40px;
+  padding: 8px 0;
+}
+.app-main .back svg {
+  flex: 0 0 16px;
+  vertical-align: middle;
+}
+.text-action svg {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  transform: none !important;
+  vertical-align: middle;
+}
+.entry-action svg {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  transform: none !important;
+  vertical-align: middle;
+}
+.app-main .page-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 5px;
+}
+.app-main .page-heading h1 {
+  margin: 0;
+}
+.theme-setting input[role="switch"] {
+  appearance: none !important;
+  position: relative;
+  width: 46px;
+  min-width: 46px;
+  height: 27px;
+  flex: 0 0 46px;
+  border-radius: 20px;
+  cursor: pointer;
+  transition: background 0.18s ease;
+}
+.theme-setting input[role="switch"]::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 19px;
+  height: 19px;
+  background: #fff !important;
+  border-radius: 50%;
+  box-shadow: 0 1px 3px #0002;
+  transition: transform 0.18s ease;
+}
+.theme-setting input[role="switch"]:checked::after {
+  left: 3px !important;
+  transform: translateX(19px);
+}
+.theme-setting input[role="switch"]:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.theme-setting input[role="switch"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .theme-setting input[role="switch"] {
+    transition: none !important;
+  }
+  .theme-setting input[role="switch"]::after {
+    transition: none !important;
+  }
+}
+.app-main .form > label {
+  font-size: 0.85rem;
+  font-weight: 680;
+  line-height: 1.5;
+}
+.app-main .form fieldset > legend {
+  font-size: 0.85rem;
+  font-weight: 680;
+  line-height: 1.5;
+}
+.app-main .form label {
+  font-size: 0.85rem;
+  font-weight: 680;
+  line-height: 1.5;
+}
+.app-main .type-picker legend {
+  font-size: 0.85rem;
+  font-weight: 680;
+  line-height: 1.5;
+}
+.app-main .form input {
+  font-size: 0.89rem;
+  line-height: 1.55;
+}
+.app-main .form textarea {
+  font-size: 0.89rem;
+  line-height: 1.55;
+}
+.app-main .form select {
+  font-size: 0.89rem;
+  line-height: 1.55;
+}
+.app-main .form > label input {
+  margin-top: 8px;
+}
+.app-main .form > label textarea {
+  margin-top: 8px;
+}
+.app-main .page-kicker {
+  font-size: 0.65rem;
+  letter-spacing: 0.15em;
+  text-align: left !important;
+}
+.app-main .back {
+  font-weight: 650;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.app-main .back svg {
+  width: 16px !important;
+  height: 16px !important;
+  transform: none !important;
+}
+.app-main .entry-action svg {
+  width: 16px !important;
+  height: 16px !important;
+  transform: none !important;
+}
+@media (max-width: 900px) {
+  .app-dock.glass-dock-v18 {
+    background: var(--surface-mist) !important;
+    backdrop-filter: blur(23px) saturate(1.45) !important;
+    -webkit-backdrop-filter: blur(23px) saturate(1.45) !important;
+    border: 1px solid rgba(224, 238, 225, 0.58) !important;
+    box-shadow:
+      0 9px 32px rgba(24, 43, 30, 0.13),
+      inset 0 1px 0 rgba(255, 255, 255, 0.46) !important;
+  }
+  .app-dock.glass-dock-v18 a.active {
+    background: var(--surface-sage) !important;
+    border-radius: 22px;
+    color: var(--surface-sage-ink) !important;
+  }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .app-dock.glass-dock-v18 {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: var(--surface) !important;
+  }
+}
+.theme-setting input[role="switch"] {
+  background: #d9dfda !important;
+  border: 1px solid #ccd6cc !important;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.05) !important;
+}
+.theme-setting input[role="switch"]:checked {
+  background: #8da996 !important;
+  border-color: #8da996 !important;
+}
+:root[data-theme="dark"] .theme-setting input[role="switch"] {
+  background: #53635a !important;
+  border-color: #6b776e !important;
+}
+:root[data-theme="dark"] .theme-setting input[role="switch"]:checked {
+  background: #6c927a !important;
+  border-color: #6c927a !important;
+}
+.app-main .theme-setting-row {
+  flex-direction: row;
+  font-weight: 400;
+  line-height: 1.6;
+  cursor: pointer;
+}

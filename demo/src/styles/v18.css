@@ -1,0 +1,1054 @@
+/* 知间 v18 — canonical last-loaded component layout overrides.
+   Keep typography and service interaction behavior unchanged outside these views. */
+:root {
+  --v18-mist: rgba(248, 250, 245, 0.77);
+  --v18-sage: #e6f0e4;
+  --v18-sage-ink: #315f47;
+  --v18-apricot: #f9e9df;
+  --v18-apricot-ink: #945f4d;
+}
+:root[data-theme="dark"] {
+  --v18-mist: rgba(34, 45, 38, 0.79);
+  --v18-sage: #34483a;
+  --v18-sage-ink: #c9e4ce;
+  --v18-apricot: #44342e;
+  --v18-apricot-ink: #f1c6b2;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --v18-mist: rgba(34, 45, 38, 0.79);
+    --v18-sage: #34483a;
+    --v18-sage-ink: #c9e4ce;
+    --v18-apricot: #44342e;
+    --v18-apricot-ink: #f1c6b2;
+  }
+}
+/* Accessible visual rhythm */
+.app-main .form > label,
+.app-main .form fieldset > legend,
+.app-main .form label,
+.app-main .type-picker legend,
+.app-main .card-editor label,
+.app-main .memo-editor-page label {
+  font-size: 0.85rem;
+  font-weight: 680;
+  line-height: 1.5;
+}
+.app-main .form input,
+.app-main .form textarea,
+.app-main .form select {
+  font-size: 0.89rem;
+  line-height: 1.55;
+}
+.app-main .form > label input,
+.app-main .form > label textarea,
+.app-main .memo-editor-page label input,
+.app-main .memo-editor-page label textarea {
+  margin-top: 8px;
+}
+.app-main .page-kicker {
+  font-size: 0.65rem;
+  letter-spacing: 0.15em;
+  text-align: left !important;
+}
+.app-main .back {
+  font-size: 0.77rem;
+  font-weight: 650;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.app-main .back svg,
+.app-main .entry-action svg,
+.app-main .choice-action svg {
+  width: 16px !important;
+  height: 16px !important;
+  transform: none !important;
+}
+/* Auth hero: brand lockup sits on the illustration's upper-left;
+   the strip bleeds edge-to-edge on phones and stays a rounded card on desktop. */
+.auth-frame .app-main {
+  padding-inline: 0 !important;
+  max-width: 460px !important;
+  width: 100%;
+  overflow: visible;
+}
+.auth-frame .app-body {
+  padding-inline: 0 !important;
+  padding-top: var(--safe-top) !important;
+}
+.auth-frame .welcome {
+  margin: 0 auto !important;
+  max-width: none !important;
+  width: 100%;
+  padding: 0 22px calc(34px + var(--safe-bottom)) !important;
+  gap: 0 !important;
+}
+.auth-frame .welcome .auth-artscene {
+  margin: 6px 22px 22px !important;
+  width: auto !important;
+  height: 250px !important;
+  border-radius: 24px !important;
+  background: linear-gradient(
+    165deg,
+    #ede9d9 0%,
+    #e4eadc 66%,
+    var(--bg) 100%
+  ) !important;
+  display: grid !important;
+  place-items: center;
+  overflow: hidden;
+  position: relative;
+  isolation: isolate;
+}
+.auth-frame .welcome .auth-artscene .auth-brand {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 3;
+}
+.auth-frame .welcome .auth-artscene .auth-brand img {
+  height: 28px !important;
+  width: auto !important;
+  max-width: none !important;
+  object-fit: contain !important;
+}
+.auth-frame .welcome .auth-artscene .auth-brand .auth-logo-dark {
+  display: none !important;
+}
+:root[data-theme="dark"]
+  .auth-frame
+  .welcome
+  .auth-artscene
+  .auth-brand
+  .auth-logo-light {
+  display: none !important;
+}
+:root[data-theme="dark"]
+  .auth-frame
+  .welcome
+  .auth-artscene
+  .auth-brand
+  .auth-logo-dark {
+  display: block !important;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"])
+    .auth-frame
+    .welcome
+    .auth-artscene
+    .auth-brand
+    .auth-logo-light {
+    display: none !important;
+  }
+  :root:not([data-theme="light"])
+    .auth-frame
+    .welcome
+    .auth-artscene
+    .auth-brand
+    .auth-logo-dark {
+    display: block !important;
+  }
+}
+.auth-frame .welcome .auth-artscene .dogcat-scene,
+.auth-frame .welcome .auth-artscene img {
+  display: block !important;
+  width: 100% !important;
+  max-width: 360px !important;
+  height: 214px !important;
+  max-height: 100%;
+  object-fit: contain !important;
+  object-position: center center !important;
+  margin: 0 auto !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+}
+/* 插画明暗二选一：日间/夜间版本按配色模式切换。 */
+.auth-frame .welcome .auth-artscene .auth-scene-night {
+  display: none !important;
+}
+/* 新插画满幅铺满整个插画区：3:2 图片与容器比例接近，cover 裁切可忽略。 */
+.auth-frame .welcome .auth-artscene .auth-scene-day,
+.auth-frame .welcome .auth-artscene .auth-scene-night {
+  position: absolute !important;
+  inset: 0 !important;
+  margin: 0 !important;
+  width: 100% !important;
+  max-width: none !important;
+  height: 100% !important;
+  max-height: none !important;
+  object-fit: cover !important;
+  object-position: center center !important;
+}
+:root[data-theme="dark"] .auth-frame .welcome .auth-artscene .auth-scene-day {
+  display: none !important;
+}
+:root[data-theme="dark"] .auth-frame .welcome .auth-artscene .auth-scene-night {
+  display: block !important;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"])
+    .auth-frame
+    .welcome
+    .auth-artscene
+    .auth-scene-day {
+    display: none !important;
+  }
+  :root:not([data-theme="light"])
+    .auth-frame
+    .welcome
+    .auth-artscene
+    .auth-scene-night {
+    display: block !important;
+  }
+}
+.auth-frame .welcome .auth-artscene::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 26%;
+  background: linear-gradient(0deg, var(--bg), transparent) !important;
+  pointer-events: none;
+}
+@media (max-width: 700px) {
+  .auth-frame .welcome .auth-artscene {
+    margin: 0 -22px 22px !important;
+    width: calc(100% + 44px) !important;
+    border-radius: 0 !important;
+  }
+}
+.auth-frame .welcome .page-kicker {
+  margin: 4px 0 9px !important;
+  text-align: left !important;
+}
+.auth-frame .welcome .back {
+  margin: 0 0 13px !important;
+  min-height: 38px;
+}
+.auth-frame .welcome > p {
+  margin: 0 0 20px !important;
+}
+.auth-frame .welcome .auth-inline-actions {
+  display: flex !important;
+  flex-direction: row !important;
+  justify-content: space-between;
+  gap: 12px;
+  white-space: nowrap;
+  width: 100%;
+}
+.auth-frame .welcome .auth-inline-actions > * {
+  margin: 0 !important;
+  font-size: 0.73rem !important;
+}
+:root[data-theme="dark"] .auth-frame .welcome .auth-artscene {
+  background: linear-gradient(
+    165deg,
+    #363e34,
+    #2c3a31 67%,
+    var(--bg) 100%
+  ) !important;
+}
+/* Dock is a Gaussian frosted sheet, not refraction. */
+@media (max-width: 900px) {
+  .app-dock.glass-dock-v18 {
+    background: var(--v18-mist) !important;
+    backdrop-filter: blur(23px) saturate(1.45) !important;
+    -webkit-backdrop-filter: blur(23px) saturate(1.45) !important;
+    border: 1px solid rgba(224, 238, 225, 0.58) !important;
+    box-shadow:
+      0 9px 32px rgba(24, 43, 30, 0.13),
+      inset 0 1px 0 rgba(255, 255, 255, 0.46) !important;
+  }
+  .app-dock.glass-dock-v18 a.active {
+    background: var(--v18-sage) !important;
+    border-radius: 22px;
+    color: var(--v18-sage-ink) !important;
+  }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .app-dock.glass-dock-v18 {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: var(--surface) !important;
+  }
+}
+/* Plus buttons: icon geometry independent of inherited font size. */
+.spaces-page .create-space-button {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 7px;
+  line-height: 1.2 !important;
+  font-size: 0.77rem !important;
+  white-space: nowrap;
+  min-height: 38px;
+  padding: 6px 10px !important;
+  border-radius: 12px;
+}
+.spaces-page .create-space-button svg {
+  width: 17px !important;
+  height: 17px !important;
+  flex: 0 0 17px;
+  display: block;
+  transform: none !important;
+}
+.spaces-page .create-space-tile {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 13px 16px;
+  min-width: 0;
+}
+.spaces-page .create-space-tile .create-plus,
+.spaces-page .create-space-tile .create-plus svg {
+  font-size: 0 !important;
+  line-height: 0 !important;
+  min-height: 0;
+}
+.spaces-page .create-space-tile .create-plus {
+  width: 42px !important;
+  height: 42px !important;
+  min-width: 42px !important;
+  flex: 0 0 42px !important;
+  display: grid !important;
+  place-items: center !important;
+  overflow: hidden;
+}
+.spaces-page .create-space-tile .create-plus svg {
+  width: 22px !important;
+  height: 22px !important;
+  min-width: 22px !important;
+  flex: none;
+}
+/* Space details — left alignment and one 44px icon-chip system for every entry. */
+.space-home .relationship-cover,
+.space-home .relationship-cover * {
+  text-align: left;
+}
+.space-home .relationship-cover p,
+.space-home .relationship-cover .cover-description {
+  margin-inline: 0;
+}
+.space-home .daily-doors {
+  gap: 9px;
+}
+/* Entry chips: 44px tinted squares with 24px Phosphor glyphs (duotone in markup). */
+.app-main .prototype-feature .feature-figure {
+  width: 44px !important;
+  height: 44px !important;
+  min-width: 44px !important;
+  flex: 0 0 44px !important;
+  border-radius: 13px;
+  background: var(--v18-sage);
+  color: var(--v18-sage-ink);
+  display: grid;
+  place-items: center;
+}
+.app-main .prototype-feature .feature-figure svg {
+  width: 24px !important;
+  height: 24px !important;
+}
+.space-home .prototype-feature {
+  padding: 13px 14px;
+  gap: 12px;
+  border-radius: 16px;
+  min-height: 76px;
+}
+.space-home .daily-doors > a {
+  background: var(--surface) !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 16px !important;
+  padding: 13px 14px !important;
+  gap: 12px !important;
+  margin: 0 !important;
+  box-shadow: none !important;
+}
+.space-home .daily-doors strong {
+  font-size: 0.84rem;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.space-home .daily-doors .door-count {
+  margin-left: auto;
+  font-size: 0.62rem;
+  font-weight: 650;
+  color: var(--v18-sage-ink);
+  background: var(--v18-sage);
+  padding: 2.5px 9px;
+  border-radius: 2rem;
+  flex-shrink: 0;
+}
+.space-home .daily-doors small {
+  font-size: 0.68rem;
+  line-height: 1.45;
+}
+.space-home .daily-doors .send-card-link .feature-figure {
+  background: var(--v18-apricot);
+  color: var(--v18-apricot-ink);
+}
+:root[data-theme="dark"] .space-home .daily-doors .feature-figure {
+  background: var(--v18-sage);
+  color: var(--v18-sage-ink);
+}
+:root[data-theme="dark"]
+  .space-home
+  .daily-doors
+  .send-card-link
+  .feature-figure {
+  background: var(--v18-apricot);
+  color: var(--v18-apricot-ink);
+}
+/* Agreements: quiet inset panel rows, same language as the invite-history list. */
+.space-home .agreement-count {
+  font-size: 0.68rem;
+  color: var(--secondary);
+  margin: 0 0 8px;
+}
+.space-home .agreement-overview ul {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+.space-home .agreement-overview li {
+  min-height: 46px;
+  padding-inline: 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.78rem;
+}
+.space-home .agreement-overview li:last-child {
+  border-bottom: 0;
+}
+.space-home .agreement-overview li svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.space-home .agreement-overview li a {
+  min-height: 46px;
+  font-weight: 600;
+}
+.space-home .agreement-empty {
+  align-items: center;
+}
+.space-home .agreement-empty .feature-figure {
+  background: var(--v18-apricot);
+  color: var(--v18-apricot-ink);
+}
+.space-home .agreement-empty .feature-figure svg {
+  width: 24px !important;
+  height: 24px !important;
+}
+:root[data-theme="dark"] .space-home .agreement-empty .feature-figure {
+  background: var(--v18-apricot);
+  color: var(--v18-apricot-ink);
+}
+.space-home .agreement-empty strong {
+  font-size: 0.8rem;
+  font-weight: 650;
+}
+.space-home .agreement-empty p {
+  font-size: 0.68rem;
+  line-height: 1.5;
+  margin: 4px 0 0;
+}
+/* 约定页的条目卡：v15 曾把左右内边距清零导致打勾框贴边，恢复安静卡片语言。 */
+.agreements-page .agreement-list-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 17px;
+  overflow: hidden;
+}
+.agreements-page .agreement-item {
+  padding: 16px 18px;
+  gap: 14px;
+  margin: 0;
+  box-shadow: none;
+  border-radius: 0;
+  border: 0;
+}
+.agreements-page .agreement-item + .agreement-item {
+  border-top: 1px solid var(--line);
+}
+.agreements-page .agreement-item .grow {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.agreements-page .agreement-item strong {
+  font-size: 0.84rem;
+  font-weight: 650;
+  line-height: 1.5;
+}
+.agreements-page .agreement-item .is-complete {
+  color: var(--secondary);
+}
+.agreements-page .agreement-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+/* Personal note editor: no secondary cancel action; titles readable at touch size. */
+.memo-editor-page > .page-intro:empty {
+  display: none;
+}
+.memo-editor-page .form {
+  gap: 18px;
+}
+.memo-editor-page .type-picker {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+.memo-editor-page .type-picker legend {
+  font-size: 0.9rem !important;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+.memo-editor-page .form label {
+  font-size: 0.9rem !important;
+  font-weight: 700;
+}
+.memo-editor-page .segmented {
+  margin: 0;
+}
+.memo-editor-page .form .button.primary {
+  width: 100%;
+  min-height: 48px;
+}
+.dogcat-welcome-source > span {
+  display: none !important;
+}
+/* Cards: no stamp sticker (those belong to review letters); footer is a flow row — date and signature never overlap. */
+.cards-page .sent-card {
+  padding: 15px 14px 17px !important;
+  border-radius: 21px;
+  overflow: visible;
+}
+.cards-page .sent-card .wish-status {
+  margin: 0 0 10px !important;
+  min-height: 32px;
+  gap: 8px;
+  justify-content: space-between;
+}
+.cards-page .sent-card .wish-status .tiny-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1.45;
+  min-width: 0;
+}
+.cards-page .sent-card .wish-status .tiny-label svg {
+  width: 16px;
+  min-width: 16px;
+  height: 16px;
+}
+.cards-page .sent-card .wish-status .pill {
+  max-width: 46%;
+  white-space: normal;
+  line-height: 1.5;
+}
+.cards-page .sent-card .postcard,
+.cards-page .card-preview-panel .postcard {
+  overflow: hidden;
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 22px 17px 16px !important;
+  margin: 0 0 14px !important;
+  border-radius: 18px !important;
+  min-height: 150px !important;
+  box-shadow: none !important;
+  border: 1px solid rgba(80, 104, 83, 0.12) !important;
+}
+.cards-page .sent-card .postcard-plan,
+.cards-page .sent-card .postcard-meet,
+.cards-page .card-preview-panel .postcard-plan {
+  background: var(--v18-sage) !important;
+}
+.cards-page .sent-card .postcard-words,
+.cards-page .card-preview-panel .postcard-words {
+  background: var(--v18-apricot) !important;
+}
+.cards-page .postcard .postcard-message {
+  font-size: 0.91rem !important;
+  line-height: 1.72 !important;
+  min-height: 45px !important;
+  margin: 18px 0 18px !important;
+  padding: 0 !important;
+  max-width: 100% !important;
+  overflow-wrap: anywhere;
+}
+.cards-page .postcard .postcard-top {
+  margin: 0;
+  min-height: 24px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.cards-page .postcard .postcard-top .letter-cap {
+  white-space: nowrap;
+}
+.cards-page .postcard .postcard-top .postcard-date {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.cards-page .postcard .invite-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 16px;
+  font-size: 0.73rem !important;
+  padding-right: 0;
+  margin: -14px 0 2px;
+}
+.cards-page .postcard .invite-meta > div {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1.5;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cards-page .postcard footer {
+  padding: 12px 0 0 !important;
+  margin: 4px 0 0 !important;
+  border-top: 1px solid rgba(72, 101, 75, 0.17);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.63rem !important;
+  line-height: 1.45;
+}
+.cards-page .postcard .postcard-kind {
+  color: var(--secondary);
+  min-width: 0;
+}
+.cards-page .postcard .letter-sign {
+  display: inline-flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  gap: 4px !important;
+  font-size: 0.54rem !important;
+  white-space: nowrap !important;
+  line-height: 1.2 !important;
+  flex-shrink: 0;
+}
+.cards-page .postcard .letter-sign img,
+.cards-page .postcard .letter-sign .mood-sticker {
+  max-width: 40px !important;
+  max-height: 42px !important;
+  height: 42px !important;
+  width: 40px !important;
+  object-fit: contain !important;
+}
+.cards-page .sent-card .wish-actions {
+  display: flex !important;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  width: 100%;
+}
+.cards-page .sent-card .wish-actions .button {
+  flex: 1 1 80px;
+  white-space: normal;
+  min-height: 46px;
+  font-size: 0.72rem;
+  border-radius: 14px;
+  padding: 9px 8px;
+}
+.cards-page .sent-card .wish-actions .button.primary {
+  background: var(--v18-sage) !important;
+  color: var(--v18-sage-ink) !important;
+}
+.cards-page .sent-card .wish-actions .button.outline {
+  background: var(--v18-sage) !important;
+  color: var(--v18-sage-ink) !important;
+  border-color: transparent;
+}
+.accepted-agreement-link {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  border-radius: 15px;
+  background: var(--v18-sage);
+  color: var(--v18-sage-ink);
+  font-size: 0.78rem;
+  font-weight: 700;
+  width: 100%;
+}
+.cards-page .accepted-agreement-link svg:last-child {
+  width: 16px;
+  height: 16px;
+}
+.cards-page .choice-card {
+  transition:
+    box-shadow 0.18s ease,
+    transform 0.18s ease !important;
+  transform: translateY(0);
+  will-change: transform;
+}
+.cards-page .choice-card:is(:hover, :focus-visible) {
+  transform: translateY(-5px);
+  box-shadow: 0 12px 24px rgba(32, 61, 44, 0.16) !important;
+}
+.cards-page .choice-card:active {
+  transform: translateY(-2px);
+}
+.cards-page .note-choice .choice-action {
+  color: var(--v18-apricot-ink) !important;
+}
+.cards-page .invite-choice .choice-action {
+  color: var(--v18-sage-ink) !important;
+}
+/* 小邀请的时间地点输入：比正文输入小一档，视觉更轻；白底与页面底色区分。 */
+.cards-page .compose-meta-grid input {
+  font-size: 0.8rem;
+  background: var(--surface);
+}
+.cards-page .compose-meta-grid {
+  gap: 8px;
+}
+.card-compose-page .compose-meta-grid label {
+  font-size: 0.72rem;
+}
+/* Invitation acceptance: quiet, safe call-to-action. */
+.join-panel.join-v18 {
+  width: 100%;
+  max-width: 500px;
+  margin: 0 auto;
+  padding: 26px 20px 40px;
+  gap: 0;
+  align-items: stretch;
+}
+.join-panel.join-v18 .page-kicker {
+  margin: 0 0 15px !important;
+}
+.join-panel .join-visual {
+  background: linear-gradient(165deg, #e9eee1, #f6f5ec);
+  border-radius: 24px;
+  min-height: 212px;
+  padding: 12px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  margin: 0 0 26px;
+}
+.join-panel .join-visual .brand-illustration,
+.join-panel .join-visual img {
+  width: 100% !important;
+  max-width: 260px !important;
+  height: 188px !important;
+  object-fit: contain;
+  margin: 0 auto !important;
+}
+.join-panel.join-v18 h1 {
+  font-size: 1.8rem;
+  line-height: 1.37;
+  margin: 0 0 12px;
+}
+.join-panel.join-v18 .join-subtitle {
+  font-size: 0.88rem;
+  line-height: 1.7;
+  margin: 0 0 23px;
+}
+.join-panel .join-assurance {
+  background: var(--v18-sage);
+  padding: 18px;
+  border-radius: 17px;
+  display: grid;
+  gap: 8px;
+  line-height: 1.7;
+  margin: 0 0 20px;
+}
+.join-panel .join-assurance strong {
+  font-size: 0.9rem;
+  color: var(--v18-sage-ink);
+}
+.join-panel .join-assurance span {
+  font-size: 0.77rem;
+  color: var(--secondary);
+}
+.join-panel .button {
+  width: 100%;
+  margin: 5px 0;
+}
+.join-panel .join-decline {
+  align-self: center;
+  font-size: 0.8rem;
+  line-height: 1.6;
+  padding: 15px;
+  color: var(--secondary);
+}
+/* Space close as a feature row, with built-in explicit confirmation. */
+.space-leave-section {
+  margin: 12px 0 26px;
+}
+.space-leave-row {
+  display: flex !important;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  padding: 13px 14px !important;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  width: 100%;
+  color: var(--text);
+  min-height: 76px;
+  cursor: pointer;
+}
+.space-leave-row .feature-figure {
+  width: 44px !important;
+  height: 44px !important;
+  min-width: 44px !important;
+  flex: 0 0 44px !important;
+  border-radius: 13px;
+  display: grid;
+  place-items: center;
+}
+.app-main .prototype-feature.space-leave-row .feature-figure {
+  background: var(--v18-apricot);
+  color: var(--v18-apricot-ink);
+}
+.app-main .prototype-feature.space-leave-row .feature-figure svg {
+  width: 24px !important;
+  height: 24px !important;
+}
+.space-leave-row strong {
+  font-size: 0.84rem;
+}
+.space-leave-row small {
+  font-size: 0.68rem;
+  line-height: 1.45;
+  color: var(--secondary);
+}
+.space-leave-row > svg:last-child {
+  margin-left: auto;
+  width: 16px;
+  height: 16px;
+  color: var(--secondary);
+}
+/* 空间设置：名称行内保存（grid 两列，物理上不换行）+ 成员展示 */
+.space-name-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+/* 提高优先级，压过 .app-main .form > label input 的 8px 上外边距。 */
+.app-main .form .space-name-row input {
+  width: 100%;
+  min-width: 0;
+  height: 48px;
+  margin: 0;
+}
+.space-name-row .space-name-save {
+  height: 48px;
+  min-height: 48px;
+  padding: 9px 20px;
+  white-space: nowrap;
+}
+.space-members-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin: 2px 0 4px;
+}
+.space-member {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 15px 5px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+}
+.space-member img {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  object-fit: contain;
+  background: var(--tint);
+}
+.space-member span {
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: var(--text);
+}
+/* Privacy: one consistent family of action cards. */
+.privacy-management-copy {
+  font-size: 0.78rem !important;
+  line-height: 1.7;
+  margin: 0 0 10px;
+}
+.privacy-actions-group {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin: 0 0 24px !important;
+}
+.privacy-actions-group .privacy-action-card,
+.privacy-actions-group .privacy-signout {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  gap: 12px;
+  padding: 13px 14px !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 16px !important;
+  background: var(--surface) !important;
+  box-shadow: none !important;
+  color: var(--text) !important;
+  min-height: 76px;
+  margin: 0 !important;
+}
+.privacy-actions-group .privacy-action-symbol {
+  width: 44px !important;
+  height: 44px !important;
+  min-width: 44px;
+  background: var(--v18-sage) !important;
+  color: var(--v18-sage-ink);
+  border-radius: 13px;
+  display: grid;
+  place-items: center;
+}
+.privacy-actions-group .privacy-action-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+.privacy-actions-group .privacy-action-copy strong {
+  font-size: 0.84rem;
+  color: var(--text);
+}
+.privacy-actions-group .privacy-action-copy small {
+  font-size: 0.68rem;
+  line-height: 1.45;
+  color: var(--secondary);
+}
+.privacy-actions-group .privacy-action-card > svg:last-child {
+  width: 16px;
+  height: 16px;
+  color: var(--secondary);
+}
+.privacy-actions-group .privacy-action-card.danger .privacy-action-symbol {
+  background: var(--v18-apricot) !important;
+  color: var(--v18-apricot-ink);
+}
+/* Shift switch tracks away from jarring saturated green. */
+.permission-row input[role="switch"],
+.theme-setting input[role="switch"] {
+  background: #d9dfda !important;
+  border: 1px solid #ccd6cc !important;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.05) !important;
+}
+.permission-row input[role="switch"]:checked,
+.theme-setting input[role="switch"]:checked {
+  background: #8da996 !important;
+  border-color: #8da996 !important;
+}
+:root[data-theme="dark"] .permission-row input[role="switch"],
+:root[data-theme="dark"] .theme-setting input[role="switch"] {
+  background: #53635a !important;
+  border-color: #6b776e !important;
+}
+:root[data-theme="dark"] .permission-row input[role="switch"]:checked,
+:root[data-theme="dark"] .theme-setting input[role="switch"]:checked {
+  background: #6c927a !important;
+  border-color: #6c927a !important;
+}
+/* 外观：直接复用 .prototype-feature 的卡片尺寸（padding / 圆角 / 图标块），
+   这里只补 <label> 需要的横向排列与指针，保证和上方入口卡完全等宽等高。 */
+.app-main .theme-setting-row {
+  flex-direction: row;
+  font-weight: 400;
+  line-height: 1.6;
+  cursor: pointer;
+}
+@media (max-width: 370px) {
+  .auth-frame .welcome {
+    padding-inline: 16px !important;
+  }
+  .auth-frame .welcome .auth-artscene {
+    margin-inline: -16px !important;
+    width: calc(100% + 32px) !important;
+    height: 219px !important;
+  }
+  .auth-frame .welcome .auth-artscene img {
+    height: 186px !important;
+  }
+  .cards-page .sent-card {
+    padding: 12px !important;
+  }
+  .cards-page .sent-card .wish-actions .button {
+    font-size: 0.69rem;
+  }
+  .cards-page .postcard .letter-sign img,
+  .cards-page .postcard .letter-sign .mood-sticker {
+    width: 34px !important;
+    height: 36px !important;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cards-page .choice-card {
+    transition: none !important;
+    transform: none !important;
+  }
+}
+/* The privacy authorization entry uses the same card language as the three actions below it. */
+.app-main .privacy-explainer ~ .prototype-feature {
+  padding: 13px 14px !important;
+  gap: 12px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  min-height: 76px;
+  margin: 10px 0 9px;
+  box-shadow: none;
+}
+.app-main .privacy-explainer ~ .prototype-feature .feature-figure {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  border-radius: 13px;
+  background: var(--v18-sage);
+  color: var(--v18-sage-ink);
+  display: grid;
+  place-items: center;
+}
+.app-main .privacy-explainer ~ .prototype-feature strong {
+  font-size: 0.84rem;
+}
+.app-main .privacy-explainer ~ .prototype-feature small {
+  font-size: 0.68rem;
+  line-height: 1.45;
+}
+.app-main .spaces-page .create-space-button:hover,
+.app-main .spaces-page .create-space-button:focus-visible {
+  background: var(--v18-sage);
+  color: var(--v18-sage-ink);
+}
+.space-home .cover-detail .cover-copy,
+.space-home .cover-detail .cover-description {
+  margin-left: 0 !important;
+  padding-left: 0 !important;
+  text-align: left !important;
+  align-self: flex-start;
+}
+:root[data-theme="dark"] .join-panel .join-visual {
+  background: linear-gradient(165deg, #34483b, #293b2f);
+}

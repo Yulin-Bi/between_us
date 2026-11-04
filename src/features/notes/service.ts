@@ -1,10 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { useApp } from "../../app/provider";
-import { demo } from "../../lib/client";
 import { requireClient } from "../../lib/api";
 import { noteInput } from "../../lib/domain";
-import { saveNote } from "../demo/service";
 const schema = z.array(
   noteInput.extend({
     content: z.string(),
@@ -14,7 +12,7 @@ const schema = z.array(
   }),
 );
 export function useNotes(id: string) {
-  const { data, update, user } = useApp();
+  const { user } = useApp();
   const client = useQueryClient();
   const key = ["notes", user, id];
   const refresh = () =>
@@ -29,7 +27,7 @@ export function useNotes(id: string) {
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
   const query = useQuery({
     queryKey: key,
-    enabled: !demo && !!user && validId,
+    enabled: !!user && validId,
     queryFn: async () => {
       const { data, error } = await requireClient()
         .from("private_notes")
@@ -42,17 +40,11 @@ export function useNotes(id: string) {
     },
   });
   return {
-    notes: demo
-      ? data.notes.filter((n) => n.relationship_id === id)
-      : (query.data ?? []),
+    notes: query.data ?? [],
     loading: query.isLoading,
     error: query.error,
     save: async (input: unknown, noteId?: string) => {
       const value = noteInput.parse(input);
-      if (demo) {
-        update(saveNote(data, id, value, noteId));
-        return;
-      }
       const db = requireClient();
       const { error } = noteId
         ? await db
@@ -68,15 +60,6 @@ export function useNotes(id: string) {
       await refresh();
     },
     remove: async (noteId: string) => {
-      if (demo) {
-        update({
-          ...data,
-          notes: data.notes.filter(
-            (n) => n.id !== noteId || n.relationship_id !== id,
-          ),
-        });
-        return;
-      }
       const { error } = await requireClient()
         .from("private_notes")
         .delete()

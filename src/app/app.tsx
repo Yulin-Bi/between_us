@@ -8,11 +8,14 @@ import {
 } from "react-router-dom";
 import React from "react";
 import { Provider, useApp } from "./provider";
-
 /** 调试用错误边界：捕获渲染错误并显示，代替空白页。 */
 class DebugErrorBoundary extends React.Component<
-  { children: React.ReactNode },
-  { error: Error | null }
+  {
+    children: React.ReactNode;
+  },
+  {
+    error: Error | null;
+  }
 > {
   state = { error: null as Error | null };
   static getDerivedStateFromError(error: Error) {
@@ -50,8 +53,6 @@ import { Layout } from "../components/app-shell";
 import { ConfirmationProvider } from "../components/confirmation";
 import { Spaces, SpaceHome } from "../features/spaces/hub";
 import { Notes } from "../features/notes/page";
-import { Assistant } from "../features/assistant/page";
-import { Negotiations, Negotiation } from "../features/negotiation/pages";
 import {
   Welcome,
   PasswordReset,
@@ -59,13 +60,9 @@ import {
   PrivacyPage,
   ProfilePage,
 } from "../features/auth/pages";
-import {
-  CloudNegotiations,
-  CloudNegotiation,
-} from "../features/negotiation/cloud";
-import { CloudAssistant } from "../features/assistant/cloud";
+import { Negotiations, Negotiation } from "../features/negotiation/pages";
+import { Assistant } from "../features/assistant/page";
 import { Join } from "../features/spaces/invite";
-import { demo } from "../lib/client";
 import { Cards, CardComposer } from "../features/cards/page";
 import { AgreementsPage } from "../features/cards/agreement-page";
 import { PersonalHub } from "../features/memo/page";
@@ -76,17 +73,28 @@ import { FeedbackPage } from "../features/auth/feedback";
 import { Guide } from "../features/auth/guide";
 import { ReviewsPage, LifeCalendar } from "../features/reviews/pages";
 import { Loading } from "../components/ui/loading";
-import { PersonalMemoryPage, PreferencesPage, PortraitPage, PreferenceOnboarding } from "../features/memory/pages";
+import {
+  PersonalMemoryPage,
+  PreferencesPage,
+  PortraitPage,
+  PreferenceOnboarding,
+} from "../features/memory/pages";
 import { MemoryDetailPage } from "../features/memory/detail-page";
 import { SharedMemoryPage } from "../features/memory/shared-page";
-import { SpaceMemoriesPage, LegacySharedMemoryRedirect } from "../features/memory/spaces-page";
+import {
+  SpaceMemoriesPage,
+  LegacySharedMemoryRedirect,
+} from "../features/memory/spaces-page";
 function Guard() {
   const { user, loading } = useApp();
   const location = useLocation();
   return loading ? (
     <Loading label="正在恢复登录" />
-  ) : user || demo ? (
-    <><Outlet /><PreferenceOnboarding /></>
+  ) : user ? (
+    <>
+      <Outlet />
+      <PreferenceOnboarding />
+    </>
   ) : (
     <Navigate
       to="/welcome"
@@ -109,11 +117,14 @@ export function App() {
               <Route element={<Guard />}>
                 <Route path="/join" element={<Join />} />
                 <Route path="/spaces" element={<Spaces />} />
-                <Route path="/memo" element={
-                  <DebugErrorBoundary>
-                    <PersonalHub />
-                  </DebugErrorBoundary>
-                } />
+                <Route
+                  path="/memo"
+                  element={
+                    <DebugErrorBoundary>
+                      <PersonalHub />
+                    </DebugErrorBoundary>
+                  }
+                />
                 <Route path="/memo/new" element={<MemoEditor />} />
                 <Route path="/memo/edit/:itemId" element={<MemoEditor />} />
                 <Route path="/spaces/:id" element={<SpaceHome />} />
@@ -135,26 +146,14 @@ export function App() {
                 />
                 <Route
                   path="/spaces/:id/negotiations/new"
-                  element={
-                    demo ? (
-                      <Negotiations compose />
-                    ) : (
-                      <CloudNegotiations compose />
-                    )
-                  }
+                  element={<Negotiations compose />}
                 />
-                <Route
-                  path="/spaces/:id/assistant"
-                  element={demo ? <Assistant /> : <CloudAssistant />}
-                />
+                <Route path="/spaces/:id/assistant" element={<Assistant />} />
                 <Route
                   path="/spaces/:id/negotiations"
-                  element={demo ? <Negotiations /> : <CloudNegotiations />}
+                  element={<Negotiations />}
                 />
-                <Route
-                  path="/negotiations/:id"
-                  element={demo ? <Negotiation /> : <CloudNegotiation />}
-                />
+                <Route path="/negotiations/:id" element={<Negotiation />} />
                 <Route path="/spaces/:id/tasks" element={<AgreementsPage />} />
                 <Route path="/settings" element={<Settings />} />
                 <Route path="/guide" element={<Guide />} />
@@ -167,14 +166,38 @@ export function App() {
                 <Route path="/settings/feedback" element={<FeedbackPage />} />
                 <Route path="/settings/privacy" element={<PrivacyPage />} />
                 <Route path="/settings/profile" element={<ProfilePage />} />
-                <Route path="/settings/memory" element={<PersonalMemoryPage />} />
-                <Route path="/settings/memory/spaces" element={<SpaceMemoriesPage />} />
-                <Route path="/settings/memory/spaces/:id" element={<SharedMemoryPage />} />
-                <Route path="/spaces/:id/memory" element={<LegacySharedMemoryRedirect />} />
-                <Route path="/settings/memory/preferences" element={<PreferencesPage />} />
-                <Route path="/settings/memory/portrait" element={<PortraitPage />} />
-                <Route path="/settings/memory/portrait/:memoryId" element={<MemoryDetailPage />} />
-                <Route path="/settings/memory/spaces/:id/:memoryId" element={<MemoryDetailPage shared />} />
+                <Route
+                  path="/settings/memory"
+                  element={<PersonalMemoryPage />}
+                />
+                <Route
+                  path="/settings/memory/spaces"
+                  element={<SpaceMemoriesPage />}
+                />
+                <Route
+                  path="/settings/memory/spaces/:id"
+                  element={<SharedMemoryPage />}
+                />
+                <Route
+                  path="/spaces/:id/memory"
+                  element={<LegacySharedMemoryRedirect />}
+                />
+                <Route
+                  path="/settings/memory/preferences"
+                  element={<PreferencesPage />}
+                />
+                <Route
+                  path="/settings/memory/portrait"
+                  element={<PortraitPage />}
+                />
+                <Route
+                  path="/settings/memory/portrait/:memoryId"
+                  element={<MemoryDetailPage />}
+                />
+                <Route
+                  path="/settings/memory/spaces/:id/:memoryId"
+                  element={<MemoryDetailPage shared />}
+                />
               </Route>
               <Route path="/" element={<Navigate to="/spaces" replace />} />
               <Route

@@ -2,7 +2,6 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { invoke } from "../../lib/api";
-import { demo } from "../../lib/client";
 import { useConfirm } from "../../components/confirmation";
 import { Icon } from "../../components/ui/icons";
 export function Leave({ id }: { id: string }) {
@@ -10,7 +9,7 @@ export function Leave({ id }: { id: string }) {
   const navigate = useNavigate();
   const client = useQueryClient();
   const [error, setError] = useState("");
-  return demo ? null : (
+  return (
     <section className="space-leave-section">
       <button
         type="button"

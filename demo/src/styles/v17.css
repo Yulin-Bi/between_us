@@ -1,0 +1,725 @@
+/* 知间 v17 — final presentation layer. Does not modify API, state, RLS or permissions. */
+:root {
+  --v17-soft-green: #e8f0e6;
+  --v17-soft-peach: #f7ece6;
+  --v17-neutral-switch: #d6dfd8;
+}
+:root[data-theme="dark"] {
+  --v17-soft-green: #29372e;
+  --v17-soft-peach: #3a302d;
+  --v17-neutral-switch: #536358;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --v17-soft-green: #29372e;
+    --v17-soft-peach: #3a302d;
+    --v17-neutral-switch: #536358;
+  }
+}
+.app-main .page-kicker {
+  display: block;
+  font-size: 0.64rem;
+  letter-spacing: 0.16em;
+  line-height: 1.45;
+  font-weight: 750;
+  text-align: left;
+  color: var(--accent);
+}
+.app-main .back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem !important;
+  font-weight: 650;
+  min-height: 40px;
+  padding: 8px 0;
+  text-decoration: none;
+}
+.app-main .back svg,
+.text-action svg,
+.entry-action svg,
+.choice-action svg {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  transform: none !important;
+  vertical-align: middle;
+}
+.app-main .page-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 5px;
+}
+.app-main .page-heading h1 {
+  margin: 0;
+}
+
+/* Header + art behave as a single illustrated strip fading into the paper. */
+.auth-frame .app-header {
+  padding-inline: 22px;
+}
+.auth-frame .app-main {
+  max-width: 460px;
+  padding-inline: 20px;
+}
+.welcome {
+  padding-bottom: calc(32px + var(--safe-bottom));
+}
+.welcome .auth-artscene {
+  position: relative;
+  height: 228px;
+  margin: 0 -20px 19px;
+  border-radius: 0;
+  background: #ebe9db;
+  overflow: hidden;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.welcome .auth-artscene::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 38%;
+  background: linear-gradient(to bottom, transparent, var(--bg));
+  z-index: 2;
+  pointer-events: none;
+}
+.welcome .auth-artscene .dogcat-scene,
+.welcome .auth-artscene img {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: 222px;
+  object-fit: contain;
+  mix-blend-mode: normal;
+}
+.welcome .page-kicker {
+  margin: 7px 0 11px;
+  text-align: left !important;
+}
+.welcome .back {
+  margin: 0 0 12px;
+}
+.welcome h1 {
+  font-size: 1.78rem !important;
+  line-height: 1.34 !important;
+  letter-spacing: -0.035em;
+  margin: 0 0 12px !important;
+}
+.welcome > p {
+  margin: 0 0 22px !important;
+  font-size: 0.8rem;
+  line-height: 1.7;
+}
+.welcome .form {
+  gap: 11px;
+}
+.welcome .form > .button {
+  min-height: 46px;
+  margin: 5px 0 0;
+}
+.welcome .auth-inline-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin: 5px 0 8px;
+}
+.welcome .auth-inline-actions > .auth-text-action {
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+:root[data-theme="dark"] .welcome .auth-artscene {
+  background: #33392f;
+}
+
+/* List space affordance + shared icons. Prevent inherited font from inflating the plus. */
+.spaces-page .create-space-tile {
+  min-height: 83px;
+  padding: 14px 16px;
+  border: 1px dashed var(--line);
+  border-radius: 19px;
+  background: var(--surface);
+}
+.spaces-page .create-space-tile .create-plus {
+  width: 43px;
+  height: 43px;
+  flex: 0 0 43px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0 !important;
+  line-height: 0 !important;
+}
+.spaces-page .create-space-tile .create-plus svg {
+  width: 22px !important;
+  height: 22px !important;
+  max-width: 22px !important;
+  display: block;
+  flex: none;
+}
+.space-home > .prototype-top {
+  min-height: 42px;
+  align-items: center;
+  margin-bottom: 9px;
+}
+.space-home .daily-doors {
+  display: grid;
+  gap: 9px;
+  margin: 8px 0 16px;
+}
+.space-home .daily-doors > a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 76px;
+  margin: 0;
+  padding: 12px 14px;
+}
+.space-home .daily-doors .feature-figure,
+.space-home .agreement-empty .feature-figure {
+  width: 44px !important;
+  height: 44px !important;
+  min-width: 44px;
+  flex: 0 0 44px;
+  border-radius: 13px;
+  display: grid;
+  place-items: center;
+}
+.space-home .daily-doors .feature-figure > *,
+.space-home .daily-doors .feature-figure img,
+.space-home .daily-doors .feature-figure svg {
+  width: 27px !important;
+  height: 27px !important;
+  max-width: 27px;
+  max-height: 27px;
+  object-fit: contain;
+}
+.space-home .agreement-empty > svg,
+.space-home .agreement-empty img,
+.space-home .agreement-empty .feature-icon {
+  width: 34px !important;
+  height: 34px !important;
+  flex-shrink: 0;
+  object-fit: contain;
+}
+
+/* Card inbox: one well-aligned wrapper, no duplicated action under every card. */
+.cards-page .sent-card {
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  box-shadow: none;
+  padding: 14px 13px;
+  margin: 11px 0 16px;
+  overflow: hidden;
+}
+.cards-page .sent-card .wish-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px;
+  margin: 0 0 8px;
+  min-width: 0;
+}
+.cards-page .sent-card .wish-status .tiny-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 0.71rem;
+  overflow-wrap: anywhere;
+}
+.cards-page .sent-card .wish-status .pill {
+  flex-shrink: 0;
+  max-width: 50%;
+  text-align: center;
+  font-size: 0.63rem;
+}
+.cards-page .sent-card .card-type-tag {
+  margin: 8px 0 11px;
+  font-size: 0.7rem;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cards-page .sent-card .postcard {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin: 0 0 12px;
+  padding: 17px 16px 74px;
+  border-radius: 16px;
+  min-height: 178px;
+  overflow: hidden;
+  position: relative;
+  border: 1px solid rgba(55, 94, 69, 0.08);
+  box-shadow: none;
+}
+.cards-page .sent-card .postcard-plan,
+.cards-page .sent-card .postcard-meet {
+  background: var(--v17-soft-green);
+  border-left: 0;
+  border-top: 0;
+  color: var(--text);
+}
+.cards-page .sent-card .postcard-words {
+  background: var(--v17-soft-peach);
+  border-left: 0;
+  border-top: 0;
+  color: var(--text);
+}
+.cards-page .postcard .letter-cap {
+  font-size: 0.59rem;
+  letter-spacing: 0.11em;
+}
+.cards-page .postcard .postcard-message {
+  font-size: 0.86rem;
+  line-height: 1.75;
+  margin: 19px 0 13px;
+  min-height: 0;
+  overflow-wrap: anywhere;
+}
+.cards-page .postcard .invite-meta {
+  font-size: 0.69rem;
+  gap: 5px;
+  display: grid;
+}
+.cards-page .postcard footer {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  padding: 10px 83px 0 0;
+  font-size: 0.6rem;
+  line-height: 1.5;
+  color: var(--secondary);
+  min-height: 31px;
+}
+.cards-page .postcard .letter-sign {
+  position: absolute;
+  right: 10px;
+  bottom: 9px;
+  width: 70px;
+  max-width: 70px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0;
+  z-index: 1;
+  font-size: 0.56rem;
+  color: var(--secondary);
+}
+.cards-page .postcard .letter-sign img,
+.cards-page .postcard .letter-sign .mood-sticker {
+  max-width: 45px !important;
+  max-height: 43px !important;
+  width: 45px !important;
+  height: 43px !important;
+  object-fit: contain;
+}
+.cards-page .sent-card .wish-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  margin-top: 5px;
+}
+.cards-page .sent-card .wish-actions .button {
+  padding: 9px 7px;
+  min-height: 42px;
+  white-space: normal;
+  font-size: 0.68rem;
+  line-height: 1.4;
+}
+.cards-page .sent-card .wish-actions .button:nth-child(2) {
+  background: var(--v17-soft-green);
+  color: var(--accent);
+  border: 0;
+}
+.cards-page .cards-agreement-footer {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 3px 0 12px;
+  color: var(--accent);
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+.cards-page .choice-card.note-choice {
+  background: var(--v17-soft-peach);
+  border-color: transparent;
+}
+.cards-page .choice-card.invite-choice {
+  background: var(--v17-soft-green);
+  border-color: transparent;
+}
+.cards-page .doodle-choices .choice-doodle {
+  height: 103px;
+  min-height: 103px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cards-page .doodle-choices .choice-doodle .dogcat-scene {
+  max-width: 100%;
+  height: 100px !important;
+  max-height: 100px !important;
+  object-fit: contain;
+}
+.cards-page .card-compose-page .postcard,
+.cards-page.card-compose-page .postcard {
+  max-width: 100%;
+}
+
+/* Discussions and chat: primary reading/writing first, avoid permission-wall styling. */
+.negotiation-page .negotiation-stage h2 {
+  font-size: 0.94rem;
+  margin-bottom: 10px;
+}
+.negotiation-page .negotiation-stage label {
+  font-size: 0.78rem;
+}
+.negotiation-page .negotiation-sharing-hint {
+  font-size: 0.7rem;
+  line-height: 1.65;
+  color: var(--secondary);
+  margin: 10px 0 4px;
+}
+.negotiation-page .negotiation-stage textarea {
+  min-height: 145px;
+  font-size: 0.85rem;
+  line-height: 1.7;
+}
+.negotiation-page .negotiation-stage .button:not(.ghost) {
+  background: var(--v17-soft-green);
+  color: var(--accent);
+  border: 1px solid transparent;
+}
+.assistant-page .chat-composer {
+  gap: 10px;
+}
+.assistant-page .chat-composer textarea {
+  min-height: 105px;
+}
+.assistant-page .chat-composer > .button,
+.assistant-page .chat-composer button[type="submit"] {
+  width: 100%;
+  min-height: 45px;
+}
+.assistant-page .chat-composer small {
+  font-size: 0.66rem;
+  line-height: 1.65;
+  color: var(--secondary);
+}
+
+/* Form actions + profile identity. */
+.profile-page .profile-editor .profile-save-button {
+  display: flex;
+  width: 100%;
+  min-height: 46px;
+  justify-content: center;
+  align-items: center;
+  background: var(--v17-soft-green);
+  color: var(--accent);
+  border: 1px solid transparent;
+  border-radius: 13px;
+  margin-top: 11px;
+}
+
+/* Review letters: first invitation is in history, not a fabricated AI result. */
+.reviews-page > .page-kicker,
+.life-calendar > .page-kicker {
+  margin: 16px 0 8px;
+}
+.reviews-page .review-postcard.first-letter {
+  padding-bottom: 83px;
+}
+.reviews-page .first-letter-note {
+  font-size: 0.82rem;
+  line-height: 1.8;
+  color: var(--text);
+  margin: 12px 0;
+  padding: 13px;
+  background: var(--v17-soft-green);
+  border-radius: 12px;
+}
+.reviews-page .review-history {
+  margin: 23px 0;
+}
+.reviews-page .review-history-row[aria-current="true"] {
+  background: var(--v17-soft-green);
+  border-radius: 10px;
+  padding-left: 10px;
+  padding-right: 10px;
+}
+.reviews-page .review-permission-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 44px;
+  margin: 20px 0 12px;
+  background: var(--v17-soft-green);
+  color: var(--accent);
+  border: 0;
+  border-radius: 13px;
+}
+.reviews-page .review-empty {
+  margin-top: 16px;
+  padding: 23px 16px;
+}
+.reviews-page .review-empty > .dogcat-scene {
+  width: 130px;
+  height: 130px;
+  margin: 0 auto 12px;
+  object-fit: contain;
+}
+.reviews-page .review-empty h2 {
+  font-size: 1rem;
+}
+.review-entrypoints .review-entry-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.review-entrypoints .review-door {
+  position: relative;
+  min-width: 0;
+  min-height: 206px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  padding: 15px 13px 12px 13px;
+  overflow: hidden;
+}
+.review-entrypoints .review-door > .review-eyebrow {
+  margin: 0 0 5px;
+  flex: none;
+}
+.review-entrypoints .review-door > strong {
+  font-family: inherit !important;
+  font-size: 0.92rem !important;
+  line-height: 1.4;
+  font-weight: 740;
+}
+.review-entrypoints .review-door > small:not(.review-eyebrow) {
+  font-size: 0.69rem;
+  line-height: 1.5;
+}
+.review-entrypoints .review-door > .dogcat-scene {
+  display: block;
+  width: 100px !important;
+  height: 80px !important;
+  max-width: 100%;
+  margin: auto auto 0;
+  object-fit: contain;
+}
+.review-entrypoints .review-door .entry-action {
+  margin: 0;
+  padding-top: 2px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  line-height: 1.4;
+  font-size: 0.68rem;
+}
+.review-entrypoints .calendar-door {
+  display: flex;
+  min-height: 132px;
+  align-items: center;
+  gap: 8px;
+}
+.review-entrypoints .calendar-door strong {
+  font-family: inherit !important;
+  font-size: 0.92rem !important;
+  font-weight: 740;
+}
+.review-entrypoints .calendar-door > .dogcat-scene {
+  width: 97px !important;
+  height: 100px !important;
+  object-fit: contain;
+  flex: none;
+}
+.review-entrypoints .entry-action svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  display: block;
+  transform: none !important;
+}
+.life-calendar .calendar-grid button[aria-pressed="true"] {
+  background: var(--v17-soft-green);
+  color: var(--accent);
+}
+
+/* One neutral switch system: no permanent bright-green switch backgrounds. */
+.permission-row input[role="switch"],
+.theme-setting input[role="switch"] {
+  appearance: none !important;
+  position: relative;
+  width: 46px;
+  min-width: 46px;
+  height: 27px;
+  flex: 0 0 46px;
+  border: 1px solid var(--line) !important;
+  border-radius: 20px;
+  background: var(--v17-neutral-switch) !important;
+  box-shadow: none !important;
+  cursor: pointer;
+  transition: background 0.18s ease;
+}
+.permission-row input[role="switch"]::after,
+.theme-setting input[role="switch"]::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 19px;
+  height: 19px;
+  background: #fff !important;
+  border-radius: 50%;
+  box-shadow: 0 1px 3px #0002;
+  transition: transform 0.18s ease;
+}
+.permission-row input[role="switch"]:checked,
+.theme-setting input[role="switch"]:checked {
+  background: #719a7d !important;
+  border-color: #719a7d !important;
+}
+.permission-row input[role="switch"]:checked::after,
+.theme-setting input[role="switch"]:checked::after {
+  left: 3px !important;
+  transform: translateX(19px);
+}
+.permission-row input[role="switch"]:disabled,
+.theme-setting input[role="switch"]:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.permission-row input[role="switch"]:focus-visible,
+.theme-setting input[role="switch"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* Privacy actions same visual grammar as authorization settings. */
+.privacy-actions-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.privacy-actions-group > h2 {
+  margin-bottom: 3px;
+}
+.privacy-action-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  padding: 13px 14px;
+  min-height: 76px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 17px;
+  box-shadow: none;
+  color: var(--text);
+  cursor: pointer;
+}
+.privacy-action-symbol {
+  display: grid;
+  place-items: center;
+  flex: 0 0 43px;
+  width: 43px;
+  height: 43px;
+  border-radius: 13px;
+  background: var(--v17-soft-green);
+  color: var(--accent);
+}
+.privacy-action-card.danger .privacy-action-symbol {
+  background: var(--v17-soft-peach);
+}
+.privacy-action-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.privacy-action-copy strong {
+  font-size: 0.84rem;
+  font-weight: 680;
+}
+.privacy-action-copy small {
+  font-size: 0.7rem;
+  color: var(--secondary);
+  line-height: 1.5;
+}
+.privacy-action-card > svg:last-child {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+.privacy-action-card:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+.privacy-signout {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  padding: 10px 8px;
+  margin: 12px 0 6px;
+  color: var(--accent);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  font-size: 0.79rem;
+}
+:root[data-theme="dark"] .privacy-action-card {
+  background: var(--surface);
+}
+@media (max-width: 350px) {
+  .welcome .auth-artscene {
+    margin-inline: -15px;
+    height: 197px;
+  }
+  .welcome .auth-artscene img {
+    height: 190px;
+  }
+  .cards-page .sent-card {
+    padding: 12px 10px;
+  }
+  .cards-page .sent-card .wish-actions {
+    gap: 4px;
+  }
+  .cards-page .sent-card .wish-actions .button {
+    font-size: 0.65rem;
+    padding: 8px 4px;
+  }
+  .review-entrypoints .review-door {
+    padding: 12px 10px;
+    min-height: 211px;
+  }
+  .review-entrypoints .review-door > .dogcat-scene {
+    width: 88px !important;
+    height: 71px !important;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .permission-row input[role="switch"],
+  .permission-row input[role="switch"]::after,
+  .theme-setting input[role="switch"],
+  .theme-setting input[role="switch"]::after {
+    transition: none !important;
+  }
+}

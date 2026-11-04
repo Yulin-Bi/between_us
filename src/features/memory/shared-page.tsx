@@ -1,11 +1,9 @@
 import { Link, useParams } from "react-router-dom";
-import { demo } from "../../lib/client";
 import { Button } from "../../components/ui/button";
 import { Icon } from "../../components/ui/icons";
 import { useSpaces } from "../spaces/service";
 import { useSharedMemory } from "./shared-service";
 import { MemoryEntryCard } from "./entry-card";
-
 export function SharedMemoryPage() {
   const { id = "" } = useParams();
   const { spaces } = useSpaces();
@@ -29,13 +27,7 @@ export function SharedMemoryPage() {
         </div>
       </header>
 
-      {demo ? (
-        <div className="memory-empty-panel">
-          <Icon name="agent" size={28} />
-          <h2>共同记忆，来自真实的相处</h2>
-          <p>演示模式不生成共同记忆。</p>
-        </div>
-      ) : query.isError ? (
+      {query.isError ? (
         <div className="memory-empty-panel memory-error" role="alert">
           <Icon name="info" size={28} />
           <h2>暂时没能读到共同记忆</h2>

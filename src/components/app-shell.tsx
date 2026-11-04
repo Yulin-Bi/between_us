@@ -10,24 +10,34 @@ import {
 import { App as CapApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import { Icon, type IconName } from "./ui/icons";
-import { demo } from "../lib/client";
 import { GlassDock } from "./glass/dock";
 import { nativeLinkTarget } from "../lib/native-links";
 export function Layout() {
   const navigate = useNavigate();
   const navigateRef = useRef(navigate);
-  useEffect(() => { navigateRef.current = navigate; }, [navigate]);
+  useEffect(() => {
+    navigateRef.current = navigate;
+  }, [navigate]);
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
     let alive = true;
     const open = ({ url }: { url: string }) => {
       if (!alive) return;
       const target = nativeLinkTarget(url);
-      if (target) navigateRef.current(target.path, { replace: true, state: { emailCallback: target.emailCallback } });
+      if (target)
+        navigateRef.current(target.path, {
+          replace: true,
+          state: { emailCallback: target.emailCallback },
+        });
     };
     const listener = CapApp.addListener("appUrlOpen", open);
-    void CapApp.getLaunchUrl().then(url => { if (url) open(url); });
-    return () => { alive = false; void listener.then(handle => handle.remove()); };
+    void CapApp.getLaunchUrl().then((url) => {
+      if (url) open(url);
+    });
+    return () => {
+      alive = false;
+      void listener.then((handle) => handle.remove());
+    };
   }, []);
   const location = useLocation();
   const navigationType = useNavigationType();
@@ -50,14 +60,21 @@ export function Layout() {
     const listener = CapApp.addListener("backButton", () => {
       const dialog = document.querySelector<HTMLDialogElement>("dialog[open]");
       if (dialog) {
-        const shouldClose = dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+        const shouldClose = dialog.dispatchEvent(
+          new Event("cancel", { cancelable: true }),
+        );
         if (shouldClose && dialog.open) dialog.close();
         return;
       }
       const path = window.location.pathname;
       const isRoot =
         path === "/spaces" || path === "/memo" || path === "/settings";
-      const idx = (window.history.state as { idx?: number } | null)?.idx ?? 0;
+      const idx =
+        (
+          window.history.state as {
+            idx?: number;
+          } | null
+        )?.idx ?? 0;
       if (!isRoot && idx > 0) window.history.back();
       else void CapApp.exitApp();
     });
@@ -91,7 +108,12 @@ export function Layout() {
       window.removeEventListener("offline", change);
     };
   }, []);
-  const items: { to: string; name: string; icon: IconName; end?: boolean }[] = [
+  const items: {
+    to: string;
+    name: string;
+    icon: IconName;
+    end?: boolean;
+  }[] = [
     { to: "/spaces", name: "关系空间", icon: "spaces" },
     { to: "/memo", name: "个人备忘", icon: "notes" },
     { to: "/settings", name: "我的", icon: "user" },
@@ -130,11 +152,7 @@ export function Layout() {
       <a href="#main" className="skip-link">
         跳到正文
       </a>
-      {demo && (
-        <div className="demo-banner">
-          DEMO MODE · 仅本机演示，不发送真实消息或调用 Mango
-        </div>
-      )}
+
       {!online && (
         <div className="error" role="alert">
           当前离线，联网后可继续云端操作。

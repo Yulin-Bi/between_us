@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 
 /**
- * Run with: VITE_DEMO_MODE=true npx playwright test e2e/welcome-letters.spec.ts
+ * Run with: npx playwright test e2e/welcome-letters.spec.ts
  * The onboarding letter is product copy, not a model-generated review.
  */
 for (const scope of ["memo", "emotion"] as const) {

@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import {
+  Link,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import { useConfirm } from "../../components/confirmation";
 import { Icon } from "../../components/ui/icons";
 import { BrandIllustration } from "../../components/brand/assets";
 import { DogcatScene } from "../../components/brand/dogcat";
-import { PageIntro } from "../../components/prototype";
+import { PageIntro } from "../../components/page-primitives";
 import { Postcard, splitInviteMeta, formatWhen } from "./postcard";
 import { CardReply, CardReplyAction } from "./thread";
 import { useCards, useMemberNames, useWishReplies } from "./service";
@@ -12,22 +17,33 @@ import { useSpaces } from "../spaces/service";
 import { useProfile } from "../auth/profile";
 import { Button } from "../../components/ui/button";
 import { Loading } from "../../components/ui/loading";
-import { demo } from "../../lib/client";
 /** 邀请的状态文案随身份不同：发出方看到进度，接收方看到待办。心里话只有送达/撤回。 */
-const statusNames = (status: string, mine: boolean, kind: string = "invitation") => {
+const statusNames = (
+  status: string,
+  mine: boolean,
+  kind: string = "invitation",
+) => {
   if (kind === "message") {
-    return ({ sent: "已送达", withdrawn: "已撤回" })[status] ?? "心里话";
+    return { sent: "已送达", withdrawn: "已撤回" }[status] ?? "心里话";
   }
-  return ({
-    sent: mine ? "等待对方" : "待你回应",
-    accepted: "邀请已接受",
-    revise: mine ? "对方希望调整" : "已提出调整",
-    declined: "已婉拒",
-    withdrawn: "已撤回",
-  })[status] ?? "邀请";
+  return (
+    {
+      sent: mine ? "等待对方" : "待你回应",
+      accepted: "邀请已接受",
+      revise: mine ? "对方希望调整" : "已提出调整",
+      declined: "已婉拒",
+      withdrawn: "已撤回",
+    }[status] ?? "邀请"
+  );
 };
 /** 日期选择器：选一个确定的日子，便于后续接入提醒。 */
-function TimePicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+function TimePicker({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+}) {
   return (
     <input
       type="date"
@@ -37,9 +53,14 @@ function TimePicker({ value, onChange }: { value: string; onChange: (v: string) 
     />
   );
 }
-
 /** 邀请调整状态下，展示接收方提出的时间/地点建议（一句话）。 */
-function ReviseSuggestion({ cardId, recipientId }: { cardId: string; recipientId: string }) {
+function ReviseSuggestion({
+  cardId,
+  recipientId,
+}: {
+  cardId: string;
+  recipientId: string;
+}) {
   const replies = useWishReplies(cardId);
   const suggestion = (replies.data ?? []).find(
     (r) => r.author_id === recipientId,
@@ -47,7 +68,8 @@ function ReviseSuggestion({ cardId, recipientId }: { cardId: string; recipientId
   if (!suggestion) return null;
   const parts: string[] = [];
   for (const line of suggestion.content.split("\n")) {
-    if (line.startsWith("时间：")) parts.push(`时间为${formatWhen(line.slice(3))}`);
+    if (line.startsWith("时间："))
+      parts.push(`时间为${formatWhen(line.slice(3))}`);
     else if (line.startsWith("地点：")) parts.push(`地点为${line.slice(3)}`);
     else if (line.trim()) parts.push(line.trim());
   }
@@ -58,7 +80,7 @@ function ReviseSuggestion({ cardId, recipientId }: { cardId: string; recipientId
   );
 }
 export function Cards() {
-  const confirm=useConfirm();
+  const confirm = useConfirm();
   const { id = "" } = useParams();
   const { spaces } = useSpaces();
   const backLabel = spaces.find((space) => space.id === id)?.name ?? "回到空间";
@@ -76,9 +98,14 @@ export function Cards() {
   const signerOf = (c: { sender_id: string }) =>
     (c.sender_id === user ? myProfile?.nickname : names?.[c.sender_id]) ||
     "知间朋友";
-  const [params,setParams]=useSearchParams();
-  const filter=params.get("filter")==="sent"?"sent":params.get("filter")==="all"?"all":"received";
-  const setFilter=(value:string)=>setParams({filter:value});
+  const [params, setParams] = useSearchParams();
+  const filter =
+    params.get("filter") === "sent"
+      ? "sent"
+      : params.get("filter") === "all"
+        ? "all"
+        : "received";
+  const setFilter = (value: string) => setParams({ filter: value });
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const visible = cards.filter(
@@ -88,7 +115,8 @@ export function Cards() {
   );
   // 小邀请需要对方回应；心里话（message）不需要。
   const waiting = cards.filter(
-    (c) => c.recipient_id === user && c.status === "sent" && c.kind !== "message",
+    (c) =>
+      c.recipient_id === user && c.status === "sent" && c.kind !== "message",
   ).length;
   const act = async (
     cardId: string,
@@ -97,8 +125,24 @@ export function Cards() {
     content?: string,
   ) => {
     const card = cards.find((c) => c.id === cardId);
-    if (name === "withdraw" && !await confirm(card?.kind === "message" ? "撤回后，这句心里话和回复将从双方列表中移除，无法恢复。" : "撤回后，对方不能再接受这张邀请。", card?.kind === "message" ? "撤回心里话？" : "撤回邀请？")) return;
-    if (name === "delete" && !await confirm("删除这张已撤回的心里话及其回复，双方列表都会移除，无法恢复。", "删除心里话？")) return;
+    if (
+      name === "withdraw" &&
+      !(await confirm(
+        card?.kind === "message"
+          ? "撤回后，这句心里话和回复将从双方列表中移除，无法恢复。"
+          : "撤回后，对方不能再接受这张邀请。",
+        card?.kind === "message" ? "撤回心里话？" : "撤回邀请？",
+      ))
+    )
+      return;
+    if (
+      name === "delete" &&
+      !(await confirm(
+        "删除这张已撤回的心里话及其回复，双方列表都会移除，无法恢复。",
+        "删除心里话？",
+      ))
+    )
+      return;
     setBusy(true);
     setFailure("");
     try {
@@ -170,28 +214,58 @@ export function Cards() {
         <article className="card sent-card" key={c.id}>
           <div className="wish-status">
             <span className="tiny-label">
-              <Icon
-                name={c.sender_id === user ? "send" : "cards"}
-                size={15}
-              />
+              <Icon name={c.sender_id === user ? "send" : "cards"} size={15} />
               {(c.sender_id === user ? "我发出的" : "对方发来的") +
                 (c.kind === "message" ? "心里话" : "邀请")}
-              {demo ? " · 演示" : ""}
+              {""}
             </span>
             <div className="wish-status-side">
-              <span className={"wish-delivery" + (c.status === "sent" && c.kind !== "message" ? " is-waiting" : "")}>{statusNames(c.status, c.sender_id === user, c.kind)}</span>
-              {c.kind === "message" && c.status !== "withdrawn" && <CardReplyAction cardId={c.id} isRecipient={c.recipient_id === user} busy={busy} open={replyCard === c.id} onClick={() => setReplyCard(c.id)} />}
-              {c.sender_id === user && (c.status === "sent" || (c.kind === "message" && c.status === "withdrawn")) && <button className="wish-header-action" disabled={busy} onClick={() => void act(c.id, "withdraw")}>撤回</button>}
+              <span
+                className={
+                  "wish-delivery" +
+                  (c.status === "sent" && c.kind !== "message"
+                    ? " is-waiting"
+                    : "")
+                }
+              >
+                {statusNames(c.status, c.sender_id === user, c.kind)}
+              </span>
+              {c.kind === "message" && c.status !== "withdrawn" && (
+                <CardReplyAction
+                  cardId={c.id}
+                  isRecipient={c.recipient_id === user}
+                  busy={busy}
+                  open={replyCard === c.id}
+                  onClick={() => setReplyCard(c.id)}
+                />
+              )}
+              {c.sender_id === user &&
+                (c.status === "sent" ||
+                  (c.kind === "message" && c.status === "withdrawn")) && (
+                  <button
+                    className="wish-header-action"
+                    disabled={busy}
+                    onClick={() => void act(c.id, "withdraw")}
+                  >
+                    撤回
+                  </button>
+                )}
             </div>
           </div>
-          {c.kind === "message" && c.status === "withdrawn" ? <p className="withdrawn-message">这句心里话已撤回</p> : <Postcard
-            content={c.public_content}
-            date={c.created_at}
-            template={c.kind === "message" ? "words" : "plan"}
-            signer={signerOf(c)}
-          />}
-          {c.status === "sent" && c.recipient_id === user && c.kind !== "message" && (
-            reviseCard === c.id ? (
+          {c.kind === "message" && c.status === "withdrawn" ? (
+            <p className="withdrawn-message">这句心里话已撤回</p>
+          ) : (
+            <Postcard
+              content={c.public_content}
+              date={c.created_at}
+              template={c.kind === "message" ? "words" : "plan"}
+              signer={signerOf(c)}
+            />
+          )}
+          {c.status === "sent" &&
+            c.recipient_id === user &&
+            c.kind !== "message" &&
+            (reviseCard === c.id ? (
               <form
                 className="wish-revise-form"
                 onSubmit={async (e) => {
@@ -199,7 +273,9 @@ export function Cards() {
                   const note = [
                     reviseWhen.trim() && `时间：${reviseWhen.trim()}`,
                     reviseWhere.trim() && `地点：${reviseWhere.trim()}`,
-                  ].filter(Boolean).join("\n");
+                  ]
+                    .filter(Boolean)
+                    .join("\n");
                   await act(c.id, "reply", "revise", note || undefined);
                   setReviseCard(null);
                   setReviseWhen("");
@@ -227,7 +303,11 @@ export function Cards() {
                     type="button"
                     variant="ghost"
                     disabled={busy}
-                    onClick={() => { setReviseCard(null); setReviseWhen(""); setReviseWhere(""); }}
+                    onClick={() => {
+                      setReviseCard(null);
+                      setReviseWhen("");
+                      setReviseWhere("");
+                    }}
                   >
                     取消
                   </Button>
@@ -242,10 +322,7 @@ export function Cards() {
                 >
                   愿意
                 </Button>
-                <Button
-                  disabled={busy}
-                  onClick={() => setReviseCard(c.id)}
-                >
+                <Button disabled={busy} onClick={() => setReviseCard(c.id)}>
                   需要调整
                 </Button>
                 <Button
@@ -256,93 +333,101 @@ export function Cards() {
                   拒绝
                 </Button>
               </div>
-            )
-          )}
+            ))}
           {c.status === "accepted" && (
-            <Link className="accepted-agreement-link" to={`/spaces/${id}/tasks`}>
-              <Icon name="check" size={17} /> 查看这项共同约定 <Icon name="next" size={17} />
+            <Link
+              className="accepted-agreement-link"
+              to={`/spaces/${id}/tasks`}
+            >
+              <Icon name="check" size={17} /> 查看这项共同约定{" "}
+              <Icon name="next" size={17} />
             </Link>
           )}
           {c.status === "revise" && c.sender_id === user && (
             <>
               <ReviseSuggestion cardId={c.id} recipientId={c.recipient_id} />
               {reproposeCard === c.id ? (
-              <form
-                className="wish-revise-form"
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (!reproposeContent.trim()) return;
-                  const combined = [
-                    reproposeContent.trim(),
-                    reproposeWhen.trim() && `时间：${reproposeWhen.trim()}`,
-                    reproposeWhere.trim() && `地点：${reproposeWhere.trim()}`,
-                  ].filter(Boolean).join("\n");
-                  await act(c.id, "repropose", undefined, combined);
-                  setReproposeCard(null);
-                  setReproposeContent("");
-                  setReproposeWhen("");
-                  setReproposeWhere("");
-                }}
-              >
-                <label>
-                  调整后的邀请
-                  <textarea
-                    maxLength={600}
-                    autoFocus
-                    value={reproposeContent}
-                    onChange={(e) => setReproposeContent(e.target.value)}
-                  />
-                </label>
-                <div className="compose-meta-grid">
+                <form
+                  className="wish-revise-form"
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!reproposeContent.trim()) return;
+                    const combined = [
+                      reproposeContent.trim(),
+                      reproposeWhen.trim() && `时间：${reproposeWhen.trim()}`,
+                      reproposeWhere.trim() && `地点：${reproposeWhere.trim()}`,
+                    ]
+                      .filter(Boolean)
+                      .join("\n");
+                    await act(c.id, "repropose", undefined, combined);
+                    setReproposeCard(null);
+                    setReproposeContent("");
+                    setReproposeWhen("");
+                    setReproposeWhere("");
+                  }}
+                >
                   <label>
-                    时间（可选）
-                    <TimePicker value={reproposeWhen} onChange={setReproposeWhen} />
-                  </label>
-                  <label>
-                    地点（可选）
-                    <input
-                      maxLength={80}
-                      value={reproposeWhere}
-                      onChange={(e) => setReproposeWhere(e.target.value)}
-                      placeholder="例如：市中心咖啡馆"
+                    调整后的邀请
+                    <textarea
+                      maxLength={600}
+                      autoFocus
+                      value={reproposeContent}
+                      onChange={(e) => setReproposeContent(e.target.value)}
                     />
                   </label>
-                </div>
-                <div className="row">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    disabled={busy}
-                    onClick={() => {
-                      setReproposeCard(null);
-                      setReproposeContent("");
-                      setReproposeWhen("");
-                      setReproposeWhere("");
-                    }}
-                  >
-                    取消
-                  </Button>
-                  <Button disabled={busy || !reproposeContent.trim()}>
-                    重新发出邀请
-                  </Button>
-                </div>
-              </form>
-            ) : (
-              <Button
-                variant="ghost"
-                className="wish-single-action"
-                disabled={busy}
-                onClick={() => {
-                  const meta = splitInviteMeta(c.public_content);
-                  setReproposeCard(c.id);
-                  setReproposeContent(meta.text);
-                  setReproposeWhen(meta.when);
-                  setReproposeWhere(meta.where);
-                }}
-              >
-                调整邀请
-              </Button>
-            )}
+                  <div className="compose-meta-grid">
+                    <label>
+                      时间（可选）
+                      <TimePicker
+                        value={reproposeWhen}
+                        onChange={setReproposeWhen}
+                      />
+                    </label>
+                    <label>
+                      地点（可选）
+                      <input
+                        maxLength={80}
+                        value={reproposeWhere}
+                        onChange={(e) => setReproposeWhere(e.target.value)}
+                        placeholder="例如：市中心咖啡馆"
+                      />
+                    </label>
+                  </div>
+                  <div className="row">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => {
+                        setReproposeCard(null);
+                        setReproposeContent("");
+                        setReproposeWhen("");
+                        setReproposeWhere("");
+                      }}
+                    >
+                      取消
+                    </Button>
+                    <Button disabled={busy || !reproposeContent.trim()}>
+                      重新发出邀请
+                    </Button>
+                  </div>
+                </form>
+              ) : (
+                <Button
+                  variant="ghost"
+                  className="wish-single-action"
+                  disabled={busy}
+                  onClick={() => {
+                    const meta = splitInviteMeta(c.public_content);
+                    setReproposeCard(c.id);
+                    setReproposeContent(meta.text);
+                    setReproposeWhen(meta.when);
+                    setReproposeWhere(meta.where);
+                  }}
+                >
+                  调整邀请
+                </Button>
+              )}
             </>
           )}
           {c.status === "revise" && c.recipient_id === user && (
@@ -541,9 +626,7 @@ export function CardComposer() {
           {publicContent.length} / 600
           {publicContent.length > 600 ? " · 含时间地点，请缩短内容" : ""}
         </small>
-        <Button
-          disabled={!content.trim() || publicContent.length > 600}
-        >
+        <Button disabled={!content.trim() || publicContent.length > 600}>
           {invite ? "发出邀请" : "送出心里话"}
         </Button>
       </form>
@@ -565,10 +648,10 @@ export function CardComposer() {
             signer={myProfile?.nickname}
           />
           <p>
-            {demo
-              ? "仅保存到本机演示，不发送真实消息。"
-              : "接收方：当前空间的另一位成员。对方会看到上方完整内容。"}
-            {invite ? "对方接受后才会成为共同约定。" : "对方看到即可，无需回应。"}
+            {"接收方：当前空间的另一位成员。对方会看到上方完整内容。"}
+            {invite
+              ? "对方接受后才会成为共同约定。"
+              : "对方看到即可，无需回应。"}
           </p>
           {error && <p role="alert">{error}</p>}
           <Button
@@ -576,7 +659,12 @@ export function CardComposer() {
             onClick={async () => {
               setBusy(true);
               try {
-                await send(publicContent, requestId, true, invite ? "invitation" : "message");
+                await send(
+                  publicContent,
+                  requestId,
+                  true,
+                  invite ? "invitation" : "message",
+                );
                 dialog.current?.close();
                 navigate("/spaces/" + id + "/cards?filter=sent");
               } catch (e) {
@@ -588,13 +676,7 @@ export function CardComposer() {
               }
             }}
           >
-            {busy
-              ? "正在保存…"
-              : demo
-                ? "确认保存演示卡片"
-                : invite
-                  ? "确认并发送给对方"
-                  : "确认送出"}
+            {busy ? "正在保存…" : invite ? "确认并发送给对方" : "确认送出"}
           </Button>
           <Button
             variant="ghost"

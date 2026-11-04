@@ -11,7 +11,7 @@ import {
   type PersonalItem,
 } from "./service";
 import { Button } from "../../components/ui/button";
-import { PageIntro } from "../../components/prototype";
+import { PageIntro } from "../../components/page-primitives";
 import { recordLength, RECORD_LIMIT } from "../../lib/record-content";
 import { Loading } from "../../components/ui/loading";
 export function MemoEditor() {

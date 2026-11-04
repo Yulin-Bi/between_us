@@ -1,14 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { useApp } from "../../app/provider";
-import { demo } from "../../lib/client";
 import { requireClient } from "../../lib/api";
 export function useSpaceSummary(id: string) {
   const { user } = useApp();
   return useQuery({
     queryKey: ["space-summary", user, id],
-    enabled: !demo && !!user && !!id,
+    enabled: !!user && !!id,
     refetchInterval: 15000,
-    queryFn: async () => {      const db = requireClient();
+    queryFn: async () => {
+      const db = requireClient();
       const [members, tasks, agreements, cards] = await Promise.all([
         db
           .from("relationship_members")
@@ -55,7 +55,7 @@ export function useEmotionCount(id: string) {
   const { user } = useApp();
   return useQuery({
     queryKey: ["emotion-count", user, id],
-    enabled: !demo && !!user && !!id,
+    enabled: !!user && !!id,
     refetchInterval: 60000,
     queryFn: async () => {
       const { count, error } = await requireClient()

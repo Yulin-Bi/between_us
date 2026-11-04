@@ -3,7 +3,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApp } from "../../app/provider";
 import { useConfirm } from "../../components/confirmation";
 import { requireClient } from "../../lib/api";
-import { demo } from "../../lib/client";
 export function SuppressedSources({
   relationshipId,
 }: {
@@ -14,9 +13,15 @@ export function SuppressedSources({
     confirm = useConfirm();
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
-  const query = useQuery<{ table: string; id: string; label: string }[]>({
+  const query = useQuery<
+    {
+      table: string;
+      id: string;
+      label: string;
+    }[]
+  >({
     queryKey: ["memory-suppressed", user, relationshipId],
-    enabled: !!user && !demo,
+    enabled: !!user,
     queryFn: async () => {
       const r = await requireClient().rpc("memory_suppressed_sources", {
         p_relationship: relationshipId ?? null,
@@ -25,7 +30,6 @@ export function SuppressedSources({
       return r.data;
     },
   });
-  if (demo) return null;
   return (
     <>
       {!!query.data?.length && (

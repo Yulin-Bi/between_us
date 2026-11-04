@@ -1,27 +1,19 @@
 import { useQuery } from "@tanstack/react-query";
 import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
-import { demo } from "../../lib/client";
 import { Button } from "../../components/ui/button";
 import { portraitUpdatedDate } from "./portrait-model";
-
 type SourceRecord = {
   table: string;
   id: string;
   content: string;
   created_at: string;
 };
-export function MemorySourceRecords({
-  memoryId,
-  evidence,
-}: {
-  memoryId: string;
-  evidence: { source_id: string; quote: string }[];
-}) {
+export function MemorySourceRecords({ memoryId }: { memoryId: string }) {
   const { user } = useApp();
   const query = useQuery<SourceRecord[]>({
     queryKey: ["memory-source-records", user, memoryId],
-    enabled: !!user && !demo,
+    enabled: !!user,
     staleTime: 0,
     gcTime: 0,
     queryFn: async () => {
@@ -32,14 +24,6 @@ export function MemorySourceRecords({
       return data;
     },
   });
-  if (demo)
-    return (
-      <>
-        {evidence.map((b) => (
-          <blockquote key={b.source_id + b.quote}>{b.quote}</blockquote>
-        ))}
-      </>
-    );
   if (query.isPending)
     return (
       <p className="memory-detail-note" role="status">

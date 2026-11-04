@@ -1,16 +1,14 @@
 import { useState, useRef, useEffect } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import { useApp } from "../../app/provider";
-import { demo, supabase, configError } from "../../lib/client";
+import { supabase, configError } from "../../lib/client";
 import { Button } from "../../components/ui/button";
-import { CloudPrivacy } from "./privacy";
-import { seed, storageKey } from "../demo/service";
+import { PrivacyControls } from "./privacy";
 import { ProfileEditor, ProfileSummaryCard } from "./profile";
 import { ReviewEntrypoints } from "../reviews/pages";
-import { FeatureRow, PageIntro } from "../../components/prototype";
+import { FeatureRow, PageIntro } from "../../components/page-primitives";
 import { Icon } from "../../components/ui/icons";
 import { ThemeSetting } from "./appearance";
-import { memoStorageKey } from "../memo/service";
 import { useQueryClient } from "@tanstack/react-query";
 import { useConfirm } from "../../components/confirmation";
 import { Capacitor } from "@capacitor/core";
@@ -19,7 +17,9 @@ import { authErrorMessage, authIsRateLimited } from "../../lib/auth-errors";
 export function Welcome() {
   const location = useLocation();
   const signup = location.pathname === "/register";
-  const cooldownKey = signup ? "auth-signup-retry-after" : "auth-login-retry-after";
+  const cooldownKey = signup
+    ? "auth-signup-retry-after"
+    : "auth-login-retry-after";
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState("");
@@ -28,10 +28,17 @@ export function Welcome() {
   const [codeSent, setCodeSent] = useState(false);
   const submitting = useRef(false);
   const [cooldown, setCooldown] = useState(0);
-  const coolDown = () => { sessionStorage.setItem(cooldownKey, String(Date.now() + 60000)); setCooldown(60); };
+  const coolDown = () => {
+    sessionStorage.setItem(cooldownKey, String(Date.now() + 60000));
+    setCooldown(60);
+  };
   useEffect(() => {
-    const tick = () => { const until = Number(sessionStorage.getItem(cooldownKey) ?? 0); setCooldown(Math.max(0, Math.ceil((until - Date.now()) / 1000))); };
-    tick(); const timer = window.setInterval(tick, 1000);
+    const tick = () => {
+      const until = Number(sessionStorage.getItem(cooldownKey) ?? 0);
+      setCooldown(Math.max(0, Math.ceil((until - Date.now()) / 1000)));
+    };
+    tick();
+    const timer = window.setInterval(tick, 1000);
     return () => window.clearInterval(timer);
   }, [cooldownKey]);
   const navigate = useNavigate();
@@ -41,7 +48,9 @@ export function Welcome() {
       ? location.state.returnTo
       : "/spaces";
   return (
-    <section className={"welcome form " + (signup ? "auth-register" : "auth-login")}>
+    <section
+      className={"welcome form " + (signup ? "auth-register" : "auth-login")}
+    >
       <div className="auth-artscene">
         <span className="auth-brand">
           <img
@@ -72,7 +81,9 @@ export function Welcome() {
           <Icon name="back" size={17} /> 返回登录
         </Link>
       )}
-      <small className="page-kicker">{signup ? "YOUR OWN SPACE" : "WELCOME TO ZHIJIAN"}</small>
+      <small className="page-kicker">
+        {signup ? "YOUR OWN SPACE" : "WELCOME TO ZHIJIAN"}
+      </small>
       <h1>
         {signup ? (
           <>
@@ -93,16 +104,23 @@ export function Welcome() {
           ? "创建账号后，就可以开始记录生活。"
           : "记下自己的日常，也把重要的人放在心上。"}
       </p>
-      {location.state?.emailCallback && <p role="status">{location.state.emailCallback === "error" ? "确认链接已失效或未完成，请重新申请确认邮件。" : "已返回知间，请使用已确认的邮箱和密码登录。"}</p>}
+      {location.state?.emailCallback && (
+        <p role="status">
+          {location.state.emailCallback === "error"
+            ? "确认链接已失效或未完成，请重新申请确认邮件。"
+            : "已返回知间，请使用已确认的邮箱和密码登录。"}
+        </p>
+      )}
       <form
         className="form"
         onSubmit={async (e) => {
           e.preventDefault();
-          if (submitting.current || (!signup && Number(sessionStorage.getItem(cooldownKey) ?? 0) > Date.now())) return;
-          if (demo) {
-            setMessage("当前为本机演示，不会提交账号。请使用下方的演示入口。");
+          if (
+            submitting.current ||
+            (!signup &&
+              Number(sessionStorage.getItem(cooldownKey) ?? 0) > Date.now())
+          )
             return;
-          }
           if (!supabase) return;
           const client = supabase;
           submitting.current = true;
@@ -141,7 +159,10 @@ export function Welcome() {
           } catch (error) {
             if (!signup && authIsRateLimited(error)) coolDown();
             setMessage(authErrorMessage(error, signup ? "signup" : "login"));
-          } finally { submitting.current = false; setBusy(false); }
+          } finally {
+            submitting.current = false;
+            setBusy(false);
+          }
         }}
       >
         <label>
@@ -212,7 +233,9 @@ export function Welcome() {
                     if (error) setMessage(authErrorMessage(error, "signup"));
                     else {
                       setCodeSent(true);
-                      setMessage("验证码已发送，请查看邮箱（也看看垃圾邮件箱）。");
+                      setMessage(
+                        "验证码已发送，请查看邮箱（也看看垃圾邮件箱）。",
+                      );
                     }
                   } catch (error) {
                     coolDown();
@@ -247,27 +270,23 @@ export function Welcome() {
           >
             忘记密码？
           </button>
-        ) : <span aria-hidden="true" />}
+        ) : (
+          <span aria-hidden="true" />
+        )}
         <button
           type="button"
           className="auth-text-action"
           onClick={() => {
             setMessage("");
-            navigate(signup ? "/login" : "/register", { state: location.state });
+            navigate(signup ? "/login" : "/register", {
+              state: location.state,
+            });
           }}
         >
           {signup ? "已有账号，去登录" : "创建账号"}
         </button>
       </div>
-      {demo && (
-        <>
-          <div className="auth-divider">或</div>
-          <Button asChild variant="outline">
-            <Link to="/spaces">无需登录，直接预览全部页面</Link>
-          </Button>
-          <small>本机演示，不会创建账号或上传内容。</small>
-        </>
-      )}
+
       {(configError || message) && <p role="alert">{configError || message}</p>}
     </section>
   );
@@ -282,17 +301,29 @@ export function PasswordReset() {
   const [busy, setBusy] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const cooldownKey = "auth-reset-retry-after";
-  const coolDown = () => { sessionStorage.setItem(cooldownKey, String(Date.now() + 60000)); setCooldown(60); };
+  const coolDown = () => {
+    sessionStorage.setItem(cooldownKey, String(Date.now() + 60000));
+    setCooldown(60);
+  };
   useEffect(() => {
-    const tick = () => { const until = Number(sessionStorage.getItem(cooldownKey) ?? 0); setCooldown(Math.max(0, Math.ceil((until - Date.now()) / 1000))); };
-    tick(); const timer = window.setInterval(tick, 1000);
+    const tick = () => {
+      const until = Number(sessionStorage.getItem(cooldownKey) ?? 0);
+      setCooldown(Math.max(0, Math.ceil((until - Date.now()) / 1000)));
+    };
+    tick();
+    const timer = window.setInterval(tick, 1000);
     return () => window.clearInterval(timer);
   }, []);
   const navigate = useNavigate();
   const explain = (error: unknown) => {
-    const e = error as { status?: number; message?: string } | null;
-    if (authIsRateLimited(error)) return "发送过于频繁，请稍候再试；连续点击不会加快发送。";
-    if (e?.status === 0 || /network|fetch|timeout/i.test(e?.message ?? "")) return "网络连接失败，请稍后重试。";
+    const e = error as {
+      status?: number;
+      message?: string;
+    } | null;
+    if (authIsRateLimited(error))
+      return "发送过于频繁，请稍候再试；连续点击不会加快发送。";
+    if (e?.status === 0 || /network|fetch|timeout/i.test(e?.message ?? ""))
+      return "网络连接失败，请稍后重试。";
     return authErrorMessage(error, "signup");
   };
   return (
@@ -336,10 +367,6 @@ export function PasswordReset() {
         className="form"
         onSubmit={async (e) => {
           e.preventDefault();
-          if (demo) {
-            setMessage("当前为本机演示，不会重置密码。");
-            return;
-          }
           if (!supabase) return;
           if (!codeSent) {
             setMessage("请先点击「发送验证码」，收到邮件后再重置。");
@@ -367,7 +394,8 @@ export function PasswordReset() {
               const { error: updateError } = await client.auth.updateUser({
                 password,
               });
-              if (updateError) setMessage(authErrorMessage(updateError, "profile"));
+              if (updateError)
+                setMessage(authErrorMessage(updateError, "profile"));
               else navigate("/spaces");
             }
           } catch (error) {
@@ -439,7 +467,9 @@ export function PasswordReset() {
                   if (error) setMessage(explain(error));
                   else {
                     setCodeSent(true);
-                    setMessage("验证码已发送，请查看邮箱（也看看垃圾邮件箱）。");
+                    setMessage(
+                      "验证码已发送，请查看邮箱（也看看垃圾邮件箱）。",
+                    );
                   }
                 } catch (error) {
                   coolDown();
@@ -480,8 +510,8 @@ export function PasswordReset() {
 }
 export function PrivacyPage() {
   const confirm = useConfirm();
-  const queries = useQueryClient();
-  const { logout, update } = useApp();
+  useQueryClient();
+  const { logout } = useApp();
   const navigate = useNavigate();
   const [error, setError] = useState("");
   return (
@@ -525,7 +555,9 @@ export function PrivacyPage() {
       <div className="section-heading">
         <h2>数据管理方式</h2>
       </div>
-      <p className="privacy-management-copy">你的记录由你保管，导出与删除均由你主动发起。重要操作会再次确认。</p>
+      <p className="privacy-management-copy">
+        你的记录由你保管，导出与删除均由你主动发起。重要操作会再次确认。
+      </p>
       <div className="section-heading">
         <h2>数据授权管理</h2>
       </div>
@@ -536,29 +568,7 @@ export function PrivacyPage() {
         description="一次设置，随时调整"
       />
       <section className="settings-group privacy-actions-group">
-        {demo ? (
-          <button
-            type="button"
-            className="privacy-action-card danger"
-            onClick={async () => {
-              if (await confirm("清除本浏览器所有演示笔记和议题？")) {
-                localStorage.removeItem(storageKey);
-                localStorage.removeItem("between-demo-wishes-v1");
-                localStorage.removeItem(memoStorageKey);
-                localStorage.removeItem("between-demo-personal-memory-v1");
-                queries.removeQueries({ queryKey: ["personal-memory"] });
-                queries.removeQueries({ queryKey: ["personal-items"] });
-                update(structuredClone(seed));
-              }
-            }}
-          >
-            <span className="privacy-action-symbol"><Icon name="trash" size={22}/></span>
-            <span className="privacy-action-copy"><strong>清空本机演示数据</strong><small>仅清除本地演示记录</small></span>
-            <Icon name="next" size={17}/>
-          </button>
-        ) : (
-          <CloudPrivacy />
-        )}
+        {<PrivacyControls />}
         <button
           type="button"
           className="privacy-action-card privacy-signout"
@@ -573,8 +583,13 @@ export function PrivacyPage() {
             }
           }}
         >
-          <span className="privacy-action-symbol"><Icon name="logout" size={20} /></span>
-          <span className="privacy-action-copy"><strong>退出登录</strong><small>安全退出当前账户</small></span>
+          <span className="privacy-action-symbol">
+            <Icon name="logout" size={20} />
+          </span>
+          <span className="privacy-action-copy">
+            <strong>退出登录</strong>
+            <small>安全退出当前账户</small>
+          </span>
           <Icon name="next" size={17} />
         </button>
         {error && <p role="alert">{error}</p>}
@@ -582,7 +597,6 @@ export function PrivacyPage() {
     </>
   );
 }
-
 export function Settings() {
   return (
     <div className="settings-home">

@@ -1,10 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { requireClient, invoke } from "../../lib/api";
-import { demo, supabase } from "../../lib/client";
+import { supabase } from "../../lib/client";
 import { spaceInput, type Space } from "../../lib/domain";
 import { useApp } from "../../app/provider";
-import { addSpace } from "../demo/service";
 import { z } from "zod";
 /** 空间改名：任意成员可改，名称双方可见（btrim 后 1-40 字）。 */
 export async function renameRelationship(id: string, name: string) {
@@ -14,15 +13,17 @@ export async function renameRelationship(id: string, name: string) {
   });
   if (error) throw Error("空间改名失败，请重试");
 }
-
-export type SpaceMember = { user_id: string; name: string; avatar: number };
-
+export type SpaceMember = {
+  user_id: string;
+  name: string;
+  avatar: number;
+};
 /** 空间成员（昵称 + 头像，来自 profiles，同伴可读）。 */
 export function useSpaceMembers(id: string) {
   const { user } = useApp();
   return useQuery({
     queryKey: ["space-members", user, id],
-    enabled: !demo && !!user,
+    enabled: !!user,
     queryFn: async (): Promise<SpaceMember[]> => {
       const db = requireClient();
       const { data: members, error: memberError } = await db
@@ -30,7 +31,11 @@ export function useSpaceMembers(id: string) {
         .select("user_id")
         .eq("relationship_id", id);
       if (memberError || !members) throw Error("成员读取失败");
-      const ids = (members as { user_id: string }[]).map((m) => m.user_id);
+      const ids = (
+        members as {
+          user_id: string;
+        }[]
+      ).map((m) => m.user_id);
       if (!ids.length) return [];
       const { data: profiles, error: profileError } = await db
         .from("profiles")
@@ -51,15 +56,14 @@ export function useSpaceMembers(id: string) {
     },
   });
 }
-
 /** 追踪哪个 realtime 频道已被订阅，防止多组件重复订阅同一频道。 */
 const spacesChannelOwners = new Set<string>();
 export function useSpaces() {
-  const { data, update, user } = useApp();
+  const { user } = useApp();
   const client = useQueryClient();
   const query = useQuery({
     queryKey: ["spaces", user],
-    enabled: !demo && !!user,
+    enabled: !!user,
     queryFn: async () => {
       const { data, error } = await requireClient()
         .from("relationships")
@@ -84,7 +88,9 @@ export function useSpaces() {
           void client.invalidateQueries({ queryKey: ["spaces", user] });
           void client.invalidateQueries({ queryKey: ["space-members", user] });
           void client.invalidateQueries({ queryKey: ["shared-memory", user] });
-          void client.invalidateQueries({ queryKey: ["shared-memory-overview", user] });
+          void client.invalidateQueries({
+            queryKey: ["shared-memory-overview", user],
+          });
         },
       )
       .subscribe();
@@ -94,16 +100,12 @@ export function useSpaces() {
     };
   }, [client, user]);
   return {
-    spaces: demo ? data.spaces : (query.data ?? []),
+    spaces: query.data ?? [],
     loading: query.isLoading,
     error: query.error,
     refresh: query.refetch,
     create: async (input: Pick<Space, "name" | "type">) => {
       spaceInput.parse(input);
-      if (demo) {
-        update(addSpace(data, input));
-        return;
-      }
       await invoke("relationships", { action: "create", ...input });
       await client.invalidateQueries({ queryKey: ["spaces", user] });
     },

@@ -7,7 +7,6 @@ export default defineConfig({
     url: "http://127.0.0.1:5180",
     reuseExistingServer: false,
     env: {
-      VITE_DEMO_MODE: "false",
       VITE_SUPABASE_URL: "https://p4-fixture.supabase.co",
       VITE_SUPABASE_PUBLISHABLE_KEY: "test-key",
     },

@@ -2,7 +2,6 @@ import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useConfirm } from "../../components/confirmation";
 import { requireClient } from "../../lib/api";
-import { demo } from "../../lib/client";
 import { useMemoryConsents } from "./consents";
 import { PreferenceAnalysisSetting } from "./analysis-setting";
 export function SourceAnalysisSettings() {
@@ -64,7 +63,7 @@ export function SourceAnalysisSettings() {
               <strong>{title}</strong>
               <small>
                 {description}
-                {demo ? " · 演示不可用" : ""}
+                {""}
               </small>
             </span>
             <input
@@ -72,10 +71,9 @@ export function SourceAnalysisSettings() {
               role="switch"
               aria-label={title}
               checked={
-                demo ||
-                (!!current?.enabled && current.source_tables.includes(key))
+                !!current?.enabled && current.source_tables.includes(key)
               }
-              disabled={demo || busy || !query.data || query.isError}
+              disabled={busy || !query.data || query.isError}
               onChange={(e) => void toggle(key, e.target.checked)}
             />
           </label>

@@ -4,8 +4,6 @@ import { Icon } from "../../components/ui/icons";
 import { kinds } from "../../lib/domain";
 import { useSpaces } from "../spaces/service";
 import { useSharedMemoryOverview } from "./shared-service";
-import { demo } from "../../lib/client";
-
 export function SpaceMemoriesPage() {
   const { spaces, loading, error, refresh } = useSpaces();
   const overview = useSharedMemoryOverview();
@@ -33,21 +31,19 @@ export function SpaceMemoriesPage() {
         <div className="memory-space-list">
           {spaces.map((space) => {
             const state = states.get(space.id);
-            const status = demo
-              ? "演示模式"
-              : !state
-                ? overview.isError
-                  ? "状态暂时不可用"
-                  : "正在读取状态…"
-                : state.member_count < 2
-                  ? "等待对方加入"
-                  : !state.enabled
-                    ? "尚未开启"
-                    : !state.peer_enabled
-                      ? "等待对方开启"
-                      : state.pattern_count
-                        ? `${state.pattern_count} 条共同模式`
-                        : "等待相处中的发现";
+            const status = !state
+              ? overview.isError
+                ? "状态暂时不可用"
+                : "正在读取状态…"
+              : state.member_count < 2
+                ? "等待对方加入"
+                : !state.enabled
+                  ? "尚未开启"
+                  : !state.peer_enabled
+                    ? "等待对方开启"
+                    : state.pattern_count
+                      ? `${state.pattern_count} 条共同模式`
+                      : "等待相处中的发现";
             return (
               <Link
                 className="memory-space-card"
@@ -88,7 +84,7 @@ export function SpaceMemoriesPage() {
           <Link to="/spaces">前往关系空间</Link>
         </div>
       )}
-      {overview.isError && !demo && (
+      {overview.isError && (
         <p className="memory-error" role="alert">
           记忆状态暂时未能读取。
           <button
@@ -108,7 +104,6 @@ export function SpaceMemoriesPage() {
     </div>
   );
 }
-
 export function LegacySharedMemoryRedirect() {
   const { id } = useParams();
   return (

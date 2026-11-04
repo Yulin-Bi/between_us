@@ -5,10 +5,8 @@ import {
 } from "@tanstack/react-query";
 import { z } from "zod";
 import { useApp } from "../../app/provider";
-import { demo } from "../../lib/client";
 import { requireClient } from "../../lib/api";
 import { recordContent } from "../../lib/record-content";
-
 export const personalInput = z
   .object({
     kind: z.enum(["memo", "todo"]),
@@ -32,20 +30,19 @@ const itemSchema = z.object({
 });
 export type PersonalItem = z.infer<typeof itemSchema>;
 export type PersonalInput = z.infer<typeof personalInput>;
-export const memoStorageKey = "between-demo-personal-items-v1";
-type Cursor = { created_at: string; id: string } | undefined;
+type Cursor =
+  | {
+      created_at: string;
+      id: string;
+    }
+  | undefined;
 const pageSize = 20;
-function loadDemoItems() {
-  const raw = localStorage.getItem(memoStorageKey);
-  return raw ? z.array(itemSchema).parse(JSON.parse(raw)) : [];
-}
 export function usePersonalItem(id?: string) {
   const { user } = useApp();
   return useQuery({
     queryKey: ["personal-item", user, id],
     enabled: !!id,
     queryFn: async () => {
-      if (demo) return loadDemoItems().find((item) => item.id === id) ?? null;
       const { data, error } = await requireClient()
         .from("personal_items")
         .select("*")
@@ -62,27 +59,11 @@ export function usePersonalItems(filter: "all" | "memo" | "todo") {
   const client = useQueryClient();
   const query = useInfiniteQuery({
     queryKey: ["personal-items", user, filter],
-    enabled: demo || !!user,
+    enabled: !!user,
     initialPageParam: undefined as Cursor,
     queryFn: async ({ pageParam }) => {
       let items: PersonalItem[];
-      if (demo) {
-        items = loadDemoItems()
-          .filter((item) => filter === "all" || item.kind === filter)
-          .sort(
-            (a, b) =>
-              b.created_at.localeCompare(a.created_at) ||
-              b.id.localeCompare(a.id),
-          );
-        if (pageParam)
-          items = items.filter(
-            (item) =>
-              item.created_at < pageParam.created_at ||
-              (item.created_at === pageParam.created_at &&
-                item.id < pageParam.id),
-          );
-        items = items.slice(0, pageSize + 1);
-      } else {
+      {
         let request = requireClient()
           .from("personal_items")
           .select(
@@ -122,23 +103,7 @@ export function usePersonalItems(filter: "all" | "memo" | "todo") {
     items: query.data?.pages.flatMap((page) => page.items) ?? [],
     save: async (value: PersonalInput, id: string, existing: boolean) => {
       const input = personalInput.parse(value);
-      if (demo) {
-        const items = loadDemoItems();
-        const old = items.find((item) => item.id === id);
-        if (existing && !old) throw Error("记录已不存在，请刷新。");
-        const now = new Date().toISOString();
-        const item: PersonalItem = {
-          ...input,
-          id,
-          created_at: old?.created_at ?? now,
-          updated_at: now,
-          ai_opt_in: false,
-        };
-        localStorage.setItem(
-          memoStorageKey,
-          JSON.stringify([item, ...items.filter((item) => item.id !== id)]),
-        );
-      } else {
+      {
         const db = requireClient();
         const result = existing
           ? await db
@@ -177,12 +142,7 @@ export function usePersonalItems(filter: "all" | "memo" | "todo") {
       await client.invalidateQueries({ queryKey: ["personal-item", user, id] });
     },
     remove: async (id: string) => {
-      if (demo)
-        localStorage.setItem(
-          memoStorageKey,
-          JSON.stringify(loadDemoItems().filter((item) => item.id !== id)),
-        );
-      else {
+      {
         const { error } = await requireClient()
           .from("personal_items")
           .delete()

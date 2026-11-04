@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-// Requires VITE_DEMO_MODE=true. These cases intentionally check presentation
+// Uses the standalone Demo server. These cases intentionally check presentation
 // and locally persisted onboarding only; they do not impersonate a second user.
 test('auth navigation uses one action row and vector back icon', async ({page})=>{
   await page.goto('/login');

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { addSpace, saveNote, seed } from "../features/demo/service";
+import { addSpace, saveNote, seed } from "../../demo/src/features/demo/service";
 describe("Demo 数据隔离和输入边界", () => {
   it("创建独立空间，不覆盖原数据", () => {
     const next = addSpace(seed, { name: "家人", type: "family" });

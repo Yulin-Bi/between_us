@@ -6,12 +6,10 @@ import { useSpaces } from "./service";
 import { kinds, type Space } from "../../lib/domain";
 import { Button } from "../../components/ui/button";
 import { Loading } from "../../components/ui/loading";
-import { FeatureRow } from "../../components/prototype";
+import { FeatureRow } from "../../components/page-primitives";
 import { RelationshipCover } from "./relationship-cover";
 import { useEmotionCount, useSpaceSummary } from "./summary";
 import { useNegotiationAlerts } from "./negotiation-alerts";
-import { demo } from "../../lib/client";
-
 export function Spaces() {
   const { spaces, loading, error, create, refresh } = useSpaces();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -23,7 +21,9 @@ export function Spaces() {
     <div className="spaces-page">
       <small className="page-kicker">RELATIONSHIPS</small>
       <h1>关系空间</h1>
-      <p className="page-intro">每段关系都有自己的位置，私人内容仍属于你自己。</p>
+      <p className="page-intro">
+        每段关系都有自己的位置，私人内容仍属于你自己。
+      </p>
       <header className="section-heading">
         <h2>我的关系</h2>
         {!!spaces.length && (
@@ -165,14 +165,13 @@ export function SpaceHome() {
         空间不存在或暂时无法访问。<Link to="/spaces">回到关系空间</Link>
       </div>
     );
-  // Existing demo seed spaces represent paired relationships; newly created spaces start solo.
-  const needsInvite = demo ? !["garden", "home"].includes(id) : summary.data?.members === 1;
+  const needsInvite = summary.data?.members === 1;
   return (
     <div className="space-home">
       <div className="prototype-top">
-      <Link className="back" to="/spaces">
-        <Icon name="back" size={16} /> 关系空间
-      </Link>
+        <Link className="back" to="/spaces">
+          <Icon name="back" size={16} /> 关系空间
+        </Link>
       </div>
       <RelationshipCover space={space} detail />
       {needsInvite && (
@@ -288,9 +287,7 @@ export function SpaceHome() {
                 <Icon name="scroll" size={24} weight="duotone" />
               </span>
               <div>
-                <strong>
-                  {demo ? "演示中还没有共同约定" : "还没有待完成的约定"}
-                </strong>
+                <strong>{"还没有待完成的约定"}</strong>
                 <p>接受一张卡片，或共同确认一个方案后，会出现在这里。</p>
               </div>
             </div>

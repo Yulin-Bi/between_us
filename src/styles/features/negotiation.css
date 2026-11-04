@@ -1,0 +1,349 @@
+/* features/negotiation: canonical production styles. */
+.negotiation-page {
+  max-width: 800px;
+  margin-inline: auto;
+}
+.topic-composer {
+  padding-block: 24px;
+  margin-block: 24px;
+  border-block: 1px solid var(--line);
+}
+.topic-row {
+  display: block;
+  border-bottom: 1px solid var(--line);
+}
+.topic-row h3 {
+  margin: 10px 0 0;
+}
+.negotiation-progress {
+  list-style: none;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  padding: 0;
+  margin-block: 28px;
+}
+.negotiation-progress li {
+  color: var(--secondary);
+  padding-top: 12px;
+}
+.negotiation-progress li span {
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+.negotiation-progress [aria-current="step"] {
+  color: var(--accent);
+  font-weight: 650;
+}
+.negotiation-progress [data-complete="true"] {
+  border-color: var(--secondary);
+}
+.negotiation-stage {
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.negotiation-stage > h2 {
+  margin-top: 0;
+}
+.negotiation-stage details {
+  border-block: 1px solid var(--line);
+  padding-block: 8px;
+}
+@media (max-width: 500px) {
+  .negotiation-progress {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .negotiation-progress li {
+    display: flex;
+    gap: 12px;
+    border-top: 0;
+    border-left: 2px solid var(--line);
+    padding: 8px 12px;
+  }
+  .negotiation-progress li span {
+    margin: 0;
+    min-width: 16px;
+  }
+  .negotiation-stage {
+    padding: 20px 16px;
+  }
+}
+.topic-composer {
+  border-radius: 17px;
+  margin: 20px 0;
+  gap: 14px;
+}
+.topic-row {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  margin: 10px 0;
+  padding: 16px 18px;
+}
+.topic-row h3 {
+  font-size: 0.94rem;
+  margin-top: 8px;
+}
+.topic-row p {
+  font-size: 0.765rem;
+  margin: 8px 0 0;
+}
+.negotiation-page > p {
+  margin: 10px 0 20px;
+}
+.negotiation-page > .empty {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 17px;
+  padding: 24px 18px;
+  font-size: 0.88rem;
+}
+.negotiation-page .empty .brand-illustration {
+  width: 140px;
+  margin: 12px auto;
+}
+.negotiation-page .empty h2 {
+  font-size: 1rem;
+}
+.negotiation-progress {
+  display: flex;
+  gap: 6px;
+  margin: 20px 0;
+}
+.negotiation-progress li {
+  flex: 1;
+  min-width: 0;
+  display: block;
+  border: 0;
+  border-top: 3px solid var(--line);
+  padding: 10px 0 0;
+  font-size: 0.7rem;
+}
+.negotiation-progress li span {
+  display: inline-grid;
+  place-items: center;
+  background: var(--tint);
+  width: 25px;
+  height: 25px;
+  border-radius: 50%;
+  margin: 0 4px 6px 0;
+}
+.negotiation-progress [aria-current="step"] {
+  border-color: var(--accent);
+}
+.negotiation-stage {
+  padding: 20px;
+  border-radius: 17px;
+  margin: 16px 0;
+  gap: 14px;
+}
+.negotiation-stage h2 {
+  font-size: 1.05rem;
+}
+.negotiation-stage p {
+  font-size: 0.82rem;
+  line-height: 1.75;
+  margin: 6px 0;
+}
+.negotiation-history {
+  margin: 14px 0;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.negotiation-history > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 46px;
+  padding: 0 16px;
+  font-weight: 650;
+  font-size: 0.82rem;
+  color: var(--accent);
+  cursor: pointer;
+  list-style: none;
+}
+.negotiation-history > summary::-webkit-details-marker {
+  display: none;
+}
+.negotiation-history > summary svg {
+  color: var(--secondary);
+  transition: transform 0.18s ease;
+}
+.negotiation-history[open] > summary svg {
+  transform: rotate(90deg);
+}
+.history-panel {
+  padding: 13px 16px 15px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 12px;
+}
+.history-brief {
+  background: var(--bg);
+  border-left: 3px solid var(--accent);
+  border-radius: 0 12px 12px 0;
+  padding: 10px 14px;
+  display: grid;
+  gap: 6px;
+}
+.history-brief small {
+  color: var(--secondary);
+  font-size: 0.66rem;
+}
+.history-brief p {
+  margin: 0;
+  white-space: pre-wrap;
+  line-height: 1.75;
+  color: var(--text);
+  font-size: 0.78rem;
+}
+.history-versions {
+  display: grid;
+}
+.history-version {
+  display: grid;
+  gap: 5px;
+  padding: 12px 0 4px;
+  border-top: 1px solid var(--line);
+}
+.history-versions .history-version:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.history-version strong {
+  font-size: 0.82rem;
+}
+.history-version p {
+  margin: 0;
+  font-size: 0.76rem;
+  color: var(--secondary);
+  line-height: 1.65;
+}
+.history-version small {
+  color: var(--secondary);
+  font-size: 0.66rem;
+}
+.negotiation-actions {
+  display: flex;
+  gap: 10px;
+}
+.negotiation-actions > .button {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.negotiation-generating {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 20px 0;
+}
+.negotiation-alerts {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 4px;
+}
+.negotiation-alert-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+}
+.negotiation-alert-row .pill {
+  flex-shrink: 0;
+}
+.negotiation-alert-topic {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.negotiation-alert-row > svg {
+  color: var(--secondary);
+  flex-shrink: 0;
+}
+.topic-row {
+  box-shadow: var(--shadow-paper);
+}
+.negotiation-stage {
+  box-shadow: var(--shadow-paper);
+}
+.decision-hero h2 {
+  margin: 8px 0;
+  font-size: clamp(1.05rem, 3.6vw + 0.3rem, 1.35rem);
+}
+.decision-hero p {
+  margin: 0;
+}
+.decision-hero .dogcat-scene {
+  width: 135px;
+  height: 130px;
+}
+.negotiation-page > .primary {
+  width: 100%;
+}
+.topic-composer {
+  border: 0;
+  background: none;
+  padding: 0;
+  margin-top: 20px;
+}
+.topic-composer > .button {
+  width: 100%;
+}
+.decision-progress {
+  margin: 20px 0;
+}
+.decision-progress progress {
+  width: 100%;
+  height: 7px;
+  appearance: none;
+  border: 0;
+  border-radius: 10px;
+  background: var(--line);
+  color: var(--accent);
+}
+.decision-progress progress::-webkit-progress-bar {
+  background: var(--line);
+  border-radius: 10px;
+}
+.decision-progress progress::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: 10px;
+}
+.decision-progress .row {
+  margin-top: 8px;
+  font-size: 0.72rem;
+  color: var(--secondary);
+}
+.negotiation-page .negotiation-stage h2 {
+  font-size: 0.94rem;
+  margin-bottom: 10px;
+}
+.negotiation-page .negotiation-stage label {
+  font-size: 0.78rem;
+}
+.negotiation-page .negotiation-sharing-hint {
+  font-size: 0.7rem;
+  line-height: 1.65;
+  color: var(--secondary);
+  margin: 10px 0 4px;
+}
+.negotiation-page .negotiation-stage textarea {
+  min-height: 145px;
+  font-size: 0.85rem;
+  line-height: 1.7;
+}
+.negotiation-page .negotiation-stage .button:not(.ghost) {
+  background: var(--control-sage);
+  color: var(--accent);
+  border: 1px solid transparent;
+}

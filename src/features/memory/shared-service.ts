@@ -1,8 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
-import { demo } from "../../lib/client";
-
 export type SharedMemoryItem = {
   id: string;
   version: number;
@@ -11,8 +9,15 @@ export type SharedMemoryItem = {
   confirmation_state: string;
   confirmed_by_me: boolean;
   updated_at: string;
-  factual_basis: { source_id: string; quote: string }[];
-  source_refs: { table: string; id: string; version: number }[];
+  factual_basis: {
+    source_id: string;
+    quote: string;
+  }[];
+  source_refs: {
+    table: string;
+    id: string;
+    version: number;
+  }[];
 };
 export type SharedMemoryState = {
   enabled: boolean;
@@ -30,7 +35,7 @@ export function useSharedMemory(id: string) {
   const { user } = useApp();
   return useQuery<SharedMemoryState>({
     queryKey: ["shared-memory", user, id],
-    enabled: !!user && !!id && !demo,
+    enabled: !!user && !!id,
     queryFn: async () => {
       const r = await requireClient().rpc("shared_memory_state", {
         p_relationship: id,
@@ -53,7 +58,7 @@ export function useSharedMemoryOverview() {
   const { user } = useApp();
   return useQuery<SharedMemoryOverview[]>({
     queryKey: ["shared-memory-overview", user],
-    enabled: !!user && !demo,
+    enabled: !!user,
     queryFn: async () => {
       const r = await requireClient().rpc("shared_memory_overview");
       if (r.error) throw r.error;

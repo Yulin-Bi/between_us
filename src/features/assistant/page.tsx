@@ -1,87 +1,359 @@
-import { Icon } from "../../components/ui/icons";
-import { BrandIllustration } from '../../components/brand/assets';
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { Button } from "../../components/ui/button";
-import { demo } from "../../lib/client";
-import { invoke } from "../../lib/api";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { z } from "zod";
+import { useApp } from "../../app/provider";
+import { requireClient } from "../../lib/api";
+import { useConfirm } from "../../components/confirmation";
+import { Icon } from "../../components/ui/icons";
+import { Loading } from "../../components/ui/loading";
+import { BrandIllustration } from "../../components/brand/assets";
+import { compareMessages } from "./message-order";
+import { useChatStream, type ChatFinish } from "./chat/use-chat-stream";
+import { MessageList, type HistoryMessage } from "./chat/message-list";
+import { ChatComposer } from "./chat/chat-composer";
+import { ChatHistorySheet } from "./chat/history-sheet";
+import {
+  deleteAllChatThreads,
+  deleteChatThread,
+  listChatThreads,
+  type ChatThread,
+} from "./chat/threads";
+const suggestions = [
+  "今天有点累，想说说",
+  "帮我理一理最近的情绪",
+  "有件事，我还没想清楚",
+];
+function localId() {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto)
+    return crypto.randomUUID();
+  return `local-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+function readableError(error: unknown, fallback: string) {
+  const raw = error instanceof Error ? error.message : "";
+  if (raw.includes("FORBIDDEN")) return "没有权限执行这个操作";
+  return raw || fallback;
+}
 export function Assistant() {
-  const { id } = useParams();
+  const { id = "" } = useParams();
+  const { user } = useApp();
+  const client = useQueryClient();
+  const confirm = useConfirm();
   const [message, setMessage] = useState("");
-  const [sent, setSent] = useState(false);
-  const [reply, setReply] = useState("");
-  const [threadId, setThreadId] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  return (
-    <div className="assistant-page">
-      <Link className="back" to={"/spaces/" + id}>
-        <Icon name="back" size={17} /> 回到空间
-      </Link>
-
-      <small className="page-kicker">PRIVATE ASSISTANT</small>
-      <h1>私人助手</h1>
-      <p className="page-intro">
-        私人助手只可使用你在当前空间授权的内容，不会读取对方笔记。
-      </p>
-      <div className="chat-empty">
-        <BrandIllustration name="private-writing" /><span className="pill">{demo ? "演示 · 未调用 Mango" : "云端助手"}</span>
-        <h2>今天，想从哪里说起？</h2>
+  const [selectedThreadId, setSelectedThreadId] = useState<
+    string | null | undefined
+  >(undefined);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyError, setHistoryError] = useState("");
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deletingAll, setDeletingAll] = useState(false);
+  // 让整页进入“视口高度”模式：只有消息区滚动，输入条不再悬浮遮挡。
+  useLayoutEffect(() => {
+    const frame = document.querySelector(".app-frame");
+    frame?.classList.add("chat-mode");
+    return () => frame?.classList.remove("chat-mode");
+  }, []);
+  const threadsKey = ["chat-threads", user, id];
+  const threadsQuery = useQuery<ChatThread[]>({
+    queryKey: threadsKey,
+    queryFn: () => listChatThreads(id),
+    enabled: !!user,
+  });
+  const threads = threadsQuery.data ?? [];
+  const activeThreadId =
+    selectedThreadId === null
+      ? undefined
+      : (selectedThreadId ?? threads[0]?.thread_id);
+  const messagesKey = ["chat-messages", user, id, activeThreadId ?? "new"];
+  const messagesQuery = useQuery<HistoryMessage[]>({
+    queryKey: messagesKey,
+    enabled: !!user && !!activeThreadId,
+    queryFn: async () => {
+      const { data, error } = await requireClient()
+        .from("agent_messages")
+        .select("id,role,content,created_at")
+        .eq("thread_id", activeThreadId!)
+        .eq("owner_id", user!)
+        .eq("relationship_id", id)
+        .order("created_at", { ascending: false })
+        .limit(100);
+      if (error) throw error;
+      return z
+        .array(
+          z.object({
+            id: z.uuid(),
+            role: z.enum(["user", "assistant"]),
+            content: z.string(),
+            created_at: z.string(),
+          }),
+        )
+        .parse(data)
+        .sort(compareMessages);
+    },
+  });
+  const messages = messagesQuery.data ?? [];
+  const isLoading = threadsQuery.isLoading || messagesQuery.isLoading;
+  const loadFailed =
+    (!!threadsQuery.error && !threadsQuery.data) ||
+    (!!messagesQuery.error && !messagesQuery.data);
+  const onFinish = (result: ChatFinish) => {
+    setSelectedThreadId(result.threadId);
+    const targetKey = ["chat-messages", user, id, result.threadId];
+    const created = new Date().toISOString();
+    // 先把这一轮写进缓存，再后台刷新；否则 done 到 REST 返回之间，
+    // 界面会先清空、再让回复“闪回来”。
+    client.setQueryData<HistoryMessage[]>(targetKey, (previous) => {
+      const base = previous ?? [];
+      const last = base.at(-1);
+      if (
+        result.assistantMessageId
+          ? base.some((m) => m.id === result.assistantMessageId)
+          : last?.role === "assistant" && last.content === result.answer
+      )
+        return base;
+      return [
+        ...base,
+        {
+          id: result.userMessageId ?? localId(),
+          role: "user" as const,
+          content: result.message,
+          created_at: created,
+        },
+        {
+          id: result.assistantMessageId ?? localId(),
+          role: "assistant" as const,
+          content: result.answer,
+          created_at: created,
+        },
+      ];
+    });
+    void client.invalidateQueries({ queryKey: targetKey });
+    void client.invalidateQueries({ queryKey: threadsKey });
+  };
+  const stream = useChatStream({
+    userId: user,
+    relationshipId: id,
+    threadId: activeThreadId,
+    onFinish,
+  });
+  const send = (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed || stream.busy || loadFailed || !user) return;
+    if (stream.send(trimmed)) setMessage("");
+  };
+  const startNew = () => {
+    if (stream.busy) return;
+    stream.reset();
+    setSelectedThreadId(null);
+    setMessage("");
+    setHistoryOpen(false);
+  };
+  const selectThread = (threadId: string) => {
+    if (stream.busy) return;
+    if (threadId === activeThreadId) return;
+    stream.reset();
+    setSelectedThreadId(threadId);
+    setMessage("");
+  };
+  const removeThread = async (threadId: string) => {
+    if (stream.busy || deletingId || deletingAll) return;
+    const ok = await confirm(
+      "这段对话和其中所有消息都会被删除，且无法恢复。",
+      "删除这段对话？",
+    );
+    if (!ok) return;
+    setDeletingId(threadId);
+    setHistoryError("");
+    try {
+      await deleteChatThread(id, threadId);
+      const remaining = threads.filter((item) => item.thread_id !== threadId);
+      if (activeThreadId === threadId) {
+        stream.reset();
+        setMessage("");
+        setSelectedThreadId(remaining[0]?.thread_id ?? null);
+      }
+      client.removeQueries({
+        queryKey: ["chat-messages", user, id, threadId],
+      });
+      await client.invalidateQueries({ queryKey: threadsKey });
+    } catch (error) {
+      setHistoryError(readableError(error, "删除失败，请稍后重试"));
+    } finally {
+      setDeletingId(null);
+    }
+  };
+  const removeAll = async () => {
+    if (stream.busy || deletingId || deletingAll || !threads.length) return;
+    const ok = await confirm(
+      "所有会话和消息都会删除，且无法恢复。",
+      "删除全部会话？",
+    );
+    if (!ok) return;
+    setDeletingAll(true);
+    setHistoryError("");
+    try {
+      await deleteAllChatThreads(id);
+      stream.reset();
+      setMessage("");
+      setSelectedThreadId(null);
+      client.removeQueries({ queryKey: ["chat-messages", user, id] });
+      await client.invalidateQueries({ queryKey: threadsKey });
+      setHistoryOpen(false);
+    } catch (error) {
+      setHistoryError(readableError(error, "删除失败，请稍后重试"));
+    } finally {
+      setDeletingAll(false);
+    }
+  };
+  const restoreInput = () => {
+    setMessage(stream.pendingText);
+    stream.reset();
+    requestAnimationFrame(() => {
+      document
+        .querySelector<HTMLTextAreaElement>(".chat-composer textarea")
+        ?.focus();
+    });
+  };
+  const streamNotice =
+    stream.status === "error" ? (
+      <div className="chat-notice is-error" role="alert">
+        <span>{stream.error || "回复中断了，可以再试一次"}</span>
+        <button type="button" className="text-action" onClick={stream.retry}>
+          重试
+        </button>
+        {stream.streamText && (
+          <button
+            type="button"
+            className="text-action"
+            onClick={() =>
+              void navigator.clipboard?.writeText(stream.streamText)
+            }
+          >
+            复制已收到的内容
+          </button>
+        )}
       </div>
-      {sent && (
-        <div className="chat-empty">
-          <strong>{demo ? "演示提示" : "私人助手"}</strong>
-          <p>
-            {demo
-              ? "这里展示私人对话的位置。当前未调用模型，也未上传你的内容。"
-              : reply}
-          </p>
-        </div>
-      )}
-      <form
-        className="chat-composer form"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          if (demo) {
-            setSent(true);
-            setMessage("");
-            return;
-          }
-          setBusy(true);
-          try {
-            const result = await invoke<{ threadId: string; answer: string }>(
-              "personal-agent",
-              {
-                relationshipId: id,
-                threadId,
-                message,
-                consent: true,
-              },
-            );
-            setReply(result.answer);
-            setThreadId(result.threadId);
-            setMessage("");
-          } catch (e) {
-            setReply(e instanceof Error ? e.message : "发送失败");
-          } finally {
-            setBusy(false);
-            setSent(true);
-          }
+    ) : stream.status === "stopped" ? (
+      <div className="chat-notice" role="status">
+        <span>已停止生成。你可以重新生成，或把刚才的话收回输入框。</span>
+        <button type="button" className="text-action" onClick={stream.retry}>
+          重新生成
+        </button>
+        <button type="button" className="text-action" onClick={restoreInput}>
+          收回输入
+        </button>
+      </div>
+    ) : null;
+  const loadNotice = loadFailed ? (
+    <div className="chat-notice is-error" role="alert">
+      <span>会话读取失败，请稍后重试。</span>
+      <button
+        type="button"
+        className="text-action"
+        onClick={() => {
+          void threadsQuery.refetch();
+          void messagesQuery.refetch();
         }}
       >
-        <label>
-          给私人助手的话
-          <textarea
-            required
-            maxLength={2000}
-            value={message}
-            onChange={(e) => setMessage(e.target.value)}
-            placeholder="我想理一理最近的心情……"
-          />
-        </label>
-        <Button disabled={busy || !message.trim()}>
-          {busy ? "正在思考…" : demo ? "查看演示回复" : "发送"}
-        </Button>
-      </form>
+        重试
+      </button>
+    </div>
+  ) : null;
+  const notice = streamNotice ?? loadNotice;
+  const empty = isLoading ? (
+    <Loading label="正在恢复私人会话" />
+  ) : !loadFailed && !messages.length && stream.status === "idle" ? (
+    <div className="chat-empty">
+      <BrandIllustration name="private-writing" />
+      <h2>想从哪里说起？</h2>
+      <div className="chat-suggests">
+        {suggestions.map((suggestion) => (
+          <button
+            key={suggestion}
+            type="button"
+            onClick={() => send(suggestion)}
+          >
+            {suggestion}
+          </button>
+        ))}
+      </div>
+    </div>
+  ) : undefined;
+  return (
+    <div className="assistant-page chat-stream-page">
+      <div className="chat-top">
+        <Link className="back" to={"/spaces/" + id}>
+          <Icon name="back" size={17} /> 回到空间
+        </Link>
+        <div className="chat-actions">
+          <button
+            type="button"
+            className="chat-icon-action"
+            aria-label="新建对话"
+            title="新建对话"
+            disabled={stream.busy || !user}
+            onClick={startNew}
+          >
+            <Icon name="plus" size={19} />
+          </button>
+          <button
+            type="button"
+            className="chat-icon-action"
+            aria-label={`会话记录${threads.length ? `，共 ${threads.length} 段` : ""}`}
+            title="会话记录"
+            disabled={stream.busy}
+            onClick={() => {
+              setHistoryError("");
+              setHistoryOpen(true);
+            }}
+          >
+            <Icon name="chat" size={19} />
+          </button>
+        </div>
+      </div>
+      <header className="chat-heading">
+        <small className="page-kicker">PRIVATE ASSISTANT</small>
+        <h1>私人助手</h1>
+      </header>
+
+      <MessageList
+        messages={messages}
+        status={stream.status}
+        pendingText={stream.pendingText}
+        streamText={stream.streamText}
+        notice={notice}
+        empty={empty}
+        conversationId={activeThreadId ?? "new"}
+      />
+
+      <ChatComposer
+        value={message}
+        onChange={setMessage}
+        onSend={send}
+        onStop={stream.stop}
+        busy={stream.busy}
+        disabled={isLoading || loadFailed || !user}
+      />
+
+      <ChatHistorySheet
+        open={historyOpen}
+        threads={threads}
+        activeThreadId={activeThreadId}
+        loading={threadsQuery.isLoading}
+        error={
+          historyError ||
+          (threadsQuery.error && !threadsQuery.data
+            ? "会话记录读取失败，请稍后重试"
+            : "")
+        }
+        deletingId={deletingId}
+        deletingAll={deletingAll}
+        onClose={() => setHistoryOpen(false)}
+        onNew={startNew}
+        onSelect={selectThread}
+        onDelete={(threadId) => void removeThread(threadId)}
+        onDeleteAll={() => void removeAll()}
+      />
     </div>
   );
 }

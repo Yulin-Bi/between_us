@@ -10,7 +10,6 @@ import { useConfirm } from "../../components/confirmation";
 import { Button } from "../../components/ui/button";
 import { Icon } from "../../components/ui/icons";
 import { requireClient } from "../../lib/api";
-import { demo } from "../../lib/client";
 import type { MemoryItem } from "../../lib/memory/types";
 import {
   memoryProvider,
@@ -21,7 +20,6 @@ import { useSharedMemory } from "./shared-service";
 import { memoryState, memoryTypeLabels } from "./entry-card";
 import { MemorySourceRecords } from "./source-records";
 import { portraitUpdatedDate } from "./portrait-model";
-
 const sourceLabels: Record<string, string> = {
   private_notes: "情绪流",
   personal_items: "个人备忘",
@@ -30,7 +28,6 @@ const sourceLabels: Record<string, string> = {
   lightweight_agreements: "共同约定",
   proposals: "一起决定",
 };
-
 export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
   const { id = "", memoryId = "" } = useParams();
   const [params] = useSearchParams();
@@ -113,13 +110,6 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
   const sources = new Map<string, number>();
   for (const source of item?.source_refs ?? [])
     sources.set(source.table, (sources.get(source.table) ?? 0) + 1);
-  const evidence = [
-    ...new Map(
-      (item?.factual_basis ?? [])
-        .filter((b) => b.quote?.trim())
-        .map((b) => [b.source_id + b.quote.trim(), b]),
-    ).values(),
-  ];
   const paused = !shared && personal.data?.paused;
   const m = item as MemoryItem | undefined;
   return (
@@ -132,7 +122,7 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
         <small className="page-kicker">MEMORY DETAIL</small>
         <h1>记忆详情</h1>
       </header>
-      {query.isPending && !demo ? (
+      {query.isPending ? (
         <p role="status">加载中…</p>
       ) : query.isError ? (
         <div role="alert" className="memory-error">
@@ -167,11 +157,7 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
                 </span>
               ))}
             </div>
-            <MemorySourceRecords
-              key={item.id}
-              memoryId={item.id}
-              evidence={evidence}
-            />
+            <MemorySourceRecords key={item.id} memoryId={item.id} />
           </section>
           {!archived && (
             <section className="memory-detail-management" aria-label="管理记忆">
@@ -245,7 +231,7 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
                     </Button>
                   )}
                   {!shared &&
-                    !demo &&
+                    true &&
                     m?.related_memory &&
                     m.related_memory_version != null &&
                     item.confirmation_state !== "confirmed" && (
@@ -267,7 +253,7 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
                 !editing && (
                   <>
                     <div className="memory-management-buttons">
-                      {!demo && (
+                      {
                         <Button
                           variant="outline"
                           disabled={busy || paused}
@@ -278,7 +264,7 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
                         >
                           更正
                         </Button>
-                      )}
+                      }
                       <Button
                         variant="outline"
                         disabled={busy || paused}

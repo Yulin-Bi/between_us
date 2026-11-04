@@ -99,7 +99,7 @@ const report = {
   ],
   pairs: paired,
 };
-const target = Deno.args[0] ?? "doc/P2_离线输入评测_2026-10-28.json";
+const target = Deno.args[0] ?? "docs/evaluations/P2_离线输入评测_2026-10-28.json";
 await Deno.writeTextFile(target, JSON.stringify(report, null, 2) + "\n");
 console.log(
   `Wrote ${paired.length} paired synthetic inputs to ${target}; no model calls.`,

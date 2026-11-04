@@ -5,8 +5,7 @@ import { requireClient } from "../../lib/api";
 import { Icon } from "../../components/ui/icons";
 import { useConfirm } from "../../components/confirmation";
 import { Button } from "../../components/ui/button";
-
-export function CloudPrivacy() {
+export function PrivacyControls() {
   const confirm = useConfirm();
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -23,7 +22,11 @@ export function CloudPrivacy() {
         .eq("user_id", user!)
         .maybeSingle();
       if (error) throw error;
-      return (data as { scheduled_at: string } | null) ?? null;
+      return (
+        (data as {
+          scheduled_at: string;
+        } | null) ?? null
+      );
     },
   });
   const daysLeft = pending.data
@@ -175,7 +178,9 @@ export function CloudPrivacy() {
                 "created_at",
               ),
             ]);
-            const { data: personalMemory, error: memoryError } = await db.rpc("get_personal_memory");
+            const { data: personalMemory, error: memoryError } = await db.rpc(
+              "get_personal_memory",
+            );
             if (memoryError) throw memoryError;
             const url = URL.createObjectURL(
               new Blob(
@@ -232,7 +237,11 @@ export function CloudPrivacy() {
             <strong>注销已排队 · 约 {daysLeft} 天后执行</strong>
             <small>宽限期内不分析、不推送你的内容；到期后不可恢复</small>
           </span>
-          <Button variant="ghost" disabled={busy} onClick={() => void withdraw()}>
+          <Button
+            variant="ghost"
+            disabled={busy}
+            onClick={() => void withdraw()}
+          >
             撤回
           </Button>
         </div>

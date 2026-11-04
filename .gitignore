@@ -15,6 +15,7 @@ android
 
 # 本地审核与 Playwright 测试产物
 /doc/audit-assets/
+/docs/audit-assets/
 /docs/screenshots/
 /test-results/
 /playwright-report/

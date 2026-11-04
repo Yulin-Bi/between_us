@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { BrandIllustration } from "../../components/brand/assets";
 import { DogcatScene, MoodSticker, moods } from "../../components/brand/dogcat";
-import { FeatureRow } from "../../components/prototype";
+import { FeatureRow } from "../../components/page-primitives";
 import { Link, useParams } from "react-router-dom";
 import { Icon } from "../../components/ui/icons";
 import { useNotes } from "./service";
@@ -11,13 +11,10 @@ import { useConfirm } from "../../components/confirmation";
 import { useAIPermissions } from "../insights/service";
 import { recordLength, RECORD_LIMIT } from "../../lib/record-content";
 import { Loading } from "../../components/ui/loading";
-import { demo } from "../../lib/client";
 export function Notes() {
   const confirm = useConfirm();
   const { id = "" } = useParams();
-  // Demo 空间使用 garden/home 这类可读 id，演示模式下不按 UUID 拒绝。
   const validId =
-    demo ||
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
   const permissions = useAIPermissions();
   const { spaces } = useSpaces();
@@ -31,7 +28,8 @@ export function Notes() {
   const [busy, setBusy] = useState(false);
   const [picker, setPicker] = useState(false);
   const analysis =
-    permissions.data?.find((item) => item.scope === "emotion")?.auto_enabled ?? false;
+    permissions.data?.find((item) => item.scope === "emotion")?.auto_enabled ??
+    false;
   const cancelEdit = () => {
     setEdit(undefined);
     setContent("");
@@ -55,9 +53,9 @@ export function Notes() {
         <Link className="back" to={"/spaces/" + id}>
           <Icon name="back" size={17} /> {backLabel}
         </Link>
-
       </div>
-      <small className="page-kicker">PRIVATE · REFLECTION</small><h1>情绪海</h1>
+      <small className="page-kicker">PRIVATE · REFLECTION</small>
+      <h1>情绪海</h1>
       <p className="page-intro">你在这段关系里的感受，只属于自己。</p>
       <div className="emotion-intro">
         <div>
@@ -112,7 +110,8 @@ export function Notes() {
           <div className="editor-foot">
             <small id="note-length" role="status">
               {recordLength(content)} / {RECORD_LIMIT} 字
-              {recordLength(content) > RECORD_LIMIT && " · 原文已保留，请精简到 520 字后保存。"}
+              {recordLength(content) > RECORD_LIMIT &&
+                " · 原文已保留，请精简到 520 字后保存。"}
             </small>
             <button
               className="mood-trigger"
