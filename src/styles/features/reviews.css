@@ -417,7 +417,7 @@
 }
 .review-entrypoints .review-door > .review-eyebrow {
   display: block;
-  font-size: var(--text-10) !important;
+  font-size: var(--text-10);
   line-height: 1.4;
   font-weight: 780;
   color: var(--accent);
@@ -426,7 +426,7 @@
 .calendar-door .review-eyebrow {
   display: block;
   margin: 0 0 7px;
-  font-size: var(--text-10) !important;
+  font-size: var(--text-10);
   line-height: 1.4;
   font-weight: 780;
   color: var(--accent);
@@ -464,12 +464,12 @@
   flex: 1;
 }
 .calendar-door strong {
-  font-size: var(--text-16) !important;
+  font-size: var(--text-16);
   line-height: 1.4;
   font-weight: 720;
 }
 .calendar-door small:not(.review-eyebrow) {
-  font-size: var(--text-11) !important;
+  font-size: var(--text-11);
   line-height: 1.55;
 }
 .calendar-door .entry-action {
@@ -571,8 +571,8 @@
   flex: none;
 }
 .review-entrypoints .review-door > strong {
-  font-family: inherit !important;
-  font-size: var(--text-16) !important;
+  font-family: inherit;
+  font-size: var(--text-16);
   line-height: 1.4;
   font-weight: 740;
 }
@@ -582,8 +582,8 @@
 }
 .review-entrypoints .review-door > .dogcat-scene {
   display: block;
-  width: 100px !important;
-  height: 80px !important;
+  width: 100px;
+  height: 80px;
   max-width: 100%;
   margin: auto auto 0;
   object-fit: contain;
@@ -604,13 +604,13 @@
   gap: var(--space-2);
 }
 .review-entrypoints .calendar-door strong {
-  font-family: inherit !important;
-  font-size: var(--text-16) !important;
+  font-family: inherit;
+  font-size: var(--text-16);
   font-weight: 740;
 }
 .review-entrypoints .calendar-door > .dogcat-scene {
-  width: 97px !important;
-  height: 100px !important;
+  width: 97px;
+  height: 100px;
   object-fit: contain;
   flex: none;
 }
@@ -619,7 +619,7 @@
   height: 14px;
   flex: none;
   display: block;
-  transform: none !important;
+  transform: none;
 }
 .life-calendar .calendar-grid button[aria-pressed="true"] {
   background: var(--control-sage);
@@ -631,8 +631,8 @@
     min-height: 211px;
   }
   .review-entrypoints .review-door > .dogcat-scene {
-    width: 88px !important;
-    height: 71px !important;
+    width: 88px;
+    height: 71px;
   }
 }
 .reviews-page .review-postcard {
@@ -743,7 +743,7 @@
   white-space: nowrap;
 }
 .reviews-page .first-letter .dc-review-sign {
-  position: static !important;
+  position: static;
   display: inline-flex;
   flex-direction: row;
   align-items: flex-end;
@@ -763,8 +763,8 @@
 .reviews-page .first-letter .dc-review-sign .mood-sticker {
   display: block;
   flex: none;
-  width: 53px !important;
-  height: 53px !important;
+  width: 53px;
+  height: 53px;
   max-width: 53px;
   max-height: 53px;
   margin: 0;
@@ -802,7 +802,7 @@
   }
 }
 .reviews-page .review-postcard.first-letter::after {
-  content: none !important;
+  content: none;
 }
 .reviews-page .first-letter > .first-letter-letterhead {
   box-sizing: border-box;

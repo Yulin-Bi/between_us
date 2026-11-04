@@ -384,12 +384,12 @@
   font-size: var(--text-13);
 }
 .personal-hub > .section-heading > .button {
-  background: var(--accent) !important;
-  color: var(--on-accent) !important;
-  padding: 9px 13px !important;
+  background: var(--accent);
+  color: var(--on-accent);
+  padding: 9px 13px;
   border-radius: var(--radius-12);
   min-height: 44px;
-  font-size: var(--text-13) !important;
+  font-size: var(--text-13);
 }
 :root[data-theme="dark"] .dogcat-welcome-suggestion {
   background: var(--tint);
@@ -426,13 +426,15 @@
   padding: 0;
   min-width: 0;
 }
+/* 这里必须 !important：controls.css 的 `.app-main .form fieldset > legend` 选择器更具体，
+   而备忘编辑器的分组标题需要比它大一号。其余页面沿用 14px。 */
 .memo-editor-page .type-picker legend {
   font-size: var(--text-15) !important;
   font-weight: 700;
   margin-bottom: var(--space-2);
 }
 .memo-editor-page .form label {
-  font-size: var(--text-15) !important;
+  font-size: var(--text-15);
   font-weight: 700;
 }
 .memo-editor-page .segmented {
@@ -443,7 +445,7 @@
   min-height: 48px;
 }
 .dogcat-welcome-source > span {
-  display: none !important;
+  display: none;
 }
 .advice-feedback {
   margin-top: 18px;

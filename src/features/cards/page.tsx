@@ -156,6 +156,7 @@ export function Cards() {
   return (
     <div className="cards-page">
       <PageIntro
+        kicker="A LITTLE NOTE"
         title="传达心意"
         description="想说的话可以直接送达；想一起做的事，可以发出一张小邀请。"
         to={"/spaces/" + id}
@@ -520,6 +521,7 @@ export function CardComposer() {
     return (
       <div className="cards-page">
         <PageIntro
+          kicker="WRITE A CARD"
           title="想传达什么？"
           description="选择一种真正不同的交流方式，而不是选卡片颜色。"
           to={"/spaces/" + id + "/cards"}
@@ -544,6 +546,7 @@ export function CardComposer() {
   return (
     <div className="cards-page card-compose-page">
       <PageIntro
+        kicker={invite ? "A LITTLE INVITATION" : "A NOTE FOR YOU"}
         title={invite ? "发个小邀请" : "说句心里话"}
         description={
           invite

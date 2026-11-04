@@ -6,7 +6,7 @@ import { useSpaces } from "./service";
 import { kinds, type Space } from "../../lib/domain";
 import { Button } from "../../components/ui/button";
 import { Loading } from "../../components/ui/loading";
-import { FeatureRow } from "../../components/page-primitives";
+import { FeatureRow, PageHeader } from "../../components/page-primitives";
 import { RelationshipCover } from "./relationship-cover";
 import { useEmotionCount, useSpaceSummary } from "./summary";
 import { useNegotiationAlerts } from "./negotiation-alerts";
@@ -19,11 +19,11 @@ export function Spaces() {
   const [failure, setFailure] = useState("");
   return (
     <div className="spaces-page">
-      <small className="page-kicker">RELATIONSHIPS</small>
-      <h1>关系空间</h1>
-      <p className="page-intro">
-        每段关系都有自己的位置，私人内容仍属于你自己。
-      </p>
+      <PageHeader
+        kicker="RELATIONSHIPS"
+        title="关系空间"
+        intro="每段关系都有自己的位置，私人内容仍属于你自己。"
+      />
       <header className="section-heading">
         <h2>我的关系</h2>
         {!!spaces.length && (

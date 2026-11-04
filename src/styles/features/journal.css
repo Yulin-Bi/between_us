@@ -345,7 +345,7 @@
 }
 .journal-page .journal-editor textarea {
   display: block;
-  min-height: 100px !important;
+  min-height: 100px;
   max-height: 300px;
   resize: vertical;
   box-sizing: border-box;
@@ -365,10 +365,10 @@
   object-fit: contain;
 }
 .journal-page .mood-picker {
-  border: 0 !important;
-  box-shadow: none !important;
-  background: transparent !important;
-  padding: 6px 0 !important;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  padding: 6px 0;
 }
 .journal-page .mood-picker button {
   background: transparent;
@@ -405,7 +405,7 @@
   font-size: var(--text-15);
 }
 .journal-page .plain-review-hint .text-action {
-  font-size: var(--text-12) !important;
+  font-size: var(--text-12);
   display: inline-flex;
   align-items: center;
   gap: 6px;

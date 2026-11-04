@@ -27,49 +27,110 @@ export function FeatureRow({
     </Link>
   );
 }
+/** 返回链接：统一图标尺寸与间距，供不套 `.prototype-top` 的页面直接使用。 */
+export function BackLink({
+  to,
+  label,
+  iconSize = 16,
+}: {
+  to: string;
+  label: ReactNode;
+  iconSize?: number;
+}) {
+  return (
+    <Link className="back" to={to}>
+      <Icon name="back" size={iconSize} /> {label}
+    </Link>
+  );
+}
+/**
+ * 页面头部统一入口：返回链接 / kicker / 标题 / 引导语 / 右侧动作。
+ * 结构刻意与旧的逐页手写保持一致（不额外包一层），这样迁移不会改变布局。
+ */
+export function PageHeader({
+  kicker,
+  title,
+  intro,
+  back,
+  backLabel = "返回",
+  backIconSize = 16,
+  action,
+  actionPlacement = "top",
+  className,
+  introClassName = "page-intro",
+  children,
+}: {
+  kicker?: string;
+  title: ReactNode;
+  intro?: ReactNode;
+  back?: string;
+  backLabel?: ReactNode;
+  backIconSize?: number;
+  action?: ReactNode;
+  /** top：动作与返回链接同排；heading：动作放在标题行右侧。 */
+  actionPlacement?: "top" | "heading";
+  className?: string;
+  introClassName?: string;
+  children?: ReactNode;
+}) {
+  const heading = <h1>{title}</h1>;
+  const backLink = back ? (
+    <Link className="back" to={back}>
+      <Icon name="back" size={backIconSize} /> {backLabel}
+    </Link>
+  ) : null;
+  const body = (
+    <>
+      {kicker && <small className="page-kicker">{kicker}</small>}
+      {actionPlacement === "heading" ? (
+        <header className="page-heading">
+          {heading}
+          {action}
+        </header>
+      ) : (
+        heading
+      )}
+      {intro !== undefined && <p className={introClassName}>{intro}</p>}
+      {children}
+    </>
+  );
+  const topAction = actionPlacement === "top" ? action : undefined;
+  return (
+    <>
+      {(back || topAction) && (
+        <div className="prototype-top">
+          {backLink}
+          {topAction}
+        </div>
+      )}
+      {className ? <header className={className}>{body}</header> : body}
+    </>
+  );
+}
 export function PageIntro({
+  kicker,
   title,
   description,
   back,
   to,
   children,
 }: {
+  kicker?: string;
   title: string;
   description: string;
   back?: string;
   to?: string;
   children?: ReactNode;
 }) {
-  const captions: Record<string, string> = {
-    传达心意: "A LITTLE NOTE",
-    "想传达什么？": "WRITE A CARD",
-    说句心里话: "A NOTE FOR YOU",
-    发个小邀请: "A LITTLE INVITATION",
-    我们的约定: "OUR LITTLE PLANS",
-    空间设置: "SPACE SETTINGS",
-    邀请加入: "INVITE",
-    新建记录: "JUST FOR ME",
-    修改记录: "JUST FOR ME",
-    我的资料: "MY PROFILE",
-    隐私与数据: "DATA & SAFETY",
-    我的数据: "DATA & SAFETY",
-  };
   return (
-    <>
-      <div className="prototype-top">
-        {to && (
-          <Link className="back" to={to}>
-            <Icon name="back" size={16} /> {back ?? "返回"}
-          </Link>
-        )}
-        {children}
-      </div>
-      {captions[title] && (
-        <small className="page-kicker">{captions[title]}</small>
-      )}
-      <h1>{title}</h1>
-      <p className="page-intro">{description}</p>
-    </>
+    <PageHeader
+      kicker={kicker}
+      title={title}
+      intro={description}
+      back={to}
+      backLabel={back ?? "返回"}
+      action={children}
+    />
   );
 }
 export function DecisionHero() {

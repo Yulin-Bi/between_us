@@ -6,7 +6,11 @@ import { Button } from "../../components/ui/button";
 import { PrivacyControls } from "./privacy";
 import { ProfileEditor, ProfileSummaryCard } from "./profile";
 import { ReviewEntrypoints } from "../reviews/pages";
-import { FeatureRow, PageIntro } from "../../components/page-primitives";
+import {
+  FeatureRow,
+  PageHeader,
+  PageIntro,
+} from "../../components/page-primitives";
 import { Icon } from "../../components/ui/icons";
 import { ThemeSetting } from "./appearance";
 import { useQueryClient } from "@tanstack/react-query";
@@ -519,6 +523,7 @@ export function PrivacyPage() {
   return (
     <>
       <PageIntro
+        kicker="DATA & SAFETY"
         title="我的数据"
         description="私人内容属于你，共享内容由你确认。"
         to="/settings"
@@ -602,9 +607,11 @@ export function PrivacyPage() {
 export function Settings() {
   return (
     <div className="settings-home">
-      <small className="page-kicker">MY LITTLE LIFE</small>
-      <h1>我的</h1>
-      <p className="page-intro">管理生活记录与隐私选择。</p>
+      <PageHeader
+        kicker="MY LITTLE LIFE"
+        title="我的"
+        intro="管理生活记录与隐私选择。"
+      />
       <ProfileSummaryCard />
       <div className="section-heading">
         <h2>回顾与整理</h2>
@@ -667,6 +674,7 @@ export function ProfilePage() {
   return (
     <div className="profile-page">
       <PageIntro
+        kicker="MY PROFILE"
         title="我的资料"
         description="简单、清晰地管理自己的公开身份。"
         to="/settings"

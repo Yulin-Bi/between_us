@@ -8,6 +8,7 @@ import { useConfirm } from "../../components/confirmation";
 import { Icon } from "../../components/ui/icons";
 import { Loading } from "../../components/ui/loading";
 import { BrandIllustration } from "../../components/brand/assets";
+import { PageHeader } from "../../components/page-primitives";
 import { compareMessages } from "./message-order";
 import { useChatStream, type ChatFinish } from "./chat/use-chat-stream";
 import { MessageList, type HistoryMessage } from "./chat/message-list";
@@ -311,10 +312,11 @@ export function Assistant() {
           </button>
         </div>
       </div>
-      <header className="chat-heading">
-        <small className="page-kicker">PRIVATE ASSISTANT</small>
-        <h1>私人助手</h1>
-      </header>
+      <PageHeader
+        className="chat-heading"
+        kicker="PRIVATE ASSISTANT"
+        title="私人助手"
+      />
 
       <MessageList
         messages={messages}

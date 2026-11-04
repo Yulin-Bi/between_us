@@ -5,7 +5,7 @@ import { Button } from "../../components/ui/button";
 import { Loading } from "../../components/ui/loading";
 import { Icon } from "../../components/ui/icons";
 import { BrandIllustration } from "../../components/brand/assets";
-import { FeatureRow } from "../../components/page-primitives";
+import { FeatureRow, PageHeader } from "../../components/page-primitives";
 import { useApp } from "../../app/provider";
 import { usePersonalItems } from "./service";
 import { useAdvice, markAdviceRead, acceptAdvice } from "../insights/advice";
@@ -315,9 +315,11 @@ export function PersonalHub() {
   const adviceList = (advice.data ?? []).filter((a) => a.accepted);
   return (
     <div className="personal-hub">
-      <small className="page-kicker">PERSONAL · PRIVATE</small>
-      <h1>个人备忘</h1>
-      <p className="page-intro">记录事实、随记和待办。</p>
+      <PageHeader
+        kicker="PERSONAL · PRIVATE"
+        title="个人备忘"
+        intro="记录事实、随记和待办。"
+      />
       <SuggestionCarousel
         welcomeVisible={welcomeVisible}
         onWelcomeAdd={async () => {

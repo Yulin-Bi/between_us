@@ -44,6 +44,7 @@ function MemoForm({ item }: { item?: PersonalItem }) {
   return (
     <div className="personal-hub memo-editor-page">
       <PageIntro
+        kicker="JUST FOR ME"
         title={item ? "修改记录" : "新建记录"}
         description=""
         to="/memo"

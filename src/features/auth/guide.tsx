@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { DogcatScene } from "../../components/brand/dogcat";
 import { BrandMark } from "../../components/brand/brand";
 import { Button } from "../../components/ui/button";
+import { PageHeader } from "../../components/page-primitives";
 
 const steps = [
   {
@@ -39,15 +40,17 @@ export function Guide() {
         </span>
         <DogcatScene name="garden" />
       </div>
-      <small className="page-kicker">TWO LIVES · ONE CONNECTION</small>
-      <h1>
-        有自己的生活，
-        <br />
-        也有一起的日常。
-      </h1>
-      <p className="page-intro">
-        把自己的备忘留在个人空间，把情绪和商量留在某一段关系里。
-      </p>
+      <PageHeader
+        kicker="TWO LIVES · ONE CONNECTION"
+        title={
+          <>
+            有自己的生活，
+            <br />
+            也有一起的日常。
+          </>
+        }
+        intro="把自己的备忘留在个人空间，把情绪和商量留在某一段关系里。"
+      />
       {steps.map((step, index) => (
         <div className="step-row" key={step.title}>
           <span className={"step-index" + (index ? "" : " active")}>

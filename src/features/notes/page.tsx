@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { BrandIllustration } from "../../components/brand/assets";
 import { DogcatScene, MoodSticker, moods } from "../../components/brand/dogcat";
-import { FeatureRow } from "../../components/page-primitives";
+import { FeatureRow, PageHeader } from "../../components/page-primitives";
 import { Link, useParams } from "react-router-dom";
 import { Icon } from "../../components/ui/icons";
 import { useNotes } from "./service";
@@ -49,14 +49,14 @@ export function Notes() {
     );
   return (
     <div className="journal-page">
-      <div className="prototype-top">
-        <Link className="back" to={"/spaces/" + id}>
-          <Icon name="back" size={17} /> {backLabel}
-        </Link>
-      </div>
-      <small className="page-kicker">PRIVATE · REFLECTION</small>
-      <h1>情绪海</h1>
-      <p className="page-intro">你在这段关系里的感受，只属于自己。</p>
+      <PageHeader
+        back={"/spaces/" + id}
+        backLabel={backLabel}
+        backIconSize={17}
+        kicker="PRIVATE · REFLECTION"
+        title="情绪海"
+        intro="你在这段关系里的感受，只属于自己。"
+      />
       <div className="emotion-intro">
         <div>
           <small>写给自己的话</small>

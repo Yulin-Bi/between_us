@@ -4,6 +4,7 @@ import { Icon } from "../../components/ui/icons";
 import { useSpaces } from "../spaces/service";
 import { useSharedMemory } from "./shared-service";
 import { MemoryEntryCard } from "./entry-card";
+import { PageHeader } from "../../components/page-primitives";
 export function SharedMemoryPage() {
   const { id = "" } = useParams();
   const { spaces } = useSpaces();
@@ -14,18 +15,21 @@ export function SharedMemoryPage() {
     !!state && state.member_count === 2 && state.enabled && state.peer_enabled;
   return (
     <div className="memory-page shared-memory-page">
-      <header className="memory-header">
-        <Link className="back" to="/settings/memory/spaces">
-          <Icon name="back" size={16} /> 空间记忆
-        </Link>
-        <small className="page-kicker">SHARED MEMORY</small>
-        <h1>共同记忆</h1>
-        <p className="memory-intro">从共同经历里，慢慢看见你们的相处习惯。</p>
+      <PageHeader
+        className="memory-header"
+  
+        back="/settings/memory/spaces"
+        backLabel="空间记忆"
+        kicker="SHARED MEMORY"
+        title="共同记忆"
+        introClassName="memory-intro"
+        intro="从共同经历里，慢慢看见你们的相处习惯。"
+      >
         <div className="memory-kicker">
           <Icon name="spaces" size={15} />
           {space?.name ?? "属于你们的空间"}
         </div>
-      </header>
+      </PageHeader>
 
       {query.isError ? (
         <div className="memory-empty-panel memory-error" role="alert">

@@ -146,6 +146,7 @@ export function AgreementsPage() {
   return (
     <div className="agreements-page">
       <PageIntro
+        kicker="OUR LITTLE PLANS"
         title="我们的约定"
         description="来自双方同意的小邀请，以及正式协商确认的方案。"
         to={"/spaces/" + id}

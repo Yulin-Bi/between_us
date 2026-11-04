@@ -10,6 +10,7 @@ import { PreferenceDeck } from "./preference-deck";
 import { SuppressedSources } from "./suppressed-sources";
 import { groupPortraits } from "./portrait-model";
 import { MemoryEntryCard } from "./entry-card";
+import { PageHeader } from "../../components/page-primitives";
 import { useArchivedMemory } from "./service";
 
 const memoryKickers: Record<string, string> = {
@@ -25,21 +26,22 @@ function MemoryHeader({
   home?: boolean;
 }) {
   return (
-    <header className="memory-header">
-      <Link className="back" to={home ? "/settings" : "/settings/memory"}>
-        <Icon name="back" size={16} />
-        {home ? "我的" : "个人记忆"}
-      </Link>
-      <small className="page-kicker">{memoryKickers[title]}</small>
-      <h1>{title}</h1>
-      <p className="memory-intro">
-        {home
+    <PageHeader
+      className="memory-header"
+
+      back={home ? "/settings" : "/settings/memory"}
+      backLabel={home ? "我的" : "个人记忆"}
+      kicker={memoryKickers[title]}
+      title={title}
+      introClassName="memory-intro"
+      intro={
+        home
           ? "你主动告诉我的偏好，和日常里慢慢形成的画像。"
           : title === "个人画像"
             ? "从你的记录中发现，由你来确认和更正。"
-            : "用舒服的方式，让 Mango 更了解你。"}
-      </p>
-    </header>
+            : "用舒服的方式，让 Mango 更了解你。"
+      }
+    />
   );
 }
 function QueryState({ error, retry }: { error: boolean; retry: () => void }) {

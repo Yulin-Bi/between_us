@@ -197,7 +197,11 @@ export function PreferenceDeck({
                   }}
                 >
                   <span>{option}</span>
-                  <span className="preference-choice-dot" aria-hidden="true" />
+                  <span className="preference-choice-dot" aria-hidden="true">
+                    {answers[field.key] === option && (
+                      <Icon name="check" size={12} />
+                    )}
+                  </span>
                 </button>
               ))}
             </div>

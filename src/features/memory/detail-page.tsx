@@ -8,7 +8,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useConfirm } from "../../components/confirmation";
 import { Button } from "../../components/ui/button";
-import { Icon } from "../../components/ui/icons";
+import { PageHeader } from "../../components/page-primitives";
 import { requireClient } from "../../lib/api";
 import type { MemoryItem } from "../../lib/memory/types";
 import {
@@ -122,14 +122,13 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
   const m = item as MemoryItem | undefined;
   return (
     <div className="memory-page memory-detail-page">
-      <header className="memory-header">
-        <Link className="back" to={back}>
-          <Icon name="back" size={16} />
-          {shared ? "共同记忆" : "个人画像"}
-        </Link>
-        <small className="page-kicker">MEMORY DETAIL</small>
-        <h1>记忆详情</h1>
-      </header>
+      <PageHeader
+        className="memory-header"
+        back={back}
+        backLabel={shared ? "共同记忆" : "个人画像"}
+        kicker="MEMORY DETAIL"
+        title="记忆详情"
+      />
       {query.isPending ? (
         <p role="status">加载中…</p>
       ) : query.isError ? (

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { DecisionHero } from "../../components/page-primitives";
+import { DecisionHero, PageHeader } from "../../components/page-primitives";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { useApp } from "../../app/provider";
@@ -260,21 +260,18 @@ export function Negotiations({ compose = false }: { compose?: boolean }) {
   const attention = pendingTopic ?? invitedTopic ?? collectingTopic;
   return (
     <div className="negotiation-page">
-      <div className="prototype-top">
-        <Link
-          className="back"
-          to={"/spaces/" + id + (compose ? "/negotiations" : "")}
-        >
-          <Icon name="back" size={17} /> {compose ? "全部商量" : "回到空间"}
-        </Link>
-      </div>
-      {!compose && <small className="page-kicker">TOGETHER · DISCUSS</small>}
-      <h1>{compose ? "你想商量什么？" : "一起决定"}</h1>
-      <p className="page-intro">
-        {compose
-          ? "用一句话描述这次需要一起解决的事，之后可以各自补充想法。"
-          : "把重要的事说清楚，不需要在同一刻就做出决定。"}
-      </p>
+      <PageHeader
+        back={"/spaces/" + id + (compose ? "/negotiations" : "")}
+        backLabel={compose ? "全部商量" : "回到空间"}
+        backIconSize={17}
+        kicker={compose ? undefined : "TOGETHER · DISCUSS"}
+        title={compose ? "你想商量什么？" : "一起决定"}
+        intro={
+          compose
+            ? "用一句话描述这次需要一起解决的事，之后可以各自补充想法。"
+            : "把重要的事说清楚，不需要在同一刻就做出决定。"
+        }
+      />
       {!compose && <DecisionHero />}
       {compose && (
         <form

@@ -1,5 +1,4 @@
 import { useRef, useState } from "react";
-import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAIPermissions, type InsightScope } from "../insights/service";
 import { useAdviceSettings, saveAdviceSettings } from "../insights/advice";
@@ -8,6 +7,7 @@ import { useConfirm } from "../../components/confirmation";
 import { Button } from "../../components/ui/button";
 import { Icon } from "../../components/ui/icons";
 import { SourceAnalysisSettings } from "../memory/source-settings";
+import { BackLink, PageHeader } from "../../components/page-primitives";
 import { SharedMemorySetting } from "../memory/shared-setting";
 /** 关系建议：点击打开空间选择弹窗（默认开启）。 */
 function AdviceSettingsSection() {
@@ -244,12 +244,12 @@ export function GlobalPermissions() {
 export function AISettings() {
   return (
     <div className="personal-hub">
-      <Link className="back" to="/settings">
-        <Icon name="back" size={17} /> 我的
-      </Link>
-      <small className="page-kicker">ANALYSIS & REVIEWS</small>
-      <h1>分析与回顾</h1>
-      <p className="page-intro">管理你的分析、回顾与空间权限。</p>
+      <BackLink to="/settings" label="我的" iconSize={17} />
+      <PageHeader
+        kicker="ANALYSIS & REVIEWS"
+        title="分析与回顾"
+        intro="管理你的分析、回顾与空间权限。"
+      />
       <GlobalPermissions />
     </div>
   );

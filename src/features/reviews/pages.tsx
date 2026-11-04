@@ -6,6 +6,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "../../components/ui/button";
 import { Loading } from "../../components/ui/loading";
 import { Icon } from "../../components/ui/icons";
+import { BackLink, PageHeader } from "../../components/page-primitives";
+import { useLetterFontReady } from "./letter-font";
 import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
 import { supabase } from "../../lib/client";
@@ -160,6 +162,7 @@ export function ReviewsPage() {
   const [params, setParams] = useSearchParams();
   const selectedId = params.get("review");
   const isWelcomeLetter = selectedId === "welcome";
+  const letterFontReady = useLetterFontReady();
   const { user } = useApp();
   const [joinedDate, setJoinedDate] = useState(() => {
     try {
@@ -226,24 +229,23 @@ export function ReviewsPage() {
     return <p>没有这个回顾入口。</p>;
   return (
     <div className="reviews-page">
-      <Link className="back" to="/settings">
-        <Icon name="back" size={17} /> 我的
-      </Link>
-      <small className="page-kicker">
-        {scope === "memo" ? "LIFE NOTES" : "FEELINGS"}
-      </small>
-      <header className="page-heading">
-        <h1>{titles[scope]}</h1>
-        <Link className="text-action" to="/settings/calendar">
-          <Icon name="calendar" />
-          日历
-        </Link>
-      </header>
-      <p className="page-intro">
-        {scope === "emotion"
-          ? "看见情绪的起伏，也给自己一点温柔。"
-          : "把忙碌的日常，慢慢整理成自己的节奏。"}
-      </p>
+      <BackLink to="/settings" label="我的" iconSize={17} />
+      <PageHeader
+        kicker={scope === "memo" ? "LIFE NOTES" : "FEELINGS"}
+        title={titles[scope]}
+        actionPlacement="heading"
+        action={
+          <Link className="text-action" to="/settings/calendar">
+            <Icon name="calendar" />
+            日历
+          </Link>
+        }
+        intro={
+          scope === "emotion"
+            ? "看见情绪的起伏，也给自己一点温柔。"
+            : "把忙碌的日常，慢慢整理成自己的节奏。"
+        }
+      />
       {permission?.auto_enabled ? (
         <p className="review-schedule">
           {permission.next_run_at
@@ -289,9 +291,17 @@ export function ReviewsPage() {
         <p role="status">你的回顾正在准备中，稍后回来就能看到。</p>
       )}
       {isWelcomeLetter ? (
-        <WelcomeLetter scope={scope} joined={joinedDate} />
+        letterFontReady ? (
+          <WelcomeLetter scope={scope} joined={joinedDate} />
+        ) : (
+          <Loading label="正在展开信纸" />
+        )
       ) : review && (permission?.enabled) ? (
-        <ReviewPostcard review={review} />
+        letterFontReady ? (
+          <ReviewPostcard review={review} />
+        ) : (
+          <Loading label="正在展开信纸" />
+        )
       ) : (
         !query.isLoading &&
         !selected.isFetching &&
@@ -376,23 +386,24 @@ export function LifeCalendar() {
   };
   return (
     <div className="life-calendar">
-      <Link className="back" to="/settings">
-        <Icon name="back" size={17} /> 我的
-      </Link>
-      <small className="page-kicker">MY DAYS</small>
-      <header className="page-heading">
-        <h1>生活日历</h1>
-        <button
-          className="text-action"
-          onClick={() => {
-            setMonth(today.slice(0, 7));
-            setSelected(today);
-          }}
-        >
-          今天
-        </button>
-      </header>
-      <p className="page-intro">每一件小事，都有自己的位置。</p>
+      <BackLink to="/settings" label="我的" iconSize={17} />
+      <PageHeader
+        kicker="MY DAYS"
+        title="生活日历"
+        actionPlacement="heading"
+        action={
+          <button
+            className="text-action"
+            onClick={() => {
+              setMonth(today.slice(0, 7));
+              setSelected(today);
+            }}
+          >
+            今天
+          </button>
+        }
+        intro="每一件小事，都有自己的位置。"
+      />
       <section className="calendar-sheet" aria-label="选择日期">
         <div className="calendar-toolbar">
           <button aria-label="上个月" onClick={() => navigate(-1)}>

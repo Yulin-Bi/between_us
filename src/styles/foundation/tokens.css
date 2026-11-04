@@ -25,12 +25,12 @@
   --surface-sage: #e6f0e4;
   --surface-sage-ink: #315f47;
   --surface-apricot: #f9e9df;
-  --surface-apricot-ink: #945f4d;
+  --surface-apricot-ink: #8a5442; /* 4.43:1 → 5.18:1 */
   --control-sage: #e8f0e6;
   --control-peach: #f7ece6;
   --switch-track: #d6dfd8;
   --dot-record: #5c7f95;
-  --dot-life: #d4835f;
+  --dot-life: #b96a44; /* 2.71:1 → 3.76:1 */
   --dot-emotion: #365c49;
 
   /* 空间配色 */

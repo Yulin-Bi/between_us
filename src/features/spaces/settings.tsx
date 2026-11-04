@@ -58,6 +58,7 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
   return (
     <div className="space-settings">
       <PageIntro
+        kicker={invite ? "INVITE" : "SPACE SETTINGS"}
         title={invite ? "邀请加入" : "空间设置"}
         description={
           invite

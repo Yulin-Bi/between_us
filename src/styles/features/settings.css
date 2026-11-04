@@ -307,7 +307,7 @@
   margin-top: 11px;
 }
 .permission-row input[role="switch"] {
-  appearance: none !important;
+  appearance: none;
   position: relative;
   width: 46px;
   min-width: 46px;
@@ -324,13 +324,13 @@
   top: 3px;
   width: 19px;
   height: 19px;
-  background: #fff !important;
+  background: #fff;
   border-radius: 50%;
   box-shadow: 0 1px 3px #0002;
   transition: transform 0.18s ease;
 }
 .permission-row input[role="switch"]:checked::after {
-  left: 3px !important;
+  left: 3px;
   transform: translateX(19px);
 }
 .permission-row input[role="switch"]:disabled {
@@ -421,54 +421,55 @@
     transition: none !important;
   }
 }
-.privacy-management-copy {
-  font-size: var(--text-13) !important;
-  line-height: 1.7;
+/* 用 `.app-main` 提一级特异性，压过 `.app-main p` 的 14px，避免靠 !important；
+   行高沿用全局 `.app-main p` 的 1.8，这里不再声明。 */
+.app-main .privacy-management-copy {
+  font-size: var(--text-13);
   margin: 0 0 10px;
 }
 .privacy-actions-group {
   display: flex;
   flex-direction: column;
   gap: 9px;
-  margin: 0 0 var(--space-5) !important;
+  margin: 0 0 var(--space-5);
 }
 .privacy-actions-group .privacy-action-card {
-  display: flex !important;
-  flex-direction: row !important;
+  display: flex;
+  flex-direction: row;
   align-items: center;
   text-align: left;
   width: 100%;
   gap: var(--space-3);
-  padding: 13px 14px !important;
-  border: 1px solid var(--line) !important;
-  border-radius: var(--radius-16) !important;
-  background: var(--surface) !important;
-  box-shadow: none !important;
-  color: var(--text) !important;
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-16);
+  background: var(--surface);
+  box-shadow: none;
+  color: var(--text);
   min-height: 76px;
-  margin: 0 !important;
+  margin: 0;
 }
 .privacy-actions-group .privacy-signout {
-  display: flex !important;
-  flex-direction: row !important;
+  display: flex;
+  flex-direction: row;
   align-items: center;
   text-align: left;
   width: 100%;
   gap: var(--space-3);
-  padding: 13px 14px !important;
-  border: 1px solid var(--line) !important;
-  border-radius: var(--radius-16) !important;
-  background: var(--surface) !important;
-  box-shadow: none !important;
-  color: var(--text) !important;
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-16);
+  background: var(--surface);
+  box-shadow: none;
+  color: var(--text);
   min-height: 76px;
-  margin: 0 !important;
+  margin: 0;
 }
 .privacy-actions-group .privacy-action-symbol {
-  width: 44px !important;
-  height: 44px !important;
+  width: 44px;
+  height: 44px;
   min-width: 44px;
-  background: var(--surface-sage) !important;
+  background: var(--surface-sage);
   color: var(--surface-sage-ink);
   border-radius: var(--radius-12);
   display: grid;
@@ -496,28 +497,28 @@
   color: var(--secondary);
 }
 .privacy-actions-group .privacy-action-card.danger .privacy-action-symbol {
-  background: var(--surface-apricot) !important;
+  background: var(--surface-apricot);
   color: var(--surface-apricot-ink);
 }
 .permission-row input[role="switch"] {
-  background: #d9dfda !important;
-  border: 1px solid #ccd6cc !important;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.05) !important;
+  background: #d9dfda;
+  border: 1px solid #ccd6cc;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.05);
 }
 .permission-row input[role="switch"]:checked {
-  background: #8da996 !important;
-  border-color: #8da996 !important;
+  background: #8da996;
+  border-color: #8da996;
 }
 :root[data-theme="dark"] .permission-row input[role="switch"] {
-  background: #53635a !important;
-  border-color: #6b776e !important;
+  background: #53635a;
+  border-color: #6b776e;
 }
 :root[data-theme="dark"] .permission-row input[role="switch"]:checked {
-  background: #6c927a !important;
-  border-color: #6c927a !important;
+  background: #6c927a;
+  border-color: #6c927a;
 }
 .app-main .privacy-explainer ~ .prototype-feature {
-  padding: 13px 14px !important;
+  padding: 13px 14px;
   gap: var(--space-3);
   border-radius: var(--radius-16);
   border: 1px solid var(--line);

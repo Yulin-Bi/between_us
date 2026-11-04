@@ -64,4 +64,19 @@ test("信件正文与收尾段同字号", async ({ page }) => {
   // 正文与收尾段是同一封信，字号必须一致。
   expect(sizes.summary).toBe("15px");
   expect(sizes.note).toBe("15px");
+  // 文楷按需加载：信纸渲染时字体声明必须已经在文档里，否则会掉回系统字体。
+  const fontDeclared = await page.evaluate(() =>
+    [...document.styleSheets].some((sheet) => {
+      try {
+        return [...sheet.cssRules].some(
+          (rule) =>
+            rule instanceof CSSFontFaceRule &&
+            rule.style.fontFamily.includes("LXGW"),
+        );
+      } catch {
+        return false;
+      }
+    }),
+  );
+  expect(fontDeclared).toBe(true);
 });

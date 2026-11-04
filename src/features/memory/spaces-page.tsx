@@ -4,20 +4,23 @@ import { Icon } from "../../components/ui/icons";
 import { kinds } from "../../lib/domain";
 import { useSpaces } from "../spaces/service";
 import { useSharedMemoryOverview } from "./shared-service";
+import { PageHeader } from "../../components/page-primitives";
 export function SpaceMemoriesPage() {
   const { spaces, loading, error, refresh } = useSpaces();
   const overview = useSharedMemoryOverview();
   const states = new Map(overview.data?.map((s) => [s.relationship_id, s]));
   return (
     <div className="memory-page">
-      <header className="memory-header">
-        <Link className="back" to="/settings">
-          <Icon name="back" size={16} /> 我的
-        </Link>
-        <small className="page-kicker">SHARED MEMORY</small>
-        <h1>空间记忆</h1>
-        <p className="memory-intro">每段关系，都有慢慢形成的相处方式。</p>
-      </header>
+      <PageHeader
+        className="memory-header"
+  
+        back="/settings"
+        backLabel="我的"
+        kicker="SHARED MEMORY"
+        title="空间记忆"
+        introClassName="memory-intro"
+        intro="每段关系，都有慢慢形成的相处方式。"
+      />
       {loading ? (
         <p role="status">加载中…</p>
       ) : error ? (

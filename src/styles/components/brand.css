@@ -159,10 +159,10 @@
   display: block;
 }
 .app-main .prototype-feature .feature-figure {
-  width: 44px !important;
-  height: 44px !important;
-  min-width: 44px !important;
-  flex: 0 0 44px !important;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  flex: 0 0 44px;
   border-radius: var(--radius-12);
   background: var(--surface-sage);
   color: var(--surface-sage-ink);
@@ -170,8 +170,8 @@
   place-items: center;
 }
 .app-main .prototype-feature .feature-figure svg {
-  width: 24px !important;
-  height: 24px !important;
+  width: 24px;
+  height: 24px;
 }
 .dogcat-letter-stamp {
   position: absolute;
