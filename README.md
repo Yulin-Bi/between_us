@@ -36,7 +36,7 @@ npm run dev          # 正式应用，读取根目录环境文件
 | [supabase/functions](supabase/functions) | 业务 API、模型调用与后台 worker |
 | [supabase/migrations](supabase/migrations) | 数据库结构、RLS、受检 RPC 与演进历史 |
 | [supabase/setup](supabase/setup) / [supabase/seed](supabase/seed/README.md) | 调度安装 SQL / 按需手动测试数据 |
-| [src/test](src/test) / `e2e*/` / [scripts](scripts) | 单元与数据库测试、浏览器用例及验证脚本 |
+| [src/test](src/test) / [tests](tests) / [scripts](scripts) | 单元与数据库测试、浏览器用例及验证脚本 |
 | [docs](docs/README.md) | 架构、方案、实施记录、报告和评测数据 |
 
 正式开发修改 `src/`，演示开发修改 `demo/src/`。两者只共享依赖安装与 `public/` 静态资源；构建会拒绝正式包引用 Demo，以及 Demo 引用正式源码或打包 Supabase SDK。正式页面没有 Demo 模式分支，也没有 `cloud.tsx` 双入口。
@@ -50,7 +50,7 @@ npm run check       # 正式类型、lint、文档链接、Vitest、生产构建
 npm run check:docs  # Markdown 本地文件链接检查
 npm run test:e2e    # 独立 Demo 浏览器交互
 npm run test:styles # 正式页面截图和计算样式回归
-npx playwright test --config playwright.memory.config.ts # 正式记忆 UI，拦截后端响应
+npx playwright test --config tests/playwright.memory.config.ts # 正式记忆 UI，拦截后端响应
 ```
 
 服务端另有 `npm run check:edge`、`npm run test:edge`，真实 PostgreSQL 并发检查使用 `npm run test:p0:postgres`、`test:p2:postgres`、`test:p3:postgres` 和 `test:p4:postgres`。浏览器模拟、嵌入式数据库测试、真实数据库并发与云端验收的边界见[测试索引](docs/architecture/README.md#测试与验证边界)。

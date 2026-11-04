@@ -25,12 +25,12 @@
   "include": [
     "src",
     "vite.config.ts",
-    "e2e",
-    "e2e-live",
-    "playwright.live.config.ts",
-    "playwright.config.ts",
-    "e2e-shared",
-    "e2e-styles",
-    "playwright.styles.config.ts"
+    "tests/e2e",
+    "tests/e2e-live",
+    "tests/playwright.live.config.ts",
+    "tests/playwright.config.ts",
+    "tests/e2e-shared",
+    "tests/e2e-styles",
+    "tests/playwright.styles.config.ts"
   ]
 }

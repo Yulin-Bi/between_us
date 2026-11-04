@@ -1,8 +1,10 @@
 import { defineConfig } from "@playwright/test";
+import { fileURLToPath, URL } from "node:url";
 export default defineConfig({
   testDir: "./e2e-p2",
   use: { baseURL: "http://127.0.0.1:5177", headless: true },
   webServer: {
+    cwd: fileURLToPath(new URL("..", import.meta.url)),
     command: "npm run dev -- --port 5177 --strictPort",
     url: "http://127.0.0.1:5177",
     reuseExistingServer: false,

@@ -43,8 +43,8 @@
 | --- | --- |
 | `npm run check` | 类型检查、Lint、23 个测试文件/253 项测试及生产构建通过 |
 | 其中记忆数据库回归 | 52 项通过，PGlite 执行完整迁移链；覆盖原文修改、删除、旧模式失效、重新形成候选、双方确认、旧客户端拒绝、根来源独立性及隐私依赖 |
-| `npx playwright test --config playwright.memory.config.ts` | 14 项通过，真实 Chromium，375/390 宽度；本地拦截后端请求，覆盖状态、过滤、确认、触控尺寸、数量刷新及明暗布局 |
-| `npx playwright test e2e/personal-memory.spec.ts --project=mobile --workers=1` | 原有 9 项通过，包括触屏滑动、保存失败保留草稿、并发偏好冲突、个人画像不重复展示原始事实 |
+| `npx playwright test --config tests/playwright.memory.config.ts` | 14 项通过，真实 Chromium，375/390 宽度；本地拦截后端请求，覆盖状态、过滤、确认、触控尺寸、数量刷新及明暗布局 |
+| `npx playwright test --config tests/playwright.config.ts e2e/personal-memory.spec.ts --project=mobile --workers=1` | 原有 9 项通过，包括触屏滑动、保存失败保留草稿、并发偏好冲突、个人画像不重复展示原始事实 |
 | 深色导航修正后重拍 | 2 项视觉用例通过，16 张记忆页明暗截图已更新并人工查看关键页面 |
 | `git diff --check` | 通过 |
 

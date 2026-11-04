@@ -15,8 +15,8 @@
     "test:p4:postgres": "node scripts/test-p4-postgres.mjs",
     "eval:p2": "deno run --allow-write=docs/evaluations --config supabase/functions/deno.json supabase/functions/_shared/memory/evaluate.ts",
     "eval:p4": "deno run --allow-env --allow-write=docs/evaluations --config supabase/functions/deno.json supabase/functions/_shared/advice/evaluate.ts",
-    "test:e2e": "playwright test",
-    "test:live": "playwright test --config playwright.live.config.ts",
+    "test:e2e": "playwright test --config tests/playwright.config.ts",
+    "test:live": "playwright test --config tests/playwright.live.config.ts",
     "check:edge": "deno check --config supabase/functions/deno.json supabase/functions/relationships/index.ts supabase/functions/personal-agent/index.ts supabase/functions/negotiation/index.ts supabase/functions/privacy/index.ts supabase/functions/wish-cards/index.ts supabase/functions/review-worker/index.ts supabase/functions/memory-worker/index.ts",
     "test:edge": "deno test --allow-env --config supabase/functions/deno.json supabase/functions/_shared/llm_test.ts supabase/functions/personal-agent/handler_test.ts supabase/functions/_shared/memory/extraction_test.ts supabase/functions/_shared/advice/worker_test.ts",
     "check": "npm run typecheck && npm run lint && npm run check:docs && npm test && npm run build",
@@ -27,7 +27,7 @@
     "android:open": "cap open android",
     "dev:demo": "vite --config demo/vite.config.ts --host 127.0.0.1",
     "build:demo": "tsc -p demo/tsconfig.json --noEmit && vite build --config demo/vite.config.ts",
-    "test:styles": "playwright test --config playwright.styles.config.ts",
+    "test:styles": "playwright test --config tests/playwright.styles.config.ts",
     "check:docs": "node scripts/check-docs.mjs"
   },
   "dependencies": {

@@ -1,11 +1,12 @@
 import { defineConfig } from "@playwright/test";
+import { fileURLToPath, URL } from "node:url";
 
 export default defineConfig({
   testDir: "./e2e-styles",
   workers: 3,
   timeout: 30000,
   snapshotPathTemplate: "{testDir}/snapshots/{projectName}/{arg}{ext}",
-  outputDir: ".tmp-build/style-results",
+  outputDir: "../.tmp-build/style-results",
   expect: { toHaveScreenshot: { maxDiffPixels: 0, animations: "disabled" } },
   use: {
     baseURL: "http://127.0.0.1:5180",
@@ -13,6 +14,7 @@ export default defineConfig({
     reducedMotion: "reduce",
   },
   webServer: {
+    cwd: fileURLToPath(new URL("..", import.meta.url)),
     command: "npm run dev -- --port 5180 --strictPort",
     url: "http://127.0.0.1:5180",
     env: {

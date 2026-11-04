@@ -20,7 +20,7 @@ const defaults = [
   "README.md",
   "demo/README.md",
   "src/styles/README.md",
-  "e2e-styles/README.md",
+  "tests/e2e-styles/README.md",
   "supabase/seed/README.md",
   "supabase/tests/README.md",
 ].map((path) => resolve(root, path));

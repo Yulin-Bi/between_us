@@ -132,10 +132,10 @@ Demo 使用 [demo/index.html](../../demo/index.html)、[demo/src/main.tsx](../..
 | 入口 | 覆盖范围 | 不代表什么 |
 | --- | --- | --- |
 | `npm test` | Vitest、PGlite 权限与数据库语义、模块边界等；配置见 [vitest.config.ts](../../vitest.config.ts) | 不等同 Supabase 网关、真实并发或线上状态 |
-| `npm run test:e2e` | [playwright.config.ts](../../playwright.config.ts)，独立 Demo 的浏览器交互 | 不验证正式云服务 |
-| `playwright.memory.config.ts` 与 `playwright.p0/p2/p3/p4.config.ts` | 正式页面配合本地拦截后端的合同与交互测试 | 不证明真实 JWT、模型或云部署 |
-| `npm run test:styles` | [样式回归](../../e2e-styles/README.md)，整合前截图与计算样式基准 | 不替代交互或数据库测试；不同系统字体可能存在差异 |
-| `npm run test:live` | [playwright.live.config.ts](../../playwright.live.config.ts)，需要实际环境与测试账号 | 不能在缺少凭据时用 Demo 结果代替 |
+| `npm run test:e2e` | [tests/playwright.config.ts](../../tests/playwright.config.ts)，独立 Demo 的浏览器交互 | 不验证正式云服务 |
+| `tests/playwright.memory.config.ts` 与 `tests/playwright.p0/p2/p3/p4.config.ts` | 正式页面配合本地拦截后端的合同与交互测试 | 不证明真实 JWT、模型或云部署 |
+| `npm run test:styles` | [样式回归](../../tests/e2e-styles/README.md)，整合前截图与计算样式基准 | 不替代交互或数据库测试；不同系统字体可能存在差异 |
+| `npm run test:live` | [tests/playwright.live.config.ts](../../tests/playwright.live.config.ts)，需要实际环境与测试账号 | 不能在缺少凭据时用 Demo 结果代替 |
 | `test:p0:postgres`、`test:p2:postgres`、`test:p3:postgres`、`test:p4:postgres` | 独立 PostgreSQL 的真实事务与并发验证 | 不自动验证目标云项目或手机网络 |
 | `npm run check:edge` / `test:edge` | Deno 类型与 Edge 逻辑测试 | 不证明真实提供商响应、时延和成本 |
 | `npm run eval:p2` / `eval:p4` | 合成输入合同与基线，默认无模型调用 | 不证明真实用户效果或模型质量 |

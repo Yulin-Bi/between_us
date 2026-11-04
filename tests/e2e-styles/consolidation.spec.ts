@@ -202,7 +202,7 @@ for (const [name, path] of scenarios)
     if (process.env.STYLE_CASCADE_REPORT) {
       const expected = JSON.parse(
         readFileSync(
-          `e2e-styles/snapshots/${test.info().project.name}/${name}.json`,
+          `tests/e2e-styles/snapshots/${test.info().project.name}/${name}.json`,
           "utf8",
         ),
       );

@@ -4,6 +4,7 @@ node_modules
 dist
 .npm-cache
 .cap-inspect
+.wrangler
 
 .tmp-build
 apk
@@ -17,8 +18,8 @@ android
 /doc/audit-assets/
 /docs/audit-assets/
 /docs/screenshots/
-/test-results/
-/playwright-report/
+test-results/
+playwright-report/
 /playwright/.cache/
 
 
