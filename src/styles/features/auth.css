@@ -172,7 +172,7 @@
 .welcome .form input {
   margin-top: 7px;
   min-height: 45px;
-  font-size: 0.86rem;
+  font-size: 16px;
   box-sizing: border-box;
 }
 .welcome .form > .button {
@@ -190,8 +190,8 @@
 .auth-text-action {
   background: transparent;
   border: 0;
-  padding: 8px 0;
-  min-height: 36px;
+  padding: 11px 0;
+  min-height: 44px;
   color: var(--accent);
   font-size: 0.77rem;
   font-weight: 650;
@@ -493,7 +493,7 @@
 }
 .auth-frame .welcome .back {
   margin: 0 0 13px !important;
-  min-height: 38px;
+  min-height: 44px;
 }
 .auth-frame .welcome > p {
   margin: 0 0 20px !important;

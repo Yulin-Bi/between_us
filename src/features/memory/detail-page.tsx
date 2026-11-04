@@ -85,7 +85,15 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
         "替换旧分析？",
       ],
     };
-    if (!(await confirm(messages[action][0], messages[action][1]))) return;
+    const destructive = action === "forget" || action === "archive";
+    if (
+      !(await confirm(
+        messages[action][0],
+        messages[action][1],
+        destructive ? "danger" : undefined,
+      ))
+    )
+      return;
     setBusy(true);
     setError("");
     try {

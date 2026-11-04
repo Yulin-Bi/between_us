@@ -1,6 +1,16 @@
 import { useEffect, useState } from "react";
 import { Icon } from "../../components/ui/icons";
 type Theme = "light" | "dark";
+/** 与 tokens.css 的 --bg 对齐：浏览器界面（状态栏/地址栏）跟随页面主题。 */
+const themeColor: Record<Theme, string> = {
+  light: "#f8f7f2",
+  dark: "#1e2925",
+};
+function syncThemeColor(theme: Theme) {
+  document
+    .querySelector('meta[name="theme-color"]')
+    ?.setAttribute("content", themeColor[theme]);
+}
 export function ThemeSetting() {
   const [dark, setDark] = useState(() =>
     document.documentElement.dataset.theme
@@ -10,6 +20,7 @@ export function ThemeSetting() {
   const [error, setError] = useState("");
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
+    syncThemeColor(dark ? "dark" : "light");
   }, [dark]);
   return (
     <>
@@ -48,11 +59,16 @@ export function ThemeSetting() {
   );
 }
 export function restoreAppearance() {
+  let stored: Theme | null = null;
   try {
-    const value = localStorage.getItem("zhijian-appearance") as Theme | null;
-    if (value === "light" || value === "dark")
-      document.documentElement.dataset.theme = value;
+    const value = localStorage.getItem("zhijian-appearance");
+    if (value === "light" || value === "dark") stored = value;
   } catch {
     /* System appearance remains available. */
   }
+  const media = matchMedia("(prefers-color-scheme: dark)");
+  const current = (): Theme => stored ?? (media.matches ? "dark" : "light");
+  syncThemeColor(current());
+  if (stored) document.documentElement.dataset.theme = stored;
+  media.addEventListener("change", () => syncThemeColor(current()));
 }

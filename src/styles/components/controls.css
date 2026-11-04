@@ -89,8 +89,8 @@
 }
 .app-main .back {
   font-size: 0.75rem !important;
-  min-height: 40px;
-  padding: 8px 0;
+  min-height: 44px;
+  padding: 10px 0;
 }
 .app-main .back svg {
   flex: 0 0 16px;
@@ -184,15 +184,15 @@
   line-height: 1.5;
 }
 .app-main .form input {
-  font-size: 0.89rem;
+  font-size: 16px;
   line-height: 1.55;
 }
 .app-main .form textarea {
-  font-size: 0.89rem;
+  font-size: 16px;
   line-height: 1.55;
 }
 .app-main .form select {
-  font-size: 0.89rem;
+  font-size: 16px;
   line-height: 1.55;
 }
 .app-main .form > label input {
@@ -228,7 +228,7 @@
     background: var(--surface-mist) !important;
     backdrop-filter: blur(23px) saturate(1.45) !important;
     -webkit-backdrop-filter: blur(23px) saturate(1.45) !important;
-    border: 1px solid rgba(224, 238, 225, 0.58) !important;
+    border: 1px solid var(--line) !important;
     box-shadow:
       0 9px 32px rgba(24, 43, 30, 0.13),
       inset 0 1px 0 rgba(255, 255, 255, 0.46) !important;

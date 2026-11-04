@@ -322,7 +322,7 @@ export function Cards() {
                 >
                   愿意
                 </Button>
-                <Button disabled={busy} onClick={() => setReviseCard(c.id)}>
+                <Button disabled={busy} onClick={() => setReviseCard(c.id)} variant="outline">
                   需要调整
                 </Button>
                 <Button

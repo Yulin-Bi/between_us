@@ -77,15 +77,14 @@ button:disabled {
   opacity: 0.48;
   cursor: not-allowed;
 }
-button {
-  transition:
-    background 0.16s,
-    box-shadow 0.16s;
-}
+button,
 a {
   transition:
-    background 0.16s,
-    box-shadow 0.16s;
+    background-color var(--duration-press) var(--ease-out),
+    border-color var(--duration-press) var(--ease-out),
+    color var(--duration-press) var(--ease-out),
+    box-shadow var(--duration-press) var(--ease-out),
+    transform var(--duration-press) var(--ease-out);
 }
 button:focus-visible {
   outline: 3px solid var(--accent);
@@ -138,7 +137,11 @@ textarea {
     box-shadow 0.16s ease;
 }
 button:active:not(:disabled) {
-  transform: scale(0.985);
+  transform: scale(0.97);
+}
+/* 主按钮在按下时给一层更深的底色：仅靠 3% 缩放，深色页面上几乎看不出来。 */
+.primary:active:not(:disabled) {
+  filter: brightness(0.92);
 }
 svg {
   flex-shrink: 0;
@@ -149,7 +152,7 @@ main {
 input {
   color: var(--text);
   background: var(--bg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: 12px;
   padding: 12px 14px;
   min-height: 48px;
@@ -159,7 +162,7 @@ input {
 select {
   color: var(--text);
   background: var(--bg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: 12px;
   padding: 12px 14px;
   min-height: 48px;
@@ -169,7 +172,7 @@ select {
 textarea {
   color: var(--text);
   background: var(--bg);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: 12px;
   padding: 12px 14px;
   width: 100%;
@@ -203,8 +206,8 @@ input[type="checkbox"] {
   font-weight: 400;
 }
 ::placeholder {
-  color: var(--secondary);
-  opacity: 0.8;
+  color: var(--placeholder);
+  opacity: 1;
 }
 .button {
   display: inline-flex;
@@ -218,9 +221,6 @@ input[type="checkbox"] {
   background: var(--accent);
   color: var(--on-accent);
 }
-.primary:hover {
-  filter: brightness(0.95);
-}
 .outline {
   color: var(--accent);
   background: var(--surface);
@@ -230,8 +230,19 @@ input[type="checkbox"] {
   color: var(--accent);
   background: transparent;
 }
-.ghost:hover {
-  background: var(--tint);
+/* 破坏性动作：与主路径同色会让人误以为是推荐操作。 */
+.danger {
+  background: var(--danger);
+  color: var(--surface);
+}
+/* 悬停只在真正有指针的设备上启用：触摸屏点一下会残留 hover 状态。 */
+@media (hover: hover) and (pointer: fine) {
+  .primary:hover {
+    filter: brightness(0.95);
+  }
+  .ghost:hover {
+    background: var(--tint);
+  }
 }
 .icon-button {
   width: 46px;
@@ -280,8 +291,10 @@ input[type="checkbox"] {
   font-size: 0.882rem;
   color: var(--secondary);
 }
-.app-sidebar > a:hover {
-  background: var(--surface);
+@media (hover: hover) and (pointer: fine) {
+  .app-sidebar > a:hover {
+    background: var(--surface);
+  }
 }
 .app-sidebar > a.active {
   color: var(--accent);
@@ -576,11 +589,11 @@ summary {
     max-width: 430px;
     padding: 7px;
     z-index: 20;
-    border: 1px solid rgba(255, 255, 255, 0.38);
+    border: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
     background: var(--glass);
     box-shadow:
-      0 6px 24px #00000014,
-      inset 0 1px 0 #ffffff66;
+      0 6px 24px rgba(0, 0, 0, 0.08),
+      inset 0 1px 0 color-mix(in srgb, var(--surface) 55%, transparent);
     backdrop-filter: blur(6px) saturate(1.55);
   }
   .app-dock a {
@@ -593,6 +606,9 @@ summary {
     flex: 1;
     color: var(--secondary);
     font-weight: 500;
+  }
+  .app-dock a:active {
+    transform: scale(0.96);
   }
   .app-dock a.active {
     background: var(--tint);
@@ -636,7 +652,7 @@ summary {
   *::after {
     scroll-behavior: auto !important;
   }
-  button:active {
+  button:active:not(:disabled) {
     transform: none !important;
   }
 }
@@ -741,6 +757,9 @@ body {
   clip-path: none;
   width: auto;
   height: auto;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
   overflow: visible;
 }
 .page-intro {
@@ -772,15 +791,6 @@ textarea {
 }
 select {
   scroll-margin-block: calc(32px + var(--safe-top)) 130px;
-}
-.button {
-  transition-duration: var(--duration-press);
-}
-button {
-  transition-duration: var(--duration-press);
-}
-a {
-  transition-duration: var(--duration-press);
 }
 .app-dock a.active {
   font-weight: 650;
@@ -828,18 +838,17 @@ a {
     padding: 5px;
   }
 }
+/* 减少动效：去掉位移与循环，但保留颜色/透明度作为状态反馈——
+   把过渡全部关掉会让按钮“点了没反应”，这不是无障碍。 */
 @media (prefers-reduced-motion: reduce) {
-  * {
-    transition: none !important;
-    animation: none !important;
-  }
-  *::before {
-    transition: none !important;
-    animation: none !important;
-  }
+  *,
+  *::before,
   *::after {
-    transition: none !important;
-    animation: none !important;
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-property:
+      color, background-color, border-color, opacity, box-shadow, fill,
+      stroke !important;
   }
 }
 .skip-link:focus {
@@ -1267,7 +1276,14 @@ select option {
   color-scheme: dark;
 }
 .app-main {
+  /* 版心在侧栏右侧的剩余空间里居中，而不是贴左留一条 400px 的死白。 */
   max-width: 680px;
+  margin-inline: auto;
+}
+@media (min-width: 1200px) {
+  .app-main {
+    max-width: 720px;
+  }
 }
 .app-frame {
   display: flex;
@@ -1574,8 +1590,9 @@ select option {
   gap: 0.18rem;
   background: none;
   border: 0;
-  padding: 0;
-  min-height: 0;
+  padding: 12px 0;
+  margin-block: -12px;
+  min-height: 44px;
 }
 .section-heading button {
   font-size: var(--type-meta);
@@ -1586,8 +1603,9 @@ select option {
   gap: 0.18rem;
   background: none;
   border: 0;
-  padding: 0;
-  min-height: 0;
+  padding: 12px 0;
+  margin-block: -12px;
+  min-height: 44px;
 }
 .app-main p {
   font-size: var(--type-body-compact);
@@ -1619,7 +1637,7 @@ select option {
   letter-spacing: -0.01rem;
 }
 .button {
-  min-height: 2.47rem;
+  min-height: 2.6rem;
   padding: 0.7rem 0.88rem;
   border-radius: 0.76rem;
   font-size: var(--type-body-compact);
@@ -1891,18 +1909,19 @@ select option {
   background: var(--tint);
   border-color: var(--line);
 }
+/* 输入控件固定 16px：iOS Safari 对小于 16px 的输入框聚焦时会缩放页面且不自动回弹。 */
 .app-main input {
-  font-size: var(--type-body-compact);
+  font-size: 16px;
   padding: 0.71rem 0.82rem;
   border-radius: 0.76rem;
 }
 .app-main textarea {
-  font-size: var(--type-body-compact);
+  font-size: 16px;
   padding: 0.71rem 0.82rem;
   border-radius: 0.76rem;
 }
 .app-main select {
-  font-size: var(--type-body-compact);
+  font-size: 16px;
   padding: 0.71rem 0.82rem;
   border-radius: 0.76rem;
 }

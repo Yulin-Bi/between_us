@@ -136,7 +136,7 @@ for (const [name, path] of scenarios)
       await page.clock.install({ time: baselineDate });
     await page.goto(path);
     await expect(page.locator("h1").first()).toBeVisible();
-    await expect(page.getByText("⚠ 组件渲染出错", { exact: true })).toHaveCount(
+    await expect(page.getByText("组件渲染出错", { exact: true })).toHaveCount(
       0,
     );
     if (name === "advice") {

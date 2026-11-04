@@ -1204,14 +1204,19 @@
 }
 .cards-page .choice-card {
   transition:
-    box-shadow 0.18s ease,
-    transform 0.18s ease !important;
+    box-shadow var(--duration-press) var(--ease-out),
+    transform var(--duration-press) var(--ease-out) !important;
   transform: translateY(0);
-  will-change: transform;
 }
-.cards-page .choice-card:is(:hover, :focus-visible) {
+.cards-page .choice-card:focus-visible {
   transform: translateY(-5px);
   box-shadow: 0 12px 24px rgba(32, 61, 44, 0.16) !important;
+}
+@media (hover: hover) and (pointer: fine) {
+  .cards-page .choice-card:hover {
+    transform: translateY(-5px);
+    box-shadow: 0 12px 24px rgba(32, 61, 44, 0.16) !important;
+  }
 }
 .cards-page .choice-card:active {
   transform: translateY(-2px);

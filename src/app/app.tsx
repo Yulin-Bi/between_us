@@ -27,13 +27,14 @@ class DebugErrorBoundary extends React.Component<
         <div
           style={{
             padding: 20,
-            background: "#ffe0e0",
-            color: "#c00",
+            background:
+              "color-mix(in srgb, var(--danger) 12%, var(--surface))",
+            color: "var(--danger)",
             fontSize: 13,
             lineHeight: 1.6,
           }}
         >
-          <h2 style={{ margin: "0 0 10px" }}>⚠ 组件渲染出错</h2>
+          <h2 style={{ margin: "0 0 10px" }}>组件渲染出错</h2>
           <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>
             {String(this.state.error?.message)}
           </pre>

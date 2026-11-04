@@ -15,8 +15,9 @@
 }
 .create-space-button {
   min-width: 44px;
+  min-height: 44px;
   border-radius: var(--radius-control);
-  padding: 9px 13px;
+  padding: 11px 14px;
 }
 .relation-type {
   display: flex;
@@ -88,14 +89,18 @@
   color: var(--secondary);
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px 16px;
+  min-height: 44px;
 }
 .cover-footer span {
   color: var(--accent);
 }
-.cover-tile:hover {
-  outline: 1px solid var(--accent);
-  outline-offset: 3px;
+@media (hover: hover) and (pointer: fine) {
+  .cover-tile:hover {
+    outline: 1px solid var(--accent);
+    outline-offset: 3px;
+  }
 }
 .member-status {
   display: flex;
@@ -500,8 +505,8 @@
   line-height: 1.2 !important;
   font-size: 0.77rem !important;
   white-space: nowrap;
-  min-height: 38px;
-  padding: 6px 10px !important;
+  min-height: 44px;
+  padding: 8px 12px !important;
   border-radius: 12px;
 }
 .spaces-page .create-space-button svg {
@@ -755,9 +760,11 @@
   font-weight: 650;
   color: var(--text);
 }
-.app-main .spaces-page .create-space-button:hover {
-  background: var(--surface-sage);
-  color: var(--surface-sage-ink);
+@media (hover: hover) and (pointer: fine) {
+  .app-main .spaces-page .create-space-button:hover {
+    background: var(--surface-sage);
+    color: var(--surface-sage-ink);
+  }
 }
 .app-main .spaces-page .create-space-button:focus-visible {
   background: var(--surface-sage);

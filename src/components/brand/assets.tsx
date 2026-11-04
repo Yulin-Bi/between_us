@@ -7,7 +7,8 @@ export function RelationshipIcon({ type }: { type: Space["type"] }) {
 export function FeatureIcon({ name }: { name: "journal" | "decide" | "wish-card" | "promise" | "agent" | "private" | "invite" | "space" }) {
   return <img className="feature-asset" src={`/assets/brand/icons/features/${name}.svg`} alt="" width={44} height={44} />;
 }
-const illustrationSizes = { "empty-notes": [240,180], "empty-space": [260, 177], "wish-card": [223, 177], "private-writing": [257, 177], negotiation: [230, 177], "shared-plans": [237, 177], invitation: [225, 177] } as const;
+/** 真实像素尺寸：让浏览器在图片到达前按正确比例占位，避免挂载时抖动。 */
+const illustrationSizes = { "empty-notes": [790, 585], "empty-space": [480, 340], "wish-card": [480, 340], "private-writing": [1448, 1086], negotiation: [780, 478], "shared-plans": [480, 340], invitation: [556, 560] } as const;
 const illustrations = { "empty-notes": "scenes-new/dogcat-empty-notes-light.webp",
   "empty-space": "scenes-new/dogcat-empty-spaces-light.webp",
   "wish-card": "scenes-new/dogcat-empty-cards-light.webp",

@@ -13,17 +13,21 @@
 .advice-carousel-nav button {
   display: grid;
   place-items: center;
-  padding: 6px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
   border: none;
-  border-radius: 8px;
+  border-radius: 12px;
   background: transparent;
   color: var(--secondary);
   cursor: pointer;
   line-height: 1;
 }
-.advice-carousel-nav button:hover:not(:disabled) {
-  color: var(--text);
-  background: var(--tint);
+@media (hover: hover) and (pointer: fine) {
+  .advice-carousel-nav button:hover:not(:disabled) {
+    color: var(--text);
+    background: var(--tint);
+  }
 }
 .advice-carousel-nav button:disabled {
   opacity: 0.2;
@@ -167,18 +171,20 @@
 .personal-icon-btn {
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
   color: var(--secondary);
   background: transparent;
   border: none;
   cursor: pointer;
   text-decoration: none;
 }
-.personal-icon-btn:hover {
-  color: var(--text);
-  background: var(--tint);
+@media (hover: hover) and (pointer: fine) {
+  .personal-icon-btn:hover {
+    color: var(--text);
+    background: var(--tint);
+  }
 }
 .personal-icon-btn:disabled {
   opacity: 0.4;
@@ -374,7 +380,7 @@
   justify-content: center;
   align-items: center;
   gap: 5px;
-  min-height: 41px;
+  min-height: 44px;
   font-size: 0.75rem;
 }
 .personal-hub > .section-heading > .button {
@@ -382,7 +388,7 @@
   color: var(--on-accent) !important;
   padding: 9px 13px !important;
   border-radius: 13px;
-  min-height: 40px;
+  min-height: 44px;
   font-size: 0.75rem !important;
 }
 :root[data-theme="dark"] .dogcat-welcome-suggestion {
@@ -543,7 +549,7 @@
   line-height: 1.8;
 }
 .advice-feedback-footer .button {
-  min-height: 40px;
+  min-height: 44px;
   padding: 8px 12px;
   font-size: 12px;
   flex-shrink: 0;

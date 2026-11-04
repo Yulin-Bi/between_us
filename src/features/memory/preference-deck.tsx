@@ -201,16 +201,19 @@ export function PreferenceDeck({
                 </button>
               ))}
             </div>
-            <textarea
-              aria-label={field.title}
-              rows={2}
-              maxLength={200}
-              placeholder="用自己的话说…"
-              value={answers[field.key] ?? ""}
-              onChange={(e) => {
-                change({ ...draft.current, [field.key]: e.target.value });
-              }}
-            />
+            <div className="preference-custom">
+              <small>也可以用自己的话写</small>
+              <textarea
+                aria-label={field.title}
+                rows={2}
+                maxLength={200}
+                placeholder="用自己的话说…"
+                value={answers[field.key] ?? ""}
+                onChange={(e) => {
+                  change({ ...draft.current, [field.key]: e.target.value });
+                }}
+              />
+            </div>
             <button
               className="preference-unsure"
               type="button"

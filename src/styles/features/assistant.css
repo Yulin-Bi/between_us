@@ -496,7 +496,7 @@
   color: var(--danger);
 }
 .chat-notice .text-action {
-  min-height: 36px;
+  min-height: 44px;
   padding: 0 4px;
   color: inherit;
   font-size: 0.76rem;
@@ -535,7 +535,7 @@
   border-radius: 18px;
   background: var(--surface);
   color: var(--text);
-  font-size: 0.94rem;
+  font-size: 16px;
   line-height: 26px;
   resize: none;
 }
@@ -588,7 +588,7 @@
   align-items: center;
   gap: 4px;
   width: max-content;
-  min-height: 40px;
+  min-height: 44px;
   margin: 8px auto 0;
   padding: 8px 14px;
   border: 1px solid var(--line);
@@ -679,11 +679,11 @@
   line-height: 1.4;
 }
 .chat-sheet-close {
-  flex: 0 0 40px;
-  width: 40px;
-  min-width: 40px;
-  height: 40px;
-  min-height: 40px;
+  flex: 0 0 44px;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
   padding: 0;
 }
 .chat-thread-new {

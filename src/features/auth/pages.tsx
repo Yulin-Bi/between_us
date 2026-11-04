@@ -14,6 +14,56 @@ import { useConfirm } from "../../components/confirmation";
 import { Capacitor } from "@capacitor/core";
 import { nativeAuthRedirect } from "../../lib/native-links";
 import { authErrorMessage, authIsRateLimited } from "../../lib/auth-errors";
+/**
+ * 登录 / 注册 / 重置共用同一个首屏画面。
+ * 亮暗两套图都留在 DOM 里由 CSS 切换，但都标 `loading="lazy"`：
+ * 被 `display:none` 隐藏的那张不会下载，只有当前主题的那张真正请求。
+ */
+function AuthArtScene() {
+  return (
+    <div className="auth-artscene">
+      <span className="auth-brand">
+        <img
+          className="auth-logo-light"
+          src="/assets/brand/logo/logo-horizontal-light.webp"
+          alt="知间 between us"
+          width={400}
+          height={171}
+          loading="lazy"
+          decoding="async"
+        />
+        <img
+          className="auth-logo-dark"
+          src="/assets/brand/logo/logo-horizontal-dark.webp"
+          alt=""
+          aria-hidden="true"
+          width={400}
+          height={171}
+          loading="lazy"
+          decoding="async"
+        />
+      </span>
+      <img
+        className="auth-scene-day"
+        src="/assets/dogcat/scenes/auth-scene-day.webp"
+        alt=""
+        width={1200}
+        height={800}
+        loading="lazy"
+        decoding="async"
+      />
+      <img
+        className="auth-scene-night"
+        src="/assets/dogcat/scenes/auth-scene-night.webp"
+        alt=""
+        width={1200}
+        height={800}
+        loading="lazy"
+        decoding="async"
+      />
+    </div>
+  );
+}
 export function Welcome() {
   const location = useLocation();
   const signup = location.pathname === "/register";
@@ -51,31 +101,7 @@ export function Welcome() {
     <section
       className={"welcome form " + (signup ? "auth-register" : "auth-login")}
     >
-      <div className="auth-artscene">
-        <span className="auth-brand">
-          <img
-            className="auth-logo-light"
-            src="/assets/brand/logo/logo-horizontal-light.png"
-            alt="知间 between us"
-          />
-          <img
-            className="auth-logo-dark"
-            src="/assets/brand/logo/logo-horizontal-dark.png"
-            alt=""
-            aria-hidden="true"
-          />
-        </span>
-        <img
-          className="auth-scene-day"
-          src="/assets/dogcat/scenes/auth-scene-day.png"
-          alt=""
-        />
-        <img
-          className="auth-scene-night"
-          src="/assets/dogcat/scenes/auth-scene-night.png"
-          alt=""
-        />
-      </div>
+      <AuthArtScene />
       {signup && (
         <Link className="back" to="/login">
           <Icon name="back" size={17} /> 返回登录
@@ -328,31 +354,7 @@ export function PasswordReset() {
   };
   return (
     <section className="welcome form auth-reset">
-      <div className="auth-artscene">
-        <span className="auth-brand">
-          <img
-            className="auth-logo-light"
-            src="/assets/brand/logo/logo-horizontal-light.png"
-            alt="知间 between us"
-          />
-          <img
-            className="auth-logo-dark"
-            src="/assets/brand/logo/logo-horizontal-dark.png"
-            alt=""
-            aria-hidden="true"
-          />
-        </span>
-        <img
-          className="auth-scene-day"
-          src="/assets/dogcat/scenes/auth-scene-day.png"
-          alt=""
-        />
-        <img
-          className="auth-scene-night"
-          src="/assets/dogcat/scenes/auth-scene-night.png"
-          alt=""
-        />
-      </div>
+      <AuthArtScene />
       <Link className="back" to="/login">
         <Icon name="back" size={17} /> 返回登录
       </Link>

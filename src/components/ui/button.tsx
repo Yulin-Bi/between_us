@@ -5,7 +5,12 @@ import { twMerge } from "tailwind-merge";
 import type { ButtonHTMLAttributes } from "react";
 const variants = cva("button", {
   variants: {
-    variant: { default: "primary", outline: "outline", ghost: "ghost" },
+    variant: {
+      default: "primary",
+      outline: "outline",
+      ghost: "ghost",
+      danger: "danger",
+    },
   },
   defaultVariants: { variant: "default" },
 });

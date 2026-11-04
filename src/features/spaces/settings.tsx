@@ -6,6 +6,7 @@ import { renameRelationship, useSpaces, useSpaceMembers } from "./service";
 import { useAdviceSettings, saveAdviceSetting } from "../insights/advice";
 import { avatarCatalog } from "../auth/avatar-catalog";
 import { Button } from "../../components/ui/button";
+import { Icon } from "../../components/ui/icons";
 import { Invite } from "./invite";
 import { Leave } from "./leave";
 import { themes, useRelationshipTheme, type Theme } from "./theme";
@@ -163,7 +164,9 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
               >
                 <i aria-hidden="true" />
                 {label}
-                {theme === value ? " ✓" : ""}
+                {theme === value && (
+                  <Icon name="check" size={15} aria-hidden="true" />
+                )}
               </button>
             ))}
           </fieldset>

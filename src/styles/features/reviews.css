@@ -713,8 +713,9 @@
   border-radius: 0;
   background: transparent;
   color: var(--letter-ink);
-  font-size: 12.5px;
-  line-height: 1.9;
+  /* 信纸是产品的「事件」，正文不应该比界面说明字还小。 */
+  font-size: 15px;
+  line-height: 1.85;
   overflow-wrap: anywhere;
 }
 .reviews-page .first-letter > .first-letter-ending {
