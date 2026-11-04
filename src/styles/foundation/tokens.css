@@ -47,6 +47,32 @@
   --type-card-title: 1.29rem;
   --type-page-title: 1.7rem;
 
+  /* 字号刻度：按 px 命名，供逐值迁移时一一对应（迁移完成后删除旧 --type-*） */
+  --text-10: 10px;
+  --text-11: 11px;
+  --text-12: 12px;
+  --text-13: 13px;
+  --text-14: 14px;
+  --text-15: 15px;
+  --text-16: 16px;
+  --text-17: 17px;
+  --text-19: 19px;
+  --text-21: 21px;
+  --text-24: 24px;
+  --text-28: 28px;
+  --text-32: 32px;
+  /* 圆角刻度：6/8/10/12/14/16/18/20/22/24/28 */
+  --radius-6: 6px;
+  --radius-8: 8px;
+  --radius-10: 10px;
+  --radius-12: 12px;
+  --radius-14: 14px;
+  --radius-16: 16px;
+  --radius-18: 18px;
+  --radius-20: 20px;
+  --radius-22: 22px;
+  --radius-24: 24px;
+  --radius-28: 28px;
   /* 间距与圆角 */
   --space-1: 4px;
   --space-2: 8px;

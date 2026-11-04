@@ -51,24 +51,24 @@ export function Welcome() {
         <span className="auth-brand">
           <img
             className="auth-logo-light"
-            src="/assets/brand/logo/logo-horizontal-light.png"
+            src="/assets/brand/logo/logo-horizontal-light.webp"
             alt="知间 between us"
           />
           <img
             className="auth-logo-dark"
-            src="/assets/brand/logo/logo-horizontal-dark.png"
+            src="/assets/brand/logo/logo-horizontal-dark.webp"
             alt=""
             aria-hidden="true"
           />
         </span>
         <img
           className="auth-scene-day"
-          src="/assets/dogcat/scenes/auth-scene-day.png"
+          src="/assets/dogcat/scenes/auth-scene-day.webp"
           alt=""
         />
         <img
           className="auth-scene-night"
-          src="/assets/dogcat/scenes/auth-scene-night.png"
+          src="/assets/dogcat/scenes/auth-scene-night.webp"
           alt=""
         />
       </div>
@@ -298,24 +298,24 @@ export function PasswordReset() {
         <span className="auth-brand">
           <img
             className="auth-logo-light"
-            src="/assets/brand/logo/logo-horizontal-light.png"
+            src="/assets/brand/logo/logo-horizontal-light.webp"
             alt="知间 between us"
           />
           <img
             className="auth-logo-dark"
-            src="/assets/brand/logo/logo-horizontal-dark.png"
+            src="/assets/brand/logo/logo-horizontal-dark.webp"
             alt=""
             aria-hidden="true"
           />
         </span>
         <img
           className="auth-scene-day"
-          src="/assets/dogcat/scenes/auth-scene-day.png"
+          src="/assets/dogcat/scenes/auth-scene-day.webp"
           alt=""
         />
         <img
           className="auth-scene-night"
-          src="/assets/dogcat/scenes/auth-scene-night.png"
+          src="/assets/dogcat/scenes/auth-scene-night.webp"
           alt=""
         />
       </div>
