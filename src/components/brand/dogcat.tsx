@@ -41,15 +41,15 @@ export function MoodSticker({
 }
 /** 关系封面图的真实像素尺寸：写进 width/height，浏览器才能在图片到达前按正确比例占位。 */
 const spaceScenes: Record<string, [number, number]> = {
-  partner: [821, 640],
-  friend: [850, 568],
-  couple: [850, 638],
-  family: [850, 487],
-  roommate: [850, 460],
-  custom: [850, 529],
+  partner: [420, 327],
+  friend: [420, 281],
+  couple: [420, 315],
+  family: [420, 241],
+  roommate: [420, 227],
+  custom: [420, 261],
 };
 export function RelationshipScene({ type }: { type: Space["type"] }) {
-  const [width, height] = spaceScenes[type] ?? [850, 560];
+  const [width, height] = spaceScenes[type] ?? [420, 280];
   return (
     <img
       className="relationship-scene"
@@ -63,10 +63,10 @@ export function RelationshipScene({ type }: { type: Space["type"] }) {
 }
 /** 每个场景的真实宽高比不一致（0.9–1.9），必须逐个声明，否则每张图挂载时都会抖动 40–60px。 */
 const scenes = {
-  emotion: { src: "scenes-new/dogcat-entry-emotion-light.webp", w: 1448, h: 1086 },
+  emotion: { src: "scenes-new/dogcat-entry-emotion-light.webp", w: 540, h: 405 },
   life: { src: "scenes-new/dogcat-entry-life-light.webp", w: 722, h: 790 },
   calendar: { src: "scenes-new/dogcat-entry-calendar-light.webp", w: 790, h: 764 },
-  letter: { src: "scenes/dogcat-night-letter-light.webp", w: 1448, h: 1086 },
+  letter: { src: "scenes/dogcat-night-letter-light.webp", w: 540, h: 405 },
   garden: { src: "scenes/dogcat-garden-light.webp", w: 670, h: 350 },
   meet: { src: "dogcat-v15/features/dogcat-invite-note.webp", w: 780, h: 482 },
   plan: { src: "scenes/dogcat-calendar-light.webp", w: 670, h: 350 },

@@ -158,6 +158,12 @@ for (const [name, path] of scenarios)
     await expect(
       page.locator("[aria-busy=true], .loading-indicator:visible, .memory-loading:visible"),
     ).toHaveCount(0);
+    // 反馈信的文楷字体是按需加载的：等信纸真正挂载后再取样式，
+    // 否则会偶发拍到字体加载前的回退字体版本。
+    if (name === "feedback") {
+      await expect(page.locator(".review-postcard")).toBeVisible();
+      await page.evaluate(() => document.fonts.ready);
+    }
     const styles = await page.locator(".app-main").evaluate((root) =>
       [...root.querySelectorAll("*")].map((element) => {
         const style = getComputedStyle(element);

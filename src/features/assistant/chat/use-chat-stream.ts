@@ -1,4 +1,9 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import {
+  nextPaintLength,
+  PAINT_INTERVAL_MS,
+  safeSliceEnd,
+} from "./stream-pacer";
 import { requireClient } from "../../../lib/api";
 import {
   ChatRequestError,
@@ -36,7 +41,6 @@ export function useChatStream(config: {
   const shownRef = useRef(0);
   const rafRef = useRef(0);
   const lastPaintRef = useRef(0);
-  const flushRef = useRef(false);
   const updateStatus = useCallback((next: ChatStatus) => {
     statusRef.current = next;
     setStatus(next);
@@ -82,7 +86,6 @@ export function useChatStream(config: {
       }
       targetRef.current = "";
       shownRef.current = 0;
-      flushRef.current = false;
       lastPaintRef.current = performance.now();
       updateStatus("submitted");
       setPendingText(request.message ?? "");
@@ -91,26 +94,23 @@ export function useChatStream(config: {
       const paint = () => {
         rafRef.current = 0;
         if (!alive()) return;
-        const remaining = targetRef.current.length - shownRef.current;
-        if (remaining <= 0) return;
+        if (shownRef.current >= targetRef.current.length) return;
         const now = performance.now(),
-          elapsed = Math.min(90, now - lastPaintRef.current);
-        if (elapsed >= 30) {
+          elapsed = Math.min(120, now - lastPaintRef.current);
+        if (elapsed >= PAINT_INTERVAL_MS) {
           lastPaintRef.current = now;
-          let step = Math.max(
-            1,
-            Math.floor(elapsed * (flushRef.current ? 0.9 : 0.048)),
+          const end = safeSliceEnd(
+            targetRef.current,
+            nextPaintLength(
+              shownRef.current,
+              targetRef.current.length,
+              elapsed,
+            ),
           );
-          if (remaining > 90)
-            step = Math.max(step, Math.ceil(remaining * 0.09));
-          let end = shownRef.current + Math.min(step, remaining);
-          if (
-            end < targetRef.current.length &&
-            /[\uD800-\uDBFF]/.test(targetRef.current[end - 1])
-          )
-            end++;
-          shownRef.current = end;
-          setStreamText(targetRef.current.slice(0, end));
+          if (end > shownRef.current) {
+            shownRef.current = end;
+            setStreamText(targetRef.current.slice(0, end));
+          }
         }
         if (shownRef.current < targetRef.current.length)
           rafRef.current = requestAnimationFrame(paint);
@@ -163,14 +163,7 @@ export function useChatStream(config: {
           },
         );
         if (!alive()) return;
-        flushRef.current = true;
-        const settle = performance.now();
-        while (
-          shownRef.current < targetRef.current.length &&
-          performance.now() - settle < 220
-        )
-          await new Promise((resolve) => setTimeout(resolve, 16));
-        if (!alive()) return;
+        // 回复已完成：不再等打字机追上尾巴，直接把最终消息交给列表。
         cancelFrame();
         configRef.current.onFinish(result);
         clearPending(request, owner);
