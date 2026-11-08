@@ -1,0 +1,549 @@
+/* features/settings: canonical production styles. */
+.profile-button {
+  margin-left: auto;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--accent);
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.privacy-footnote {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  background: var(--tint);
+}
+.permission-space {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: var(--radius-18);
+  padding: 20px;
+  margin-block: var(--space-4);
+}
+.permission-space .checkbox {
+  margin-block: 18px;
+}
+.profile-section {
+  margin: 24px 0 30px;
+}
+.profile-summary {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.profile-summary > div {
+  flex: 1;
+  min-width: 0;
+}
+.profile-summary h2 {
+  font-size: var(--text-19);
+}
+.profile-summary p {
+  margin: 5px 0 0;
+}
+.profile-editor {
+  margin-top: 20px;
+  padding: 18px;
+  background: var(--surface);
+  border-radius: var(--radius-16);
+}
+.avatar-picker {
+  border: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.avatar-picker legend {
+  font-size: var(--text-14);
+  margin-bottom: var(--space-2);
+}
+.avatar-picker button {
+  width: 52px;
+  height: 52px;
+  font-size: var(--text-29);
+  border: 2px solid transparent;
+  border-radius: var(--radius-16);
+  background: var(--bg);
+}
+.avatar-picker button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--tint);
+}
+.settings-group {
+  margin-top: 26px;
+}
+.settings-group h2 {
+  font-size: var(--text-17);
+  margin: 24px 0 14px;
+}
+.settings-rows {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-16);
+  overflow: hidden;
+}
+.permission-row {
+  display: flex;
+  flex-direction: row;
+  text-align: left;
+  align-items: center;
+  gap: 14px;
+  padding: var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+.permission-row:last-child {
+  border: 0;
+}
+.permission-row > span {
+  flex: 1;
+  min-width: 0;
+}
+.permission-row strong {
+  display: block;
+  font-weight: 550;
+  font-size: var(--text-15);
+}
+.permission-row small {
+  display: block;
+  margin-top: var(--space-1);
+}
+.permission-row input {
+  appearance: none;
+  position: relative;
+  width: 44px;
+  height: 27px;
+  min-width: 44px;
+  border: 0;
+  border-radius: 30px;
+  margin: 0;
+}
+.permission-row input::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  box-shadow: 0 1px 3px #0002;
+}
+.permission-row input:checked::after {
+  left: 20px;
+}
+.permission-details {
+  font-size: var(--text-13);
+  margin: var(--space-2) 0;
+  color: var(--secondary);
+}
+.permission-details summary {
+  min-height: 44px;
+  align-content: center;
+}
+@media (max-width: 350px) {
+  .profile-summary {
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+}
+.profile-section {
+  background: var(--surface);
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-20);
+  margin-block: 20px;
+}
+.permission-row input {
+  background: var(--secondary);
+}
+.permission-row input::after {
+  background: var(--surface);
+}
+.permission-row input:checked {
+  background: var(--accent);
+}
+.permission-row input:checked::after {
+  background: var(--on-accent);
+}
+@media (max-width: 350px) {
+  .profile-section {
+    padding: var(--space-4);
+  }
+}
+.settings-home > .button {
+  width: 100%;
+  margin-top: 20px;
+}
+.profile-section {
+  margin-top: 0;
+}
+.privacy-explainer h3 {
+  margin-top: 18px;
+  font-size: var(--text-15);
+}
+.privacy-footnote {
+  font-size: var(--text-13);
+  line-height: 1.75;
+  padding: 0.65rem 0.71rem;
+  border-radius: var(--radius-10);
+  gap: 0.41rem;
+  margin: 1.06rem 0;
+}
+.permission-overview {
+  display: flex;
+  align-items: center;
+  gap: 0.76rem;
+  margin: 0.76rem 0 1.18rem;
+  padding: 0.94rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--tint);
+  color: var(--text);
+}
+.permission-overview strong {
+  display: block;
+  font-size: var(--text-14);
+  font-weight: 700;
+}
+.permission-overview p {
+  margin: 0.24rem 0 0;
+  font-size: var(--text-13);
+  line-height: 1.75;
+  color: var(--secondary);
+}
+.permission-symbol {
+  display: grid;
+  place-items: center;
+  width: 2.82rem;
+  height: 2.82rem;
+  flex-shrink: 0;
+  border-radius: var(--radius-14);
+  background: var(--surface);
+  color: var(--accent);
+}
+.profile-summary-card {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-height: 94px;
+  margin: 17px 0 18px;
+  padding: 13px 15px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-18);
+  background: var(--surface);
+  text-decoration: none;
+  color: var(--text);
+}
+.profile-summary-avatar {
+  width: 66px;
+  height: 66px;
+  flex: 0 0 66px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: var(--radius-18);
+  background: var(--tint);
+}
+.profile-summary-avatar img {
+  display: block;
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+}
+.profile-summary-details {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 5px;
+}
+.profile-summary-details strong {
+  font-size: var(--text-16);
+  font-weight: 760;
+  overflow-wrap: anywhere;
+}
+.profile-summary-details small {
+  font-size: var(--text-12);
+  color: var(--secondary);
+  line-height: 1.5;
+}
+.profile-summary-chevron {
+  font-size: var(--text-12);
+  color: var(--accent);
+  white-space: nowrap;
+}
+.profile-summary .cartoon-avatar img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.avatar-picker button {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.avatar-picker button img {
+  width: 49px;
+  height: 49px;
+  object-fit: contain;
+}
+:root[data-theme="dark"] .profile-summary-card {
+  background: var(--surface);
+}
+.profile-page .profile-editor .profile-save-button {
+  display: flex;
+  width: 100%;
+  min-height: 46px;
+  justify-content: center;
+  align-items: center;
+  background: var(--control-sage);
+  color: var(--accent);
+  border: 1px solid transparent;
+  border-radius: var(--radius-12);
+  margin-top: 11px;
+}
+.permission-row input[role="switch"] {
+  appearance: none;
+  position: relative;
+  width: 46px;
+  min-width: 46px;
+  height: 27px;
+  flex: 0 0 46px;
+  border-radius: var(--radius-20);
+  cursor: pointer;
+  transition: background 0.18s ease;
+}
+.permission-row input[role="switch"]::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 19px;
+  height: 19px;
+  background: #fff;
+  border-radius: 50%;
+  box-shadow: 0 1px 3px #0002;
+  transition: transform 0.18s ease;
+}
+.permission-row input[role="switch"]:checked::after {
+  left: 3px;
+  transform: translateX(19px);
+}
+.permission-row input[role="switch"]:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.permission-row input[role="switch"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.privacy-actions-group > h2 {
+  margin-bottom: 3px;
+}
+.privacy-action-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  text-align: left;
+  padding: 13px 14px;
+  min-height: 76px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-16);
+  box-shadow: none;
+  color: var(--text);
+  cursor: pointer;
+}
+.privacy-action-symbol {
+  display: grid;
+  place-items: center;
+  flex: 0 0 43px;
+  width: 43px;
+  height: 43px;
+  border-radius: var(--radius-12);
+  background: var(--control-sage);
+  color: var(--accent);
+}
+.privacy-action-card.danger .privacy-action-symbol {
+  background: var(--control-peach);
+}
+.privacy-action-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.privacy-action-copy strong {
+  font-size: var(--text-14);
+  font-weight: 680;
+}
+.privacy-action-copy small {
+  font-size: var(--text-12);
+  color: var(--secondary);
+  line-height: 1.5;
+}
+.privacy-action-card > svg:last-child {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+.privacy-action-card:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+.privacy-signout {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  align-self: flex-start;
+  padding: 10px 8px;
+  margin: 12px 0 6px;
+  color: var(--accent);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  font-size: var(--text-13);
+}
+:root[data-theme="dark"] .privacy-action-card {
+  background: var(--surface);
+}
+@media (prefers-reduced-motion: reduce) {
+  .permission-row input[role="switch"] {
+    transition: none !important;
+  }
+  .permission-row input[role="switch"]::after {
+    transition: none !important;
+  }
+}
+/* 用 `.app-main` 提一级特异性，压过 `.app-main p` 的 14px，避免靠 !important；
+   行高沿用全局 `.app-main p` 的 1.8，这里不再声明。 */
+.app-main .privacy-management-copy {
+  font-size: var(--text-13);
+  margin: 0 0 10px;
+}
+.privacy-actions-group {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin: 0 0 var(--space-5);
+}
+.privacy-actions-group .privacy-action-card {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  gap: var(--space-3);
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-16);
+  background: var(--surface);
+  box-shadow: none;
+  color: var(--text);
+  min-height: 76px;
+  margin: 0;
+}
+.privacy-actions-group .privacy-signout {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  gap: var(--space-3);
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-16);
+  background: var(--surface);
+  box-shadow: none;
+  color: var(--text);
+  min-height: 76px;
+  margin: 0;
+}
+.privacy-actions-group .privacy-action-symbol {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  background: var(--surface-sage);
+  color: var(--surface-sage-ink);
+  border-radius: var(--radius-12);
+  display: grid;
+  place-items: center;
+}
+.privacy-actions-group .privacy-action-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1;
+  min-width: 0;
+}
+.privacy-actions-group .privacy-action-copy strong {
+  font-size: var(--text-14);
+  color: var(--text);
+}
+.privacy-actions-group .privacy-action-copy small {
+  font-size: var(--text-12);
+  line-height: 1.45;
+  color: var(--secondary);
+}
+.privacy-actions-group .privacy-action-card > svg:last-child {
+  width: 16px;
+  height: 16px;
+  color: var(--secondary);
+}
+.privacy-actions-group .privacy-action-card.danger .privacy-action-symbol {
+  background: var(--surface-apricot);
+  color: var(--surface-apricot-ink);
+}
+.permission-row input[role="switch"] {
+  background: #d9dfda;
+  border: 1px solid #ccd6cc;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+.permission-row input[role="switch"]:checked {
+  background: #8da996;
+  border-color: #8da996;
+}
+:root[data-theme="dark"] .permission-row input[role="switch"] {
+  background: #53635a;
+  border-color: #6b776e;
+}
+:root[data-theme="dark"] .permission-row input[role="switch"]:checked {
+  background: #6c927a;
+  border-color: #6c927a;
+}
+.app-main .privacy-explainer ~ .prototype-feature {
+  padding: 13px 14px;
+  gap: var(--space-3);
+  border-radius: var(--radius-16);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  min-height: 76px;
+  margin: 10px 0 9px;
+  box-shadow: none;
+}
+.app-main .privacy-explainer ~ .prototype-feature .feature-figure {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  border-radius: var(--radius-12);
+  background: var(--surface-sage);
+  color: var(--surface-sage-ink);
+  display: grid;
+  place-items: center;
+}
+.app-main .privacy-explainer ~ .prototype-feature strong {
+  font-size: var(--text-14);
+}
+.app-main .privacy-explainer ~ .prototype-feature small {
+  font-size: var(--text-12);
+  line-height: 1.45;
+}
+.settings-rows > .memory-space-setting:last-of-type {
+  border-bottom: 0;
+}

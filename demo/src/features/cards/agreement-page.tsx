@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { promo, promoAgreements } from "../demo/promo-data";
 import { Link, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
@@ -46,7 +47,7 @@ export function AgreementsPage() {
     queryKey: ["agreements-page", user, id],
     refetchInterval: 15000,
     queryFn: async (): Promise<Agreement[]> => {
-      return [];
+      return promo ? (promoAgreements as Agreement[]) : [];
     },
   });
   const rows = query.data ?? [];

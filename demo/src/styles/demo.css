@@ -1,0 +1,16 @@
+/* 演示端专属装饰：正式前端没有「演示模式」条。 */
+.demo-banner {
+  margin: 0;
+  padding: 8px 16px;
+  background: var(--ochre);
+  color: var(--text);
+  font-size: var(--text-12);
+  line-height: 1.6;
+  text-align: center;
+}
+
+@media (max-width: 700px) {
+  .demo-banner {
+    padding: 7px 14px;
+  }
+}

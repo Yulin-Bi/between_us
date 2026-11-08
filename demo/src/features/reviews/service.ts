@@ -4,6 +4,7 @@ import { useApp } from "../../app/provider";
 import { memoStorageKey } from "../memo/service";
 import { dayKey } from "./dates";
 import type { InsightScope } from "../insights/service";
+import { promo, promoReviews } from "../demo/promo-data";
 export const reviewSchema = z.object({
   id: z.uuid(),
   scope: z.enum(["memo", "emotion"]),
@@ -22,6 +23,10 @@ export function useReviews(scope: InsightScope) {
     queryKey: ["personal-reviews", user, scope],
     initialPageParam: 0,
     queryFn: async () => {
+      if (promo)
+        return promoReviews.filter(
+          (review) => review.scope === scope,
+        ) as Review[];
       return [] as Review[];
     },
     getNextPageParam: (last, pages) =>

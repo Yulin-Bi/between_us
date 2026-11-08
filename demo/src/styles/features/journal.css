@@ -1,0 +1,422 @@
+/* features/journal: canonical production styles. */
+.journal-page {
+  max-width: 760px;
+  margin-inline: auto;
+}
+.journal-editor {
+  margin: 20px 0 0;
+  padding: 18px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-18);
+  gap: var(--space-4);
+}
+.journal-editor textarea {
+  min-height: 120px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-12);
+  line-height: 1.75;
+  font-size: var(--text-15);
+}
+.mood-picker {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.mood-picker legend {
+  font-size: var(--text-13);
+  color: var(--secondary);
+  margin-bottom: var(--space-2);
+}
+.mood-picker > div {
+  flex-wrap: wrap;
+}
+.mood-picker button {
+  border: 1px solid var(--line);
+  min-height: 44px;
+  font-size: var(--text-13);
+}
+.emotion-privacy-link {
+  margin: 4px 0 18px;
+}
+.journal-editor .row {
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.journal-editor .editor-input {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-12);
+  background: var(--bg);
+  overflow: hidden;
+  transition:
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+.journal-editor .editor-input:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 9%, transparent);
+}
+.journal-editor .editor-input textarea:focus {
+  outline: 0;
+  box-shadow: none;
+}
+.journal-editor .editor-input textarea:focus-visible {
+  outline: 0;
+  box-shadow: none;
+}
+.journal-editor .editor-input label {
+  display: block;
+}
+.journal-editor .editor-input textarea {
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+  display: block;
+  width: 100%;
+  resize: vertical;
+}
+.journal-editor .editor-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 5px 8px 5px 12px;
+  border-top: 1px solid var(--line);
+}
+.journal-editor .editor-foot #note-length {
+  font-size: var(--text-12);
+  color: var(--secondary);
+}
+.journal-editor .editor-foot .mood-trigger {
+  min-height: 0;
+  padding: 2px;
+  border: 0;
+  background: transparent;
+  border-radius: var(--radius-10);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  width: auto;
+  flex: 0 0 auto;
+}
+.journal-editor .editor-foot .mood-trigger img {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+}
+.journal-entry {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  margin-top: var(--space-3);
+}
+.journal-entry time {
+  color: var(--secondary);
+}
+.journal-entry > p {
+  white-space: pre-wrap;
+  margin-block: 14px;
+  color: var(--text);
+}
+.journal-entry .pill {
+  background: var(--tint);
+  padding: 4px 10px;
+}
+.journal-empty {
+  padding: var(--space-6) var(--space-4);
+  text-align: center;
+  color: var(--secondary);
+}
+.editing-notice {
+  color: var(--accent);
+  font-weight: 600;
+  margin: 0;
+}
+.journal-empty .brand-illustration {
+  width: 148px;
+  margin-bottom: var(--space-3);
+}
+.journal-empty h2 {
+  font-size: var(--text-17);
+  color: var(--text);
+}
+.journal-empty h3 {
+  font-size: var(--text-17);
+  color: var(--text);
+}
+.journal-empty p {
+  margin: var(--space-2) 0;
+}
+.mood-picker > div {
+  display: grid;
+  gap: 6px;
+}
+.mood-picker button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  border-radius: var(--radius-12);
+  padding: 6px 2px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--secondary);
+  min-width: 0;
+  gap: 3px;
+}
+.mood-picker .mood-sticker {
+  width: 50px;
+  height: 50px;
+}
+.mood-picker button span {
+  font-size: var(--text-12);
+}
+.mood-picker button[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--tint);
+  border-color: var(--accent);
+}
+.journal-entry {
+  position: relative;
+  padding-bottom: var(--space-4);
+}
+.journal-entry > p {
+  padding-right: 0;
+}
+.journal-entry > .button {
+  margin-right: var(--space-2);
+}
+.journal-entry::after {
+  content: "";
+  display: block;
+  clear: both;
+}
+@media (max-width: 350px) {
+  .mood-picker > div {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+.emotion-intro {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--tint);
+  border-radius: var(--radius-22);
+  padding: 20px;
+  margin: 8px 0 20px;
+}
+.emotion-intro > div {
+  flex: 1;
+  min-width: 0;
+}
+.emotion-intro h2 {
+  line-height: 1.5;
+}
+.emotion-intro p {
+  margin: var(--space-2) 0 0;
+}
+.emotion-intro .dogcat-scene {
+  width: 120px;
+  height: 120px;
+  object-fit: contain;
+}
+.journal-editor > label {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: var(--radius-18) var(--radius-18) 0 0;
+  padding: var(--space-4) var(--space-4) 0;
+}
+.journal-editor > label textarea {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  min-height: 135px;
+}
+.journal-editor > label {
+  font-size: 0;
+}
+.journal-editor > label textarea {
+  font-size: var(--text-15);
+}
+.journal-editor .mood-picker {
+  padding: var(--space-3);
+  margin-top: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-16);
+  background: var(--surface);
+}
+.mood-picker > div {
+  grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+}
+.mood-picker button[aria-pressed="true"] {
+  border-style: dashed;
+  border-radius: 50%;
+}
+.journal-editor > .row {
+  margin-top: var(--space-3);
+}
+.journal-editor > .row .primary {
+  flex: 1;
+}
+.emotion-settings small {
+  font-size: var(--text-12);
+}
+.journal-entry time {
+  font-size: var(--text-12);
+}
+.emotion-intro h2 {
+  font-size: clamp(1.05rem, 3.6vw + 0.3rem, 1.35rem);
+}
+.emotion-intro small {
+  font-size: var(--text-12);
+  line-height: 1.7;
+}
+.emotion-intro .dogcat-scene {
+  background: var(--art-paper);
+  padding: var(--art-padding);
+  border-radius: var(--radius-14);
+}
+@media (max-width: 350px) {
+  .emotion-intro {
+    padding: var(--space-4);
+    gap: var(--space-2);
+  }
+  .emotion-intro .dogcat-scene {
+    width: 90px;
+    height: 105px;
+  }
+}
+.note-footer {
+  font-size: var(--text-12);
+  line-height: 1.85;
+  color: var(--secondary);
+  margin: 0.82rem 0;
+}
+.journal-entry {
+  padding: 1.12rem 1rem;
+  border-radius: var(--radius-14);
+  border-color: var(--line);
+  margin: 0.59rem 0;
+}
+.journal-entry > p {
+  font-size: var(--text-14);
+  line-height: 1.85;
+}
+.note-choice {
+  background: var(--rose);
+  border-color: var(--line);
+}
+.journal-page > .prototype-top {
+  margin-bottom: var(--space-1);
+}
+.journal-page .emotion-intro {
+  min-height: 138px;
+  padding: var(--space-4);
+  border-radius: var(--radius-20);
+  gap: var(--space-2);
+}
+.journal-page .emotion-intro h2 {
+  line-height: 1.5;
+}
+.journal-page .emotion-intro > div > small {
+  display: block;
+  font-size: var(--text-12);
+  line-height: 1.7;
+  color: var(--secondary);
+  margin: 0 0 var(--space-1);
+}
+.journal-page .emotion-intro .dogcat-scene {
+  width: 106px;
+  height: 102px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+.journal-page .journal-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+.journal-page .journal-editor > label {
+  display: block;
+  padding: 16px 16px 3px;
+  border-radius: var(--radius-18) var(--radius-18) 0 0;
+}
+.journal-page .journal-editor textarea {
+  display: block;
+  min-height: 100px;
+  max-height: 300px;
+  resize: vertical;
+  box-sizing: border-box;
+  width: 100%;
+}
+.journal-page .mood-trigger {
+  min-height: 54px;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  padding: 0 var(--space-3) var(--space-2);
+  border-radius: 0 0 var(--radius-18) var(--radius-18);
+}
+.journal-page .mood-trigger img {
+  width: 50px;
+  height: 48px;
+  object-fit: contain;
+}
+.journal-page .mood-picker {
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  padding: 6px 0;
+}
+.journal-page .mood-picker button {
+  background: transparent;
+  border: 0;
+  min-height: 57px;
+  border-radius: var(--radius-14);
+  display: grid;
+  place-items: center;
+}
+.journal-page .mood-picker button[aria-pressed="true"] {
+  background: var(--tint);
+  outline: 1px solid var(--accent);
+  outline-offset: 0;
+}
+.journal-page .mood-picker img {
+  width: 47px;
+  height: 47px;
+  object-fit: contain;
+}
+.journal-page .plain-review-hint {
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-18);
+  background: var(--surface);
+  margin: 18px 0;
+}
+.journal-page .plain-review-hint > .row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 7px;
+}
+.journal-page .plain-review-hint > .row strong {
+  font-size: var(--text-15);
+}
+.journal-page .plain-review-hint .text-action {
+  font-size: var(--text-12);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: var(--space-2);
+}
+:root[data-theme="dark"] .journal-page img {
+  filter: none;
+}
+@media (max-width: 350px) {
+  .journal-page .emotion-intro .dogcat-scene {
+    width: 89px;
+    height: 95px;
+  }
+}

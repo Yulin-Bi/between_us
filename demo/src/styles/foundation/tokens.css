@@ -1,0 +1,281 @@
+/* foundation/tokens: canonical production styles.
+   浅色是默认值；深色只有 `[data-theme="dark"]` 一处定义，
+   媒体查询块是同一组值的副本，只用于「系统深色且用户没有手动选择」的情况。
+   CSS 没有变量别名，两处必须逐字一致；改一处就改两处。 */
+:root {
+  /* 颜色 —— 浅色 */
+  --bg: #f8f7f2;
+  --surface: #ffffff;
+  --text: #26382e;
+  --secondary: #526458;
+  --accent: #365c49;
+  --on-accent: #ffffff;
+  --line: #e5e8e1;
+  --line-strong: #7d8b81; /* 控件边界：≥3.3:1，满足 WCAG 1.4.11 */
+  --placeholder: #63746a; /* ≥4.5:1，不再靠 opacity 压对比度 */
+  --tint: #e5eee5;
+  --peach: #e5a68e;
+  --rose: #f4e8e3;
+  --blue: #e6edf0;
+  --ochre: #f3ecdf;
+  --glass: rgba(255, 255, 252, 0.96);
+  --danger: #993b32;
+  --shadow-paper: 0 3px 16px #26382e08;
+  --surface-mist: rgba(248, 250, 245, 0.77);
+  --surface-sage: #e6f0e4;
+  --surface-sage-ink: #315f47;
+  --surface-apricot: #f9e9df;
+  --surface-apricot-ink: #8a5442; /* 4.43:1 → 5.18:1 */
+  --control-sage: #e8f0e6;
+  --control-peach: #f7ece6;
+  --switch-track: #d6dfd8;
+  --dot-record: #5c7f95;
+  --dot-life: #b96a44; /* 2.71:1 → 3.76:1 */
+  --dot-emotion: #365c49;
+
+  /* 空间配色 */
+  --theme-bg: #e9eee5;
+  --theme-ink: #365343;
+  --window-second: #f9f8f1;
+
+  /* 字号刻度：全站只使用这一组值（原 103 个不同字号已收敛） */
+  --text-10: 10px;
+  --text-11: 11px;
+  --text-12: 12px;
+  --text-13: 13px;
+  --text-14: 14px;
+  --text-15: 15px;
+  --text-16: 16px;
+  --text-17: 17px;
+  --text-19: 19px;
+  --text-21: 21px;
+  --text-22: 22px;
+  --text-24: 24px;
+  --text-28: 28px;
+  --text-29: 29px;
+  --text-32: 32px;
+  /* 圆角刻度：6/8/10/12/14/16/18/20/22/24/28 */
+  --radius-6: 6px;
+  --radius-8: 8px;
+  --radius-10: 10px;
+  --radius-12: 12px;
+  --radius-14: 14px;
+  --radius-16: 16px;
+  --radius-18: 18px;
+  --radius-20: 20px;
+  --radius-22: 22px;
+  --radius-24: 24px;
+  --radius-28: 28px;
+  /* 间距与圆角 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --radius-control: 12px;
+  --radius-card: 1.12rem;
+  --radius-surface: 20px;
+  --radius-inset: 0.82rem;
+  --radius-tile: 1.29rem;
+  --radius-cover: 24px;
+  --padding-card: 1.06rem;
+  --shadow-subtle: 0 5px 18px rgba(38, 57, 43, 0.045);
+
+  /* 动效 */
+  --duration-press: 160ms;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* 安全区 */
+  --safe-top: max(env(safe-area-inset-top), var(--safe-area-inset-top, 0px));
+  --safe-right: max(
+    env(safe-area-inset-right),
+    var(--safe-area-inset-right, 0px)
+  );
+  --safe-bottom: max(
+    env(safe-area-inset-bottom),
+    var(--safe-area-inset-bottom, 0px)
+  );
+  --safe-left: max(env(safe-area-inset-left), var(--safe-area-inset-left, 0px));
+
+  /* 插画承载面（保留可配置入口，默认不加底板） */
+  --art-paper: transparent;
+  --art-padding: 0px;
+}
+
+:root[data-theme="dark"] {
+  --bg: #1e2925;
+  --surface: #283730;
+  --text: #ecede4;
+  --secondary: #bdc9ba;
+  --accent: #afd1b7;
+  --on-accent: #1e3527;
+  --line: #4b594e;
+  --line-strong: #7b8d80;
+  --placeholder: #8fa294;
+  --tint: #2d3c34;
+  --peach: #e0ab95;
+  --rose: #463b37;
+  --blue: #34454a;
+  --ochre: #3b382d;
+  --glass: rgba(40, 55, 48, 0.98);
+  --danger: #ffb4a6;
+  --shadow-paper:
+    0 1px 0 rgba(255, 255, 255, 0.04), 0 12px 28px rgba(0, 0, 0, 0.45);
+  --surface-mist: rgba(34, 45, 38, 0.79);
+  --surface-sage: #34483a;
+  --surface-sage-ink: #c9e4ce;
+  --surface-apricot: #44342e;
+  --surface-apricot-ink: #f1c6b2;
+  --control-sage: #29372e;
+  --control-peach: #3a302d;
+  --switch-track: #536358;
+  --dot-record: #93b9cf;
+  --dot-life: #e8a583;
+  --dot-emotion: #8fc7a4;
+  --theme-bg: #34493c;
+  --theme-ink: #e0eadf;
+  --window-second: #253025;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #1e2925;
+    --surface: #283730;
+    --text: #ecede4;
+    --secondary: #bdc9ba;
+    --accent: #afd1b7;
+    --on-accent: #1e3527;
+    --line: #4b594e;
+    --line-strong: #7b8d80;
+    --placeholder: #8fa294;
+    --tint: #2d3c34;
+    --peach: #e0ab95;
+    --rose: #463b37;
+    --blue: #34454a;
+    --ochre: #3b382d;
+    --glass: rgba(40, 55, 48, 0.98);
+    --danger: #ffb4a6;
+    --shadow-paper:
+      0 1px 0 rgba(255, 255, 255, 0.04), 0 12px 28px rgba(0, 0, 0, 0.45);
+    --surface-mist: rgba(34, 45, 38, 0.79);
+    --surface-sage: #34483a;
+    --surface-sage-ink: #c9e4ce;
+    --surface-apricot: #44342e;
+    --surface-apricot-ink: #f1c6b2;
+    --control-sage: #29372e;
+    --control-peach: #3a302d;
+    --switch-track: #536358;
+    --dot-record: #93b9cf;
+    --dot-life: #e8a583;
+    --dot-emotion: #8fc7a4;
+    --theme-bg: #34493c;
+    --theme-ink: #e0eadf;
+    --window-second: #253025;
+  }
+}
+
+/* 空间配色：浅色默认值挂在 .theme-* 上，深色覆盖只在主题元素内生效。 */
+.theme-rose {
+  --theme-bg: #f4e8e3;
+  --theme-ink: #694c42;
+  --window-second: #faf4eb;
+}
+.theme-blue {
+  --theme-bg: #e7eef0;
+  --theme-ink: #415c67;
+  --window-second: #f6f7f0;
+}
+.theme-sage {
+  --theme-bg: #e9eee5;
+  --theme-ink: #365343;
+  --window-second: #f9f8f1;
+}
+.theme-apricot {
+  --theme-bg: #f3ecdf;
+  --theme-ink: #65513a;
+  --window-second: #faf7ef;
+}
+
+:root[data-theme="dark"] .theme-rose {
+  --theme-bg: #463b37;
+  --theme-ink: #f4e2db;
+  --window-second: #302824;
+}
+:root[data-theme="dark"] .theme-blue {
+  --theme-bg: #34454a;
+  --theme-ink: #dceaf0;
+  --window-second: #253036;
+}
+:root[data-theme="dark"] .theme-sage {
+  --theme-bg: #34493c;
+  --theme-ink: #e0eadf;
+  --window-second: #253025;
+}
+:root[data-theme="dark"] .theme-apricot {
+  --theme-bg: #3b382d;
+  --theme-ink: #f4e9d9;
+  --window-second: #302d24;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .theme-rose {
+    --theme-bg: #463b37;
+    --theme-ink: #f4e2db;
+    --window-second: #302824;
+  }
+  :root:not([data-theme="light"]) .theme-blue {
+    --theme-bg: #34454a;
+    --theme-ink: #dceaf0;
+    --window-second: #253036;
+  }
+  :root:not([data-theme="light"]) .theme-sage {
+    --theme-bg: #34493c;
+    --theme-ink: #e0eadf;
+    --window-second: #253025;
+  }
+  :root:not([data-theme="light"]) .theme-apricot {
+    --theme-bg: #3b382d;
+    --theme-ink: #f4e9d9;
+    --window-second: #302d24;
+  }
+}
+
+/* 信纸子调色板 */
+.reviews-page .review-postcard.first-letter {
+  --letter-paper: #f6eee4;
+  --letter-border: #e6d7c8;
+  --letter-ink: #334b3d;
+  --letter-muted: #997e69;
+}
+:root[data-theme="dark"] .reviews-page .review-postcard.first-letter {
+  --letter-paper: #2d332e;
+  --letter-border: #4a5148;
+  --letter-ink: #e9e7dc;
+  --letter-muted: #c2b6a8;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .reviews-page .review-postcard.first-letter {
+    --letter-paper: #2d332e;
+    --letter-border: #4a5148;
+    --letter-ink: #e9e7dc;
+    --letter-muted: #c2b6a8;
+  }
+}
+
+/* 降低透明度 / 提高对比度：用文字色兜底，两套主题都要覆盖。 */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root,
+  :root[data-theme="dark"] {
+    --secondary: var(--text);
+  }
+}
+@media (prefers-contrast: more) {
+  :root,
+  :root[data-theme="dark"] {
+    --line: var(--text);
+  }
+}

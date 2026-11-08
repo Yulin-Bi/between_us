@@ -8,6 +8,7 @@ import { Button } from "../../components/ui/button";
 import { Loading } from "../../components/ui/loading";
 import { FeatureRow } from "../../components/prototype";
 import { RelationshipCover } from "./relationship-cover";
+import { promo, promoAgreements } from "../demo/promo-data";
 import { useEmotionCount, useSpaceSummary } from "./summary";
 import { useNegotiationAlerts } from "./negotiation-alerts";
 export function Spaces() {
@@ -154,6 +155,12 @@ export function SpaceHome() {
   const { id = "" } = useParams();
   const { spaces, loading, error } = useSpaces();
   const summary = useSpaceSummary(id);
+  // 宣传演示：用本地种子约定替换空态，便于展示"约定已经生效"。
+  const promoOpen = promo ? promoAgreements.filter((a) => !a.done) : [];
+  const openCount = promo ? promoOpen.length : (summary.data?.open ?? 0);
+  const openItems = promo
+    ? promoOpen.map((a) => ({ id: a.id, title: a.title }))
+    : (summary.data?.upcoming ?? []);
   const notes = useEmotionCount(id);
   const alerts = useNegotiationAlerts(id);
   const alertCount = alerts.data?.length ?? 0;
@@ -268,13 +275,13 @@ export function SpaceHome() {
         )}
         {!summary.error &&
           !summary.isLoading &&
-          (summary.data?.open ? (
+          (openCount ? (
             <>
               <p className="agreement-count">
-                {summary.data.open} 件还在进行中
+                {openCount} 件还在进行中
               </p>
               <ul>
-                {summary.data.upcoming.map((task) => (
+                {openItems.map((task) => (
                   <li key={task.id}>
                     <Icon name="circle" size={16} />
                     <Link to={`/spaces/${id}/tasks`}>{task.title}</Link>

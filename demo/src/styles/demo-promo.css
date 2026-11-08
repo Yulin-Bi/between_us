@@ -1,0 +1,118 @@
+/* 仅用于宣传演示（zhijian-promo）：把「一起决定」的确认流程排得更好看。 */
+.demo-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0 4px;
+  padding: 0;
+  list-style: none;
+}
+
+.demo-steps li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: var(--text-12);
+  color: var(--text-60);
+  background: var(--surface);
+}
+
+.demo-steps li.is-done {
+  border-color: color-mix(in srgb, var(--accent) 24%, var(--line));
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+}
+
+.demo-steps li.is-current {
+  border-color: var(--accent);
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.demo-thoughts {
+  display: grid;
+  gap: 12px;
+}
+
+@media (min-width: 700px) {
+  .demo-thoughts {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.demo-thought {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.demo-thought-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-13);
+  color: var(--text-60);
+}
+
+.demo-thought-head b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.demo-thought-head .demo-avatar {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--tint);
+  color: var(--accent);
+}
+
+.demo-thought.is-peer .demo-avatar {
+  background: var(--surface-apricot);
+  color: var(--surface-apricot-ink);
+}
+
+.demo-plan {
+  background: color-mix(in srgb, var(--surface-sage) 70%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 16%, var(--line));
+}
+
+.demo-plan-points {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 4px;
+  padding: 0;
+  list-style: none;
+}
+
+.demo-plan-points li {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-size: var(--text-14);
+  line-height: 1.65;
+}
+
+.demo-plan-points .step-index {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+
+.demo-plan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.demo-confirmed {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  border-color: color-mix(in srgb, var(--accent) 24%, var(--line));
+}

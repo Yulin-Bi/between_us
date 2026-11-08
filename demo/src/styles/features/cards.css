@@ -1,0 +1,1293 @@
+/* features/cards: canonical production styles. */
+.wish-actions {
+  flex-wrap: wrap;
+}
+.wish-actions .button {
+  margin: 0;
+}
+.sent-card {
+  border-left: 3px solid var(--accent);
+}
+.wish-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.task-row {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+}
+.task-row > div {
+  flex: 1;
+}
+@media (max-width: 700px) {
+  .wish-actions .button {
+    flex: 1 1 130px;
+  }
+}
+.agreement-overview .section-heading {
+  margin: 18px 0 8px;
+}
+.agreement-count {
+  font-size: var(--text-13);
+  margin: 0 0 var(--space-2);
+}
+.agreement-overview ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.agreement-overview li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  border-bottom: 1px solid var(--line);
+  min-height: 52px;
+  font-size: var(--text-15);
+}
+.agreement-overview li a {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  flex: 1;
+}
+.task-marker {
+  width: 17px;
+  height: 17px;
+  border: 1px solid var(--secondary);
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.agreement-empty {
+  display: flex;
+  gap: var(--space-4);
+  color: var(--secondary);
+}
+.agreement-empty > svg {
+  margin-top: var(--space-1);
+}
+.agreement-empty strong {
+  font-size: var(--text-14);
+  font-weight: 500;
+  color: var(--text);
+}
+.agreement-empty p {
+  font-size: var(--text-13);
+  margin: 5px 0 0;
+  max-width: 32em;
+}
+.agreement-overview {
+  margin-top: var(--space-5);
+}
+.agreement-empty {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-16);
+  background: var(--surface);
+}
+.card-preview-panel {
+  min-width: 0;
+}
+.postcard {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-paper);
+  min-width: 0;
+  color: var(--text);
+}
+.postcard-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.postcard-stamp {
+  display: grid;
+  place-items: center;
+  padding: var(--space-1);
+  border: 1px dashed var(--secondary);
+  width: 42px;
+  height: 47px;
+  transform: rotate(6deg);
+  flex-shrink: 0;
+}
+.postcard-stamp .brand-symbol {
+  width: 28px;
+  height: 28px;
+}
+.postcard-art {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  color: var(--theme-ink);
+}
+.postcard-art span {
+  flex: 1;
+  border-bottom: 1px solid currentColor;
+  opacity: 0.25;
+}
+.postcard .postcard-message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: inherit;
+}
+.postcard footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--secondary);
+  border-top: 1px solid var(--line);
+}
+.postcard-meet {
+  border-color: transparent;
+}
+.postcard-meet .postcard-top {
+  color: var(--theme-ink);
+}
+.postcard-meet footer {
+  color: var(--theme-ink);
+  border-color: var(--theme-ink);
+  border-top-style: dotted;
+}
+.postcard-plan .postcard-art span {
+  border-bottom-style: dashed;
+}
+.postcard-plan .postcard-art {
+  color: var(--accent);
+}
+.postcard-words .postcard-art {
+  color: var(--accent);
+}
+.postcard-words .postcard-art span {
+  display: none;
+}
+.postcard-words.live-postcard .postcard-message {
+  text-align: center;
+}
+.card-editor {
+  gap: 17px;
+}
+.recipient-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: var(--text-13);
+  color: var(--secondary);
+}
+.recipient-line svg {
+  margin-top: 2px;
+}
+.card-editor textarea {
+  background: var(--surface);
+  min-height: 180px;
+}
+.card-editor .row > .button {
+  padding: 0;
+  text-align: left;
+  font-size: var(--text-13);
+  min-height: 44px;
+}
+.card-editor .preview-note {
+  font-size: var(--text-12);
+  line-height: 1.7;
+}
+.cards-page .sent-card {
+  border-bottom: 1px solid var(--line);
+}
+.sent-card .wish-status {
+  margin-bottom: 14px;
+}
+.sent-card .postcard {
+  margin-bottom: 14px;
+}
+.sent-card .postcard-message {
+  min-height: 0;
+}
+.sent-card .preview-note {
+  font-size: var(--text-12);
+}
+.wish-reply-display {
+  margin-top: var(--space-1);
+  padding: 0 0 0 var(--space-2);
+  border-left: 2px solid var(--line);
+}
+.wish-reply-display small {
+  font-size: var(--text-11);
+  color: var(--secondary);
+  letter-spacing: 0.04em;
+}
+.wish-reply-display p {
+  margin: 0;
+  font-size: var(--text-13);
+  line-height: 1.4;
+  white-space: pre-wrap;
+  color: var(--secondary);
+}
+.wish-reply-form {
+  margin-top: var(--space-3);
+  display: grid;
+  gap: 6px;
+}
+.wish-reply-row {
+  display: flex;
+  gap: var(--space-2);
+  align-items: stretch;
+}
+.wish-reply-row textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  max-height: 120px;
+  border-radius: var(--radius-12);
+  font-size: var(--text-14);
+  resize: none;
+  padding: 12px 14px;
+}
+.wish-reply-row .button {
+  flex-shrink: 0;
+  align-self: stretch;
+}
+.wish-actions {
+  display: flex;
+  gap: 10px;
+}
+.wish-actions > .button {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.wish-single-action {
+  width: 100%;
+  margin-top: var(--space-1);
+}
+.wish-reply-cancel {
+  margin-top: var(--space-1);
+  justify-self: end;
+  font-size: var(--text-12);
+}
+.cards-page .postcard .letter-sign {
+  margin-left: auto;
+}
+.cards-page .wish-status {
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+.wish-status > .tiny-label {
+  min-width: 0;
+  font-size: var(--text-10);
+}
+.wish-status-side {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+.wish-delivery {
+  color: var(--secondary);
+  font-size: var(--text-10);
+  white-space: nowrap;
+}
+.wish-delivery.is-waiting {
+  color: var(--accent);
+}
+.wish-header-action {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-8);
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--text-12);
+  cursor: pointer;
+}
+.wish-header-action:hover:not(:disabled) {
+  background: var(--tint);
+}
+.wish-header-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.wish-header-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.wish-revise-form {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-14);
+  background: var(--surface);
+}
+.wish-revise-form label {
+  font-size: var(--text-12);
+  color: var(--secondary);
+  display: grid;
+  gap: 5px;
+}
+.wish-revise-form textarea {
+  min-height: 60px;
+}
+.wish-revise-form input {
+  font-size: var(--text-14);
+}
+.cards-page .segmented {
+  background: transparent;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  gap: var(--space-2);
+}
+.cards-page .segmented button[aria-pressed="true"] {
+  box-shadow: none;
+}
+@media (max-width: 900px) {
+  .card-preview-panel {
+    max-width: 480px;
+    width: 100%;
+    margin: auto;
+  }
+}
+@media (max-width: 700px) {
+  .postcard {
+    padding: var(--space-5);
+  }
+  .postcard .postcard-message {
+    font-size: var(--text-17);
+    min-height: 70px;
+    margin-block: 18px 24px;
+  }
+  .postcard-art {
+    margin: 14px 0;
+  }
+  .postcard-art > svg {
+    width: 36px;
+    height: 36px;
+  }
+  .card-editor > .button {
+    width: 100%;
+  }
+  .native-sheet .postcard {
+    padding: 18px;
+  }
+}
+.agreements-page {
+  max-width: 800px;
+  margin-inline: auto;
+}
+.agreement-item {
+  display: block;
+  position: relative;
+}
+.agreement-item::before {
+  content: "";
+  position: absolute;
+  left: -6px;
+  top: 15px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.agreement-item.checkbox {
+  display: flex;
+  align-items: start;
+  gap: 14px;
+}
+.agreement-item .pill {
+  padding-inline: 0;
+}
+.agreement-item p {
+  white-space: pre-wrap;
+  line-height: 1.8;
+}
+.agreement-item input {
+  flex-shrink: 0;
+}
+.agreement-item {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-16);
+}
+.agreement-item::before {
+  display: none;
+}
+.agreement-item .pill {
+  background: var(--tint);
+  padding: 4px 10px;
+}
+.agreement-item p {
+  margin: var(--space-3) 0;
+}
+.agreements-page > h2 {
+  font-size: var(--text-17);
+  margin-top: 26px;
+}
+.agreement-item input[type="checkbox"] {
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius-8);
+  background: transparent;
+  cursor: pointer;
+  position: relative;
+  transition:
+    background-color 0.18s ease,
+    border-color 0.18s ease;
+  margin: 0;
+}
+.agreement-item input[type="checkbox"]:hover {
+  border-color: var(--accent);
+}
+.agreement-item input[type="checkbox"]:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.agreement-item input[type="checkbox"]:checked::after {
+  content: "";
+  display: block;
+  position: absolute;
+  width: 5px;
+  height: 9px;
+  top: 3.5px;
+  left: 7px;
+  border: solid var(--on-accent, #fff);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.agreement-item input[type="checkbox"]::before {
+  content: "";
+  position: absolute;
+  inset: -10px;
+}
+.agreement-item input[type="checkbox"] {
+  padding: 0;
+}
+.agreement-item input:checked::after {
+  border-color: var(--on-accent);
+}
+.postcard-art {
+  justify-content: flex-end;
+  margin: var(--space-3) 0;
+}
+.postcard-art > .dogcat-scene {
+  width: 126px;
+  max-height: 110px;
+}
+.postcard-art > span {
+  display: none;
+}
+.postcard-words .postcard-art {
+  justify-content: flex-end;
+}
+.postcard-plan {
+  border-radius: var(--radius-18);
+  border-top: 1px solid var(--line);
+}
+.postcard-words {
+  border-left: 1px solid var(--line);
+}
+.agreement-item {
+  box-shadow: var(--shadow-paper);
+}
+@media (prefers-color-scheme: dark) {
+  .postcard-art .dogcat-scene {
+    background: #edf0e7;
+    padding: var(--space-3);
+    border-radius: var(--radius-16);
+  }
+}
+.agreement-empty {
+  padding: var(--space-4);
+}
+.agreement-hero {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--tint);
+  border-radius: var(--radius-22);
+  padding: 20px;
+  margin: 8px 0 20px;
+}
+.agreement-hero > div {
+  flex: 1;
+  min-width: 0;
+}
+.card-choice-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.choice-card {
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.choice-card .dogcat-scene {
+  width: 130px;
+  height: 100px;
+  align-self: center;
+}
+.choice-card .dogcat-scene[src*="dogcat-v15"] {
+  background: transparent;
+  padding: 0;
+}
+.choice-card > span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--text-12);
+  color: var(--accent);
+  margin-top: var(--space-2);
+}
+.cards-page .segmented {
+  border: 0;
+  padding: 0;
+}
+.cards-page .segmented button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.card-compose-page .card-preview-panel {
+  max-width: none;
+  margin: 20px 0;
+}
+.postcard {
+  position: relative;
+}
+.postcard-plan {
+  background: var(--tint);
+  border: 1px solid var(--line);
+  color: var(--text);
+}
+.postcard-meet {
+  background: var(--tint);
+  border: 1px solid var(--line);
+  color: var(--text);
+}
+.postcard-words {
+  background: var(--rose);
+}
+.postcard-top {
+  font-size: var(--text-12);
+  color: var(--secondary);
+}
+.postcard .postcard-message {
+  text-align: left;
+}
+.postcard footer {
+  border: 0;
+  padding: 0;
+}
+.letter-sign {
+  display: flex;
+  align-items: center;
+  position: absolute;
+  right: 15px;
+  bottom: 12px;
+  gap: 5px;
+  color: var(--secondary);
+  font-size: var(--text-12);
+}
+.letter-sign .mood-sticker {
+  width: 46px;
+  height: 46px;
+}
+.compose-meta-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+}
+.card-compose-page .form > .button {
+  width: 100%;
+}
+.card-compose-page .form textarea {
+  min-height: 140px;
+}
+.agreement-hero h2 {
+  font-size: var(--text-21);
+  line-height: 1.5;
+}
+.agreement-hero p {
+  margin: 10px 0 0;
+}
+.agreement-hero .dogcat-scene {
+  width: 130px;
+  height: 120px;
+}
+.agreement-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.agreement-stats > div {
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.agreement-stats strong {
+  display: block;
+}
+.agreement-stats small {
+  display: block;
+}
+.choice-card .dogcat-scene {
+  background: var(--art-paper);
+  padding: var(--art-padding);
+  border-radius: var(--radius-14);
+}
+.agreement-hero .dogcat-scene {
+  background: var(--art-paper);
+  padding: var(--art-padding);
+  border-radius: var(--radius-14);
+}
+@media (max-width: 350px) {
+  .choice-card {
+    padding: 15px 10px;
+  }
+  .choice-card strong {
+    font-size: var(--text-15);
+  }
+  .agreement-hero {
+    padding: var(--space-4);
+    gap: var(--space-2);
+  }
+  .agreement-hero .dogcat-scene {
+    width: 90px;
+    height: 105px;
+  }
+  .compose-meta-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.letter-cap {
+  font-size: var(--text-12);
+  font-weight: 750;
+  letter-spacing: 0.09rem;
+  color: var(--secondary);
+}
+.invite-meta {
+  display: grid;
+  gap: 0.47rem;
+  margin: 0 0 1.06rem;
+  padding-top: 0.82rem;
+  border-top: 1px dashed var(--line);
+}
+.invite-meta > div {
+  display: flex;
+  align-items: center;
+  gap: 0.47rem;
+  font-size: var(--text-13);
+  color: var(--text);
+}
+.invite-meta svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.agreement-item {
+  padding: 0.82rem 0;
+  border-bottom: 1px solid var(--line);
+  border-left: 0;
+  margin: 0;
+  background: none;
+}
+.agreement-item strong {
+  display: block;
+  font-size: var(--text-14);
+  font-weight: 600;
+}
+.agreement-item small {
+  display: block;
+  font-size: var(--text-13);
+  margin-top: 0.41rem;
+}
+.agreement-stats {
+  gap: 0.59rem;
+}
+.agreement-stats > div {
+  text-align: left;
+  padding: 0.82rem;
+  border-radius: var(--radius-14);
+  border-color: var(--line);
+}
+.agreement-stats strong {
+  font-size: var(--text-24);
+  font-weight: 750;
+  line-height: 1.15;
+  letter-spacing: -0.06rem;
+}
+.agreement-stats small {
+  font-size: var(--text-12);
+}
+.card-choice-grid {
+  gap: 0.71rem;
+}
+.choice-card {
+  min-height: 11.2rem;
+  padding: 0.94rem 0.76rem 0.82rem;
+  border-radius: var(--radius-card);
+  border-color: var(--line);
+  gap: 0.47rem;
+}
+.choice-doodle {
+  min-height: 6.9rem;
+}
+.choice-card strong {
+  font-size: var(--text-16);
+  font-weight: 700;
+}
+.choice-card small {
+  font-size: var(--text-13);
+  line-height: 1.7;
+}
+.choice-action {
+  font-size: var(--text-12);
+  font-weight: 750;
+  color: var(--accent);
+  margin-top: auto;
+}
+.postcard {
+  padding: 1.29rem 1.18rem 1.06rem;
+  border-radius: var(--radius-6) var(--radius-22) var(--radius-6) var(--radius-22);
+  min-height: 11.2rem;
+}
+.postcard .postcard-message {
+  font-size: var(--text-16);
+  line-height: 1.85;
+  margin: 1.06rem 0 1.18rem;
+  min-height: 3.8rem;
+}
+.postcard footer {
+  font-size: var(--text-12);
+  padding-top: 0.82rem;
+}
+.choice-action svg {
+  flex-shrink: 0;
+}
+.cards-page .doodle-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 18px 0 25px;
+}
+.cards-page .choice-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  min-height: 216px;
+  padding: 14px;
+  border-radius: var(--radius-20);
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-subtle);
+}
+.cards-page .choice-card .choice-doodle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  min-height: 105px;
+  max-height: 110px;
+  overflow: hidden;
+}
+.cards-page .choice-card .choice-doodle .dogcat-scene {
+  height: 100px;
+  width: 100%;
+  max-height: 100px;
+  object-fit: contain;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}
+.cards-page .choice-card > strong {
+  font-size: var(--text-15);
+  line-height: 1.4;
+  margin-top: 2px;
+}
+.cards-page .choice-card > small {
+  font-size: var(--text-11);
+  line-height: 1.6;
+}
+.cards-page .choice-card > .choice-action {
+  margin-top: auto;
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  min-height: 25px;
+  font-size: var(--text-12);
+}
+.agreements-page .agreement-hero {
+  background: var(--tint);
+  border: 0;
+  box-shadow: none;
+}
+.agreements-page .agreement-stats > div {
+  background: var(--surface);
+  border-color: var(--line);
+}
+.agreements-page .agreement-item {
+  background: var(--surface);
+}
+@media (max-width: 350px) {
+  .cards-page .choice-card {
+    padding: 11px;
+    min-height: 208px;
+  }
+}
+.choice-action svg {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  transform: none;
+  vertical-align: middle;
+}
+.cards-page .sent-card {
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: none;
+  margin: 11px 0 16px;
+}
+.cards-page .sent-card .wish-status {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.cards-page .sent-card .wish-status .tiny-label {
+  font-size: var(--text-12);
+  overflow-wrap: anywhere;
+}
+.cards-page .sent-card .wish-status .pill {
+  flex-shrink: 0;
+  text-align: center;
+  font-size: var(--text-11);
+}
+.cards-page .sent-card .card-type-tag {
+  margin: 8px 0 11px;
+  font-size: var(--text-12);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cards-page .sent-card .postcard-plan {
+  border-left: 0;
+  border-top: 0;
+  color: var(--text);
+}
+.cards-page .sent-card .postcard-meet {
+  border-left: 0;
+  border-top: 0;
+  color: var(--text);
+}
+.cards-page .sent-card .postcard-words {
+  border-left: 0;
+  border-top: 0;
+  color: var(--text);
+}
+.cards-page .postcard .letter-cap {
+  font-size: var(--text-10);
+  letter-spacing: 0.11em;
+}
+.cards-page .postcard footer {
+  flex-wrap: wrap;
+  color: var(--secondary);
+  min-height: 31px;
+}
+.cards-page .postcard .letter-sign {
+  position: absolute;
+  right: 10px;
+  bottom: 9px;
+  width: 70px;
+  max-width: 70px;
+  z-index: 1;
+  color: var(--secondary);
+}
+.cards-page .sent-card .wish-actions {
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) auto;
+  margin-top: 5px;
+}
+.cards-page .sent-card .wish-actions .button {
+  line-height: 1.4;
+}
+.cards-page .sent-card .wish-actions .button:nth-child(2) {
+  background: var(--control-sage);
+  color: var(--accent);
+  border: 0;
+}
+.cards-page .cards-agreement-footer {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 3px 0 12px;
+  color: var(--accent);
+  font-size: var(--text-13);
+  font-weight: 650;
+}
+.cards-page .choice-card.note-choice {
+  background: var(--control-peach);
+  border-color: transparent;
+}
+.cards-page .choice-card.invite-choice {
+  background: var(--control-sage);
+  border-color: transparent;
+}
+.cards-page .doodle-choices .choice-doodle {
+  height: 103px;
+  min-height: 103px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cards-page .doodle-choices .choice-doodle .dogcat-scene {
+  max-width: 100%;
+  height: 100px;
+  max-height: 100px;
+  object-fit: contain;
+}
+.cards-page .card-compose-page .postcard {
+  max-width: 100%;
+}
+.cards-page.card-compose-page .postcard {
+  max-width: 100%;
+}
+@media (max-width: 350px) {
+  .cards-page .sent-card {
+    padding: 12px 10px;
+  }
+  .cards-page .sent-card .wish-actions {
+    gap: var(--space-1);
+  }
+  .cards-page .sent-card .wish-actions .button {
+    font-size: var(--text-11);
+    padding: var(--space-2) var(--space-1);
+  }
+}
+.app-main .card-editor label {
+  font-size: var(--text-14);
+  font-weight: 680;
+  line-height: 1.5;
+}
+.app-main .choice-action svg {
+  width: 16px;
+  height: 16px;
+  transform: none;
+}
+.agreements-page .agreement-list-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-16);
+  overflow: hidden;
+}
+.agreements-page .agreement-item {
+  padding: 16px 18px;
+  gap: 14px;
+  margin: 0;
+  box-shadow: none;
+  border-radius: 0;
+  border: 0;
+}
+.agreements-page .agreement-item + .agreement-item {
+  border-top: 1px solid var(--line);
+}
+.agreements-page .agreement-item .grow {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  flex: 1;
+}
+.agreements-page .agreement-item strong {
+  font-size: var(--text-14);
+  font-weight: 650;
+  line-height: 1.5;
+}
+.agreements-page .agreement-item .is-complete {
+  color: var(--secondary);
+}
+.agreements-page .agreement-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cards-page .sent-card {
+  padding: 15px 14px 17px;
+  border-radius: var(--radius-20);
+  overflow: visible;
+}
+.cards-page .sent-card .wish-status {
+  margin: 0 0 10px;
+  min-height: 32px;
+  gap: var(--space-2);
+  justify-content: space-between;
+}
+.cards-page .sent-card .wish-status .tiny-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1.45;
+  min-width: 0;
+}
+.cards-page .sent-card .wish-status .tiny-label svg {
+  width: 16px;
+  min-width: 16px;
+  height: 16px;
+}
+.cards-page .sent-card .wish-status .pill {
+  max-width: 46%;
+  white-space: normal;
+  line-height: 1.5;
+}
+.cards-page .sent-card .postcard {
+  overflow: hidden;
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 22px 17px 16px;
+  margin: 0 0 14px;
+  border-radius: var(--radius-18);
+  min-height: 150px;
+  box-shadow: none;
+  border: 1px solid rgba(80, 104, 83, 0.12);
+}
+.cards-page .card-preview-panel .postcard {
+  overflow: hidden;
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 22px 17px 16px;
+  margin: 0 0 14px;
+  border-radius: var(--radius-18);
+  min-height: 150px;
+  box-shadow: none;
+  border: 1px solid rgba(80, 104, 83, 0.12);
+}
+.cards-page .sent-card .postcard-plan {
+  background: var(--surface-sage);
+}
+.cards-page .sent-card .postcard-meet {
+  background: var(--surface-sage);
+}
+.cards-page .card-preview-panel .postcard-plan {
+  background: var(--surface-sage);
+}
+.cards-page .sent-card .postcard-words {
+  background: var(--surface-apricot);
+}
+.cards-page .card-preview-panel .postcard-words {
+  background: var(--surface-apricot);
+}
+.cards-page .postcard .postcard-message {
+  font-size: var(--text-15);
+  line-height: 1.72;
+  min-height: 45px;
+  margin: 18px 0 18px;
+  padding: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.cards-page .postcard .postcard-top {
+  margin: 0;
+  min-height: 24px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.cards-page .postcard .postcard-top .letter-cap {
+  white-space: nowrap;
+}
+.cards-page .postcard .postcard-top .postcard-date {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.cards-page .postcard .invite-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 16px;
+  font-size: var(--text-12);
+  padding-right: 0;
+  margin: -14px 0 2px;
+}
+.cards-page .postcard .invite-meta > div {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1.5;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cards-page .postcard footer {
+  padding: var(--space-3) 0 0;
+  margin: var(--space-1) 0 0;
+  border-top: 1px solid rgba(72, 101, 75, 0.17);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--text-11);
+  line-height: 1.45;
+}
+.cards-page .postcard .postcard-kind {
+  color: var(--secondary);
+  min-width: 0;
+}
+.cards-page .postcard .letter-sign {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  font-size: var(--text-10);
+  white-space: nowrap;
+  line-height: 1.2;
+  flex-shrink: 0;
+}
+.cards-page .postcard .letter-sign img {
+  max-width: 40px;
+  max-height: 42px;
+  height: 42px;
+  width: 40px;
+  object-fit: contain;
+}
+.cards-page .postcard .letter-sign .mood-sticker {
+  max-width: 40px;
+  max-height: 42px;
+  height: 42px;
+  width: 40px;
+  object-fit: contain;
+}
+.cards-page .sent-card .wish-actions {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  align-items: center;
+  width: 100%;
+}
+.cards-page .sent-card .wish-actions .button {
+  flex: 1 1 80px;
+  white-space: normal;
+  min-height: 46px;
+  font-size: var(--text-12);
+  border-radius: var(--radius-14);
+  padding: 9px 8px;
+}
+.cards-page .sent-card .wish-actions .button.primary {
+  background: var(--surface-sage);
+  color: var(--surface-sage-ink);
+}
+.cards-page .sent-card .wish-actions .button.outline {
+  background: var(--surface-sage);
+  color: var(--surface-sage-ink);
+  border-color: transparent;
+}
+.accepted-agreement-link {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 48px;
+  border-radius: var(--radius-14);
+  background: var(--surface-sage);
+  color: var(--surface-sage-ink);
+  font-size: var(--text-13);
+  font-weight: 700;
+  width: 100%;
+}
+.cards-page .accepted-agreement-link svg:last-child {
+  width: 16px;
+  height: 16px;
+}
+.cards-page .choice-card {
+  transition:
+    box-shadow var(--duration-press) var(--ease-out),
+    transform var(--duration-press) var(--ease-out);
+  transform: translateY(0);
+}
+.cards-page .choice-card:focus-visible {
+  transform: translateY(-5px);
+  box-shadow: 0 12px 24px rgba(32, 61, 44, 0.16);
+}
+@media (hover: hover) and (pointer: fine) {
+  .cards-page .choice-card:hover {
+    transform: translateY(-5px);
+    box-shadow: 0 12px 24px rgba(32, 61, 44, 0.16);
+  }
+}
+.cards-page .choice-card:active {
+  transform: translateY(-2px);
+}
+.cards-page .note-choice .choice-action {
+  color: var(--surface-apricot-ink);
+}
+.cards-page .invite-choice .choice-action {
+  color: var(--surface-sage-ink);
+}
+.cards-page .compose-meta-grid input {
+  font-size: var(--text-14);
+  background: var(--surface);
+}
+.cards-page .compose-meta-grid {
+  gap: var(--space-2);
+}
+.card-compose-page .compose-meta-grid label {
+  font-size: var(--text-12);
+}
+@media (max-width: 370px) {
+  .cards-page .sent-card {
+    padding: var(--space-3);
+  }
+  .cards-page .sent-card .wish-actions .button {
+    font-size: var(--text-12);
+  }
+  .cards-page .postcard .letter-sign img {
+    width: 34px;
+    height: 36px;
+  }
+  .cards-page .postcard .letter-sign .mood-sticker {
+    width: 34px;
+    height: 36px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cards-page .choice-card {
+    transition: none !important;
+    transform: none !important;
+  }
+}
+.cards-page .postcard {
+  isolation: isolate;
+}
+.postcard {
+  isolation: isolate;
+}
+.postcard .postcard-top {
+  min-height: 69px;
+  padding-right: 77px;
+  align-items: flex-start;
+}
+.postcard > .dogcat-letter-stamp {
+  top: 13px;
+  right: 14px;
+  width: 68px;
+  height: 68px;
+}
+.postcard .postcard-message {
+  margin-top: 11px;
+}
+@media (max-width: 350px) {
+  .postcard > .dogcat-letter-stamp {
+    width: 55px;
+    height: 55px;
+    right: 10px;
+    top: 10px;
+  }
+  .postcard .postcard-top {
+    padding-right: 62px;
+    min-height: 56px;
+  }
+}

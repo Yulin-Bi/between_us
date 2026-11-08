@@ -39,7 +39,7 @@ npm run dev          # 正式应用，读取根目录环境文件
 | [src/test](src/test) / [tests](tests) / [scripts](scripts) | 单元与数据库测试、浏览器用例及验证脚本 |
 | [docs](docs/README.md) | 架构、方案、实施记录、报告和评测数据 |
 
-正式开发修改 `src/`，演示开发修改 `demo/src/`。两者只共享依赖安装与 `public/` 静态资源；构建会拒绝正式包引用 Demo，以及 Demo 引用正式源码或打包 Supabase SDK。正式页面没有 Demo 模式分支，也没有 `cloud.tsx` 双入口。
+正式开发修改 `src/`，演示开发修改 `demo/src/`。两者共享依赖安装、`public/` 静态资源与 `src/styles` 样式模块（Demo 只额外保留 `demo/src/styles/demo.css` 做演示提示条）；业务源码不互相导入，构建会拒绝正式包引用 Demo，以及 Demo 引用正式源码或打包 Supabase SDK。正式页面没有 Demo 模式分支，也没有 `cloud.tsx` 双入口。演示的独立副本位于 `../zhijian-promo`，用于宣传页示意。
 
 ## 构建与验证
 
