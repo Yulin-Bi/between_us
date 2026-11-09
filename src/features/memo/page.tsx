@@ -11,8 +11,8 @@ import { usePersonalItems } from "./service";
 import { useAdvice, markAdviceRead, acceptAdvice } from "../insights/advice";
 import { useSpaces } from "../spaces/service";
 import { useConfirm } from "../../components/confirmation";
-import { requireClient } from "../../lib/api";
 import { AdviceFeedback } from "../insights/feedback";
+import { requireClient } from "../../lib/api";
 /** 24 小时内截止的待办（本地提醒用）。 */
 function useDueTodos() {
   const { user } = useApp();
@@ -215,7 +215,6 @@ function SuggestionCarousel({
                   暂不需要
                 </Button>
               </div>
-              <AdviceFeedback adviceId={item.id} />
             </section>
           </div>
         ))}

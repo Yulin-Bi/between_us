@@ -250,6 +250,16 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
                       <Button
                         variant="outline"
                         disabled={busy || paused}
+                        onClick={() => {
+                          setCorrection(item.content);
+                          setEditing(true);
+                        }}
+                      >
+                        更正
+                      </Button>
+                      <Button
+                        variant="outline"
+                        disabled={busy || paused}
                         onClick={() => void manage("archive")}
                       >
                         归档

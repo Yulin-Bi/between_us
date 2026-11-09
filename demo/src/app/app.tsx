@@ -1,5 +1,6 @@
 import {
   BrowserRouter,
+  HashRouter,
   Navigate,
   Route,
   Routes,
@@ -97,9 +98,14 @@ function Guard() {
     </>
   );
 }
+// 单文件版本从 file:// 打开：没有服务器回退，改用 hash 路由。
+const Router =
+  typeof window !== "undefined" && window.location.protocol === "file:"
+    ? HashRouter
+    : BrowserRouter;
 export function App() {
   return (
-    <BrowserRouter>
+    <Router>
       <Provider>
         <ConfirmationProvider>
           <Routes>
@@ -206,6 +212,6 @@ export function App() {
           </Routes>
         </ConfirmationProvider>
       </Provider>
-    </BrowserRouter>
+    </Router>
   );
 }

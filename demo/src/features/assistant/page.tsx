@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { Icon } from "../../components/ui/icons";
 import { Loading } from "../../components/ui/loading";
 import { BrandIllustration } from "../../components/brand/assets";
+import { promo, promoChatHistory } from "../demo/promo-data";
 
 type Message = { id: string; role: "user" | "assistant"; content: string };
 
@@ -37,7 +38,9 @@ const demoReplies = [
 
 export function Assistant() {
   const { id = "" } = useParams();
-  const [messages, setMessages] = useState<Message[]>([]);
+  const [messages, setMessages] = useState<Message[]>(() =>
+    promo ? promoChatHistory : [],
+  );
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);

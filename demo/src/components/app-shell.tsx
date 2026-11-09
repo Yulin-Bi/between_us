@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useState, useRef } from "react";
+import { promo } from "../features/demo/promo-data";
 import {
   Link,
   NavLink,
@@ -152,11 +153,11 @@ export function Layout() {
       <a href="#main" className="skip-link">
         跳到正文
       </a>
-      {
+      {!promo && (
         <div className="demo-banner">
           DEMO MODE · 仅本机演示，不发送真实消息或调用 Mango
         </div>
-      }
+      )}
       {!online && (
         <div className="error" role="alert">
           当前离线，联网后可继续云端操作。

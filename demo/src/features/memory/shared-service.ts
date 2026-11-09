@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
+import { promo, promoSharedState } from "../demo/promo-data";
 export type SharedMemoryItem = {
   id: string;
   version: number;
@@ -31,11 +32,23 @@ export type SharedMemoryOverview = Omit<SharedMemoryState, "items"> & {
   pending_count: number;
   updated_at: string | null;
 };
+const promoOverview = [
+  {
+    relationship_id: "garden",
+    enabled: true,
+    peer_enabled: true,
+    member_count: 2,
+    pattern_count: promoSharedState.items.length,
+    pending_count: 2,
+    updated_at: "2026-11-06T10:00:00.000Z",
+  },
+];
 export function useSharedMemory(id: string) {
   const { user } = useApp();
   return useQuery<SharedMemoryState>({
     queryKey: ["shared-memory", user, id],
     enabled: false,
+    initialData: promo ? promoSharedState : undefined,
     queryFn: async () => {
       const r = await requireClient().rpc("shared_memory_state", {
         p_relationship: id,
@@ -59,6 +72,7 @@ export function useSharedMemoryOverview() {
   return useQuery<SharedMemoryOverview[]>({
     queryKey: ["shared-memory-overview", user],
     enabled: false,
+    initialData: promo ? promoOverview : undefined,
     queryFn: async () => {
       const r = await requireClient().rpc("shared_memory_overview");
       if (r.error) throw r.error;

@@ -945,6 +945,18 @@
   gap: 10px;
   flex-wrap: wrap;
 }
+/* 「符合我的情况 / 符合我们的情况」独占一行，用浅底强调，避免和下面三个按钮挤在一起 */
+.memory-detail-buttons .button {
+  width: 100%;
+  justify-content: center;
+  border-color: transparent;
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  color: var(--accent);
+  box-shadow: none;
+}
+.memory-detail-buttons .button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+}
 @media (prefers-reduced-motion: reduce) {
   .preference-slide-content {
     animation: none;

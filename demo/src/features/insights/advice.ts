@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { useApp } from "../../app/provider";
+import { promo, promoAdvice } from "../demo/promo-data";
 import { requireClient } from "../../lib/api";
 const settingsSchema = z.array(
   z.object({
@@ -62,7 +63,8 @@ export function useAdvice() {
   const { user } = useApp();
   return useQuery({
     queryKey: ["relationship-advice", user],
-    enabled: false,
+    enabled: promo,
+    initialData: promo ? promoAdvice : undefined,
     refetchInterval: 30000,
     queryFn: async () => {
       const { data, error } = await requireClient()

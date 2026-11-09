@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "backend": "native",
+  "rasterEngine": "libreoffice",
+  "source": "saved",
+  "inputPath": "C:\\Users\\kiralinn\\OneDrive\\Desktop\\about us\\openJiuwen智能体创意大赛_完整版.pptx",
+  "sourceSha256": "164e878ee75dd412f7c2250fb609e73a8f478116e6fe915affc1333318230a79",
+  "dpi": 144,
+  "pageCount": 10,
+  "images": [
+    {
+      "index": 1,
+      "page": 8,
+      "path": "C:\\Users\\kiralinn\\OneDrive\\Desktop\\about us\\between_project_tokyo\\.dsh-office-d3e59beb108e4f85ba7b19801cd4333d\\render\\page-0001.png",
+      "width": 1921,
+      "height": 1081,
+      "rectangle": {
+        "x": 0,
+        "y": 0,
+        "width": 1280.0666666666666,
+        "height": 720.0666666666667
+      },
+      "byteLength": 363281
+    }
+  ],
+  "missingFonts": [
+    "Noto Sans CJK SC"
+  ]
+}

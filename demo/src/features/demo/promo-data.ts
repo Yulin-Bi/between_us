@@ -204,24 +204,97 @@ export const promoReviews = [
     period_end: "2026-11-01",
     created_at: "2026-11-01T08:00:00.000Z",
   },
+];
+
+/** 空间建议：一条未读（出现在轮播里），一条已加入（出现在「空间建议」下）。 */
+export const promoAdvice = [
   {
-    id: "44444444-4444-4444-8444-444444444403",
-    scope: "memo" as const,
-    title: "你开始把想法写具体了",
-    summary:
-      "从「最近有点乱」到写下具体的时间、地点和要做的事，你的记录变得更清楚，也更容易在之后接上。",
-    advice: "继续保持这样的写法：具体的时间点，会帮你在之后更容易开始。",
-    source_count: 5,
-    period_start: "2026-10-19",
-    period_end: "2026-10-25",
-    created_at: "2026-10-25T08:00:00.000Z",
+    id: "advice-demo-1",
+    relationship_id: "garden",
+    title: "这周留一个晚上，不谈安排",
+    advice:
+      "你们最近几次对话都围绕「谁做什么」。这周可以留一个晚上只聊感受：最近什么事让你累，什么事让你开心。不谈计划，也不急着解决。",
+    is_read: false,
+    accepted: false,
+    created_at: "2026-11-07T12:00:00.000Z",
+  },
+  {
+    id: "advice-demo-2",
+    relationship_id: "garden",
+    title: "对方忙碌时，先确认再帮忙",
+    advice:
+      "对方说「最近有点忙」时，先问一句「需要我做什么，还是先让你安静一会儿」。被问过再行动，比直接替对方安排更不容易被误解。",
+    is_read: true,
+    accepted: true,
+    created_at: "2026-11-04T09:30:00.000Z",
   },
 ];
+
+/** 共同记忆：空间里的相处模式，点进去能看到来源与确认状态。 */
+export const promoSharedItems = [
+  {
+    id: "shared-demo-1",
+    version: 2,
+    content: "你们习惯把散步当作忙碌之后重新靠近彼此的方式。",
+    type: "pattern",
+    confirmation_state: "candidate",
+    confirmed_by_me: false,
+    updated_at: "2026-11-06T10:00:00.000Z",
+    factual_basis: [
+      {
+        source_id: "demo-note-1",
+        quote: "晚饭后一起去散步，慢慢聊今天的小事。",
+      },
+    ],
+    source_refs: [
+      { table: "relationship_wish_cards", id: "wish-demo-2", version: 1 },
+    ],
+  },
+  {
+    id: "shared-demo-2",
+    version: 1,
+    content: "对方忙的时候不追问，晚一点再聊，是你们默认的默契。",
+    type: "pattern",
+    confirmation_state: "confirmed",
+    confirmed_by_me: true,
+    updated_at: "2026-11-02T21:00:00.000Z",
+    factual_basis: [
+      {
+        source_id: "demo-note-3",
+        quote: "这周各自都很忙，说话变少了。想找个晚上一起吃顿饭。",
+      },
+    ],
+    source_refs: [{ table: "private_notes", id: "demo-note-3", version: 1 }],
+  },
+  {
+    id: "shared-demo-3",
+    version: 1,
+    content: "纪念日不必大费周章，一起做顿饭就算庆祝。",
+    type: "pattern",
+    confirmation_state: "candidate",
+    confirmed_by_me: true,
+    updated_at: "2026-10-28T19:20:00.000Z",
+    factual_basis: [
+      { source_id: "wish-demo-2", quote: "这周我来做饭，你早点回家就好。" },
+    ],
+    source_refs: [
+      { table: "relationship_wish_cards", id: "wish-demo-2", version: 1 },
+    ],
+  },
+];
+
+/** 共同记忆的开关状态（演示里固定为双方都已允许）。 */
+export const promoSharedState = {
+  enabled: true,
+  peer_enabled: true,
+  member_count: 2,
+  items: promoSharedItems,
+};
 
 export const promoAgreements = [
   {
     id: "agree-demo-1",
-    title: "周六上午，一起去菜市场",
+    title: "三个月内，一起决定要不要搬家",
     origin: "negotiation" as const,
     mine: false,
     done: false,
@@ -264,3 +337,29 @@ export function seedPromoStorage() {
 }
 
 export { day };
+
+/** 私人助手的演示对话历史（进入页面就能看到几轮对话）。 */
+export const promoChatHistory = [
+  {
+    id: "chat-demo-1",
+    role: "user" as const,
+    content: "这周我们因为家务吵了一次，我其实不太想再提，但又觉得憋着难受。",
+  },
+  {
+    id: "chat-demo-2",
+    role: "assistant" as const,
+    content:
+      "听起来你不是想赢一场争论，而是想让这件事真的过去。\n\n要不要先说说，那天最让你难受的是哪一句？不急着解决，先把那一刻说清楚。",
+  },
+  {
+    id: "chat-demo-3",
+    role: "user" as const,
+    content: "他说「你总是这样」，我就突然不想说话了。",
+  },
+  {
+    id: "chat-demo-4",
+    role: "assistant" as const,
+    content:
+      "「你总是这样」把一次具体的事变成了对一个人的判断，难怪你会关上门。\n\n如果下次想换个说法，可以试试只讲这一次：「昨天我等你到十点，有点失落」。只描述发生的事，对方更容易接住，而不是先防守。",
+  },
+];

@@ -70,11 +70,12 @@ const promoSeed: Data = {
   ],
   topics: [
     {
-      id: "demo-topic-weekend",
+      id: "demo-topic-move",
       relationship_id: "garden",
-      topic: "周末要不要一起去逛一次菜市场？",
+      topic: "要不要一起搬到另一个城市生活？",
       status: "双方都在参与",
-      brief: "我周六上午有空，想早点去，人少一些。买完可以顺路吃个早饭。",
+      brief:
+        "我最近在认真考虑换一份工作。如果去杭州，我希望我们能一起过去；但我不想让你因为我的选择而勉强自己。",
       approved: true,
     },
     {

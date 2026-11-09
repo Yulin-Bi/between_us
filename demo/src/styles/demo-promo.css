@@ -1,7 +1,24 @@
-/* 仅用于宣传演示（zhijian-promo）：把「一起决定」的确认流程排得更好看。 */
+/* 仅用于宣传演示（zhijian-promo）。 */
+
+/* 手机外框里不显示滚动条：桌面浏览器的滚动条会破坏手机观感。
+   只在 data-mode="embed"（宣传页 iframe 内）生效，仓库 demo 不受影响。 */
+[data-mode="embed"],
+[data-mode="embed"] body,
+[data-mode="embed"] * {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+[data-mode="embed"] *::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
+/* 「一起决定」的阶段标签 */
 .demo-steps {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 8px;
   margin: 14px 0 4px;
   padding: 0;
