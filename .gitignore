@@ -5,6 +5,7 @@ dist
 .npm-cache
 .cap-inspect
 .wrangler
+.dsh-office-*
 
 .tmp-build
 apk
