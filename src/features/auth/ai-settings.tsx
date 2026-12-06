@@ -76,7 +76,7 @@ function AdviceSettingsSection() {
                 : "为对方提供关怀建议 · 点击选择空间"}
           </small>
         </span>
-        <Icon name="next" size={17} />
+        <Icon name="next" size={16} />
       </button>
       <dialog
         className="native-sheet"
@@ -153,7 +153,7 @@ export function GlobalPermissions() {
     <>
       <div className="permission-overview">
         <span className="permission-symbol">
-          <Icon name="lock" size={26} />
+          <Icon name="lock" size={24} />
         </span>
         <div>
           <strong>这里的权限由你统一决定</strong>
@@ -244,7 +244,7 @@ export function GlobalPermissions() {
 export function AISettings() {
   return (
     <div className="personal-hub">
-      <BackLink to="/settings" label="我的" iconSize={17} />
+      <BackLink to="/settings" label="我的" />
       <PageHeader
         kicker="ANALYSIS & REVIEWS"
         title="分析与回顾"

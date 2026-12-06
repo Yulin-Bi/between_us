@@ -70,7 +70,7 @@ export function PersonalMemoryPage() {
         >
           <div className="memory-overview-topline">
             <span>
-              <Icon name="pencil" size={18} />
+              <Icon name="pencil" size={16} />
               由你告诉我
             </span>
             <span>
@@ -94,7 +94,7 @@ export function PersonalMemoryPage() {
         >
           <div className="memory-overview-topline">
             <span>
-              <Icon name="agent" size={18} />
+              <Icon name="agent" size={16} />
               从日常中发现
             </span>
             <span>
@@ -112,7 +112,7 @@ export function PersonalMemoryPage() {
         </Link>
       </div>
       <aside className="memory-source-note">
-        <Icon name="lock" size={18} />
+        <Icon name="lock" size={16} />
         <div>
           <strong>了解你，也尊重你的边界</strong>
           <p>
@@ -229,6 +229,7 @@ export function PortraitPage() {
                   item={m}
                   to={`/settings/memory/portrait/${m.id}${archived ? "?archived=1" : ""}`}
                   archived={archived}
+                  hideType
                 />
               ))}
             </section>

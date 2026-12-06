@@ -21,7 +21,46 @@
   --glass: rgba(255, 255, 252, 0.96);
   --danger: #993b32;
   --shadow-paper: 0 3px 16px #26382e08;
-  --surface-mist: rgba(248, 250, 245, 0.77);
+  --surface-elevated: #ffffff;
+  --surface-subtle: #f3f4ee;
+  --line-soft: rgba(54, 92, 73, 0.11);
+  --bg-ambient:
+    radial-gradient(
+      110% 52% at 12% 0%,
+      rgba(229, 238, 229, 0.62) 0%,
+      transparent 56%
+    ),
+    radial-gradient(
+      90% 44% at 92% 6%,
+      rgba(244, 232, 227, 0.48) 0%,
+      transparent 52%
+    );
+  --shadow-card:
+    0 1px 2px rgba(38, 56, 46, 0.04), 0 6px 20px rgba(38, 56, 46, 0.045);
+  --shadow-card-hover:
+    0 2px 6px rgba(38, 56, 46, 0.06), 0 12px 28px rgba(38, 56, 46, 0.085);
+  --shadow-floating:
+    0 10px 30px rgba(24, 43, 30, 0.13), inset 0 1px 0 rgba(255, 255, 255, 0.56);
+  --shadow-dialog: 0 20px 64px rgba(24, 43, 30, 0.18);
+  --shadow-fab: 0 8px 22px rgba(24, 46, 41, 0.18);
+  --backdrop-scrim: rgba(22, 33, 27, 0.42);
+  --switch-bg: #d9dfda;
+  --switch-border: #ccd6cc;
+  --switch-checked: #5d826b;
+  --switch-thumb: #ffffff;
+  --switch-thumb-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+  --switch-inset-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.06);
+  --art-dark-plate: #edf0e7;
+  --art-shadow: rgba(61, 62, 43, 0.075);
+  --letter-line: rgba(176, 150, 125, 0.28);
+  --letter-stamp-border: #cda78e;
+  --letter-shadow: 0 8px 24px rgba(68, 58, 40, 0.055);
+  --auth-canvas: #ebe9db;
+  --auth-glow-start: #ede9d9;
+  --auth-glow-end: #e4eadc;
+  --auth-card-start: #e9eee1;
+  --auth-card-end: #f6f5ec;
+  --surface-mist: rgba(248, 250, 245, 0.82);
   --surface-sage: #e6f0e4;
   --surface-sage-ink: #315f47;
   --surface-apricot: #f9e9df;
@@ -83,6 +122,12 @@
   --padding-card: 1.06rem;
   --shadow-subtle: 0 5px 18px rgba(38, 57, 43, 0.045);
 
+  /* 图标四档刻度：16 / 20 / 24 / 32 */
+  --icon-sm: 16px;
+  --icon-md: 20px;
+  --icon-lg: 24px;
+  --icon-xl: 32px;
+
   /* 动效 */
   --duration-press: 160ms;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -125,7 +170,46 @@
   --danger: #ffb4a6;
   --shadow-paper:
     0 1px 0 rgba(255, 255, 255, 0.04), 0 12px 28px rgba(0, 0, 0, 0.45);
-  --surface-mist: rgba(34, 45, 38, 0.79);
+  --surface-elevated: #2c3c34;
+  --surface-subtle: #23312a;
+  --line-soft: rgba(175, 209, 183, 0.14);
+  --bg-ambient:
+    radial-gradient(
+      110% 52% at 12% 0%,
+      rgba(56, 84, 68, 0.34) 0%,
+      transparent 56%
+    ),
+    radial-gradient(
+      90% 44% at 92% 6%,
+      rgba(74, 58, 52, 0.24) 0%,
+      transparent 52%
+    );
+  --shadow-card:
+    0 1px 0 rgba(255, 255, 255, 0.04), 0 10px 26px rgba(0, 0, 0, 0.26);
+  --shadow-card-hover:
+    0 1px 0 rgba(255, 255, 255, 0.06), 0 14px 32px rgba(0, 0, 0, 0.36);
+  --shadow-floating:
+    0 12px 32px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --shadow-dialog: 0 24px 72px rgba(0, 0, 0, 0.55);
+  --shadow-fab: 0 10px 26px rgba(0, 0, 0, 0.45);
+  --backdrop-scrim: rgba(10, 16, 13, 0.66);
+  --switch-bg: #53635a;
+  --switch-border: #6b776e;
+  --switch-checked: #78a287;
+  --switch-thumb: #f4f6f1;
+  --switch-thumb-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --switch-inset-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22);
+  --art-dark-plate: #edf0e7;
+  --art-shadow: rgba(0, 0, 0, 0.22);
+  --letter-line: rgba(194, 182, 168, 0.22);
+  --letter-stamp-border: #af9684;
+  --letter-shadow: 0 10px 26px rgba(0, 0, 0, 0.28);
+  --auth-canvas: #33392f;
+  --auth-glow-start: #363e34;
+  --auth-glow-end: #2c3a31;
+  --auth-card-start: #34483b;
+  --auth-card-end: #293b2f;
+  --surface-mist: rgba(34, 45, 38, 0.84);
   --surface-sage: #34483a;
   --surface-sage-ink: #c9e4ce;
   --surface-apricot: #44342e;
@@ -161,7 +245,46 @@
     --danger: #ffb4a6;
     --shadow-paper:
       0 1px 0 rgba(255, 255, 255, 0.04), 0 12px 28px rgba(0, 0, 0, 0.45);
-    --surface-mist: rgba(34, 45, 38, 0.79);
+    --surface-elevated: #2c3c34;
+    --surface-subtle: #23312a;
+    --line-soft: rgba(175, 209, 183, 0.14);
+    --bg-ambient:
+      radial-gradient(
+        110% 52% at 12% 0%,
+        rgba(56, 84, 68, 0.34) 0%,
+        transparent 56%
+      ),
+      radial-gradient(
+        90% 44% at 92% 6%,
+        rgba(74, 58, 52, 0.24) 0%,
+        transparent 52%
+      );
+    --shadow-card:
+      0 1px 0 rgba(255, 255, 255, 0.04), 0 10px 26px rgba(0, 0, 0, 0.26);
+    --shadow-card-hover:
+      0 1px 0 rgba(255, 255, 255, 0.06), 0 14px 32px rgba(0, 0, 0, 0.36);
+    --shadow-floating:
+      0 12px 32px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+    --shadow-dialog: 0 24px 72px rgba(0, 0, 0, 0.55);
+    --shadow-fab: 0 10px 26px rgba(0, 0, 0, 0.45);
+    --backdrop-scrim: rgba(10, 16, 13, 0.66);
+    --switch-bg: #53635a;
+    --switch-border: #6b776e;
+    --switch-checked: #78a287;
+    --switch-thumb: #f4f6f1;
+    --switch-thumb-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    --switch-inset-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22);
+    --art-dark-plate: #edf0e7;
+    --art-shadow: rgba(0, 0, 0, 0.22);
+    --letter-line: rgba(194, 182, 168, 0.22);
+    --letter-stamp-border: #af9684;
+    --letter-shadow: 0 10px 26px rgba(0, 0, 0, 0.28);
+    --auth-canvas: #33392f;
+    --auth-glow-start: #363e34;
+    --auth-glow-end: #2c3a31;
+    --auth-card-start: #34483b;
+    --auth-card-end: #293b2f;
+    --surface-mist: rgba(34, 45, 38, 0.84);
     --surface-sage: #34483a;
     --surface-sage-ink: #c9e4ce;
     --surface-apricot: #44342e;

@@ -281,6 +281,7 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
                       </Button>
                       <Button
                         variant="outline"
+                        className="danger-outline"
                         disabled={busy || paused}
                         onClick={() => void manage("forget")}
                       >

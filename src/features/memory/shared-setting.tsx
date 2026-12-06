@@ -97,7 +97,7 @@ export function SharedMemorySetting() {
               : `整理共同记录与约定 · 已授权 ${enabled.size} 个空间`}
           </small>
         </span>
-        <Icon name="next" size={17} />
+        <Icon name="next" size={16} />
       </button>
       <dialog
         className="native-sheet"

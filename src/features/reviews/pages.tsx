@@ -229,14 +229,14 @@ export function ReviewsPage() {
     return <p>没有这个回顾入口。</p>;
   return (
     <div className="reviews-page">
-      <BackLink to="/settings" label="我的" iconSize={17} />
+      <BackLink to="/settings" label="我的" />
       <PageHeader
         kicker={scope === "memo" ? "LIFE NOTES" : "FEELINGS"}
         title={titles[scope]}
         actionPlacement="heading"
         action={
-          <Link className="text-action" to="/settings/calendar">
-            <Icon name="calendar" />
+          <Link className="text-action heading-pill-action" to="/settings/calendar">
+            <Icon name="calendar" size={16} />
             日历
           </Link>
         }
@@ -332,7 +332,7 @@ export function ReviewsPage() {
         >
           <time>{dayKey(joinedDate)}</time>
           <span>来自狗猫 · 初次见面</span>
-          <Icon name="next" size={18} />
+          <Icon name="next" size={16} />
         </button>
         {reviews.map((r) => (
           <button
@@ -345,7 +345,7 @@ export function ReviewsPage() {
           >
             <time>{dayKey(r.created_at)}</time>
             <span>{r.title}</span>
-            <Icon name="next" size={18} />
+            <Icon name="next" size={16} />
           </button>
         ))}
         {query.hasNextPage && (
@@ -386,14 +386,14 @@ export function LifeCalendar() {
   };
   return (
     <div className="life-calendar">
-      <BackLink to="/settings" label="我的" iconSize={17} />
+      <BackLink to="/settings" label="我的" />
       <PageHeader
         kicker="MY DAYS"
         title="生活日历"
         actionPlacement="heading"
         action={
           <button
-            className="text-action"
+            className="text-action heading-pill-action"
             onClick={() => {
               setMonth(today.slice(0, 7));
               setSelected(today);
@@ -404,16 +404,17 @@ export function LifeCalendar() {
         }
         intro="每一件小事，都有自己的位置。"
       />
-      <section className="calendar-sheet" aria-label="选择日期">
+      <div className="calendar-layout">
+        <section className="calendar-sheet" aria-label="选择日期">
         <div className="calendar-toolbar">
           <button aria-label="上个月" onClick={() => navigate(-1)}>
-            <Icon name="back" size={19} />
+            <Icon name="back" size={20} />
           </button>
           <h2>
             {Number(month.slice(0, 4))} 年 {Number(month.slice(5))} 月
           </h2>
           <button aria-label="下个月" onClick={() => navigate(1)}>
-            <Icon name="next" size={19} />
+            <Icon name="next" size={20} />
           </button>
         </div>
         <div className="calendar-week" aria-hidden="true">
@@ -463,55 +464,58 @@ export function LifeCalendar() {
           </span>
         </div>
       </section>
-      <header className="section-heading">
-        <h2>
-          {Number(selected.slice(5, 7))} 月 {Number(selected.slice(-2))} 日
-        </h2>
-        <span>{dayEvents.length} 项</span>
-      </header>
-      <p className="calendar-caption">
-        北京时间 · 待办优先按计划日期，其他按记录日期。
-      </p>
-      {query.isLoading && <Loading label="正在翻开这个月" />}
-      {query.error && (
-        <p role="alert">
-          {query.error.message}
-          <button className="text-action" onClick={() => void query.refetch()}>
-            重试
-          </button>
-        </p>
-      )}
-      {!query.isLoading && !query.error && !dayEvents.length && (
-        <div className="calendar-empty">
-          <p>这一天，还没有留下记录。</p>
-          <Link className="text-action" to="/memo">
-            去记一件小事 <Icon name="next" size={16} />
-          </Link>
-        </div>
-      )}
-      <div className="calendar-events">
-        {dayEvents.map((event) => (
-          <article
-            key={event.id}
-            className={
-              event.kind.includes("review")
-                ? "calendar-event is-review"
-                : "calendar-event"
-            }
-          >
-            <small>
-              {labels[event.kind]}
-              {event.done ? " · 已完成" : ""}
-            </small>
-            <h3>{event.title}</h3>
-            {event.detail && <p>{event.detail}</p>}
-            {event.href && (
-              <Link className="text-action" to={event.href}>
-                打开这封回顾 <Icon name="next" size={16} />
+        <div className="calendar-agenda">
+          <header className="section-heading">
+            <h2>
+              {Number(selected.slice(5, 7))} 月 {Number(selected.slice(-2))} 日
+            </h2>
+            <span>{dayEvents.length} 项</span>
+          </header>
+          <p className="calendar-caption">
+            北京时间 · 待办优先按计划日期，其他按记录日期。
+          </p>
+          {query.isLoading && <Loading label="正在翻开这个月" />}
+          {query.error && (
+            <p role="alert">
+              {query.error.message}
+              <button className="text-action" onClick={() => void query.refetch()}>
+                重试
+              </button>
+            </p>
+          )}
+          {!query.isLoading && !query.error && !dayEvents.length && (
+            <div className="calendar-empty">
+              <p>这一天，还没有留下记录。</p>
+              <Link className="text-action" to="/memo">
+                去记一件小事 <Icon name="next" size={16} />
               </Link>
-            )}
-          </article>
-        ))}
+            </div>
+          )}
+          <div className="calendar-events">
+            {dayEvents.map((event) => (
+              <article
+                key={event.id}
+                className={
+                  event.kind.includes("review")
+                    ? "calendar-event is-review"
+                    : "calendar-event"
+                }
+              >
+                <small>
+                  {labels[event.kind]}
+                  {event.done ? " · 已完成" : ""}
+                </small>
+                <h3>{event.title}</h3>
+                {event.detail && <p>{event.detail}</p>}
+                {event.href && (
+                  <Link className="text-action" to={event.href}>
+                    打开这封回顾 <Icon name="next" size={16} />
+                  </Link>
+                )}
+              </article>
+            ))}
+          </div>
+        </div>
       </div>
     </div>
   );

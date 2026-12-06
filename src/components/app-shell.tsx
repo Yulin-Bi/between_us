@@ -135,7 +135,7 @@ export function Layout() {
         <>
           <Icon
             name={item.icon}
-            size={23}
+            size={24}
             weight={isActive ? "duotone" : "regular"}
           />
           <span>{item.name}</span>
@@ -160,6 +160,27 @@ export function Layout() {
       )}
       <div className="app-body">
         <aside className="app-sidebar">
+          <Link to="/spaces" className="sidebar-brand" aria-label="知间首页">
+            <img
+              className="sidebar-logo-light"
+              src="/assets/brand/logo/logo-horizontal-light.webp"
+              alt="知间 between us"
+              width={400}
+              height={171}
+              loading="lazy"
+              decoding="async"
+            />
+            <img
+              className="sidebar-logo-dark"
+              src="/assets/brand/logo/logo-horizontal-dark.webp"
+              alt=""
+              aria-hidden="true"
+              width={400}
+              height={171}
+              loading="lazy"
+              decoding="async"
+            />
+          </Link>
           <div className="sidebar-label">我的知间</div>
           {links}
           <div className="sidebar-foot">
@@ -168,7 +189,10 @@ export function Layout() {
               <br />
               也有一起的日常。
             </p>
-            <Link to="/settings/privacy">隐私与授权</Link>
+            <Link to="/settings/privacy">
+              <Icon name="lock" size={16} />
+              <span>隐私与授权</span>
+            </Link>
           </div>
         </aside>
         <main

@@ -52,7 +52,7 @@ export function Notes() {
       <PageHeader
         back={"/spaces/" + id}
         backLabel={backLabel}
-        backIconSize={17}
+       
         kicker="PRIVATE · REFLECTION"
         title="情绪海"
         intro="你在这段关系里的感受，只属于自己。"
@@ -121,6 +121,9 @@ export function Notes() {
               aria-controls="emotion-moods"
               onClick={() => setPicker(!picker)}
             >
+              <span className="mood-trigger-label">
+                心情 · {mood}
+              </span>
               <MoodSticker mood={mood} decorative />
             </button>
           </div>
@@ -232,7 +235,7 @@ export function Notes() {
       ))}
       <div className="plain-review-hint">
         <div className="row">
-          <Icon name="agent" size={19} />
+          <Icon name="agent" size={20} />
           <strong>情绪回顾</strong>
           {!analysis && <span className="pill muted">未开启</span>}
         </div>

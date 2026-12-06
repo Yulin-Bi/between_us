@@ -14,7 +14,7 @@ export function FeedbackPage() {
   const letterFontReady = useLetterFontReady();
   return (
     <div className="reviews-page feedback-page">
-      <BackLink to="/settings" label="我的" iconSize={17} />
+      <BackLink to="/settings" label="我的" />
       <PageHeader
         kicker="NOTES & FEEDBACK"
         title="反馈与说明"

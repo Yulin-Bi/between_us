@@ -186,7 +186,7 @@ export function MessageList({
             className="chat-jump"
             onClick={() => follow(true)}
           >
-            <Icon name="next" size={15} /> 回到最新
+            <Icon name="next" size={16} /> 回到最新
           </button>
         )}
       </section>

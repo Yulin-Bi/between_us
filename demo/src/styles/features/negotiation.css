@@ -76,8 +76,16 @@
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-16);
+  box-shadow: var(--shadow-card);
   margin: 10px 0;
   padding: 16px 18px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .topic-row:hover {
+    transform: translateY(-1px);
+    box-shadow: var(--shadow-card-hover);
+    border-color: var(--line-strong);
+  }
 }
 .topic-row h3 {
   font-size: var(--text-16);

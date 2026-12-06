@@ -62,15 +62,7 @@
   font-size: var(--text-17);
 }
 .personal-hub > .segmented {
-  width: fit-content;
   margin-bottom: 14px;
-  border-radius: var(--radius-24);
-  padding: 3px;
-}
-.personal-hub > .segmented button {
-  border-radius: var(--radius-22);
-  min-height: 44px;
-  padding-inline: 18px;
 }
 .personal-list {
   border-radius: var(--radius-18);
@@ -134,7 +126,7 @@
   height: 9px;
   top: 3.5px;
   left: 7px;
-  border: solid var(--on-accent, #fff);
+  border: solid var(--on-accent);
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
 }
@@ -201,7 +193,7 @@
   min-width: 54px;
   padding: 0;
   border-radius: 50%;
-  box-shadow: 0 5px 18px #182e2926;
+  box-shadow: var(--shadow-fab);
   z-index: 19;
 }
 .private-insight {
@@ -283,6 +275,9 @@
 }
 .memo-editor-page textarea {
   min-height: 170px;
+  background: var(--surface);
+}
+.memo-editor-page input {
   background: var(--surface);
 }
 .personal-record {
@@ -519,12 +514,15 @@
   gap: 6px;
 }
 .advice-feedback-reasons > span {
-  font-size: var(--text-11);
+  font-size: var(--text-12);
   color: var(--secondary);
 }
-.advice-feedback-reasons > span small {
+.app-main .advice-feedback-reasons > span small {
   margin-left: 6px;
-  opacity: 0.7;
+  font-size: var(--text-11);
+  line-height: 1.4;
+  color: var(--secondary);
+  opacity: 0.78;
 }
 .advice-feedback-reasons > div {
   display: flex;

@@ -55,10 +55,10 @@ export function SpaceMemoriesPage() {
               >
                 <div className="memory-space-topline">
                   <span className="memory-category">
-                    <Icon name="spaces" size={17} />
+                    <Icon name="spaces" size={16} />
                     {kinds[space.type]}
                   </span>
-                  <Icon name="next" size={18} />
+                  <Icon name="next" size={16} />
                 </div>
                 <h2>{space.name}</h2>
                 <div className="memory-space-summary">
@@ -99,7 +99,7 @@ export function SpaceMemoriesPage() {
         </p>
       )}
       <aside className="memory-source-note">
-        <Icon name="words" size={18} />
+        <Icon name="words" size={16} />
         <p>
           这里留下共同经历中的模式与默契。具体的心意、约定和协商，仍在各自的关系空间里。
         </p>

@@ -164,7 +164,7 @@
   display: none;
 }
 .postcard-words.live-postcard .postcard-message {
-  text-align: center;
+  text-align: left;
 }
 .card-editor {
   gap: 17px;
@@ -336,10 +336,12 @@
   font-size: var(--text-14);
 }
 .cards-page .segmented {
-  background: transparent;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
-  gap: var(--space-2);
+  border-radius: 999px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  gap: 4px;
 }
 .cards-page .segmented button[aria-pressed="true"] {
   box-shadow: none;
@@ -454,7 +456,7 @@
   height: 9px;
   top: 3.5px;
   left: 7px;
-  border: solid var(--on-accent, #fff);
+  border: solid var(--on-accent);
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
 }
@@ -493,13 +495,7 @@
 .agreement-item {
   box-shadow: var(--shadow-paper);
 }
-@media (prefers-color-scheme: dark) {
-  .postcard-art .dogcat-scene {
-    background: #edf0e7;
-    padding: var(--space-3);
-    border-radius: var(--radius-16);
-  }
-}
+/* 深色下保持明信片插画透明承载，不额外垫浅色底板 */
 .agreement-empty {
   padding: var(--space-4);
 }
@@ -545,8 +541,8 @@
   margin-top: var(--space-2);
 }
 .cards-page .segmented {
-  border: 0;
-  padding: 0;
+  border: 1px solid var(--line);
+  padding: 4px;
 }
 .cards-page .segmented button[aria-pressed="true"] {
   background: var(--accent);
@@ -607,6 +603,12 @@
 }
 .card-compose-page .form textarea {
   min-height: 140px;
+  background: var(--surface);
+}
+.card-compose-page .compose-char-count {
+  margin-top: -10px;
+  font-size: var(--text-12);
+  color: var(--secondary);
 }
 .agreement-hero h2 {
   font-size: var(--text-21);
@@ -643,6 +645,11 @@
   padding: var(--art-padding);
   border-radius: var(--radius-14);
 }
+@media (max-width: 480px) {
+  .compose-meta-grid {
+    grid-template-columns: 1fr;
+  }
+}
 @media (max-width: 350px) {
   .choice-card {
     padding: 15px 10px;
@@ -657,9 +664,6 @@
   .agreement-hero .dogcat-scene {
     width: 90px;
     height: 105px;
-  }
-  .compose-meta-grid {
-    grid-template-columns: 1fr;
   }
 }
 .letter-cap {
@@ -1051,7 +1055,7 @@
   border-radius: var(--radius-18);
   min-height: 150px;
   box-shadow: none;
-  border: 1px solid rgba(80, 104, 83, 0.12);
+  border: 1px solid var(--line-soft);
 }
 .cards-page .card-preview-panel .postcard {
   overflow: hidden;
@@ -1064,7 +1068,7 @@
   border-radius: var(--radius-18);
   min-height: 150px;
   box-shadow: none;
-  border: 1px solid rgba(80, 104, 83, 0.12);
+  border: 1px solid var(--line-soft);
 }
 .cards-page .sent-card .postcard-plan {
   background: var(--surface-sage);
@@ -1124,7 +1128,7 @@
 .cards-page .postcard footer {
   padding: var(--space-3) 0 0;
   margin: var(--space-1) 0 0;
-  border-top: 1px solid rgba(72, 101, 75, 0.17);
+  border-top: 1px solid var(--line-soft);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1210,12 +1214,12 @@
 }
 .cards-page .choice-card:focus-visible {
   transform: translateY(-5px);
-  box-shadow: 0 12px 24px rgba(32, 61, 44, 0.16);
+  box-shadow: var(--shadow-card-hover);
 }
 @media (hover: hover) and (pointer: fine) {
   .cards-page .choice-card:hover {
     transform: translateY(-5px);
-    box-shadow: 0 12px 24px rgba(32, 61, 44, 0.16);
+    box-shadow: var(--shadow-card-hover);
   }
 }
 .cards-page .choice-card:active {
@@ -1228,8 +1232,11 @@
   color: var(--surface-sage-ink);
 }
 .cards-page .compose-meta-grid input {
-  font-size: var(--text-14);
+  font-size: var(--text-16);
+  font-weight: 400;
   background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-12);
 }
 .cards-page .compose-meta-grid {
   gap: var(--space-2);

@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Icon, type IconName } from "../../components/ui/icons";
+import { Button } from "../../components/ui/button";
 import { PageHeader } from "../../components/page-primitives";
 
 type Stage = {
@@ -91,7 +92,7 @@ export function Guide() {
     <div className="guide-page">
       <div className="prototype-top">
         <Link className="back" to="/settings">
-          <Icon name="back" size={17} /> 我的
+          <Icon name="back" size={16} /> 我的
         </Link>
         <span className="guide-top-actions">
           <span className="pill">首次使用引导</span>
@@ -113,7 +114,15 @@ export function Guide() {
         intro="六件小事，讲清我们各自负责什么、你的内容会去哪里。"
       />
 
-      <section className="guide-stages" aria-roledescription="carousel" aria-label="入门介绍">
+      <section
+        className="guide-stages"
+        aria-roledescription="carousel"
+        aria-label="入门介绍"
+        onKeyDown={(e) => {
+          if (e.key === "ArrowRight") go(index + 1);
+          else if (e.key === "ArrowLeft") go(index - 1);
+        }}
+      >
         <div className="guide-track" ref={trackRef} onScroll={onScroll}>
           {stages.map((stage, step) => (
             <article
@@ -136,7 +145,7 @@ export function Guide() {
               <ul className="guide-points">
                 {stage.points.map((point) => (
                   <li key={point}>
-                    <Icon name="check" size={14} />
+                    <Icon name="check" size={16} />
                     {point}
                   </li>
                 ))}
@@ -157,6 +166,31 @@ export function Guide() {
               onClick={() => go(step)}
             />
           ))}
+        </div>
+
+        <div className="guide-controls">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={index === 0}
+            onClick={() => go(index - 1)}
+          >
+            <Icon name="back" size={16} />
+            上一页
+          </Button>
+          {index < last ? (
+            <Button type="button" onClick={() => go(index + 1)}>
+              下一页
+              <Icon name="next" size={16} />
+            </Button>
+          ) : (
+            <Button asChild>
+              <Link to="/spaces">
+                开始使用
+                <Icon name="next" size={16} />
+              </Link>
+            </Button>
+          )}
         </div>
       </section>
     </div>

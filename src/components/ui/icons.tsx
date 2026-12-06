@@ -80,12 +80,14 @@ export const iconMap = {
   sun: Sun,
 } satisfies Record<string, PhosphorIcon>;
 export type IconName = keyof typeof iconMap;
+/** 全站统一四档图标刻度：16（行内/返回/箭头）、20（常规操作/控件）、24（导航/功能块）、32（状态/空态主徽标）。 */
+export type IconSize = 16 | 20 | 24 | 32;
 export function Icon({
   name,
-  size = 22,
+  size = 20,
   weight = "regular",
   ...props
-}: IconProps & { name: IconName }) {
+}: Omit<IconProps, "size"> & { name: IconName; size?: IconSize }) {
   const Symbol = iconMap[name];
   return <Symbol size={size} weight={weight} aria-hidden="true" {...props} />;
 }

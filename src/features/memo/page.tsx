@@ -110,7 +110,7 @@ function SuggestionCarousel({
               onClick={() => goTo(index - 1)}
               disabled={index === 0}
             >
-              <Icon name="back" size={13} />
+              <Icon name="back" size={16} />
             </button>
             <span>
               {index + 1} / {total}
@@ -121,7 +121,7 @@ function SuggestionCarousel({
               onClick={() => goTo(index + 1)}
               disabled={index === total - 1}
             >
-              <Icon name="next" size={13} />
+              <Icon name="next" size={16} />
             </button>
           </div>
         )}
@@ -365,7 +365,7 @@ export function PersonalHub() {
             aria-label="新建"
             to={"/memo/new?kind=" + (filter === "memo" ? "memo" : "todo")}
           >
-            <Icon name="plus" size={17} />
+            <Icon name="plus" size={16} />
             新建
           </Link>
         </Button>
@@ -414,7 +414,7 @@ export function PersonalHub() {
               <article className="space-advice-card" key={item.id}>
                 <header>
                   <span>
-                    <Icon name="agent" size={15} />
+                    <Icon name="agent" size={16} />
                     {spaceName(item.relationship_id)}
                   </span>
                   <time dateTime={item.created_at}>
@@ -495,7 +495,7 @@ export function PersonalHub() {
                     className="personal-icon-btn"
                     to={"/memo/edit/" + item.id}
                   >
-                    <Icon name="pencil" size={17} />
+                    <Icon name="pencil" size={16} />
                   </Link>
                   <button
                     type="button"
@@ -520,7 +520,7 @@ export function PersonalHub() {
                       }
                     }}
                   >
-                    <Icon name="trash" size={17} />
+                    <Icon name="trash" size={16} />
                   </button>
                 </div>
               </article>

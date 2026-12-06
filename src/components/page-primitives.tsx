@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { Icon, type IconName } from "./ui/icons";
+import { Icon, type IconName, type IconSize } from "./ui/icons";
 import { DogcatScene } from "./brand/dogcat";
 
 export function FeatureRow({
@@ -35,7 +35,7 @@ export function BackLink({
 }: {
   to: string;
   label: ReactNode;
-  iconSize?: number;
+  iconSize?: IconSize;
 }) {
   return (
     <Link className="back" to={to}>
@@ -65,7 +65,7 @@ export function PageHeader({
   intro?: ReactNode;
   back?: string;
   backLabel?: ReactNode;
-  backIconSize?: number;
+  backIconSize?: IconSize;
   action?: ReactNode;
   /** top：动作与返回链接同排；heading：动作放在标题行右侧。 */
   actionPlacement?: "top" | "heading";

@@ -101,7 +101,7 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-8) var(--radius-22) var(--radius-22) var(--radius-8);
   background: var(--surface);
-  box-shadow: 0 5px 20px #26382e08;
+  box-shadow: var(--shadow-card);
   border-left: 5px solid var(--accent);
 }
 .review-postcard > header {
@@ -350,15 +350,28 @@
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-18);
+  box-shadow: var(--shadow-card);
   padding: 22px;
 }
-@media (prefers-color-scheme: dark) {
-  .review-empty .dogcat-scene {
-    background: #edf0e7;
-    padding: var(--space-3);
-    border-radius: var(--radius-16);
+.calendar-sheet {
+  box-shadow: var(--shadow-card);
+}
+@media (min-width: 960px) {
+  .calendar-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+    gap: 24px;
+    align-items: start;
+  }
+  .calendar-agenda {
+    position: sticky;
+    top: 28px;
+  }
+  .calendar-agenda .section-heading {
+    margin-top: 0;
   }
 }
+/* 深色下保持插画透明承载，不额外垫浅色底板 */
 .review-entrypoints {
   margin: 0 0 var(--space-5);
 }
@@ -530,12 +543,13 @@
   align-items: center;
   justify-content: center;
   width: 100%;
-  min-height: 44px;
+  min-height: 46px;
   margin: 20px 0 12px;
-  background: var(--control-sage);
+  background: var(--surface);
   color: var(--accent);
-  border: 0;
-  border-radius: var(--radius-12);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-14);
+  box-shadow: var(--shadow-card);
 }
 .reviews-page .review-empty {
   margin-top: var(--space-4);
@@ -654,7 +668,7 @@
   border: 1px solid var(--letter-border);
   border-radius: var(--radius-8) var(--radius-22) var(--radius-10) var(--radius-22);
   background: var(--letter-paper);
-  box-shadow: 0 8px 23px rgba(68, 58, 40, 0.045);
+  box-shadow: var(--letter-shadow);
   color: var(--letter-ink);
 }
 .reviews-page .review-postcard.first-letter::after {
@@ -665,13 +679,13 @@
   right: 17px;
   width: 24px;
   height: 31px;
-  border: 1px dashed #cda78e;
+  border: 1px dashed var(--letter-stamp-border);
   border-radius: 2px;
   transform: rotate(8deg);
 }
 .reviews-page .first-letter > .first-letter-letterhead {
   margin: 0 0 21px;
-  border-bottom: 1px solid rgba(176, 150, 125, 0.28);
+  border-bottom: 1px solid var(--letter-line);
   font-size: var(--text-10);
   line-height: 1.5;
   color: var(--letter-muted);
@@ -729,7 +743,7 @@
   margin: var(--space-3) 0 0;
   padding: 11px 0 0;
   border: 0;
-  border-top: 1px solid rgba(176, 150, 125, 0.28);
+  border-top: 1px solid var(--letter-line);
   background: transparent;
 }
 .reviews-page .first-letter .first-letter-meta {
@@ -785,12 +799,7 @@
     font-size: var(--text-19);
   }
 }
-:root[data-theme="dark"] .reviews-page .review-postcard.first-letter {
-  box-shadow: 0 7px 21px rgba(0, 0, 0, 0.1);
-}
-:root[data-theme="dark"] .reviews-page .review-postcard.first-letter::after {
-  border-color: #af9684;
-}
+/* 暗色信纸阴影与边框已由 --letter-shadow / --letter-stamp-border token 统一处理 */
 @media (prefers-reduced-motion: reduce) {
   .reviews-page .review-postcard.first-letter {
     transition: none;

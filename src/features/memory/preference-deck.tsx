@@ -199,7 +199,7 @@ export function PreferenceDeck({
                   <span>{option}</span>
                   <span className="preference-choice-dot" aria-hidden="true">
                     {answers[field.key] === option && (
-                      <Icon name="check" size={12} />
+                      <Icon name="check" size={16} />
                     )}
                   </span>
                 </button>
@@ -233,7 +233,7 @@ export function PreferenceDeck({
         <div className="preference-navigation">
           <Button
             type="button"
-            variant="ghost"
+            variant="outline"
             disabled={step === 0 || busy || data.paused}
             onClick={() => void persist(step - 1)}
           >

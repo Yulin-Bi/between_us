@@ -134,9 +134,17 @@
   min-width: 0;
   height: 50px;
   min-height: 50px;
-  letter-spacing: 0.35em;
+  letter-spacing: 0.3em;
   text-align: center;
   font-size: var(--text-16);
+}
+.welcome .form .code-row input:placeholder-shown {
+  letter-spacing: normal;
+  text-align: left;
+}
+.welcome .form .code-row input::placeholder {
+  letter-spacing: normal;
+  text-align: left;
 }
 .welcome .code-send {
   flex-shrink: 0;
@@ -238,7 +246,7 @@
   height: 228px;
   margin: 0 -20px 19px;
   border-radius: 0;
-  background: #ebe9db;
+  background: var(--auth-canvas);
   overflow: hidden;
   isolation: isolate;
   display: flex;
@@ -305,9 +313,7 @@
   font-size: var(--text-13);
   white-space: nowrap;
 }
-:root[data-theme="dark"] .welcome .auth-artscene {
-  background: #33392f;
-}
+/* 暗色已由 --auth-canvas / --auth-glow-* / --auth-card-* token 统一处理 */
 @media (max-width: 350px) {
   .welcome .auth-artscene {
     margin-inline: -15px;
@@ -341,8 +347,8 @@
   border-radius: var(--radius-24);
   background: linear-gradient(
     165deg,
-    #ede9d9 0%,
-    #e4eadc 66%,
+    var(--auth-glow-start) 0%,
+    var(--auth-glow-end) 66%,
     var(--bg) 100%
   );
   display: grid;
@@ -496,7 +502,8 @@
   margin: 0 0 13px;
   min-height: 44px;
 }
-.auth-frame .welcome > p {
+.auth-frame .welcome > p,
+.auth-frame .welcome .auth-panel > p {
   margin: 0 0 20px;
 }
 .auth-frame .welcome .auth-inline-actions {
@@ -507,18 +514,70 @@
   white-space: nowrap;
   width: 100%;
 }
+.auth-frame .welcome .auth-panel {
+  display: contents;
+}
 .auth-frame .welcome .auth-inline-actions > * {
   margin: 0;
   font-size: var(--text-12);
 }
-:root[data-theme="dark"] .auth-frame .welcome .auth-artscene {
-  background: linear-gradient(
-    165deg,
-    #363e34,
-    #2c3a31 67%,
-    var(--bg) 100%
-  );
+/* 桌面端（≥960px）：认证页升级为居中浮起的左右双栏卡片，左插画右表单 */
+@media (min-width: 960px) {
+  .auth-frame .app-body {
+    min-height: 100dvh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 36px 28px;
+  }
+  .auth-frame .app-main {
+    max-width: 940px;
+    padding-bottom: 0;
+  }
+  .auth-frame .welcome {
+    display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    padding: 0;
+    border-radius: var(--radius-28);
+    border: 1px solid var(--line);
+    background: var(--surface);
+    box-shadow: var(--shadow-dialog);
+    overflow: hidden;
+    align-items: stretch;
+  }
+  .auth-frame .welcome .auth-artscene {
+    margin: 0;
+    height: auto;
+    min-height: 540px;
+    border-radius: 0;
+  }
+  .auth-frame .welcome .auth-artscene::after {
+    height: 18%;
+    background: linear-gradient(
+      0deg,
+      color-mix(in srgb, var(--text) 14%, transparent),
+      transparent
+    );
+  }
+  .auth-frame .welcome .auth-artscene .auth-brand {
+    top: 18px;
+    left: 18px;
+  }
+  .auth-frame .welcome .auth-panel {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 38px 42px;
+    min-width: 0;
+  }
+  .auth-frame .welcome .auth-panel > p {
+    margin: 0 0 20px;
+    line-height: 1.7;
+    font-size: var(--text-13);
+    color: var(--secondary);
+  }
 }
+/* 暗色渐变随 token 自动切换，同时支持系统深色与手动深色 */
 .join-panel.join-v18 {
   width: 100%;
   max-width: 500px;
@@ -531,7 +590,7 @@
   margin: 0 0 15px;
 }
 .join-panel .join-visual {
-  background: linear-gradient(165deg, #e9eee1, #f6f5ec);
+  background: linear-gradient(165deg, var(--auth-card-start), var(--auth-card-end));
   border-radius: var(--radius-24);
   min-height: 212px;
   padding: var(--space-3);
@@ -605,9 +664,7 @@
     height: 186px;
   }
 }
-:root[data-theme="dark"] .join-panel .join-visual {
-  background: linear-gradient(165deg, #34483b, #293b2f);
-}
+/* join-visual 暗色已由 --auth-card-* token 自动处理 */
 
 /* 首次使用引导：一次一屏，可滑动 / 点圆点切换 */
 .guide-page {
@@ -706,24 +763,53 @@
 .guide-dots {
   display: flex;
   justify-content: center;
-  gap: 8px;
-  margin-top: 14px;
+  align-items: center;
+  gap: 2px;
+  margin-top: 6px;
 }
 
 .guide-dots button {
-  width: 8px;
-  height: 8px;
-  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 44px;
+  padding: 0 5px;
   border: 0;
-  border-radius: 999px;
-  background: var(--line);
+  background: transparent;
   cursor: pointer;
-  transition: width 180ms var(--ease-out), background 180ms var(--ease-out);
 }
 
-.guide-dots button.is-active {
+.guide-dots button::after {
+  content: "";
+  display: block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--line-strong);
+  opacity: 0.45;
+  transition:
+    width 180ms var(--ease-out),
+    background 180ms var(--ease-out),
+    opacity 180ms var(--ease-out);
+}
+
+.guide-dots button.is-active::after {
   width: 22px;
   background: var(--accent);
+  opacity: 1;
+}
+
+.guide-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-top: 8px;
+}
+
+.guide-controls .button {
+  min-width: 112px;
 }
 
 .guide-top-actions {

@@ -72,7 +72,7 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
         <div className="invitation-card">
           <span className="pill">{kinds[space.type]}</span>
           <h2>邀请加入「{space.name}」</h2>
-          <Invite id={id} />
+          <Invite id={id} hideHeading />
         </div>
       ) : (
         <>
@@ -166,7 +166,7 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
                 <i aria-hidden="true" />
                 {label}
                 {theme === value && (
-                  <Icon name="check" size={15} aria-hidden="true" />
+                  <Icon name="check" size={16} aria-hidden="true" />
                 )}
               </button>
             ))}

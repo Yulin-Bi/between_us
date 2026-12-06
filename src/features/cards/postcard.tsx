@@ -92,13 +92,13 @@ export function Postcard({
         <div className="invite-meta">
           {meta.when && (
             <div>
-              <Icon name="calendar" size={17} />
+              <Icon name="calendar" size={16} />
               <span>{formatWhen(meta.when)}</span>
             </div>
           )}
           {meta.where && (
             <div>
-              <Icon name="home" size={17} />
+              <Icon name="home" size={16} />
               <span>{meta.where}</span>
             </div>
           )}

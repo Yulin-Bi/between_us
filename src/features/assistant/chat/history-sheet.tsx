@@ -83,7 +83,7 @@ export function ChatHistorySheet({
           onClose();
         }}
       >
-        <Icon name="plus" size={17} weight="bold" /> 开始新对话
+        <Icon name="plus" size={16} weight="bold" /> 开始新对话
       </button>
 
       {error && (
@@ -135,7 +135,7 @@ export function ChatHistorySheet({
                     {deletingId === thread.thread_id ? (
                       <Loading compact label="正在删除会话" />
                     ) : (
-                      <Icon name="trash" size={17} />
+                      <Icon name="trash" size={16} />
                     )}
                   </button>
                 </li>

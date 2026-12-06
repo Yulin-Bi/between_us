@@ -28,10 +28,10 @@ export function MemberStatus({
     <div className="member-status">
       <div className="member-portraits" aria-hidden="true">
         <span>
-          <Icon name="user" size={25} />
+          <Icon name="user" size={24} />
         </span>
         <span className={members === 2 ? "" : "unfilled"}>
-          <Icon name={members === 2 ? "user" : "plus"} size={22} />
+          <Icon name={members === 2 ? "user" : "plus"} size={20} />
         </span>
       </div>
       {loading ? (

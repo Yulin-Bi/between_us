@@ -53,8 +53,8 @@
 .avatar-picker {
   border: 0;
   padding: 0;
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--space-2);
 }
 .avatar-picker legend {
@@ -62,12 +62,21 @@
   margin-bottom: var(--space-2);
 }
 .avatar-picker button {
-  width: 52px;
-  height: 52px;
+  width: 100%;
+  height: 64px;
+  padding: 4px;
   font-size: var(--text-29);
-  border: 2px solid transparent;
+  border: 2px solid var(--line);
   border-radius: var(--radius-16);
-  background: var(--bg);
+  background: var(--surface);
+}
+:root[data-theme="dark"] .avatar-picker button {
+  background: var(--art-dark-plate);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .avatar-picker button {
+    background: var(--art-dark-plate);
+  }
 }
 .avatar-picker button[aria-pressed="true"] {
   border-color: var(--accent);
@@ -104,12 +113,17 @@
 }
 .permission-row strong {
   display: block;
-  font-weight: 550;
-  font-size: var(--text-15);
+  font-weight: 650;
+  font-size: var(--text-14);
+  color: var(--text);
 }
 .permission-row small {
   display: block;
   margin-top: var(--space-1);
+  font-weight: 400;
+  font-size: var(--text-12);
+  line-height: 1.5;
+  color: var(--secondary);
 }
 .permission-row input {
   appearance: none;
@@ -129,7 +143,7 @@
   width: 21px;
   height: 21px;
   border-radius: 50%;
-  box-shadow: 0 1px 3px #0002;
+  box-shadow: var(--switch-thumb-shadow);
 }
 .permission-row input:checked::after {
   left: 20px;
@@ -246,13 +260,14 @@
   justify-content: center;
   overflow: hidden;
   border-radius: var(--radius-18);
-  background: var(--tint);
+  border: 1px solid var(--line);
+  background: var(--art-dark-plate);
 }
 .profile-summary-avatar img {
   display: block;
-  width: 64px;
-  height: 64px;
-  object-fit: contain;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .profile-summary-details {
   display: flex;
@@ -276,10 +291,21 @@
   color: var(--accent);
   white-space: nowrap;
 }
+.profile-summary .cartoon-avatar {
+  width: 66px;
+  height: 66px;
+  flex: 0 0 66px;
+  border-radius: var(--radius-18);
+  border: 1px solid var(--line);
+  background: var(--art-dark-plate);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
 .profile-summary .cartoon-avatar img {
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .avatar-picker button {
   display: grid;
@@ -287,8 +313,9 @@
   overflow: hidden;
 }
 .avatar-picker button img {
-  width: 49px;
-  height: 49px;
+  width: 52px;
+  height: 52px;
+  border-radius: var(--radius-12);
   object-fit: contain;
 }
 :root[data-theme="dark"] .profile-summary-card {
@@ -300,8 +327,8 @@
   min-height: 46px;
   justify-content: center;
   align-items: center;
-  background: var(--control-sage);
-  color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
   border: 1px solid transparent;
   border-radius: var(--radius-12);
   margin-top: 11px;
@@ -324,9 +351,9 @@
   top: 3px;
   width: 19px;
   height: 19px;
-  background: #fff;
+  background: var(--switch-thumb);
   border-radius: 50%;
-  box-shadow: 0 1px 3px #0002;
+  box-shadow: var(--switch-thumb-shadow);
   transition: transform 0.18s ease;
 }
 .permission-row input[role="switch"]:checked::after {
@@ -501,21 +528,13 @@
   color: var(--surface-apricot-ink);
 }
 .permission-row input[role="switch"] {
-  background: #d9dfda;
-  border: 1px solid #ccd6cc;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.05);
+  background: var(--switch-bg);
+  border: 1px solid var(--switch-border);
+  box-shadow: var(--switch-inset-shadow);
 }
 .permission-row input[role="switch"]:checked {
-  background: #8da996;
-  border-color: #8da996;
-}
-:root[data-theme="dark"] .permission-row input[role="switch"] {
-  background: #53635a;
-  border-color: #6b776e;
-}
-:root[data-theme="dark"] .permission-row input[role="switch"]:checked {
-  background: #6c927a;
-  border-color: #6c927a;
+  background: var(--switch-checked);
+  border-color: var(--switch-checked);
 }
 .app-main .privacy-explainer ~ .prototype-feature {
   padding: 13px 14px;
@@ -546,4 +565,14 @@
 }
 .settings-rows > .memory-space-setting:last-of-type {
   border-bottom: 0;
+}
+@media (min-width: 760px) {
+  .settings-pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .settings-pair .prototype-feature {
+    margin: 0;
+  }
 }

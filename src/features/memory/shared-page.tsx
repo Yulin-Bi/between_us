@@ -26,14 +26,14 @@ export function SharedMemoryPage() {
         intro="从共同经历里，慢慢看见你们的相处习惯。"
       >
         <div className="memory-kicker">
-          <Icon name="spaces" size={15} />
+          <Icon name="spaces" size={16} />
           {space?.name ?? "属于你们的空间"}
         </div>
       </PageHeader>
 
       {query.isError ? (
         <div className="memory-empty-panel memory-error" role="alert">
-          <Icon name="info" size={28} />
+          <Icon name="info" size={32} />
           <h2>暂时没能读到共同记忆</h2>
           <p>请重试，已保存的记录不会因此改变。</p>
           <Button variant="outline" onClick={() => void query.refetch()}>
@@ -48,7 +48,7 @@ export function SharedMemoryPage() {
         </div>
       ) : !ready ? (
         <div className="memory-empty-panel">
-          <Icon name={state.member_count < 2 ? "partner" : "lock"} size={28} />
+          <Icon name={state.member_count < 2 ? "partner" : "lock"} size={32} />
           <h2>
             {state.member_count < 2
               ? "等对方加入，一起留下回忆"
@@ -98,7 +98,7 @@ export function SharedMemoryPage() {
             </div>
           )}
           <aside className="memory-source-note">
-            <Icon name="notes" size={18} />
+            <Icon name="notes" size={16} />
             <div>
               <strong>记忆跟着经历更新</strong>
               <p>

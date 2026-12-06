@@ -71,7 +71,7 @@ export function ChatComposer({
           aria-label="停止生成"
           onClick={onStop}
         >
-          <Icon name="stop" size={17} weight="fill" />
+          <Icon name="stop" size={16} weight="fill" />
         </button>
       ) : (
         <button
@@ -80,7 +80,7 @@ export function ChatComposer({
           aria-label="发送"
           disabled={disabled || !value.trim()}
         >
-          <Icon name="send" size={19} weight="fill" />
+          <Icon name="send" size={20} weight="fill" />
         </button>
       )}
     </form>

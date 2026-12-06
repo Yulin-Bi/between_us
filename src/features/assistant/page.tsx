@@ -284,7 +284,7 @@ export function Assistant() {
     <div className="assistant-page chat-stream-page">
       <div className="chat-top">
         <Link className="back" to={"/spaces/" + id}>
-          <Icon name="back" size={17} /> 回到空间
+          <Icon name="back" size={16} /> 回到空间
         </Link>
         <div className="chat-actions">
           <button
@@ -295,7 +295,7 @@ export function Assistant() {
             disabled={stream.busy || !user}
             onClick={startNew}
           >
-            <Icon name="plus" size={19} />
+            <Icon name="plus" size={20} />
           </button>
           <button
             type="button"
@@ -308,7 +308,7 @@ export function Assistant() {
               setHistoryOpen(true);
             }}
           >
-            <Icon name="chat" size={19} />
+            <Icon name="chat" size={20} />
           </button>
         </div>
       </div>

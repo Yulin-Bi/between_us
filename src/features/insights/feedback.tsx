@@ -34,7 +34,7 @@ export function AdviceFeedback({ adviceId }: { adviceId: string }) {
     <details className="advice-feedback" ref={details}>
       <summary>
         <span>{saved ? "反馈已保存 · 修改" : "这条建议有帮助吗？"}</span>
-        <Icon name="next" size={13} />
+        <Icon name="next" size={16} />
       </summary>
       {query.isError ? (
         <p role="alert">

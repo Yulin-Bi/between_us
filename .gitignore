@@ -19,6 +19,7 @@ android
 /doc/audit-assets/
 /docs/audit-assets/
 /docs/screenshots/
+/ui-compare/
 test-results/
 playwright-report/
 /playwright/.cache/

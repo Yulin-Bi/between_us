@@ -20,7 +20,13 @@ const inviteStatusPill = {
   revoked: "muted",
   expired: "muted",
 } as const;
-export function Invite({ id }: { id: string }) {
+export function Invite({
+  id,
+  hideHeading = false,
+}: {
+  id: string;
+  hideHeading?: boolean;
+}) {
   const [generated, setGenerated] = useState<{
     url: string;
     expiresAt: string;
@@ -44,7 +50,7 @@ export function Invite({ id }: { id: string }) {
   return (
     <section className="invite-panel form">
       <BrandIllustration name="invitation" />
-      <h3>邀请对方加入空间</h3>
+      {!hideHeading && <h3>邀请对方加入空间</h3>}
       <p>邀请 24 小时内有效，仅可使用一次。创建新邀请会撤销旧链接。</p>
       <Button
         disabled={busy}

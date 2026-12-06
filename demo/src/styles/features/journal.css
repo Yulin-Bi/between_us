@@ -82,7 +82,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: 5px 8px 5px 12px;
+  padding: 6px 10px 6px 12px;
   border-top: 1px solid var(--line);
 }
 .journal-editor .editor-foot #note-length {
@@ -90,20 +90,27 @@
   color: var(--secondary);
 }
 .journal-editor .editor-foot .mood-trigger {
-  min-height: 0;
-  padding: 2px;
-  border: 0;
-  background: transparent;
-  border-radius: var(--radius-10);
-  display: grid;
-  place-items: center;
+  min-height: 44px;
+  padding: 3px 10px 3px 12px;
+  border: 1px solid var(--line-soft);
+  background: var(--tint);
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   cursor: pointer;
   width: auto;
   flex: 0 0 auto;
 }
+.journal-editor .editor-foot .mood-trigger-label {
+  font-size: var(--text-12);
+  font-weight: 600;
+  color: var(--accent);
+  white-space: nowrap;
+}
 .journal-editor .editor-foot .mood-trigger img {
-  width: 40px;
-  height: 40px;
+  width: 34px;
+  height: 34px;
   object-fit: contain;
 }
 .journal-entry {
@@ -352,16 +359,17 @@
   width: 100%;
 }
 .journal-page .mood-trigger {
-  min-height: 54px;
-  display: flex;
-  justify-content: flex-end;
+  min-height: 44px;
+  display: inline-flex;
+  justify-content: center;
   align-items: center;
-  padding: 0 var(--space-3) var(--space-2);
-  border-radius: 0 0 var(--radius-18) var(--radius-18);
+  gap: 6px;
+  padding: 3px 10px 3px 12px;
+  border-radius: 999px;
 }
 .journal-page .mood-trigger img {
-  width: 50px;
-  height: 48px;
+  width: 36px;
+  height: 36px;
   object-fit: contain;
 }
 .journal-page .mood-picker {

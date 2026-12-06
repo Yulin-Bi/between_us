@@ -27,16 +27,20 @@ export function MemoryEntryCard({
   to,
   shared = false,
   archived = false,
+  hideType = false,
 }: {
   item: MemoryItem | SharedMemoryItem;
   to: string;
   shared?: boolean;
   archived?: boolean;
+  hideType?: boolean;
 }) {
   return (
     <Link className="portrait-card memory-entry-card" to={to}>
       <div className="memory-entry-meta">
-        <span>{shared ? "相处模式" : memoryTypeLabels[item.type]}</span>
+        {!hideType && (
+          <span>{shared ? "相处模式" : memoryTypeLabels[item.type]}</span>
+        )}
         <span
           className={
             item.confirmation_state === "confirmed" ? "is-confirmed" : ""
@@ -47,7 +51,7 @@ export function MemoryEntryCard({
       </div>
       <div className="memory-entry-body">
         <p>{item.content}</p>
-        <Icon name="next" size={17} />
+        <Icon name="next" size={16} />
       </div>
     </Link>
   );

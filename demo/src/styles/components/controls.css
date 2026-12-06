@@ -120,6 +120,27 @@
 .app-main .page-heading h1 {
   margin: 0;
 }
+.app-main .page-heading .heading-pill-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--tint);
+  border: 1px solid var(--line-soft);
+  color: var(--accent);
+  font-size: var(--text-13);
+  font-weight: 650;
+  white-space: nowrap;
+}
+@media (hover: hover) and (pointer: fine) {
+  .app-main .page-heading .heading-pill-action:hover {
+    border-color: var(--line-strong);
+  }
+}
 .theme-setting input[role="switch"] {
   appearance: none;
   position: relative;
@@ -138,9 +159,9 @@
   top: 3px;
   width: 19px;
   height: 19px;
-  background: #fff;
+  background: var(--switch-thumb);
   border-radius: 50%;
-  box-shadow: 0 1px 3px #0002;
+  box-shadow: var(--switch-thumb-shadow);
   transition: transform 0.18s ease;
 }
 .theme-setting input[role="switch"]:checked::after {
@@ -185,14 +206,17 @@
 }
 .app-main .form input {
   font-size: var(--text-16);
+  font-weight: 400;
   line-height: 1.55;
 }
 .app-main .form textarea {
   font-size: var(--text-16);
+  font-weight: 400;
   line-height: 1.55;
 }
 .app-main .form select {
   font-size: var(--text-16);
+  font-weight: 400;
   line-height: 1.55;
 }
 .app-main .form > label input {
@@ -229,9 +253,7 @@
     backdrop-filter: blur(23px) saturate(1.45);
     -webkit-backdrop-filter: blur(23px) saturate(1.45);
     border: 1px solid var(--line);
-    box-shadow:
-      0 9px 32px rgba(24, 43, 30, 0.13),
-      inset 0 1px 0 rgba(255, 255, 255, 0.46);
+    box-shadow: var(--shadow-floating);
   }
   .app-dock.glass-dock-v18 a.active {
     background: var(--surface-sage);
@@ -247,21 +269,13 @@
   }
 }
 .theme-setting input[role="switch"] {
-  background: #d9dfda;
-  border: 1px solid #ccd6cc;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.05);
+  background: var(--switch-bg);
+  border: 1px solid var(--switch-border);
+  box-shadow: var(--switch-inset-shadow);
 }
 .theme-setting input[role="switch"]:checked {
-  background: #8da996;
-  border-color: #8da996;
-}
-:root[data-theme="dark"] .theme-setting input[role="switch"] {
-  background: #53635a;
-  border-color: #6b776e;
-}
-:root[data-theme="dark"] .theme-setting input[role="switch"]:checked {
-  background: #6c927a;
-  border-color: #6c927a;
+  background: var(--switch-checked);
+  border-color: var(--switch-checked);
 }
 .app-main .theme-setting-row {
   flex-direction: row;

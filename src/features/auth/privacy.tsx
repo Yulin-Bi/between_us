@@ -220,18 +220,18 @@ export function PrivacyControls() {
         }}
       >
         <span className="privacy-action-symbol">
-          <Icon name="notes" size={22} />
+          <Icon name="notes" size={20} />
         </span>
         <span className="privacy-action-copy">
           <strong>导出我的数据</strong>
           <small>保存一份你自己的记录</small>
         </span>
-        <Icon name="next" size={17} />
+        <Icon name="next" size={16} />
       </button>
       {pending.data ? (
         <div className="privacy-action-card danger" role="status">
           <span className="privacy-action-symbol">
-            <Icon name="trash" size={22} />
+            <Icon name="trash" size={20} />
           </span>
           <span className="privacy-action-copy">
             <strong>注销已排队 · 约 {daysLeft} 天后执行</strong>
@@ -253,13 +253,13 @@ export function PrivacyControls() {
           onClick={() => void requestDeletion()}
         >
           <span className="privacy-action-symbol">
-            <Icon name="trash" size={22} />
+            <Icon name="trash" size={20} />
           </span>
           <span className="privacy-action-copy">
             <strong>删除私人数据并注销</strong>
             <small>7 天宽限 · 可随时撤回</small>
           </span>
-          <Icon name="next" size={17} />
+          <Icon name="next" size={16} />
         </button>
       )}
       {message && <p role="status">{message}</p>}

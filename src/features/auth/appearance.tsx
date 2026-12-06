@@ -27,7 +27,7 @@ export function ThemeSetting() {
       <div className="theme-setting">
         <label className="theme-setting-row prototype-feature">
           <span className="feature-figure" aria-hidden="true">
-            <Icon name={dark ? "moon" : "sun"} size={22} />
+            <Icon name={dark ? "moon" : "sun"} size={20} />
           </span>
           <span>
             <strong>夜间模式</strong>

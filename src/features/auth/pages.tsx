@@ -106,9 +106,10 @@ export function Welcome() {
       className={"welcome form " + (signup ? "auth-register" : "auth-login")}
     >
       <AuthArtScene />
+      <div className="auth-panel">
       {signup && (
         <Link className="back" to="/login">
-          <Icon name="back" size={17} /> 返回登录
+          <Icon name="back" size={16} /> 返回登录
         </Link>
       )}
       <small className="page-kicker">
@@ -318,6 +319,7 @@ export function Welcome() {
       </div>
 
       {(configError || message) && <p role="alert">{configError || message}</p>}
+      </div>
     </section>
   );
 }
@@ -359,8 +361,9 @@ export function PasswordReset() {
   return (
     <section className="welcome form auth-reset">
       <AuthArtScene />
+      <div className="auth-panel">
       <Link className="back" to="/login">
-        <Icon name="back" size={17} /> 返回登录
+        <Icon name="back" size={16} /> 返回登录
       </Link>
       <small className="page-kicker">RESET YOUR PASSWORD</small>
       <h1>
@@ -511,6 +514,7 @@ export function PasswordReset() {
         </button>
       </div>
       {(configError || message) && <p role="alert">{configError || message}</p>}
+      </div>
     </section>
   );
 }
@@ -597,7 +601,7 @@ export function PrivacyPage() {
             <strong>退出登录</strong>
             <small>安全退出当前账户</small>
           </span>
-          <Icon name="next" size={17} />
+          <Icon name="next" size={16} />
         </button>
         {error && <p role="alert">{error}</p>}
       </section>
@@ -620,33 +624,37 @@ export function Settings() {
       <div className="section-heading">
         <h2>记忆管理</h2>
       </div>
-      <FeatureRow
-        to="/settings/memory"
-        icon="notes"
-        title="个人记忆"
-        description="用户偏好与个人画像"
-      />
-      <FeatureRow
-        to="/settings/memory/spaces"
-        icon="spaces"
-        title="空间记忆"
-        description="从共同经历中形成的相处模式"
-      />
+      <div className="settings-pair">
+        <FeatureRow
+          to="/settings/memory"
+          icon="notes"
+          title="个人记忆"
+          description="用户偏好与个人画像"
+        />
+        <FeatureRow
+          to="/settings/memory/spaces"
+          icon="spaces"
+          title="空间记忆"
+          description="从共同经历中形成的相处模式"
+        />
+      </div>
       <div className="section-heading">
         <h2>数据与隐私</h2>
       </div>
-      <FeatureRow
-        to="/settings/ai"
-        icon="agent"
-        title="分析与回顾"
-        description="开启或关闭 AI 分析与来信"
-      />
-      <FeatureRow
-        to="/settings/privacy"
-        icon="lock"
-        title="我的数据"
-        description="导出记录、删除数据并注销"
-      />
+      <div className="settings-pair">
+        <FeatureRow
+          to="/settings/ai"
+          icon="agent"
+          title="分析与回顾"
+          description="开启或关闭 AI 分析与来信"
+        />
+        <FeatureRow
+          to="/settings/privacy"
+          icon="lock"
+          title="我的数据"
+          description="导出记录、删除数据并注销"
+        />
+      </div>
       <div className="section-heading">
         <h2>反馈与说明</h2>
       </div>
@@ -663,7 +671,7 @@ export function Settings() {
       <div className="line" />
       <Button asChild variant="ghost">
         <Link to="/guide">
-          <Icon name="info" size={17} />
+          <Icon name="info" size={16} />
           查看首次使用引导
         </Link>
       </Button>

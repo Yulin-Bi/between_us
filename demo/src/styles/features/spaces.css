@@ -13,11 +13,16 @@
     font-size: var(--text-12);
   }
 }
-.create-space-button {
+.section-heading .create-space-button {
   min-width: 44px;
   min-height: 44px;
-  border-radius: var(--radius-control);
-  padding: 11px 14px;
+  margin-block: 0;
+  border-radius: 999px;
+  padding: 0 14px;
+  gap: 6px;
+  background: var(--tint);
+  color: var(--accent);
+  border: 1px solid var(--line-soft);
 }
 .relation-type {
   display: flex;
@@ -111,8 +116,9 @@
 }
 @media (hover: hover) and (pointer: fine) {
   .cover-tile:hover {
-    outline: 1px solid var(--accent);
-    outline-offset: 3px;
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-card-hover);
+    border-color: var(--line-strong);
   }
 }
 .member-status {
@@ -247,9 +253,12 @@
 .relationship-cover h2 {
   overflow-wrap: anywhere;
 }
+:root[data-theme="dark"] .relationship-asset {
+  background: var(--art-dark-plate);
+}
 @media (prefers-color-scheme: dark) {
-  .relationship-asset {
-    background: #edf0e7;
+  :root:not([data-theme="light"]) .relationship-asset {
+    background: var(--art-dark-plate);
   }
 }
 @media (max-width: 350px) {
@@ -261,7 +270,20 @@
 }
 .space-collection {
   grid-template-columns: 1fr;
-  gap: 14px;
+  gap: 16px;
+}
+@media (min-width: 960px) {
+  .space-collection:not(.single-space) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+  }
+  .space-collection:not(.single-space) .cover-tile .cover-content {
+    grid-template-columns: minmax(0, 1fr) 44%;
+    min-height: 8.6rem;
+  }
+  .space-collection:not(.single-space) .cover-tile h2 {
+    font-size: var(--text-19);
+  }
 }
 .space-collection .cover-compact .cover-content {
   min-height: 145px;
@@ -289,6 +311,7 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-tile);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
 }
 .cover-tile .cover-content {
   min-height: 8rem;
@@ -399,7 +422,7 @@
 }
 .space-home .daily-doors > a {
   border-radius: var(--radius-16);
-  box-shadow: none;
+  box-shadow: var(--shadow-card);
 }
 .space-home .daily-doors .feature-figure {
   flex: 0 0 44px;

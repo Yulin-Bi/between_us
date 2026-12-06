@@ -165,7 +165,7 @@ export function Cards() {
       <CardChoices id={id} />
       {!!waiting && (
         <p className="inbox-pulse">
-          <Icon name="cards" size={17} />
+          <Icon name="cards" size={16} />
           {waiting} 张邀请等你回应
         </p>
       )}
@@ -215,7 +215,7 @@ export function Cards() {
         <article className="card sent-card" key={c.id}>
           <div className="wish-status">
             <span className="tiny-label">
-              <Icon name={c.sender_id === user ? "send" : "cards"} size={15} />
+              <Icon name={c.sender_id === user ? "send" : "cards"} size={16} />
               {(c.sender_id === user ? "我发出的" : "对方发来的") +
                 (c.kind === "message" ? "心里话" : "邀请")}
               {""}
@@ -340,8 +340,8 @@ export function Cards() {
               className="accepted-agreement-link"
               to={`/spaces/${id}/tasks`}
             >
-              <Icon name="check" size={17} /> 查看这项共同约定{" "}
-              <Icon name="next" size={17} />
+              <Icon name="check" size={16} /> 查看这项共同约定{" "}
+              <Icon name="next" size={16} />
             </Link>
           )}
           {c.status === "revise" && c.sender_id === user && (
@@ -529,7 +529,7 @@ export function CardComposer() {
         />
         <p className="compose-intro">
           <span className="mini-illustration">
-            <Icon name="words" size={26} />
+            <Icon name="words" size={24} />
           </span>
           一份心意不一定要对方做决定，也可以是一句刚好想说的话。
         </p>
@@ -593,6 +593,10 @@ export function CardComposer() {
             }
           />
         </label>
+        <small className="compose-char-count">
+          {publicContent.length} / 600
+          {publicContent.length > 600 ? " · 含时间地点，请缩短内容" : ""}
+        </small>
         {invite && (
           <div className="compose-meta-grid">
             <label>
@@ -625,10 +629,6 @@ export function CardComposer() {
             ? "仅发送邀请内容与填写的时间地点，不附加私人日记。"
             : "仅预览你写下的话，不附加私人记录。"}
         </p>
-        <small>
-          {publicContent.length} / 600
-          {publicContent.length > 600 ? " · 含时间地点，请缩短内容" : ""}
-        </small>
         <Button disabled={!content.trim() || publicContent.length > 600}>
           {invite ? "发出邀请" : "送出心里话"}
         </Button>

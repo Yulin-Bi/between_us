@@ -193,7 +193,7 @@ export function SpaceHome() {
           to={`/spaces/${id}/emotions`}
         >
           <span className="feature-figure">
-            <Icon name="waves" size={24} weight="duotone" />
+            <Icon name="waves" size={24} />
           </span>
           <span>
             <strong>
@@ -211,7 +211,7 @@ export function SpaceHome() {
           to={`/spaces/${id}/negotiations`}
         >
           <span className="feature-figure">
-            <Icon name="discuss" size={24} weight="duotone" />
+            <Icon name="discuss" size={24} />
           </span>
           <span>
             <strong>一起决定</strong>
@@ -232,7 +232,7 @@ export function SpaceHome() {
           to={`/spaces/${id}/cards`}
         >
           <span className="feature-figure">
-            <Icon name="cards" size={24} weight="duotone" />
+            <Icon name="cards" size={24} />
           </span>
           <span>
             <strong>传达心意</strong>
@@ -284,7 +284,7 @@ export function SpaceHome() {
           ) : (
             <div className="agreement-empty">
               <span className="feature-figure">
-                <Icon name="scroll" size={24} weight="duotone" />
+                <Icon name="scroll" size={24} />
               </span>
               <div>
                 <strong>{"还没有待完成的约定"}</strong>

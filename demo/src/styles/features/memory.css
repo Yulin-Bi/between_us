@@ -12,12 +12,9 @@
   opacity: 0.6;
 }
 .memory-page {
-  max-width: 700px;
+  max-width: 760px;
   margin-inline: auto;
   padding-bottom: var(--space-6);
-}
-.app-frame:has(.memory-page) .app-body {
-  margin-block: 0;
 }
 .memory-header {
   margin-bottom: var(--space-4);
@@ -64,6 +61,7 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-18);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
   color: var(--text);
   text-decoration: none;
   overflow-wrap: anywhere;
@@ -75,9 +73,24 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-18);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
   color: var(--text);
   text-decoration: none;
   overflow-wrap: anywhere;
+}
+@media (min-width: 760px) {
+  .memory-overview,
+  .memory-space-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  .memory-overview-card:hover,
+  .memory-space-card:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-card-hover);
+    border-color: var(--line-strong);
+  }
 }
 .memory-overview-portrait {
   background: var(--tint);
@@ -513,9 +526,11 @@
 .preference-choices button[aria-pressed="true"] svg {
   color: var(--accent);
 }
-/* 勾选图标在实心圆里，用反色；否则绿底绿勾等于看不见。 */
+/* 勾选图标在实心圆里，用反色；图标按 16px 传入并缩到 12px 适配 18px 圆点。 */
 .preference-choices button[aria-pressed="true"] .preference-choice-dot svg {
   color: var(--on-accent);
+  width: 12px;
+  height: 12px;
 }
 .preference-custom {
   margin-top: 18px;
@@ -555,8 +570,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-1);
-  padding: 20px 0 8px;
+  gap: var(--space-3);
+  padding: 18px 0 8px;
 }
 .preference-navigation > span {
   color: var(--secondary);
@@ -564,7 +579,32 @@
   text-align: center;
 }
 .preference-navigation .button {
-  padding-inline: 13px;
+  min-width: 112px;
+  padding-inline: 16px;
+}
+@media (max-width: 700px) {
+  .preference-slide {
+    padding: 20px 16px;
+  }
+  .preference-slide h2 {
+    margin-bottom: 14px;
+  }
+  .preference-choices {
+    gap: 8px;
+  }
+  .preference-custom {
+    margin-top: 12px;
+  }
+  .preference-slide textarea {
+    min-height: 64px;
+    height: 64px;
+  }
+  .preference-unsure {
+    padding-top: 6px;
+  }
+  .preference-navigation {
+    padding: 14px 0 4px;
+  }
 }
 .preference-clear {
   color: var(--secondary);
@@ -605,6 +645,7 @@
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-18);
+  box-shadow: var(--shadow-card);
   padding: 15px 17px 13px;
   margin: 10px 0;
 }
@@ -854,26 +895,35 @@
   color: var(--secondary);
   flex-shrink: 0;
 }
+/* 统一与全站 .segmented 一致的胶囊分段栏样式 */
 .memory-list-tabs {
-  display: flex;
-  gap: 20px;
-  border-bottom: 1px solid var(--line);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
   margin-bottom: var(--space-4);
 }
 .memory-list-tabs button {
   border: 0;
-  background: none;
-  min-width: 44px;
-  padding: var(--space-3) var(--space-1);
+  border-radius: 999px;
+  background: transparent;
+  min-width: 64px;
+  min-height: 44px;
+  padding: 0 18px;
   color: var(--secondary);
   font: inherit;
   font-size: var(--text-13);
+  font-weight: 600;
   cursor: pointer;
-  border-bottom: 2px solid transparent;
 }
 .memory-list-tabs button[aria-pressed="true"] {
-  color: var(--accent);
-  border-bottom-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 26%, transparent);
 }
 .memory-archive-note {
   font-size: var(--text-12);
@@ -945,17 +995,20 @@
   gap: 10px;
   flex-wrap: wrap;
 }
-/* 「符合我的情况 / 符合我们的情况」独占一行，用浅底强调，避免和下面三个按钮挤在一起 */
+/* 「符合我的情况 / 符合我们的情况」独占一行，用主强调色清晰领衔下方三项管理操作 */
 .memory-detail-buttons .button {
   width: 100%;
   justify-content: center;
   border-color: transparent;
-  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
-  color: var(--accent);
-  box-shadow: none;
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: var(--shadow-card);
 }
-.memory-detail-buttons .button:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+@media (hover: hover) and (pointer: fine) {
+  .memory-detail-buttons .button:hover:not(:disabled) {
+    filter: brightness(0.95);
+    box-shadow: var(--shadow-card-hover);
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .preference-slide-content {

@@ -596,7 +596,7 @@
   background: var(--surface);
   color: var(--secondary);
   font-size: var(--text-12);
-  box-shadow: 0 4px 16px #26382e1f;
+  box-shadow: var(--shadow-card-hover);
   transform: none;
   cursor: pointer;
 }
