@@ -83,7 +83,7 @@ def _extract_private_texts(briefs: Any) -> list[str]:
             if isinstance(item, str) and item.strip():
                 texts.append(item.strip())
             elif isinstance(item, dict):
-                for key in ("brief", "content", "text", "draft"):
+                for key in ("approved_brief", "brief", "content", "text", "draft"):
                     val = item.get(key)
                     if isinstance(val, str) and val.strip():
                         texts.append(val.strip())
@@ -111,7 +111,12 @@ class SanitizeBriefsComponent(WorkflowComponent):
                     anonymized_needs.append(
                         {
                             "perspective": f"视角 {idx}",
-                            "needs_summary": str(item.get("brief") or item.get("content") or "").strip(),
+                            "needs_summary": str(
+                                item.get("approved_brief")
+                                or item.get("brief")
+                                or item.get("content")
+                                or ""
+                            ).strip(),
                             "communication_signals": item.get("communication_signals") or [],
                         }
                     )

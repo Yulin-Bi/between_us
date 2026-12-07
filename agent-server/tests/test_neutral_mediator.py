@@ -12,8 +12,10 @@ class FakeMediatorLLM:
     def __init__(self, responses: list[dict]) -> None:
         self._responses = list(responses)
         self.calls = 0
+        self.captured_messages: list = []
 
     async def invoke(self, messages, **kwargs):
+        self.captured_messages.append(messages)
         idx = min(self.calls, len(self._responses) - 1)
         self.calls += 1
         return SimpleNamespace(parser_content=self._responses[idx], content="")
@@ -78,3 +80,34 @@ async def test_neutral_mediator_auto_rewrites_when_first_draft_leaks_private_quo
     assert out.privacy_audit["passed"] is True
     assert out.privacy_audit["rewrote_for_privacy"] is True
     assert "分阶段" in out.proposal["title"]
+
+
+@pytest.mark.asyncio
+async def test_neutral_mediator_accepts_supabase_approved_brief_field() -> None:
+    """Supabase generation_action('claim') returns objects keyed by `approved_brief`."""
+    fake_llm = FakeMediatorLLM(
+        [
+            {
+                "title": "周六先补觉、傍晚一起散步吃顿饭",
+                "summary": "双方既需要把连续忙碌后的疲惫慢慢补回来，也希望周末有彼此陪伴的松弛时光。",
+                "reason": "把白天留给彻底休息、傍晚再轻松相聚，既不赶行程也不错过陪伴。",
+                "steps": [
+                    "周六白天不安排闹钟与行程，各自按舒服的节奏补觉放松",
+                    "周六下午五点半左右再一起出门散步并吃一顿轻松的晚饭",
+                ],
+            }
+        ]
+    )
+    engine = NeutralMediatorEngine(Settings(), llm_override=fake_llm)
+    out = await engine.generate_proposal(
+        briefs=[
+            {"approved_brief": "这周连续加班快撑不住了，周六白天只想一个人睡到自然醒"},
+            {"approved_brief": "好久没一起出去玩了，希望周六至少能一起吃顿饭散散步"},
+        ]
+    )
+    assert fake_llm.calls == 1
+    user_prompt = str(fake_llm.captured_messages[0][1].content)
+    assert "周六白天只想一个人睡到自然醒" in user_prompt
+    assert "一起吃顿饭散散步" in user_prompt
+    assert out.privacy_audit["passed"] is True
+    assert "补觉" in out.proposal["title"]

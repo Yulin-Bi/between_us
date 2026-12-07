@@ -147,7 +147,7 @@ class BackgroundWorkerOrchestrator:
             try:
                 candidates = await self._supabase.rpc_as_admin(
                     "list_cross_source_candidates",
-                    {"p_hours": consolidate_hours, "p_limit": 5},
+                    {"p_hours": consolidate_hours, "p_limit": 15},
                 )
                 if isinstance(candidates, list):
                     stats["cross_source_users"] = len(candidates)

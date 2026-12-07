@@ -776,10 +776,11 @@ export function Negotiation() {
                 "双方找个彼此方便的时间，先确认需求，再一起决定。"}
             </p>
             {isAgentServerEnabled() && p.tasks_json.length > 0 && (
-              <ul
+              <ol
                 style={{
-                  margin: "10px 0 6px",
-                  paddingLeft: 18,
+                  margin: "10px 0 8px",
+                  paddingLeft: 20,
+                  listStyle: "decimal",
                   display: "flex",
                   flexDirection: "column",
                   gap: 6,
@@ -790,7 +791,7 @@ export function Negotiation() {
                 {p.tasks_json.map((step, idx) => (
                   <li key={`${idx}-${step.title}`}>{step.title}</li>
                 ))}
-              </ul>
+              </ol>
             )}
             {n.status === "AGREED" && (
               <p className="card-caption">
