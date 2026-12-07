@@ -1,3 +1,6 @@
+import type { ChatInsight } from "../../../lib/agent-client";
+export type { ChatInsight } from "../../../lib/agent-client";
+
 export type ChatRequest = {
   requestId: string;
   relationshipId: string;
@@ -10,6 +13,7 @@ export type ChatFinish = {
   message: string;
   userMessageId?: string;
   assistantMessageId?: string;
+  insight?: ChatInsight;
 };
 export type RequestState = Partial<ChatFinish> & {
   status:
@@ -93,6 +97,8 @@ export async function executeChatRequest(
   signal: AbortSignal,
   onDelta: (text: string) => void,
   onRestore: (text: string) => void,
+  onInsight?: (insight: ChatInsight) => void,
+  onStatus?: (text: string) => void,
 ): Promise<ChatFinish> {
   const total = new AbortController();
   const totalTimer = setTimeout(
@@ -123,6 +129,7 @@ export async function executeChatRequest(
       throw new ChatRequestError("没有找到待恢复的回复", true);
     const started = Date.now();
     let hasBody = false;
+    let latestInsight: ChatInsight | undefined;
     const setFirstDeadline = (mode: "stream" | "buffered") => {
       clearTimeout(firstTimer);
       if (!hasBody)
@@ -178,9 +185,27 @@ export async function executeChatRequest(
             (event.mode === "buffered" || event.mode === "stream")
           )
             setFirstDeadline(event.mode);
-          else if (event.type === "delta" && typeof event.text === "string") {
+          else if (event.type === "status" && typeof event.text === "string") {
+            onStatus?.(event.text);
+          } else if (event.type === "reset") {
+            onRestore("");
+          } else if (event.type === "insight") {
+            latestInsight = {
+              recalledMemories: Array.isArray(event.recalledMemories)
+                ? event.recalledMemories
+                : [],
+              toolCalls: Array.isArray(event.toolCalls) ? event.toolCalls : [],
+              draftActions: Array.isArray(event.draftActions)
+                ? event.draftActions
+                : [],
+              privacyAudit: event.privacyAudit,
+              contextStats: event.contextStats,
+            };
+            onInsight?.(latestInsight);
+          } else if (event.type === "delta" && typeof event.text === "string") {
             hasBody = true;
             clearTimeout(firstTimer);
+            onStatus?.("");
             onDelta(event.text);
           } else if (event.type === "done") {
             const result = completed({
@@ -188,6 +213,7 @@ export async function executeChatRequest(
               message: request.message,
               status: "completed",
             });
+            if (latestInsight) result.insight = latestInsight;
             onRestore(result.answer);
             return result;
           } else if (event.type === "error")

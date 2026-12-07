@@ -165,7 +165,8 @@ export function SpaceHome() {
         空间不存在或暂时无法访问。<Link to="/spaces">回到关系空间</Link>
       </div>
     );
-  const needsInvite = summary.data?.members === 1;
+  const isCompanion = !!space.is_companion;
+  const needsInvite = !isCompanion && summary.data?.members === 1;
   return (
     <div className="space-home">
       <div className="prototype-top">
@@ -187,7 +188,7 @@ export function SpaceHome() {
       <div className="section-heading">
         <h2>今天，从这里开始</h2>
       </div>
-      <section className="daily-doors" aria-label="记录与协商">
+      <section className="daily-doors" aria-label={isCompanion ? "记录与陪伴" : "记录与协商"}>
         <Link
           className="prototype-feature primary-feature journal-door"
           to={`/spaces/${id}/emotions`}
@@ -202,27 +203,33 @@ export function SpaceHome() {
                 <span className="door-count">{notes.data} 条记录</span>
               )}
             </strong>
-            <small>写下这段关系中的感受</small>
+            <small>
+              {isCompanion ? "写下此刻的心情与感受" : "写下这段关系中的感受"}
+            </small>
           </span>
           <Icon name="next" size={16} />
         </Link>
         <Link
           className="prototype-feature decision-door"
-          to={`/spaces/${id}/negotiations`}
+          to={isCompanion ? `/spaces/${id}/tasks` : `/spaces/${id}/negotiations`}
         >
           <span className="feature-figure">
-            <Icon name="discuss" size={24} />
+            <Icon name={isCompanion ? "tasks" : "discuss"} size={24} />
           </span>
           <span>
             <strong>一起决定</strong>
             <small>
-              {alertCount > 0
-                ? alerts.data!.some((a) => a.status === "PROPOSAL_PENDING")
-                  ? `${alertCount} 项建议等你决定`
-                  : alerts.data!.some((a) => a.status === "INVITED")
-                    ? `${alertCount} 项协商等你参与`
-                    : `${alertCount} 项协商等你的想法`
-                : "一起商量重要的安排"}
+              {isCompanion
+                ? summary.data?.open
+                  ? `${summary.data.open} 件小约定进行中`
+                  : "和 Mango 一起完成的小约定"
+                : alertCount > 0
+                  ? alerts.data!.some((a) => a.status === "PROPOSAL_PENDING")
+                    ? `${alertCount} 项建议等你决定`
+                    : alerts.data!.some((a) => a.status === "INVITED")
+                      ? `${alertCount} 项协商等你参与`
+                      : `${alertCount} 项协商等你的想法`
+                  : "一起商量重要的安排"}
             </small>
           </span>
           <Icon name="next" size={16} />
@@ -239,7 +246,9 @@ export function SpaceHome() {
             <small>
               {summary.data?.received
                 ? `${summary.data.received} 张卡片等你回应`
-                : "说句心里话，或发个小邀请"}
+                : isCompanion
+                  ? "给 Mango 说句心里话，或发个小邀请"
+                  : "说句心里话，或发个小邀请"}
             </small>
           </span>
           <Icon name="next" size={16} />
@@ -247,7 +256,7 @@ export function SpaceHome() {
       </section>
       <section className="agreement-overview">
         <header className="section-heading">
-          <h2>我们的约定</h2>
+          <h2>{isCompanion ? "和 Mango 的约定" : "我们的约定"}</h2>
           <Link to={`/spaces/${id}/tasks`} className="text-action">
             查看全部
             <Icon name="next" size={16} />
@@ -288,7 +297,11 @@ export function SpaceHome() {
               </span>
               <div>
                 <strong>{"还没有待完成的约定"}</strong>
-                <p>接受一张卡片，或共同确认一个方案后，会出现在这里。</p>
+                <p>
+                  {isCompanion
+                    ? "向 Mango 发出或接受一张小邀请后，会出现在这里。"
+                    : "接受一张卡片，或共同确认一个方案后，会出现在这里。"}
+                </p>
               </div>
             </div>
           ))}
@@ -299,8 +312,12 @@ export function SpaceHome() {
       <FeatureRow
         to={`/spaces/${id}/assistant`}
         icon="agent"
-        title="私人助手"
-        description="只和你对话，不替你给对方发送内容"
+        title={isCompanion ? "和 Mango 聊聊" : "私人助手"}
+        description={
+          isCompanion
+            ? "随时聊聊想法、情绪与日常节奏"
+            : "只和你对话，不替你给对方发送内容"
+        }
       />
       <div className="space-management-links">
         {needsInvite && (

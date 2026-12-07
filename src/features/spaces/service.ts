@@ -58,6 +58,11 @@ export function useSpaceMembers(id: string) {
 }
 /** 追踪哪个 realtime 频道已被订阅，防止多组件重复订阅同一频道。 */
 const spacesChannelOwners = new Set<string>();
+const companionEnsuredUsers = new Set<string>();
+const spaceRowSchema = spaceInput.extend({
+  id: z.uuid(),
+  is_companion: z.boolean().optional(),
+});
 export function useSpaces() {
   const { user } = useApp();
   const client = useQueryClient();
@@ -65,12 +70,32 @@ export function useSpaces() {
     queryKey: ["spaces", user],
     enabled: !!user,
     queryFn: async () => {
-      const { data, error } = await requireClient()
-        .from("relationships")
-        .select("id,name,type")
-        .order("created_at");
-      if (error) throw Error("空间加载失败，请重试");
-      return z.array(spaceInput.extend({ id: z.uuid() })).parse(data);
+      const db = requireClient();
+      const load = async () => {
+        const { data, error } = await db
+          .from("relationships")
+          .select("id,name,type,is_companion")
+          .order("created_at");
+        if (error) throw Error("空间加载失败，请重试");
+        return z.array(spaceRowSchema).parse(data);
+      };
+      let list = await load();
+      if (
+        user &&
+        !companionEnsuredUsers.has(user) &&
+        !list.some((s) => s.is_companion)
+      ) {
+        companionEnsuredUsers.add(user);
+        try {
+          const { data: ensuredId } = await db.rpc("ensure_companion_space");
+          if (ensuredId) list = await load();
+        } catch {
+          /* ignore in static test fixtures without live companion RPC */
+        }
+      }
+      return [...list].sort(
+        (a, b) => Number(!!b.is_companion) - Number(!!a.is_companion),
+      );
     },
   });
   useEffect(() => {

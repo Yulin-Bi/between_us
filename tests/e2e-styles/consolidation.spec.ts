@@ -143,6 +143,10 @@ for (const [name, path] of scenarios)
       await page.locator(".advice-feedback > summary").click();
       await page.getByRole("button", { name: "没帮助", exact: true }).click();
     }
+    // Wait for queries that decide visible card/empty states before decoding their illustrations.
+    await expect(
+      page.locator("[aria-busy=true], .loading-indicator:visible, .memory-loading:visible"),
+    ).toHaveCount(0);
     await page.evaluate(async () => {
       await document.fonts.ready;
       await Promise.all(
@@ -154,10 +158,6 @@ for (const [name, path] of scenarios)
           }),
       );
     });
-    // Wait for queries that decide visible card/empty states, without live cloud access.
-    await expect(
-      page.locator("[aria-busy=true], .loading-indicator:visible, .memory-loading:visible"),
-    ).toHaveCount(0);
     // 反馈信的文楷字体是按需加载的：等信纸真正挂载后再取样式，
     // 否则会偶发拍到字体加载前的回退字体版本。
     if (name === "feedback") {

@@ -7,6 +7,7 @@ import { useSharedMemoryOverview } from "./shared-service";
 import { PageHeader } from "../../components/page-primitives";
 export function SpaceMemoriesPage() {
   const { spaces, loading, error, refresh } = useSpaces();
+  const relationshipSpaces = spaces.filter((s) => !s.is_companion);
   const overview = useSharedMemoryOverview();
   const states = new Map(overview.data?.map((s) => [s.relationship_id, s]));
   return (
@@ -30,9 +31,9 @@ export function SpaceMemoriesPage() {
             重新载入
           </Button>
         </div>
-      ) : spaces.length ? (
+      ) : relationshipSpaces.length ? (
         <div className="memory-space-list">
-          {spaces.map((space) => {
+          {relationshipSpaces.map((space) => {
             const state = states.get(space.id);
             const status = !state
               ? overview.isError

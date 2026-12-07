@@ -1,9 +1,45 @@
 import { supabase } from "./client";
+
+const AGENT_SERVER_BASE = (import.meta.env.VITE_AGENT_SERVER_URL ?? "")
+  .trim()
+  .replace(/\/+$/, "");
+
+export function agentServerUrl(path: string): string | null {
+  return AGENT_SERVER_BASE ? `${AGENT_SERVER_BASE}${path}` : null;
+}
+
 export async function invoke<T>(
   fn: string,
   body: Record<string, unknown>,
 ): Promise<T> {
   if (!supabase) throw Error("尚未配置后端");
+  const mediationEndpoint =
+    fn === "negotiation" && body.action === "generate"
+      ? agentServerUrl("/v1/negotiation")
+      : null;
+  if (mediationEndpoint) {
+    const session = (await supabase.auth.getSession()).data.session;
+    if (!session) throw Error("登录已过期，请重新登录。");
+    const response = await fetch(mediationEndpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${session.access_token}`,
+      },
+      body: JSON.stringify(body),
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok) {
+      const detail =
+        typeof result?.detail?.message === "string"
+          ? result.detail.message
+          : typeof result?.message === "string"
+            ? result.message
+            : "请求失败，请检查网络和登录状态。";
+      throw Error(detail);
+    }
+    return result as T;
+  }
   const { data, error } = await supabase.functions.invoke(fn, { body });
   if (error) {
     let message = "请求失败，请检查网络和登录状态。";

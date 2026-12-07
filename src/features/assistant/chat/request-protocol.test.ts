@@ -237,3 +237,38 @@ it("pending storage is owner/space isolated and contains no message or answer bo
     "synthetic message",
   );
 });
+it("handles live status, pre-tool reset, streaming deltas, and insight frames", async () => {
+  let output = "";
+  const statuses: string[] = [];
+  const db = backend(async () =>
+    response([
+      frame({ type: "mode", mode: "buffered" }),
+      frame({ type: "delta", text: "我先看看" }),
+      frame({ type: "reset" }),
+      frame({ type: "status", text: "正在查阅近期备忘…" }),
+      frame({ type: "delta", text: "saved " }),
+      frame({ type: "delta", text: "answer" }),
+      frame({
+        type: "insight",
+        recalledMemories: [],
+        toolCalls: [{ tool: "read_my_memos", count: 1 }],
+        draftActions: [],
+      }),
+      frame({ type: "done", ...result }),
+    ]),
+  );
+  const finished = await executeChatRequest(
+    request,
+    db,
+    new AbortController().signal,
+    (t) => (output += t),
+    (t) => (output = t),
+    undefined,
+    (s) => statuses.push(s),
+  );
+  expect(output).toBe("saved answer");
+  expect(statuses).toEqual(["", "正在查阅近期备忘…", "", ""]);
+  expect(finished.insight?.toolCalls).toEqual([
+    { tool: "read_my_memos", count: 1 },
+  ]);
+});

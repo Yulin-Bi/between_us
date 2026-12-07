@@ -111,6 +111,9 @@ export function useCards(id: string) {
         kind,
       });
       await client.invalidateQueries({ queryKey });
+      await client.invalidateQueries({ queryKey: ["wish-replies"] });
+      await client.invalidateQueries({ queryKey: ["agreements-page"] });
+      await client.invalidateQueries({ queryKey: ["space-summary"] });
       await client.invalidateQueries({ queryKey: ["shared-memory"] });
       await client.invalidateQueries({ queryKey: ["shared-memory-overview"] });
     },

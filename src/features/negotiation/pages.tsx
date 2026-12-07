@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import { DecisionHero, PageHeader } from "../../components/page-primitives";
+import { useSpaces } from "../spaces/service";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { useApp } from "../../app/provider";
@@ -118,6 +119,8 @@ function useRefresh(scope: string) {
 export function Negotiations({ compose = false }: { compose?: boolean }) {
   const { id = "" } = useParams();
   const { user } = useApp();
+  const { spaces } = useSpaces();
+  const isCompanion = !!spaces.find((s) => s.id === id)?.is_companion;
   const action = useRefresh(id);
   const [topic, setTopic] = useState("");
   const [error, setError] = useState("");
@@ -125,6 +128,7 @@ export function Negotiations({ compose = false }: { compose?: boolean }) {
   const navigateTo = useNavigate();
   const query = useQuery({
     queryKey: ["negotiation", "list", user, id],
+    enabled: !isCompanion,
     queryFn: async () => {
       const db = requireClient();
       const { data, error } = await db
@@ -258,6 +262,7 @@ export function Negotiations({ compose = false }: { compose?: boolean }) {
     (t) => t.id === query.data?.collectingId,
   );
   const attention = pendingTopic ?? invitedTopic ?? collectingTopic;
+  if (isCompanion) return <Navigate to={`/spaces/${id}/tasks`} replace />;
   return (
     <div className="negotiation-page">
       <PageHeader

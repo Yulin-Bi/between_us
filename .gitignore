@@ -20,6 +20,7 @@ android
 /docs/audit-assets/
 /docs/screenshots/
 /ui-compare/
+/openjiuwen-competition/
 test-results/
 playwright-report/
 /playwright/.cache/
@@ -27,3 +28,13 @@ playwright-report/
 
 # 构建产物
 tsconfig.tsbuildinfo
+
+# Python openJiuwen Agent Server 本地环境与数据
+agent-server/.venv/
+agent-server/.env
+agent-server/data/
+agent-server/logs/
+agent-server/**/__pycache__/
+agent-server/.pytest_cache/
+/logs/
+/docs/logs/

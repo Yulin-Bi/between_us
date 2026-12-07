@@ -1,0 +1,82 @@
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from app.agents.advice_engine import SelfEvolvingAdviceEngine
+from app.config import Settings
+
+
+class FakeAdviceLLM:
+    def __init__(self, responses: list[dict]) -> None:
+        self._responses = list(responses)
+        self.calls = 0
+
+    async def invoke(self, messages, **kwargs):
+        idx = min(self.calls, len(self._responses) - 1)
+        self.calls += 1
+        return SimpleNamespace(parser_content=self._responses[idx], content="")
+
+
+@pytest.mark.asyncio
+async def test_advice_auto_redacts_private_leak_and_evolves_ace_playbook(tmp_path: Path) -> None:
+    fake_llm = FakeAdviceLLM(
+        [
+            # Call 1: leaky draft mentioning private wording -> must be caught & rewritten
+            {
+                "should_suggest": True,
+                "category": "offer_company",
+                "tone": "gentle",
+                "title": "陪对方聊聊加班",
+                "suggestion": "对方提到连续五天加班到凌晨快撑不住了，今晚可以主动安慰一下。",
+                "why_now": "检测到疲惫趋势",
+                "applied_rule_ids": ["seed_1"],
+            },
+            # Call 2: rewritten clean low-pressure suggestion
+            {
+                "should_suggest": True,
+                "category": "offer_company",
+                "tone": "gentle",
+                "title": "今晚带杯温热的饮品",
+                "suggestion": "下班路上顺手带一杯对方平时喜欢的温热饮品，简单说句辛苦了，不用展开长聊。",
+                "why_now": "近期整体节奏偏紧，适合轻量不打扰的关心",
+                "applied_rule_ids": ["seed_1", "seed_3"],
+            },
+            # Call 3: ACE reflector distills a new rule from user feedback
+            {
+                "section": "timing",
+                "content": "工作日晚上尽量只给一句简短问候，不要建议需要出门的安排。",
+            },
+        ]
+    )
+
+    engine = SelfEvolvingAdviceEngine(Settings(), playbook_dir=tmp_path, llm_override=fake_llm)
+    rel_id = "rel-test-1"
+
+    gen = await engine.generate_advice(
+        relationship_id=rel_id,
+        sender_private_signals=["连续五天加班到凌晨快撑不住了，真的好想请假"],
+        recipient_preferences=["喜欢简短直接的建议"],
+        shared_memories=["晚上十点后尽量不安排复杂沟通"],
+    )
+    assert fake_llm.calls == 2
+    assert gen.privacy_audit["passed"] is True
+    assert gen.privacy_audit["rewrote_for_privacy"] is True
+    assert "加班到凌晨" not in gen.advice["suggestion"]
+
+    # Record negative feedback -> must update counters AND distill a new ACEMemory rule!
+    fb = await engine.record_feedback(
+        relationship_id=rel_id,
+        vote="not_helpful",
+        applied_rule_ids=["seed_3"],
+        suggestion_text=gen.advice["suggestion"],
+        reason="工作日晚上大家都很累，不想建议出门或买东西，一句简短问候就好",
+    )
+    assert fb["distilled_rule"] is not None
+    assert fb["distilled_rule"]["section"] == "timing"
+    assert fb["updated_rule_ids"] == ["seed_3"]
+
+    playbook = engine.get_playbook(rel_id)
+    assert any("工作日晚上" in r["content"] for r in playbook)
+    seed_3 = next(r for r in playbook if r["id"] == "seed_3")
+    assert seed_3["harmful"] == 1

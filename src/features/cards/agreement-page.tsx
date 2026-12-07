@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { useApp } from "../../app/provider";
 import { requireClient, invoke } from "../../lib/api";
+import { useSpaces } from "../spaces/service";
 import { DogcatScene } from "../../components/brand/dogcat";
 import { BrandIllustration } from "../../components/brand/assets";
 import { PageIntro } from "../../components/page-primitives";
@@ -38,6 +39,8 @@ type Agreement = {
 export function AgreementsPage() {
   const { id = "" } = useParams();
   const { user } = useApp();
+  const { spaces } = useSpaces();
+  const isCompanion = !!spaces.find((s) => s.id === id)?.is_companion;
   const cache = useQueryClient();
   const [filter, setFilter] = useState("ongoing");
   const [busy, setBusy] = useState(false);
@@ -147,8 +150,12 @@ export function AgreementsPage() {
     <div className="agreements-page">
       <PageIntro
         kicker="OUR LITTLE PLANS"
-        title="我们的约定"
-        description="来自双方同意的小邀请，以及正式协商确认的方案。"
+        title={isCompanion ? "一起决定" : "我们的约定"}
+        description={
+          isCompanion
+            ? "和 Mango 互相发出的小邀请，都会留在这里陪你完成。"
+            : "来自双方同意的小邀请，以及正式协商确认的方案。"
+        }
         to={"/spaces/" + id}
         back="回到空间"
       />
@@ -182,7 +189,7 @@ export function AgreementsPage() {
       </div>
       <div className="section-heading">
         <h2>一起完成</h2>
-        <small>状态以双方确认规则为准</small>
+        <small>{isCompanion ? "完成后直接勾选即可" : "状态以双方确认规则为准"}</small>
       </div>
       <div className="segmented">
         {[
@@ -214,7 +221,9 @@ export function AgreementsPage() {
           <BrandIllustration name="empty-space" />
           <h3>暂时没有这类约定</h3>
           <p>
-            双方同意的小邀请和协商提案会逐渐出现在这里；心里话不会进入约定。
+            {isCompanion
+              ? "向 Mango 发出小邀请，或接受 Mango 的邀请后，都会出现在这里；心里话不会进入约定。"
+              : "双方同意的小邀请和协商提案会逐渐出现在这里；心里话不会进入约定。"}
           </p>
         </div>
       )}
@@ -256,7 +265,7 @@ export function AgreementsPage() {
                       </span>
                       {agreement.mine === null ? (
                         <span className="pill muted">身份待确认</span>
-                      ) : agreement.origin === "card" ? (
+                      ) : agreement.origin === "card" && !isCompanion ? (
                         <>
                           <span
                             className={
@@ -291,7 +300,9 @@ export function AgreementsPage() {
       <div className="card about-completion">
         <h3>关于完成状态</h3>
         <p>
-          小邀请需要两个人分别标记完成；协商方案经双方同意后，会作为已达成的约定留在这里。
+          {isCompanion
+            ? "向 Mango 发出或接受小邀请后，会作为小约定留在这里，完成后直接勾选即可。"
+            : "小邀请需要两个人分别标记完成；协商方案经双方同意后，会作为已达成的约定留在这里。"}
           {""}
         </p>
       </div>
@@ -299,9 +310,11 @@ export function AgreementsPage() {
         <Link className="button outline" to={"/spaces/" + id + "/cards"}>
           去心意卡
         </Link>
-        <Link className="button outline" to={"/spaces/" + id + "/negotiations"}>
-          去一起商量
-        </Link>
+        {!isCompanion && (
+          <Link className="button outline" to={"/spaces/" + id + "/negotiations"}>
+            去一起商量
+          </Link>
+        )}
       </div>
     </div>
   );

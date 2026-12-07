@@ -1,22 +1,48 @@
 import { memo } from "react";
 import { Markdown } from "./markdown";
+import {
+  AssistantDraftSlips,
+  AssistantThoughtBlock,
+  hasVisibleThought,
+} from "./insight-panel";
+import type { ChatInsight } from "../../../lib/agent-client";
 
-/** 单条消息：用户 = 鼠尾草绿气泡右对齐；Mango = 暖纸色气泡左对齐。 */
+/** 单条消息：用户 = 鼠尾草绿气泡右对齐；Mango = 暖纸色气泡左对齐（左上角可折叠思考/参考来源）。 */
 export const MessageBubble = memo(function MessageBubble({
+  messageId,
   role,
   content,
   pending,
+  insight,
+  relationshipId,
 }: {
+  messageId?: string;
   role: "user" | "assistant";
   content: string;
   pending?: boolean;
+  insight?: ChatInsight;
+  relationshipId?: string;
 }) {
+  const showThought = role === "assistant" && hasVisibleThought(insight);
+  const showDrafts =
+    role === "assistant" && !!insight && insight.draftActions.length > 0;
   return (
     <article
-      className={`chat-message chat-${role}${pending ? " is-pending" : ""}`}
+      className={`chat-message chat-${role}${pending ? " is-pending" : ""}${
+        showThought ? " has-thought" : ""
+      }`}
     >
+      {showThought && insight && <AssistantThoughtBlock insight={insight} />}
       <div className="chat-bubble">
         <Markdown text={content} />
+        {showDrafts && insight && (
+          <AssistantDraftSlips
+            drafts={insight.draftActions}
+            messageId={messageId}
+            draftStates={insight.draftStates}
+            relationshipId={relationshipId}
+          />
+        )}
       </div>
     </article>
   );

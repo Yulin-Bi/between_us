@@ -425,7 +425,11 @@ export function PersonalHub() {
                 </header>
                 <h3>{item.title || "一个小建议"}</h3>
                 <p className="space-advice-content">{item.advice}</p>
-                <AdviceFeedback adviceId={item.id} />
+                <AdviceFeedback
+                  adviceId={item.id}
+                  relationshipId={item.relationship_id}
+                  suggestionText={item.advice}
+                />
               </article>
             ))}
           </div>

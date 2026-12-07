@@ -857,3 +857,319 @@
     padding-inline: 15px;
   }
 }
+
+/* Assistant top-left collapsible thinking/reference trace & integrated draft slip */
+.chat-stream-page .chat-assistant.has-thought {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.chat-thought {
+  max-width: 100%;
+  color: var(--secondary);
+  font-size: var(--text-12);
+  line-height: 1.55;
+}
+.chat-thought.is-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 2px 2px;
+}
+.chat-thought-dot.is-pulsing {
+  animation: chat-thought-pulse 1.2s ease-in-out infinite;
+}
+@keyframes chat-thought-pulse {
+  0%, 100% {
+    opacity: 0.32;
+    transform: scale(0.88);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+}
+.chat-thought > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 2px 2px;
+  border-radius: var(--radius-8);
+  color: var(--secondary);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  transition: color 160ms ease;
+}
+.chat-thought > summary::-webkit-details-marker {
+  display: none;
+}
+.chat-thought > summary:hover {
+  color: var(--text);
+}
+.chat-thought-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0.72;
+  flex: 0 0 auto;
+}
+.chat-thought-label {
+  font-size: var(--text-12);
+  letter-spacing: 0.01em;
+}
+.chat-thought-chevron {
+  display: inline-flex;
+  align-items: center;
+  opacity: 0.6;
+  transition: transform 180ms ease;
+}
+.chat-thought[open] .chat-thought-chevron {
+  transform: rotate(90deg);
+}
+.chat-thought-trace {
+  margin: 4px 0 2px 5px;
+  padding: 4px 0 4px 12px;
+  border-left: 2px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--secondary);
+  font-size: var(--text-12);
+}
+.chat-message .chat-thought-line {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  font-size: var(--text-12);
+  line-height: 1.6;
+  color: var(--text);
+  opacity: 0.86;
+}
+.chat-thought-key {
+  font-size: var(--text-12);
+  font-weight: 600;
+  line-height: 1.6;
+  color: var(--secondary);
+  flex: 0 0 auto;
+}
+.chat-thought-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.chat-thought-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.chat-message .chat-thought-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: var(--text-12);
+  line-height: 1.6;
+  color: var(--text);
+  opacity: 0.86;
+}
+.chat-message .chat-thought-list li em {
+  font-style: normal;
+  flex: 0 0 auto;
+  font-size: var(--text-12);
+  line-height: 1.6;
+  color: var(--accent);
+  font-weight: 500;
+}
+
+/* Integrated editorial stationery draft slip inside assistant bubble */
+.chat-draft-list {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.chat-draft-slip {
+  padding: 12px 14px;
+  border-radius: var(--radius-12);
+  border: 1px solid var(--line-soft);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.chat-draft-slip.is-saved {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  background: var(--tint);
+  border-color: transparent;
+}
+.chat-draft-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.chat-draft-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--tint);
+  font-size: var(--text-11);
+  font-weight: 600;
+  color: var(--accent);
+  flex: 0 0 auto;
+}
+.chat-draft-title {
+  font-size: var(--text-14);
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.45;
+}
+.chat-message .chat-draft-detail {
+  margin: 0;
+  white-space: pre-line;
+  font-size: var(--text-13);
+  line-height: 1.55;
+  color: var(--secondary);
+}
+.chat-draft-footer {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 4px;
+}
+.chat-draft-confirm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--text-12);
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 150ms ease, transform 150ms ease;
+}
+.chat-draft-confirm:hover:not(:disabled) {
+  opacity: 0.92;
+}
+.chat-draft-confirm:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.chat-draft-confirm:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.chat-draft-dismiss {
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--secondary);
+  font-size: var(--text-12);
+  cursor: pointer;
+  transition: color 150ms ease;
+}
+.chat-draft-dismiss:hover:not(:disabled) {
+  color: var(--text);
+}
+.chat-draft-error {
+  margin: 2px 0 0;
+  font-size: var(--text-12);
+  color: var(--danger);
+}
+
+/* Dark mode harmony for warm paper assistant bubbles, thinking trace & draft slips */
+:root[data-theme="dark"] .chat-stream-page .chat-assistant .chat-bubble {
+  border-color: rgba(236, 237, 228, 0.12);
+}
+:root[data-theme="dark"] .chat-thought-dot {
+  opacity: 0.85;
+}
+:root[data-theme="dark"] .chat-thought-trace {
+  border-left-color: rgba(175, 209, 183, 0.24);
+}
+:root[data-theme="dark"] .chat-draft-list {
+  border-top-color: rgba(236, 237, 228, 0.14);
+}
+:root[data-theme="dark"] .chat-draft-slip {
+  background: #302d24;
+  border-color: rgba(236, 237, 228, 0.13);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+:root[data-theme="dark"] .chat-draft-slip.is-saved {
+  background: rgba(175, 209, 183, 0.13);
+  border-color: rgba(175, 209, 183, 0.24);
+  box-shadow: none;
+}
+:root[data-theme="dark"] .chat-draft-tag {
+  background: rgba(175, 209, 183, 0.16);
+  color: #cbe5d0;
+}
+:root[data-theme="dark"] .chat-message .chat-draft-detail,
+:root[data-theme="dark"] .chat-draft-dismiss {
+  color: #c9cec0;
+}
+:root[data-theme="dark"] .chat-draft-dismiss:hover:not(:disabled) {
+  color: var(--text);
+}
+:root[data-theme="dark"] .chat-stream-page .chat-suggests button {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(175, 209, 183, 0.2);
+  color: var(--text);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .chat-stream-page .chat-assistant .chat-bubble {
+    border-color: rgba(236, 237, 228, 0.12);
+  }
+  :root:not([data-theme="light"]) .chat-thought-dot {
+    opacity: 0.85;
+  }
+  :root:not([data-theme="light"]) .chat-thought-trace {
+    border-left-color: rgba(175, 209, 183, 0.24);
+  }
+  :root:not([data-theme="light"]) .chat-draft-list {
+    border-top-color: rgba(236, 237, 228, 0.14);
+  }
+  :root:not([data-theme="light"]) .chat-draft-slip {
+    background: #302d24;
+    border-color: rgba(236, 237, 228, 0.13);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  }
+  :root:not([data-theme="light"]) .chat-draft-slip.is-saved {
+    background: rgba(175, 209, 183, 0.13);
+    border-color: rgba(175, 209, 183, 0.24);
+    box-shadow: none;
+  }
+  :root:not([data-theme="light"]) .chat-draft-tag {
+    background: rgba(175, 209, 183, 0.16);
+    color: #cbe5d0;
+  }
+  :root:not([data-theme="light"]) .chat-message .chat-draft-detail,
+  :root:not([data-theme="light"]) .chat-draft-dismiss {
+    color: #c9cec0;
+  }
+  :root:not([data-theme="light"]) .chat-draft-dismiss:hover:not(:disabled) {
+    color: var(--text);
+  }
+  :root:not([data-theme="light"]) .chat-stream-page .chat-suggests button {
+    background: rgba(255, 255, 255, 0.04);
+    border-color: rgba(175, 209, 183, 0.2);
+    color: var(--text);
+  }
+}

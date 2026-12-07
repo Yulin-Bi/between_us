@@ -7,6 +7,7 @@ import {
 } from "react";
 import { Icon } from "../../../components/ui/icons";
 import type { ChatStatus } from "./use-chat-stream";
+import type { ChatInsight } from "../../../lib/agent-client";
 import { MessageBubble } from "./message-bubble";
 import { StreamingIndicator } from "./streaming-indicator";
 import { Markdown } from "./markdown";
@@ -16,6 +17,7 @@ export type HistoryMessage = {
   role: "user" | "assistant";
   content: string;
   created_at: string;
+  insight?: ChatInsight;
 };
 
 /**
@@ -29,19 +31,27 @@ export type HistoryMessage = {
 export function MessageList({
   messages,
   status,
+  statusText,
+  consultedSteps,
   pendingText,
   streamText,
   notice,
   empty,
   conversationId,
+  relationshipId,
+  insightsByMessageId,
 }: {
   messages: HistoryMessage[];
   status: ChatStatus;
+  statusText?: string;
+  consultedSteps?: string[];
   pendingText: string;
   streamText: string;
   notice?: ReactNode;
   empty?: ReactNode;
   conversationId?: string;
+  relationshipId?: string;
+  insightsByMessageId?: Record<string, ChatInsight>;
 }) {
   const listRef = useRef<HTMLElement>(null);
   const atBottomRef = useRef(true);
@@ -132,13 +142,18 @@ export function MessageList({
     status === "submitted" ||
     status === "streaming" ||
     ((status === "error" || status === "stopped") && !!streamText);
+  const liveThoughtLabel = statusText
+    ? statusText
+    : consultedSteps && consultedSteps.length > 0
+      ? `已查阅 ${consultedSteps.join("、")}`
+      : "";
   const hasEmpty = !messages.length && !!empty;
 
   return (
     <>
       <p className="sr-only" role="status" aria-live="polite">
         {status === "submitted"
-          ? "Mango 正在思考"
+          ? statusText || "Mango 正在思考"
           : status === "streaming"
             ? "Mango 正在回复"
             : status === "error"
@@ -157,8 +172,15 @@ export function MessageList({
         {messages.map((message) => (
           <MessageBubble
             key={message.id}
+            messageId={message.id}
             role={message.role}
             content={message.content}
+            insight={
+              message.role === "assistant"
+                ? (insightsByMessageId?.[message.id] ?? message.insight)
+                : undefined
+            }
+            relationshipId={relationshipId}
           />
         ))}
         {showPendingUser && (
@@ -167,9 +189,22 @@ export function MessageList({
         {showLive && (
           <article
             className={`chat-message chat-assistant is-live${
-              status === "streaming" && streamText ? " is-streaming" : ""
-            }`}
+              liveThoughtLabel ? " has-thought" : ""
+            }${status === "streaming" && streamText ? " is-streaming" : ""}`}
           >
+            {liveThoughtLabel && (
+              <div
+                className="chat-thought is-live"
+                role="status"
+                aria-live="polite"
+              >
+                <span
+                  className={`chat-thought-dot${statusText ? " is-pulsing" : ""}`}
+                  aria-hidden="true"
+                />
+                <span className="chat-thought-label">{liveThoughtLabel}</span>
+              </div>
+            )}
             <div className="chat-bubble">
               {streamText ? (
                 <Markdown text={streamText} streaming />

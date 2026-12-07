@@ -4,13 +4,19 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
+import { parseChatInsight } from "../../lib/agent-client";
 import { useConfirm } from "../../components/confirmation";
 import { Icon } from "../../components/ui/icons";
 import { Loading } from "../../components/ui/loading";
 import { BrandIllustration } from "../../components/brand/assets";
 import { PageHeader } from "../../components/page-primitives";
+import { useSpaces } from "../spaces/service";
 import { compareMessages } from "./message-order";
-import { useChatStream, type ChatFinish } from "./chat/use-chat-stream";
+import {
+  useChatStream,
+  type ChatFinish,
+  type ChatInsight,
+} from "./chat/use-chat-stream";
 import { MessageList, type HistoryMessage } from "./chat/message-list";
 import { ChatComposer } from "./chat/chat-composer";
 import { ChatHistorySheet } from "./chat/history-sheet";
@@ -38,6 +44,9 @@ function readableError(error: unknown, fallback: string) {
 export function Assistant() {
   const { id = "" } = useParams();
   const { user } = useApp();
+  const { spaces } = useSpaces();
+  const space = spaces.find((s) => s.id === id);
+  const isCompanion = !!space?.is_companion;
   const client = useQueryClient();
   const confirm = useConfirm();
   const [message, setMessage] = useState("");
@@ -48,6 +57,9 @@ export function Assistant() {
   const [historyError, setHistoryError] = useState("");
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deletingAll, setDeletingAll] = useState(false);
+  const [insightsByMessageId, setInsightsByMessageId] = useState<
+    Record<string, ChatInsight>
+  >({});
   // 让整页进入“视口高度”模式：只有消息区滚动，输入条不再悬浮遮挡。
   useLayoutEffect(() => {
     const frame = document.querySelector(".app-frame");
@@ -72,7 +84,7 @@ export function Assistant() {
     queryFn: async () => {
       const { data, error } = await requireClient()
         .from("agent_messages")
-        .select("id,role,content,created_at")
+        .select("id,role,content,created_at,metadata")
         .eq("thread_id", activeThreadId!)
         .eq("owner_id", user!)
         .eq("relationship_id", id)
@@ -86,9 +98,20 @@ export function Assistant() {
             role: z.enum(["user", "assistant"]),
             content: z.string(),
             created_at: z.string(),
+            metadata: z.unknown().optional(),
           }),
         )
         .parse(data)
+        .map((row) => ({
+          id: row.id,
+          role: row.role,
+          content: row.content,
+          created_at: row.created_at,
+          insight:
+            row.role === "assistant"
+              ? parseChatInsight(row.metadata)
+              : undefined,
+        }))
         .sort(compareMessages);
     },
   });
@@ -101,6 +124,11 @@ export function Assistant() {
     setSelectedThreadId(result.threadId);
     const targetKey = ["chat-messages", user, id, result.threadId];
     const created = new Date().toISOString();
+    const assistantId = result.assistantMessageId ?? localId();
+    if (result.insight) {
+      const captured = result.insight;
+      setInsightsByMessageId((prev) => ({ ...prev, [assistantId]: captured }));
+    }
     // 先把这一轮写进缓存，再后台刷新；否则 done 到 REST 返回之间，
     // 界面会先清空、再让回复“闪回来”。
     client.setQueryData<HistoryMessage[]>(targetKey, (previous) => {
@@ -121,7 +149,7 @@ export function Assistant() {
           created_at: created,
         },
         {
-          id: result.assistantMessageId ?? localId(),
+          id: assistantId,
           role: "assistant" as const,
           content: result.answer,
           created_at: created,
@@ -314,18 +342,22 @@ export function Assistant() {
       </div>
       <PageHeader
         className="chat-heading"
-        kicker="PRIVATE ASSISTANT"
-        title="私人助手"
+        kicker={isCompanion ? "MANGO COMPANION" : "PRIVATE ASSISTANT"}
+        title={isCompanion ? "和 Mango 聊聊" : "私人助手"}
       />
 
       <MessageList
         messages={messages}
         status={stream.status}
+        statusText={stream.statusText}
+        consultedSteps={stream.consultedSteps}
         pendingText={stream.pendingText}
         streamText={stream.streamText}
         notice={notice}
         empty={empty}
         conversationId={activeThreadId ?? "new"}
+        relationshipId={id}
+        insightsByMessageId={insightsByMessageId}
       />
 
       <ChatComposer

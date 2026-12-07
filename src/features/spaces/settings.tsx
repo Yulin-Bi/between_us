@@ -44,7 +44,8 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
       setAdviceBusy(false);
     }
   };
-  const needsInvite = summary.data?.members === 1;
+  const isCompanion = !!space?.is_companion;
+  const needsInvite = !isCompanion && summary.data?.members === 1;
   if (loading) return <Loading label="正在读取空间" />;
   if (error || !space)
     return (
@@ -206,7 +207,7 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
             title="Mango 权限"
             description="私人分析与关系建议分别管理"
           />
-          {<Leave id={id} />}
+          {!isCompanion && <Leave id={id} />}
         </>
       )}
     </div>

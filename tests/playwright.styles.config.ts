@@ -20,6 +20,7 @@ export default defineConfig({
     env: {
       VITE_SUPABASE_URL: "http://127.0.0.1:54321",
       VITE_SUPABASE_PUBLISHABLE_KEY: "local-style-fixture",
+      VITE_AGENT_SERVER_URL: "",
     },
     reuseExistingServer: false,
   },

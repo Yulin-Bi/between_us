@@ -3,7 +3,7 @@ import ts from "typescript-eslint";
 import globals from "globals";
 import hooks from "eslint-plugin-react-hooks";
 export default ts.config(
-  { ignores: ["**/dist/**", "node_modules/**", ".tmp-build/**", "android/**/build/**", "android/app/src/main/assets/**", "supabase/functions/**", ".agents/**", "src/components/glass/vendor/**", "scripts/visual-compare/**"] },
+  { ignores: ["**/dist/**", "node_modules/**", ".tmp-build/**", "android/**/build/**", "android/app/src/main/assets/**", "supabase/functions/**", ".agents/**", "src/components/glass/vendor/**", "scripts/visual-compare/**", "openjiuwen-competition/**", "ui-compare/**", "agent-server/**"] },
   js.configs.recommended,
   ...ts.configs.recommended,
   {

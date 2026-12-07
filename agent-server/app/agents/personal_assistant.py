@@ -1,0 +1,446 @@
+"""Personal Assistant powered by openJiuwen ReActAgent + ContextEngine + PrivacyFirewallRail."""
+
+from __future__ import annotations
+
+import asyncio
+from contextlib import suppress
+import logging
+import re
+from dataclasses import dataclass, field
+from typing import Any, AsyncIterator
+
+from openjiuwen.core.context_engine import (
+    DialogueCompressorConfig,
+    TiktokenCounter,
+)
+from openjiuwen.core.foundation.llm import AssistantMessage, UserMessage
+from openjiuwen.core.foundation.tool import tool
+from openjiuwen.core.runner import Runner
+from openjiuwen.core.single_agent import (
+    AgentCard,
+    ReActAgent,
+    ReActAgentConfig,
+    create_agent_session,
+)
+
+from app.auth import SupabaseBridge
+from app.config import Settings
+from app.llm import build_model_configs
+from app.memory.dual_domain import DualDomainMemoryService, RecalledMemory
+from app.rails.privacy_firewall import PrivacyFirewallRail, audit_private_disclosure
+
+logger = logging.getLogger(__name__)
+
+_SYSTEM_PROMPT_TEMPLATE = """你是「知间（between us）」里的陪伴助手 Mango，像一个懂分寸、真诚、松弛的好朋友，陪当前用户聊日常、理情绪、看生活节奏或这段关系里的事。
+
+说话风格（非常重要）：
+1. 像真人自然聊天一样说话：温和、接地气、有温度、有呼吸感；不要像客服、心理咨询报告或工作汇报那样动辄分点列「1. 2. 3.」「我的一点观察：」「严格来说……」。
+2. 简洁聚焦：平时聊天用 2–4 句或一两小段自然回应就行，别把每条备忘都逐条念出来；只有用户明确要列清单、做计划或看完整汇总时，才分条展示。
+3. 顺着上下文聊，绝不重复：前几轮已经说过的备忘、判断或建议不要再复述一遍，直接接住用户当下这句话往下聊；如果用户反馈你太死板或太啰嗦，立刻自然接住并放轻松，别把刚才的话换个说法再背一遍。
+4. 工具调用克制且静默：
+   - 只有在确实需要查阅最新记录（用户问起备忘/情绪/约定，或开场首次需要了解近况）时才调用只读工具；普通闲聊或顺着上一轮继续聊时直接回应，不要反复重查工具。
+   - 需要调用工具时，直接发起工具调用且正文输出保持完全为空（不要先写「我先帮你看看」「好的让我翻一下」之类的过渡文字）。
+   - 查到空记录时自然带过或只聊有内容的线索，不要逐项汇报「某某记录是空的」。
+   - 只有用户明确表达想记待办或起草心意卡时，再调用 `draft_action_suggestion`（只生成草案，不直接写库）。
+5. 严守双域隐私边界：
+   - 仅使用当前用户已授权的个人记录与双方共同约定，绝不臆测或杜撰对方未公开的私人内容。
+   - 绝不输出任何 UUID、系统内部字段名（如 authorization_snapshot / memory_snapshot）。
+
+【按相关性召回的记忆上下文（仅供参考，不必强行提及）】
+{memory_block}
+"""
+
+
+_SOLO_SYSTEM_PROMPT_TEMPLATE = """你是「知间（between us）」里的个人陪伴助手 Mango，像一个真诚、松弛、懂分寸的朋友，陪用户聊日常、理思绪和生活节奏。
+当前处于纯个人空间，与任何双人关系空间完全隔离：
+1. 像真人聊天一样自然、温暖、简洁（一般 2–4 句即可），不说教、不写汇报式长清单（除非用户要求列计划）。
+2. 顺着上下文接话，绝不复述上一轮已经说过的内容。
+3. 仅在需要最新备忘时静默调用 `read_my_memos`（调用时不要输出过渡文字）；用户明确要记待办时调用 `draft_action_suggestion`（kind 固定为 todo）。
+4. 绝不提及任何双人关系空间数据，绝不输出 UUID 或系统内部字段名。
+
+【按相关性召回的个人记忆上下文（仅供参考，不必强行提及）】
+{memory_block}
+"""
+
+
+@dataclass
+class PersonalChatResult:
+    answer: str
+    recalled_memories: list[dict[str, Any]] = field(default_factory=list)
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    draft_actions: list[dict[str, Any]] = field(default_factory=list)
+    privacy_audit: dict[str, Any] = field(default_factory=dict)
+    context_stats: dict[str, Any] = field(default_factory=dict)
+
+
+def _clean_draft_text(text: str, *, single_line: bool = False) -> str:
+    cleaned = re.sub(r"\\r\\n|\\n", "\n", text or "")
+    cleaned = cleaned.replace("\\t", " ").replace("\r\n", "\n")
+    if single_line:
+        cleaned = re.sub(r"\s+", " ", cleaned)
+    else:
+        cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
+
+
+def _format_memories(memories: list[RecalledMemory]) -> str:
+    if not memories:
+        return "（当前会话未注入额外长期记忆）"
+    lines: list[str] = []
+    for m in memories:
+        label = {
+            "personal_preference": "用户偏好",
+            "personal_inferred": "个人长期画像",
+            "personal_ltm": "个人语义记忆",
+            "shared_fact": "关系共同记忆",
+            "shared_ltm": "关系语义记忆",
+        }.get(m.domain, m.domain)
+        lines.append(f"- [{label} | 相关度 {m.score:.2f}] {m.content}")
+    return "\n".join(lines)
+
+
+class PersonalAssistantEngine:
+    """Runs 知间's Personal Assistant on openJiuwen ReActAgent + ContextEngine + PrivacyFirewallRail."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        supabase: SupabaseBridge,
+        memory_service: DualDomainMemoryService,
+    ) -> None:
+        self._settings = settings
+        self._supabase = supabase
+        self._memory = memory_service
+
+    async def stream_turn(
+        self,
+        *,
+        user_id: str,
+        access_token: str,
+        relationship_id: str | None = None,
+        session_id: str,
+        message: str,
+        history: list[dict[str, Any]],
+        confirmed_memories: list[dict[str, Any]],
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Stream live tool status updates and token deltas from openJiuwen ReActAgent.stream()."""
+        is_solo = relationship_id is None
+        # 1. Query-aware memory recall (solo = personal domain only; space = personal + shared)
+        recalled = await self._memory.recall_for_chat(
+            query=message,
+            user_id=user_id,
+            relationship_id=relationship_id,
+            confirmed_memories=confirmed_memories,
+            top_k=6,
+        )
+        memory_block = _format_memories(recalled)
+        template = _SOLO_SYSTEM_PROMPT_TEMPLATE if is_solo else _SYSTEM_PROMPT_TEMPLATE
+        system_prompt = template.format(memory_block=memory_block)
+
+        # 2. Prepare DialogueCompressor config & historical messages for ReActAgent's ContextEngine
+        client_cfg, req_cfg = build_model_configs(self._settings)
+        compressor_cfg = DialogueCompressorConfig(
+            tokens_threshold=6000,
+            keep_last_round=True,
+            compression_target_tokens=1200,
+            model=req_cfg,
+            model_client=client_cfg,
+        )
+        history_msgs = []
+        for turn in history:
+            role = str(turn.get("role") or "")
+            content = str(turn.get("content") or "").strip()
+            if not content:
+                continue
+            if role == "user":
+                history_msgs.append(UserMessage(content=content))
+            elif role == "assistant":
+                history_msgs.append(AssistantMessage(content=content))
+
+        # 3. Define RLS-scoped read & confirmation-gated draft tools for this request
+        tool_traces: list[dict[str, Any]] = []
+        draft_actions: list[dict[str, Any]] = []
+        event_queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+        supabase = self._supabase
+
+        @tool(
+            name=f"read_my_memos_{session_id[:8]}",
+            description="读取当前用户自己的最近个人备忘和待办（仅限本人数据，受 RLS 保护）。",
+        )
+        async def read_my_memos(limit: int = 8) -> dict[str, Any]:
+            event_queue.put_nowait(("status", "正在查阅近期备忘…"))
+            safe_limit = max(1, min(int(limit), 15))
+            rows = await supabase.select_as_user(
+                access_token,
+                "personal_items",
+                {
+                    "select": "id,kind,content,due_at,completed_at,created_at",
+                    "order": "created_at.desc",
+                    "limit": str(safe_limit),
+                },
+            )
+            tool_traces.append({"tool": "read_my_memos", "count": len(rows)})
+            return {"items": rows}
+
+        @tool(
+            name=f"read_my_emotions_{session_id[:8]}",
+            description="读取当前用户在这个关系空间里写下的最近情绪记录（仅本人可见）。",
+        )
+        async def read_my_emotions(limit: int = 6) -> dict[str, Any]:
+            event_queue.put_nowait(("status", "正在查阅情绪记录…"))
+            safe_limit = max(1, min(int(limit), 12))
+            rows = await supabase.select_as_user(
+                access_token,
+                "private_notes",
+                {
+                    "select": "content,mood,created_at",
+                    "relationship_id": f"eq.{relationship_id}",
+                    "order": "created_at.desc",
+                    "limit": str(safe_limit),
+                },
+            )
+            tool_traces.append({"tool": "read_my_emotions", "count": len(rows)})
+            return {"notes": rows}
+
+        @tool(
+            name=f"read_shared_agreements_{session_id[:8]}",
+            description="读取当前空间中已确认的小约定与进行中事项（含心意卡接受的小约定）。",
+        )
+        async def read_shared_agreements(limit: int = 8) -> dict[str, Any]:
+            event_queue.put_nowait(("status", "正在查阅小约定…"))
+            safe_limit = max(1, min(int(limit), 15))
+            tasks = await supabase.select_as_user(
+                access_token,
+                "shared_tasks",
+                {
+                    "select": "title,status,created_at",
+                    "relationship_id": f"eq.{relationship_id}",
+                    "order": "created_at.desc",
+                    "limit": str(safe_limit),
+                },
+            )
+            light = await supabase.select_as_user(
+                access_token,
+                "lightweight_agreements",
+                {
+                    "select": "title,sender_done,recipient_done,created_at",
+                    "relationship_id": f"eq.{relationship_id}",
+                    "order": "created_at.desc",
+                    "limit": str(safe_limit),
+                },
+            )
+            merged = [
+                *tasks,
+                *[
+                    {
+                        "title": row.get("title"),
+                        "status": "done"
+                        if row.get("sender_done") and row.get("recipient_done")
+                        else "open",
+                        "created_at": row.get("created_at"),
+                    }
+                    for row in light
+                ],
+            ]
+            tool_traces.append({"tool": "read_shared_agreements", "count": len(merged)})
+            return {"agreements": merged[:safe_limit]}
+
+        @tool(
+            name=f"draft_action_suggestion_{session_id[:8]}",
+            description=(
+                "为用户生成一条待确认的个人待办草案（kind 固定为 todo），不会直接写入数据库，需用户确认。title 为简短标题，detail 为纯文本补充说明，不要包含 \\n 转义符。"
+                if is_solo
+                else "为用户生成一条待确认的行动草案（kind 可选 todo 或 wish_card），不会直接写入数据库，需用户确认。title 为简短标题，detail 为纯文本补充说明，不要包含 \\n 转义符。"
+            ),
+        )
+        async def draft_action_suggestion(
+            kind: str, title: str, detail: str = ""
+        ) -> dict[str, Any]:
+            resolved_kind = "todo" if is_solo else (kind if kind in ("todo", "wish_card") else "todo")
+            event_queue.put_nowait(
+                (
+                    "status",
+                    "正在起草心意卡草案…" if resolved_kind == "wish_card" else "正在整理待办草案…",
+                )
+            )
+            draft = {
+                "kind": resolved_kind,
+                "title": _clean_draft_text(title, single_line=True)[:80],
+                "detail": _clean_draft_text(detail, single_line=False)[:300],
+                "requires_confirmation": True,
+            }
+            draft_actions.append(draft)
+            tool_traces.append({"tool": "draft_action_suggestion", "kind": draft["kind"]})
+            return {"draft_created": True, "draft": draft}
+
+        tools = (
+            [read_my_memos, draft_action_suggestion]
+            if is_solo
+            else [
+                read_my_memos,
+                read_my_emotions,
+                read_shared_agreements,
+                draft_action_suggestion,
+            ]
+        )
+
+        # 4. Instantiate openJiuwen ReActAgent with ContextEngine + PrivacyFirewallRail
+        agent_id = f"zhijian_personal_{session_id[:12]}"
+        agent = ReActAgent(
+            card=AgentCard(
+                id=agent_id,
+                name="zhijian_personal_assistant",
+                description="知间隐私守护型私人陪伴与关系整理助手",
+            )
+        )
+        agent_session = create_agent_session(session_id=session_id, card=agent.card)
+        prompt_template = [{"role": "system", "content": system_prompt}]
+
+        agent.configure(
+            ReActAgentConfig()
+            .configure_model_client(
+                provider=self._settings.llm_provider,
+                api_key=self._settings.llm_api_key,
+                api_base=self._settings.llm_api_base,
+                model_name=self._settings.llm_model,
+                verify_ssl=self._settings.llm_verify_ssl,
+            )
+            .configure_prompt_template(prompt_template)
+            .configure_max_iterations(4)
+            .configure_context_engine(
+                max_context_message_num=60,
+                default_window_round_num=12,
+            )
+            .configure_context_processors([("DialogueCompressor", compressor_cfg)])
+        )
+
+        # Seed conversation history directly into ReActAgent's own ContextEngine so
+        # _init_context(session) reuses the pre-populated ModelContext across turns.
+        await agent.context_engine.create_context(
+            session=agent_session,
+            processors=[("DialogueCompressor", compressor_cfg)],
+            history_messages=history_msgs,
+            token_counter=TiktokenCounter("gpt-4"),
+        )
+
+        registered_tool_ids: list[str] = []
+        for fn_tool in tools:
+            Runner.resource_mgr.add_tool(fn_tool)
+            agent.ability_manager.add(fn_tool.card)
+            registered_tool_ids.append(fn_tool.card.id)
+
+        privacy_rail = PrivacyFirewallRail(block_attribution=False)
+        await agent.register_rail(privacy_rail)
+
+        async def _produce() -> None:
+            try:
+                async for chunk in agent.stream(
+                    {"query": message, "conversation_id": session_id},
+                    session=agent_session,
+                ):
+                    await event_queue.put(("chunk", chunk))
+                await event_queue.put(("end", None))
+            except BaseException as exc:  # noqa: BLE001
+                await event_queue.put(("error", exc))
+
+        producer = asyncio.create_task(_produce())
+        current_iter_parts: list[str] = []
+        final_answer = ""
+
+        try:
+            while True:
+                kind, payload = await event_queue.get()
+                if kind == "status":
+                    if current_iter_parts:
+                        current_iter_parts.clear()
+                        yield {"type": "reset"}
+                    yield {"type": "status", "text": str(payload)}
+                elif kind == "chunk":
+                    chunk_type = getattr(payload, "type", None)
+                    chunk_payload = getattr(payload, "payload", None) or {}
+                    if chunk_type == "llm_output":
+                        text = chunk_payload.get("content")
+                        if isinstance(text, str) and text:
+                            current_iter_parts.append(text)
+                            yield {"type": "delta", "text": text}
+                    elif chunk_type == "answer":
+                        out = chunk_payload.get("output")
+                        if isinstance(out, str) and out.strip():
+                            final_answer = out.strip()
+                elif kind == "error":
+                    raise payload
+                elif kind == "end":
+                    break
+        finally:
+            if not producer.done():
+                producer.cancel()
+            with suppress(BaseException):
+                await producer
+            for tid in registered_tool_ids:
+                try:
+                    Runner.resource_mgr.remove_tool(tid)
+                except Exception:
+                    pass
+
+        answer = final_answer or "".join(current_iter_parts).strip()
+        if not answer:
+            raise RuntimeError("MODEL_UNAVAILABLE: empty assistant output")
+
+        audit = privacy_rail.last_audit
+        if audit is None:
+            audit = audit_private_disclosure(answer, [], block_attribution=False)
+            if not audit.passed:
+                answer = privacy_rail._fallback_message
+        audit_info = {
+            "passed": audit.passed,
+            "violations": audit.violations,
+        }
+        # Exclude fixed baseline onboarding preferences from UI reference display
+        # (they remain active inside the LLM system prompt above).
+        dynamic_recalled = [
+            m.to_dict() for m in recalled if m.domain != "personal_preference"
+        ]
+        yield {
+            "type": "result",
+            "result": PersonalChatResult(
+                answer=answer,
+                recalled_memories=dynamic_recalled,
+                tool_calls=tool_traces,
+                draft_actions=draft_actions,
+                privacy_audit=audit_info,
+                context_stats={
+                    "mode": "solo" if is_solo else "space",
+                    "history_turns_loaded": len(history_msgs),
+                    "recalled_memory_count": len(dynamic_recalled),
+                    "engine": "openjiuwen.ReActAgent+ContextEngine",
+                    "vector_backend": self._memory.vector_backend,
+                },
+            ),
+        }
+
+    async def run_turn(
+        self,
+        *,
+        user_id: str,
+        access_token: str,
+        relationship_id: str | None = None,
+        session_id: str,
+        message: str,
+        history: list[dict[str, Any]],
+        confirmed_memories: list[dict[str, Any]],
+    ) -> PersonalChatResult:
+        result: PersonalChatResult | None = None
+        async for ev in self.stream_turn(
+            user_id=user_id,
+            access_token=access_token,
+            relationship_id=relationship_id,
+            session_id=session_id,
+            message=message,
+            history=history,
+            confirmed_memories=confirmed_memories,
+        ):
+            if ev.get("type") == "result":
+                result = ev["result"]
+        if result is None:
+            raise RuntimeError("MODEL_UNAVAILABLE: empty assistant result")
+        return result

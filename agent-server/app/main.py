@@ -1,0 +1,494 @@
+"""FastAPI entrypoint for 知间（Between Us）openJiuwen Agent Server."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator
+from uuid import UUID
+
+import openjiuwen
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
+
+from app.agents.advice_engine import FeedbackVote, SelfEvolvingAdviceEngine
+from app.agents.neutral_mediator import NeutralMediatorEngine
+from app.agents.personal_assistant import PersonalAssistantEngine
+from app.agents.recap_engine import CrossDomainRecapEngine
+from app.auth import SupabaseBridge, SupabaseRpcError, extract_bearer_token
+from app.config import Settings, get_settings
+from app.memory.consolidation import MemoryConsolidationService
+from app.memory.dual_domain import DualDomainMemoryService
+
+logger = logging.getLogger(__name__)
+
+
+class PersonalChatRequest(BaseModel):
+    requestId: UUID
+    relationshipId: UUID
+    threadId: UUID | None = None
+    message: str = Field(..., min_length=1, max_length=2000)
+    consent: bool
+
+
+class NegotiationRequest(BaseModel):
+    action: str
+    negotiationId: UUID | None = None
+    relationshipId: UUID | None = None
+    version: int | None = None
+    requestId: UUID | None = None
+    proposalId: UUID | None = None
+    decision: str | None = None
+    topic: str | None = None
+    brief: str | None = None
+    consent: bool | None = None
+    taskId: UUID | None = None
+    status: str | None = None
+    revisionFeedback: str | None = None
+
+
+class MemoryRecallRequest(BaseModel):
+    query: str = Field(..., min_length=1, max_length=1000)
+    relationshipId: UUID
+    confirmedMemories: list[dict[str, Any]] = Field(default_factory=list)
+    topK: int = Field(default=6, ge=1, le=20)
+
+
+class AdviceGenerateRequest(BaseModel):
+    relationshipId: UUID
+    senderPrivateSignals: list[str] = Field(default_factory=list)
+    recipientPreferences: list[str] = Field(default_factory=list)
+    sharedMemories: list[str] = Field(default_factory=list)
+    recentFeedbackSummary: str = ""
+
+
+class AdviceFeedbackRequest(BaseModel):
+    relationshipId: UUID
+    vote: FeedbackVote
+    appliedRuleIds: list[str] = Field(default_factory=list)
+    suggestionText: str = ""
+    reason: str = ""
+
+
+class AppRuntime:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        supabase: SupabaseBridge | None = None,
+        memory: DualDomainMemoryService | None = None,
+        personal_engine: PersonalAssistantEngine | None = None,
+        mediator_engine: NeutralMediatorEngine | None = None,
+        recap_engine: CrossDomainRecapEngine | None = None,
+        advice_engine: SelfEvolvingAdviceEngine | None = None,
+        consolidation_service: MemoryConsolidationService | None = None,
+    ) -> None:
+        self.settings = settings
+        self.supabase = supabase or SupabaseBridge(settings)
+        self.memory = memory or DualDomainMemoryService(settings)
+        self.personal_engine = personal_engine or PersonalAssistantEngine(
+            settings, self.supabase, self.memory
+        )
+        self.mediator_engine = mediator_engine or NeutralMediatorEngine(settings)
+        self.recap_engine = recap_engine or CrossDomainRecapEngine(settings)
+        self.advice_engine = advice_engine or SelfEvolvingAdviceEngine(settings)
+        self.consolidation_service = consolidation_service or MemoryConsolidationService(
+            settings, self.memory
+        )
+
+
+def _sse_frame(payload: dict[str, Any]) -> str:
+    return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
+    settings = runtime_override.settings if runtime_override else get_settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        rt = runtime_override or AppRuntime(settings)
+        app.state.runtime = rt
+        try:
+            await rt.memory.initialize()
+        except Exception as exc:
+            logger.warning("Memory init degraded gracefully: %s", exc)
+        yield
+        if runtime_override is None:
+            await rt.memory.close()
+            await rt.supabase.close()
+
+    app = FastAPI(
+        title="知间 openJiuwen Agent Server",
+        version="0.1.0",
+        lifespan=lifespan,
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origin_list,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.exception_handler(SupabaseRpcError)
+    async def _handle_rpc_error(_req: Request, exc: SupabaseRpcError) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"code": exc.code, "message": exc.message},
+        )
+
+    @app.exception_handler(Exception)
+    async def _handle_unexpected_error(_req: Request, exc: Exception) -> JSONResponse:
+        logger.exception("Unhandled agent-server error")
+        return JSONResponse(
+            status_code=500,
+            content={"code": "INTERNAL_ERROR", "message": "服务暂时不可用，请稍后重试。"},
+        )
+
+    @app.get("/health")
+    async def health(request: Request) -> dict[str, Any]:
+        rt: AppRuntime = request.app.state.runtime
+        return {
+            "status": "ok",
+            "service": "zhijian-agent-server",
+            "openjiuwen_version": getattr(openjiuwen, "__version__", "installed"),
+            "engines": {
+                "personal_assistant": "openjiuwen.ReActAgent+ContextEngine",
+                "neutral_mediator": "openjiuwen.Workflow(neutral-privacy-mediator)",
+                "longitudinal_recap": "openjiuwen.Workflow+TiktokenCounter+Dreaming",
+                "self_evolving_advice": "openjiuwen.ContextEvolver(ACEMemory)+PrivacyFirewallRail",
+                "memory_consolidation": "openjiuwen.Model+MemUpdateChecker",
+                "privacy_firewall": "openjiuwen.AgentRail(PrivacyFirewallRail)",
+                "memory_backend": rt.memory.vector_backend,
+            },
+            "configured": {
+                "supabase": rt.settings.supabase_configured,
+                "llm": rt.settings.llm_configured,
+                "embedding": rt.settings.embedding_configured,
+                "pgvector": rt.settings.pgvector_ready,
+            },
+        }
+
+    @app.post("/v1/personal-agent")
+    async def personal_agent(body: PersonalChatRequest, request: Request) -> StreamingResponse:
+        if body.consent is not True:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "CONSENT_REQUIRED", "message": "需要明确授权后才能使用私人助手。"},
+            )
+        rt: AppRuntime = request.app.state.runtime
+        token = extract_bearer_token(request)
+        user = await rt.supabase.verify_jwt(token)
+
+        req_id = str(body.requestId)
+        rel_id = str(body.relationshipId)
+        claim = await rt.supabase.rpc_as_user(
+            token,
+            "begin_chat_request",
+            {
+                "p_request": req_id,
+                "p_relationship": rel_id,
+                "p_thread": str(body.threadId) if body.threadId else None,
+                "p_message": body.message.strip(),
+            },
+        )
+
+        async def event_stream() -> AsyncIterator[str]:
+            mode = claim.get("mode") or "stream"
+            yield _sse_frame({"type": "mode", "mode": mode})
+
+            if not claim.get("claimed"):
+                status = claim.get("status")
+                if status == "completed" and claim.get("answer"):
+                    yield _sse_frame({"type": "delta", "text": claim["answer"]})
+                    yield _sse_frame(
+                        {
+                            "type": "done",
+                            "status": "completed",
+                            "threadId": claim["threadId"],
+                            "answer": claim["answer"],
+                            "userMessageId": claim["userMessageId"],
+                            "assistantMessageId": claim["assistantMessageId"],
+                            "requestId": req_id,
+                        }
+                    )
+                elif status == "running":
+                    yield _sse_frame({"type": "pending"})
+                else:
+                    yield _sse_frame(
+                        {"type": "error", "code": claim.get("code") or "REQUEST_UNAVAILABLE"}
+                    )
+                return
+
+            lease_token = claim.get("token")
+            if not lease_token:
+                yield _sse_frame({"type": "error", "code": "CONFLICT"})
+                return
+
+            lease = {
+                "p_owner": user.user_id,
+                "p_request": req_id,
+                "p_token": lease_token,
+            }
+            try:
+                ctx_data = await rt.supabase.rpc_as_admin("chat_request_context", lease)
+                history = ctx_data.get("history") or []
+                confirmed_memories = ctx_data.get("confirmed_memories") or []
+
+                result = None
+                streamed_any = False
+                stream_fn = getattr(rt.personal_engine, "stream_turn", None)
+                if callable(stream_fn):
+                    async for ev in stream_fn(
+                        user_id=user.user_id,
+                        access_token=token,
+                        relationship_id=rel_id,
+                        session_id=str(body.threadId or req_id),
+                        message=body.message.strip(),
+                        history=history,
+                        confirmed_memories=confirmed_memories,
+                    ):
+                        ev_type = ev.get("type")
+                        if ev_type == "status" and ev.get("text"):
+                            yield _sse_frame({"type": "status", "text": ev["text"]})
+                        elif ev_type == "reset":
+                            streamed_any = False
+                            yield _sse_frame({"type": "reset"})
+                        elif ev_type == "delta" and ev.get("text"):
+                            streamed_any = True
+                            yield _sse_frame({"type": "delta", "text": ev["text"]})
+                        elif ev_type == "result":
+                            result = ev["result"]
+                else:
+                    result = await rt.personal_engine.run_turn(
+                        user_id=user.user_id,
+                        access_token=token,
+                        relationship_id=rel_id,
+                        session_id=str(body.threadId or req_id),
+                        message=body.message.strip(),
+                        history=history,
+                        confirmed_memories=confirmed_memories,
+                    )
+
+                if result is None:
+                    raise RuntimeError("MODEL_UNAVAILABLE: empty assistant result")
+
+                saved = await rt.supabase.rpc_as_admin(
+                    "finish_chat_request",
+                    {
+                        **lease,
+                        "p_message": body.message.strip(),
+                        "p_answer": result.answer,
+                    },
+                )
+
+                has_thought_or_draft = bool(
+                    result.recalled_memories or result.tool_calls or result.draft_actions
+                )
+                if has_thought_or_draft:
+                    insight_meta = {
+                        "recalledMemories": result.recalled_memories,
+                        "toolCalls": result.tool_calls,
+                        "draftActions": result.draft_actions,
+                        "privacyAudit": result.privacy_audit,
+                        "contextStats": result.context_stats,
+                    }
+                    try:
+                        await rt.supabase.rpc_as_admin(
+                            "save_agent_message_metadata",
+                            {
+                                "p_owner": user.user_id,
+                                "p_message": saved["assistantMessageId"],
+                                "p_metadata": insight_meta,
+                            },
+                        )
+                    except Exception:
+                        logger.warning("Failed to persist message metadata for %s", saved.get("assistantMessageId"))
+
+                    # Emit observability insight frame (ignored safely by older clients)
+                    yield _sse_frame({"type": "insight", **insight_meta})
+
+                if not streamed_any:
+                    # Fallback delivery when engine did not emit live token deltas
+                    chunk_size = 24
+                    for idx in range(0, len(result.answer), chunk_size):
+                        yield _sse_frame({"type": "delta", "text": result.answer[idx : idx + chunk_size]})
+                        await asyncio.sleep(0)
+
+                yield _sse_frame(
+                    {
+                        "type": "done",
+                        "status": "completed",
+                        "threadId": saved["threadId"],
+                        "answer": saved["answer"],
+                        "userMessageId": saved["userMessageId"],
+                        "assistantMessageId": saved["assistantMessageId"],
+                        "requestId": req_id,
+                    }
+                )
+            except asyncio.CancelledError:
+                try:
+                    await rt.supabase.rpc_as_admin(
+                        "fail_chat_request", {**lease, "p_code": "CANCELLED"}
+                    )
+                except Exception:
+                    pass
+                raise
+            except Exception as exc:
+                logger.exception("personal-agent failed for request=%s", req_id)
+                code = exc.code if isinstance(exc, SupabaseRpcError) else "MODEL_UNAVAILABLE"
+                try:
+                    await rt.supabase.rpc_as_admin(
+                        "fail_chat_request", {**lease, "p_code": code}
+                    )
+                except Exception:
+                    pass
+                yield _sse_frame({"type": "error", "code": code})
+
+        return StreamingResponse(
+            event_stream(),
+            media_type="text/event-stream; charset=utf-8",
+            headers={
+                "Cache-Control": "no-cache, no-transform",
+                "X-Accel-Buffering": "no",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    @app.post("/v1/negotiation")
+    async def negotiation(body: NegotiationRequest, request: Request) -> JSONResponse:
+        rt: AppRuntime = request.app.state.runtime
+        token = extract_bearer_token(request)
+        user = await rt.supabase.verify_jwt(token)
+
+        payload = body.model_dump(mode="json", exclude_none=True)
+        if body.action != "generate":
+            data = await rt.supabase.rpc_as_user(
+                token,
+                "negotiation_action",
+                {"action": body.action, "payload": payload},
+            )
+            return JSONResponse(content=data)
+
+        if not body.negotiationId or not body.version or not body.requestId:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "INVALID_INPUT", "message": "缺少协商编号、版本或请求编号。"},
+            )
+
+        params = {
+            "actor": user.user_id,
+            "nid": str(body.negotiationId),
+            "version": body.version,
+            "request_id": str(body.requestId),
+        }
+        claim = await rt.supabase.rpc_as_admin("start_negotiation_generation", params)
+        if isinstance(claim, dict) and claim.get("existing"):
+            return JSONResponse(content={"existing": True})
+
+        try:
+            mediation = await rt.mediator_engine.generate_proposal(
+                briefs=claim.get("briefs") if isinstance(claim, dict) else [],
+                shared_facts=(claim.get("shared_facts") or []) if isinstance(claim, dict) else [],
+                revision_feedback=body.revisionFeedback or "",
+            )
+            saved = await rt.supabase.rpc_as_admin(
+                "generation_action",
+                {"action": "finish", **params, "result": mediation.proposal},
+            )
+            if isinstance(saved, dict):
+                saved = {
+                    **saved,
+                    "_agentMeta": {
+                        "privacyAudit": mediation.privacy_audit,
+                        "workflow": mediation.workflow_meta,
+                    },
+                }
+            return JSONResponse(content=saved)
+        except PermissionError as exc:
+            await rt.supabase.rpc_as_admin("generation_action", {"action": "fail", **params})
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "PRIVACY_DISCLOSURE_BLOCKED", "message": str(exc)},
+            ) from exc
+        except Exception as exc:
+            await rt.supabase.rpc_as_admin("generation_action", {"action": "fail", **params})
+            logger.exception("negotiation generation failed")
+            raise HTTPException(
+                status_code=502,
+                detail={"code": "MODEL_UNAVAILABLE", "message": "生成建议失败，请稍后重试。"},
+            ) from exc
+
+    @app.post("/v1/memory/recall")
+    async def memory_recall(body: MemoryRecallRequest, request: Request) -> dict[str, Any]:
+        rt: AppRuntime = request.app.state.runtime
+        token = extract_bearer_token(request)
+        user = await rt.supabase.verify_jwt(token)
+        items = await rt.memory.recall_for_chat(
+            query=body.query,
+            user_id=user.user_id,
+            relationship_id=str(body.relationshipId),
+            confirmed_memories=body.confirmedMemories,
+            top_k=body.topK,
+        )
+        return {
+            "vectorBackend": rt.memory.vector_backend,
+            "items": [m.to_dict() for m in items],
+        }
+
+    @app.post("/v1/advice/generate")
+    async def advice_generate(body: AdviceGenerateRequest, request: Request) -> dict[str, Any]:
+        rt: AppRuntime = request.app.state.runtime
+        token = extract_bearer_token(request)
+        await rt.supabase.verify_jwt(token)
+        try:
+            res = await rt.advice_engine.generate_advice(
+                relationship_id=str(body.relationshipId),
+                sender_private_signals=body.senderPrivateSignals,
+                recipient_preferences=body.recipientPreferences,
+                shared_memories=body.sharedMemories,
+                recent_feedback_summary=body.recentFeedbackSummary,
+            )
+        except PermissionError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "ADVICE_PRIVACY_BLOCKED", "message": str(exc)},
+            ) from exc
+        return {
+            "advice": res.advice,
+            "activePlaybook": res.active_playbook,
+            "privacyAudit": res.privacy_audit,
+            "evolution": res.evolution_meta,
+        }
+
+    @app.post("/v1/advice/feedback")
+    async def advice_feedback(body: AdviceFeedbackRequest, request: Request) -> dict[str, Any]:
+        rt: AppRuntime = request.app.state.runtime
+        token = extract_bearer_token(request)
+        await rt.supabase.verify_jwt(token)
+        return await rt.advice_engine.record_feedback(
+            relationship_id=str(body.relationshipId),
+            vote=body.vote,
+            applied_rule_ids=body.appliedRuleIds,
+            suggestion_text=body.suggestionText,
+            reason=body.reason,
+        )
+
+    @app.get("/v1/advice/playbook/{relationship_id}")
+    async def advice_playbook(relationship_id: UUID, request: Request) -> dict[str, Any]:
+        rt: AppRuntime = request.app.state.runtime
+        token = extract_bearer_token(request)
+        await rt.supabase.verify_jwt(token)
+        return {
+            "relationshipId": str(relationship_id),
+            "rules": rt.advice_engine.get_playbook(str(relationship_id)),
+        }
+
+    return app
+
+
+app = create_app()

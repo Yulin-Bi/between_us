@@ -51,16 +51,17 @@ export function RelationshipCover({
   detail?: boolean;
   variant?: "featured" | "compact";
 }) {
+  const isCompanion = !!space.is_companion;
   const { theme } = useRelationshipTheme(space.id, space.type);
   const summary = useSpaceSummary(space.id);
   const alerts = useNegotiationAlerts(space.id);
-  const alertCount = alerts.data?.length ?? 0;
+  const alertCount = isCompanion ? 0 : (alerts.data?.length ?? 0);
   const content = (
     <>
       <div className="cover-copy">
         <span className="relation-type">
           <RelationshipIcon type={space.type} />
-          {kinds[space.type]}
+          {isCompanion ? "陪伴" : kinds[space.type]}
         </span>
         {detail ? <h1>{space.name}</h1> : <h2>{space.name}</h2>}
         <MemberStatus
@@ -71,7 +72,9 @@ export function RelationshipCover({
         {/* 原型把这段说明放在标题下方，而不是整个封面的下方 */}
         {detail && (
           <p className="cover-description">
-            属于你们的共同日常，也给自己留一点空间。
+            {isCompanion
+              ? "随时来聊聊、倒倒情绪，或约一件放松的小事。"
+              : "属于你们的共同日常，也给自己留一点空间。"}
           </p>
         )}
       </div>
@@ -104,7 +107,9 @@ export function RelationshipCover({
                     ? `${summary.data.received} 张卡片待回应`
                     : summary.data?.open
                       ? `${summary.data.open} 件约定进行中`
-                      : "暂无新动态"}
+                      : isCompanion
+                        ? "随时和 Mango 聊聊"
+                        : "暂无新动态"}
             {!summary.isLoading && alertCount > 0 && !!summary.data?.received && (
               <span className="cover-footer-more">
                 {summary.data.received} 张卡片

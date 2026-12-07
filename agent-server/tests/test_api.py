@@ -1,0 +1,285 @@
+import json
+import uuid
+
+import httpx
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+from app.agents.neutral_mediator import MediationOutput
+from app.agents.personal_assistant import PersonalChatResult
+from app.auth import AuthUser, SupabaseBridge, SupabaseRpcError
+from app.config import Settings
+from app.main import AppRuntime, create_app
+from app.memory.dual_domain import DualDomainMemoryService
+
+
+class FakeSupabaseBridge:
+    def __init__(self) -> None:
+        self.saved_metadata: list[dict] = []
+
+    async def verify_jwt(self, access_token: str) -> AuthUser:
+        return AuthUser(user_id="10000000-0000-0000-0000-000000000001", access_token=access_token)
+
+    async def rpc_as_user(self, access_token: str, fn_name: str, params: dict):
+        if fn_name == "begin_chat_request":
+            return {
+                "claimed": True,
+                "status": "running",
+                "mode": "stream",
+                "token": str(uuid.uuid4()),
+            }
+        return {"ok": True}
+
+    async def rpc_as_admin(self, fn_name: str, params: dict):
+        if fn_name == "chat_request_context":
+            return {
+                "history": [{"role": "user", "content": "之前聊过散步"}],
+                "confirmed_memories": [
+                    {"id": "m1", "kind": "preference", "content": "沟通时希望温和简短"}
+                ],
+            }
+        if fn_name == "finish_chat_request":
+            return {
+                "status": "completed",
+                "threadId": "20000000-0000-0000-0000-000000000001",
+                "answer": params["p_answer"],
+                "userMessageId": "30000000-0000-0000-0000-000000000001",
+                "assistantMessageId": "30000000-0000-0000-0000-000000000002",
+            }
+        if fn_name == "save_agent_message_metadata":
+            self.saved_metadata.append(params)
+            return True
+        if fn_name == "start_negotiation_generation":
+            return {"briefs": [{"brief": "希望周末多一点独处时间"}], "shared_facts": []}
+        if fn_name == "generation_action":
+            return {"proposalId": "40000000-0000-0000-0000-000000000001", "result": params.get("result")}
+        return {"ok": True}
+
+    async def close(self) -> None:
+        return None
+
+
+class FakePersonalEngine:
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    async def run_turn(self, **kwargs) -> PersonalChatResult:
+        self.calls.append(kwargs)
+        is_solo = kwargs.get("relationship_id") is None
+        return PersonalChatResult(
+            answer="听起来你这周辛苦了，今晚先好好休息一下。",
+            recalled_memories=[{"id": "m1", "domain": "personal_preference", "content": "沟通时希望温和简短", "score": 0.9}],
+            tool_calls=[{"tool": "read_my_memos", "count": 2}],
+            privacy_audit={"passed": True, "violations": []},
+            context_stats={
+                "mode": "solo" if is_solo else "space",
+                "engine": "openjiuwen.ReActAgent+ContextEngine",
+            },
+        )
+
+
+class FakeMediatorEngine:
+    async def generate_proposal(self, **kwargs) -> MediationOutput:
+        return MediationOutput(
+            proposal={
+                "title": "周末各自充电再共进晚餐",
+                "summary": "周六白天保留各自安静恢复的时间，晚上一起吃顿轻松的饭。",
+                "reason": "兼顾独处恢复与陪伴连接。",
+                "steps": ["周六上午各自休息", "晚上 7 点一起吃饭"],
+            },
+            privacy_audit={"passed": True, "rewrote_for_privacy": False, "violations": []},
+            workflow_meta={"engine": "openjiuwen.Workflow"},
+        )
+
+
+class FakeStreamingPersonalEngine:
+    async def stream_turn(self, **kwargs):
+        yield {"type": "delta", "text": "我先看看"}
+        yield {"type": "reset"}
+        yield {"type": "status", "text": "正在查阅近期备忘…"}
+        yield {"type": "delta", "text": "今晚十点半"}
+        yield {"type": "delta", "text": "去散步哦。"}
+        yield {
+            "type": "result",
+            "result": PersonalChatResult(
+                answer="今晚十点半去散步哦。",
+                recalled_memories=[],
+                tool_calls=[{"tool": "read_my_memos", "count": 1}],
+                privacy_audit={"passed": True, "violations": []},
+                context_stats={"mode": "space", "engine": "openjiuwen.ReActAgent+ContextEngine"},
+            ),
+        }
+
+
+@pytest.mark.asyncio
+async def test_streaming_personal_agent_emits_status_reset_and_live_deltas() -> None:
+    settings = Settings()
+    fake_sb = FakeSupabaseBridge()
+    runtime = AppRuntime(
+        settings,
+        supabase=fake_sb,  # type: ignore[arg-type]
+        memory=DualDomainMemoryService(settings),
+        personal_engine=FakeStreamingPersonalEngine(),  # type: ignore[arg-type]
+        mediator_engine=FakeMediatorEngine(),  # type: ignore[arg-type]
+    )
+    app = create_app(runtime_override=runtime)
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            sse_resp = await client.post(
+                "/v1/personal-agent",
+                headers={"Authorization": "Bearer fake-jwt"},
+                json={
+                    "requestId": str(uuid.uuid4()),
+                    "relationshipId": str(uuid.uuid4()),
+                    "message": "今晚有什么备忘",
+                    "consent": True,
+                },
+            )
+            assert sse_resp.status_code == 200
+            frames = [
+                json.loads(line[5:].strip())
+                for line in sse_resp.text.splitlines()
+                if line.startswith("data:")
+            ]
+            types = [f["type"] for f in frames]
+            assert types == [
+                "mode",
+                "delta",
+                "reset",
+                "status",
+                "delta",
+                "delta",
+                "insight",
+                "done",
+            ]
+            assert frames[3]["text"] == "正在查阅近期备忘…"
+            assert frames[-1]["answer"] == "今晚十点半去散步哦。"
+            assert len(fake_sb.saved_metadata) == 1
+
+
+@pytest.mark.asyncio
+async def test_health_and_sse_personal_agent_and_negotiation_endpoints() -> None:
+    settings = Settings()
+    runtime = AppRuntime(
+        settings,
+        supabase=FakeSupabaseBridge(),  # type: ignore[arg-type]
+        memory=DualDomainMemoryService(settings),
+        personal_engine=FakePersonalEngine(),  # type: ignore[arg-type]
+        mediator_engine=FakeMediatorEngine(),  # type: ignore[arg-type]
+    )
+    app = create_app(runtime_override=runtime)
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # 1) /health
+            h = await client.get("/health")
+            assert h.status_code == 200
+            body = h.json()
+            assert body["status"] == "ok"
+            assert "openjiuwen" in body["engines"]["personal_assistant"]
+
+            # 2) /v1/personal-agent SSE contract
+            sse_resp = await client.post(
+                "/v1/personal-agent",
+                headers={"Authorization": "Bearer fake-jwt"},
+                json={
+                    "requestId": str(uuid.uuid4()),
+                    "relationshipId": str(uuid.uuid4()),
+                    "message": "今天好累",
+                    "consent": True,
+                },
+            )
+            assert sse_resp.status_code == 200
+            frames = [
+                json.loads(line[5:].strip())
+                for line in sse_resp.text.splitlines()
+                if line.startswith("data:")
+            ]
+            types = [f["type"] for f in frames]
+            assert "mode" in types
+            assert "insight" in types
+            assert "delta" in types
+            assert types[-1] == "done"
+            done_frame = frames[-1]
+            assert done_frame["answer"] == "听起来你这周辛苦了，今晚先好好休息一下。"
+
+            # 3) /v1/negotiation generate
+            neg_resp = await client.post(
+                "/v1/negotiation",
+                headers={"Authorization": "Bearer fake-jwt"},
+                json={
+                    "action": "generate",
+                    "negotiationId": str(uuid.uuid4()),
+                    "version": 1,
+                    "requestId": str(uuid.uuid4()),
+                },
+            )
+            assert neg_resp.status_code == 200
+            neg_data = neg_resp.json()
+            assert neg_data["result"]["title"] == "周末各自充电再共进晚餐"
+            assert neg_data["_agentMeta"]["privacyAudit"]["passed"] is True
+
+
+@pytest.mark.asyncio
+async def test_supabase_bridge_retries_transient_connect_error_and_caches_jwt() -> None:
+    attempts = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise httpx.ConnectError("simulated proxy reset", request=request)
+        return httpx.Response(
+            200,
+            json={"id": "10000000-0000-0000-0000-000000000001", "email": "u@example.com"},
+        )
+
+    settings = Settings(
+        supabase_url="https://example.supabase.co",
+        supabase_publishable_key="pk_test",
+        supabase_service_role_key="sr_test",
+    )
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    bridge = SupabaseBridge(settings, http=client)
+    try:
+        u1 = await bridge.verify_jwt("tok-abc")
+        u2 = await bridge.verify_jwt("tok-abc")
+        assert u1.user_id == "10000000-0000-0000-0000-000000000001"
+        assert u2.user_id == u1.user_id
+        # 1 failed attempt + 1 succeeded attempt; 2nd call hit 60s JWT cache
+        assert attempts["n"] == 2
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_upstream_network_error_preserves_cors_header() -> None:
+    class FailingAuthBridge(FakeSupabaseBridge):
+        async def verify_jwt(self, access_token: str) -> AuthUser:
+            raise SupabaseRpcError("UPSTREAM_NETWORK_ERROR", "连接 Supabase 网络波动，请稍后重试。", status_code=502)
+
+    settings = Settings()
+    runtime = AppRuntime(
+        settings,
+        supabase=FailingAuthBridge(),  # type: ignore[arg-type]
+        memory=DualDomainMemoryService(settings),
+        personal_engine=FakePersonalEngine(),  # type: ignore[arg-type]
+        mediator_engine=FakeMediatorEngine(),  # type: ignore[arg-type]
+    )
+    app = create_app(runtime_override=runtime)
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post(
+                "/v1/personal-agent",
+                headers={
+                    "Authorization": "Bearer fake-jwt",
+                    "Origin": "http://127.0.0.1:5173",
+                },
+                json={
+                    "requestId": str(uuid.uuid4()),
+                    "relationshipId": str(uuid.uuid4()),
+                    "message": "你好",
+                    "consent": True,
+                },
+            )
+            assert resp.status_code == 502
+            assert resp.headers.get("access-control-allow-origin") == "http://127.0.0.1:5173"
+            assert resp.json()["code"] == "UPSTREAM_NETWORK_ERROR"

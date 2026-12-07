@@ -208,4 +208,97 @@ describe("v2.1 意愿卡主动分享与轻约定", () => {
       ).rows,
     ).toEqual([{ sender_done: false, recipient_done: true }]);
   });
+  it("Mango 猫狗默认陪伴空间支持幂等创建、默认温暖回复、单人完成约定且禁止双人商量与退出", async () => {
+    await user(A);
+    const compId1 = (
+      await db.query<{ id: string }>(
+        "select public.ensure_companion_space() as id",
+      )
+    ).rows[0].id;
+    const compId2 = (
+      await db.query<{ id: string }>(
+        "select public.ensure_companion_space() as id",
+      )
+    ).rows[0].id;
+    expect(compId1).toBeTruthy();
+    expect(compId2).toBe(compId1);
+
+    // 2 位成员：用户 A + Mango 猫狗
+    const members = (
+      await db.query<{ user_id: string }>(
+        "select user_id from public.relationship_members where relationship_id=$1",
+        [compId1],
+      )
+    ).rows;
+    expect(members).toHaveLength(2);
+
+    // 给 Mango 发心里话 -> 立刻获得默认温暖回复
+    const msgId = crypto.randomUUID();
+    await action(A, "send", {
+      relationshipId: compId1,
+      requestId: msgId,
+      content: "今天加班好累，想放松一下",
+      confirm: true,
+      kind: "message",
+    });
+    const replies = (
+      await db.query<{ author_id: string; content: string }>(
+        "select author_id, content from public.wish_card_replies where card_id=$1",
+        [msgId],
+      )
+    ).rows;
+    expect(replies).toHaveLength(1);
+    expect(replies[0].author_id).toBe("00000000-0000-4000-8000-0000000000a1");
+    expect(replies[0].content.length).toBeGreaterThan(5);
+
+    // 给 Mango 发邀请 -> 自动接受并进入轻约定，用户单次勾选即完成
+    const invId = crypto.randomUUID();
+    await action(A, "send", {
+      relationshipId: compId1,
+      requestId: invId,
+      content: "今晚十点半下楼散步 15 分钟",
+      confirm: true,
+      kind: "invitation",
+    });
+    const invRow = (
+      await db.query<{ status: string }>(
+        "select status from public.relationship_wish_cards where id=$1",
+        [invId],
+      )
+    ).rows[0];
+    expect(invRow.status).toBe("accepted");
+    const agrBefore = (
+      await db.query<{ sender_done: boolean; recipient_done: boolean }>(
+        "select sender_done, recipient_done from public.lightweight_agreements where card_id=$1",
+        [invId],
+      )
+    ).rows[0];
+    expect(agrBefore).toEqual({ sender_done: false, recipient_done: true });
+    await action(A, "complete", { cardId: invId, done: true });
+    const agrAfter = (
+      await db.query<{ sender_done: boolean; recipient_done: boolean }>(
+        "select sender_done, recipient_done from public.lightweight_agreements where card_id=$1",
+        [invId],
+      )
+    ).rows[0];
+    expect(agrAfter).toEqual({ sender_done: true, recipient_done: true });
+
+    // Mango 空间禁止发起正式双人协商与退出空间
+    await expect(
+      db.query("select public.negotiation_action($1,$2)", [
+        "start",
+        JSON.stringify({
+          relationshipId: compId1,
+          topic: "测试商量",
+          requestId: crypto.randomUUID(),
+        }),
+      ]),
+    ).rejects.toThrow("FORBIDDEN");
+    await expect(
+      db.query("select public.relationship_action($1,$2)", [
+        "leave",
+        JSON.stringify({ relationshipId: compId1 }),
+      ]),
+    ).rejects.toThrow("FORBIDDEN");
+  });
 });

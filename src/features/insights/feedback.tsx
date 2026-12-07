@@ -3,8 +3,17 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
+import {
+  isAgentServerEnabled,
+  submitAdviceEvolutionFeedback,
+} from "../../lib/agent-client";
 import { Icon } from "../../components/ui/icons";
 import { Button } from "../../components/ui/button";
+const reasonLabels: Record<string, string> = {
+  too_generic: "太笼统，缺少具体贴合当下的小动作",
+  not_relevant: "不符合当下节奏或时机",
+  offensive: "语气让人不舒服或过于说教",
+};
 const schema = z.object({
   advice_id: z.string(),
   feedback: z.enum(["helpful", "not_helpful", "not_now"]),
@@ -12,9 +21,18 @@ const schema = z.object({
   updated_at: z.string(),
 });
 type Feedback = z.infer<typeof schema>;
-export function AdviceFeedback({ adviceId }: { adviceId: string }) {
+export function AdviceFeedback({
+  adviceId,
+  relationshipId,
+  suggestionText,
+}: {
+  adviceId: string;
+  relationshipId?: string;
+  suggestionText?: string;
+}) {
   const { user } = useApp();
   const details = useRef<HTMLDetailsElement>(null);
+  const [evolvedNote, setEvolvedNote] = useState("");
   const query = useQuery({
     queryKey: ["advice-feedback", user],
     enabled: !!user,
@@ -33,7 +51,13 @@ export function AdviceFeedback({ adviceId }: { adviceId: string }) {
   return (
     <details className="advice-feedback" ref={details}>
       <summary>
-        <span>{saved ? "反馈已保存 · 修改" : "这条建议有帮助吗？"}</span>
+        <span>
+          {evolvedNote
+            ? evolvedNote
+            : saved
+              ? "反馈已保存 · 修改"
+              : "这条建议有帮助吗？"}
+        </span>
         <Icon name="next" size={16} />
       </summary>
       {query.isError ? (
@@ -47,9 +71,12 @@ export function AdviceFeedback({ adviceId }: { adviceId: string }) {
         <FeedbackEditor
           key={saved?.updated_at ?? adviceId}
           adviceId={adviceId}
+          relationshipId={relationshipId}
+          suggestionText={suggestionText}
           saved={saved}
           disabled={query.isLoading}
-          onSaved={() => {
+          onSaved={(evolved) => {
+            if (evolved) setEvolvedNote("已记下你的偏好，下次建议会跟着调整");
             if (details.current) details.current.open = false;
           }}
         />
@@ -59,14 +86,18 @@ export function AdviceFeedback({ adviceId }: { adviceId: string }) {
 }
 function FeedbackEditor({
   adviceId,
+  relationshipId,
+  suggestionText,
   saved,
   disabled,
   onSaved,
 }: {
   adviceId: string;
+  relationshipId?: string;
+  suggestionText?: string;
   saved?: Feedback;
   disabled: boolean;
-  onSaved: () => void;
+  onSaved: (evolved: boolean) => void;
 }) {
   const cache = useQueryClient();
   const [feedback, setFeedback] = useState(saved?.feedback),
@@ -84,8 +115,22 @@ function FeedbackEditor({
         p_reason: reason || null,
       });
       if (result.error) throw result.error;
+      let evolved = false;
+      if (isAgentServerEnabled() && relationshipId) {
+        try {
+          const evo = await submitAdviceEvolutionFeedback({
+            relationshipId,
+            vote: feedback,
+            suggestionText: suggestionText ?? "",
+            reason: reason ? (reasonLabels[reason] ?? reason) : "",
+          });
+          evolved = Boolean(evo.distilled_rule);
+        } catch {
+          /* Supabase feedback already succeeded; evolution sync is best-effort */
+        }
+      }
       await cache.invalidateQueries({ queryKey: ["advice-feedback"] });
-      onSaved();
+      onSaved(evolved);
     } catch {
       setError("反馈保存失败，请重试。");
     } finally {

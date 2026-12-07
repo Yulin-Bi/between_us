@@ -83,7 +83,9 @@ export function Cards() {
   const confirm = useConfirm();
   const { id = "" } = useParams();
   const { spaces } = useSpaces();
-  const backLabel = spaces.find((space) => space.id === id)?.name ?? "回到空间";
+  const space = spaces.find((item) => item.id === id);
+  const isCompanion = !!space?.is_companion;
+  const backLabel = space?.name ?? "回到空间";
   const { cards, user, action, loading, error, refresh } = useCards(id);
   const names = useMemberNames(id).data;
   const myProfile = useProfile().data;
@@ -208,7 +210,11 @@ export function Cards() {
                 ? "还没有发出卡片"
                 : "这里还没有心意卡"}
           </h3>
-          <p>说句心里话，或邀请对方一起做件小事。</p>
+          <p>
+            {isCompanion
+              ? "给 Mango 说句心里话，或约一件放松的小事。"
+              : "说句心里话，或邀请对方一起做件小事。"}
+          </p>
         </div>
       )}
       {visible.map((c) => (
@@ -216,8 +222,11 @@ export function Cards() {
           <div className="wish-status">
             <span className="tiny-label">
               <Icon name={c.sender_id === user ? "send" : "cards"} size={16} />
-              {(c.sender_id === user ? "我发出的" : "对方发来的") +
-                (c.kind === "message" ? "心里话" : "邀请")}
+              {(c.sender_id === user
+                ? "我发出的"
+                : isCompanion
+                  ? "Mango 发来的"
+                  : "对方发来的") + (c.kind === "message" ? "心里话" : "邀请")}
               {""}
             </span>
             <div className="wish-status-side">
@@ -340,7 +349,8 @@ export function Cards() {
               className="accepted-agreement-link"
               to={`/spaces/${id}/tasks`}
             >
-              <Icon name="check" size={16} /> 查看这项共同约定{" "}
+              <Icon name="check" size={16} />{" "}
+              {isCompanion ? "去「一起决定」查看这项约定" : "查看这项共同约定"}{" "}
               <Icon name="next" size={16} />
             </Link>
           )}
@@ -452,7 +462,9 @@ export function Cards() {
       ))}
       <p className="privacy-footnote">
         <Icon name="lock" size={16} />
-        心里话不会产生任务；只有双方接受的小邀请才会进入「我们的约定」。更复杂的分歧交给「一起决定」。
+        {isCompanion
+          ? "发给 Mango 的心里话会收到一句回应；小邀请会自动进入「一起决定」陪你完成。"
+          : "心里话不会产生任务；只有双方接受的小邀请才会进入「我们的约定」。更复杂的分歧交给「一起决定」。"}
       </p>
     </div>
   );
@@ -491,6 +503,8 @@ export function CardChoices({ id }: { id: string }) {
 }
 export function CardComposer() {
   const { id = "", kind } = useParams();
+  const { spaces } = useSpaces();
+  const isCompanion = !!spaces.find((item) => item.id === id)?.is_companion;
   const invite = kind === "invitation";
   const navigate = useNavigate();
   const { send } = useCards(id);
@@ -534,13 +548,17 @@ export function CardComposer() {
           一份心意不一定要对方做决定，也可以是一句刚好想说的话。
         </p>
         <CardChoices id={id} />
-        <p className="privacy-footnote">
-          <Icon name="lock" size={16} />
-          需要协调多人的时间、预算或复杂分歧？直接使用「一起决定」。
-        </p>
-        <Button asChild variant="outline">
-          <Link to={`/spaces/${id}/negotiations`}>转到一起决定</Link>
-        </Button>
+        {!isCompanion && (
+          <>
+            <p className="privacy-footnote">
+              <Icon name="lock" size={16} />
+              需要协调多人的时间、预算或复杂分歧？直接使用「一起决定」。
+            </p>
+            <Button asChild variant="outline">
+              <Link to={`/spaces/${id}/negotiations`}>转到一起决定</Link>
+            </Button>
+          </>
+        )}
       </div>
     );
   return (
@@ -557,7 +575,13 @@ export function CardComposer() {
         back="传达心意"
       />
       <p className="composer-mode">
-        {invite ? "对方可以接受或商量调整" : "对方可以看到，但不需要回应"}
+        {isCompanion
+          ? invite
+            ? "发给 Mango 后会自动放进「一起决定」"
+            : "发给 Mango 后会收到一句温暖回应"
+          : invite
+            ? "对方可以接受或商量调整"
+            : "对方可以看到，但不需要回应"}
       </p>
       <div className="card-preview-panel">
         <Postcard
@@ -651,10 +675,14 @@ export function CardComposer() {
             signer={myProfile?.nickname}
           />
           <p>
-            {"接收方：当前空间的另一位成员。对方会看到上方完整内容。"}
-            {invite
-              ? "对方接受后才会成为共同约定。"
-              : "对方看到即可，无需回应。"}
+            {isCompanion
+              ? invite
+                ? "接收方：Mango 猫狗。发出后会自动成为「一起决定」里的小约定。"
+                : "接收方：Mango 猫狗。送出后会很快收到 Mango 的一句回应。"
+              : "接收方：当前空间的另一位成员。对方会看到上方完整内容。" +
+                (invite
+                  ? "对方接受后才会成为共同约定。"
+                  : "对方看到即可，无需回应。")}
           </p>
           {error && <p role="alert">{error}</p>}
           <Button
@@ -679,7 +707,13 @@ export function CardComposer() {
               }
             }}
           >
-            {busy ? "正在保存…" : invite ? "确认并发送给对方" : "确认送出"}
+            {busy
+              ? "正在保存…"
+              : invite
+                ? isCompanion
+                  ? "确认并发送给 Mango"
+                  : "确认并发送给对方"
+                : "确认送出"}
           </Button>
           <Button
             variant="ghost"

@@ -4,7 +4,7 @@ import {
   PAINT_INTERVAL_MS,
   safeSliceEnd,
 } from "./stream-pacer";
-import { requireClient } from "../../../lib/api";
+import { agentServerUrl, requireClient } from "../../../lib/api";
 import {
   ChatRequestError,
   executeChatRequest,
@@ -15,11 +15,23 @@ import {
   type ChatFinish,
   type RequestState,
 } from "./request-protocol";
-export type { ChatFinish } from "./request-protocol";
+export type { ChatFinish, ChatInsight } from "./request-protocol";
 
-const AGENT_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/personal-agent`;
+const AGENT_URL =
+  agentServerUrl("/v1/personal-agent") ??
+  `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/personal-agent`;
 export type ChatStatus =
   "idle" | "submitted" | "streaming" | "error" | "stopped";
+
+function shortConsultedName(status: string): string {
+  if (!status.startsWith("正在查阅")) return "";
+  const cleaned = status
+    .replace(/^正在查阅/, "")
+    .replace(/[….\s]+$/g, "")
+    .trim();
+  if (cleaned === "小约定") return "共同约定";
+  return cleaned;
+}
 
 export function useChatStream(config: {
   userId: string | null;
@@ -28,6 +40,8 @@ export function useChatStream(config: {
   onFinish: (result: ChatFinish) => void;
 }) {
   const [status, setStatus] = useState<ChatStatus>("idle");
+  const [statusText, setStatusText] = useState("");
+  const [consultedSteps, setConsultedSteps] = useState<string[]>([]);
   const [pendingText, setPendingText] = useState("");
   const [streamText, setStreamText] = useState("");
   const [error, setError] = useState("");
@@ -88,6 +102,8 @@ export function useChatStream(config: {
       shownRef.current = 0;
       lastPaintRef.current = performance.now();
       updateStatus("submitted");
+      setStatusText("");
+      setConsultedSteps([]);
       setPendingText(request.message ?? "");
       setStreamText("");
       setError("");
@@ -157,9 +173,30 @@ export function useChatStream(config: {
           },
           (text) => {
             if (!alive()) return;
+            if (!text) {
+              cancelFrame();
+              targetRef.current = "";
+              shownRef.current = 0;
+              setStreamText("");
+              updateStatus("submitted");
+              return;
+            }
             targetRef.current = text;
             shownRef.current = Math.min(shownRef.current, text.length);
             schedule();
+          },
+          undefined,
+          (text) => {
+            if (!alive()) return;
+            setStatusText(text);
+            if (text) {
+              const shortName = shortConsultedName(text);
+              if (shortName) {
+                setConsultedSteps((prev) =>
+                  prev.includes(shortName) ? prev : [...prev, shortName],
+                );
+              }
+            }
           },
         );
         if (!alive()) return;
@@ -168,12 +205,16 @@ export function useChatStream(config: {
         configRef.current.onFinish(result);
         clearPending(request, owner);
         updateStatus("idle");
+        setStatusText("");
+        setConsultedSteps([]);
         setPendingText("");
         setStreamText("");
         targetRef.current = "";
       } catch (e) {
         if (!alive()) return;
         cancelFrame();
+        setStatusText("");
+        setConsultedSteps([]);
         setStreamText(targetRef.current);
         if (controller.signal.aborted) return;
         if (e instanceof ChatRequestError && e.terminal)
@@ -220,6 +261,8 @@ export function useChatStream(config: {
     const sequence = ++runRef.current;
     abortRef.current?.abort();
     cancelFrame();
+    setStatusText("");
+    setConsultedSteps([]);
     setStreamText(targetRef.current);
     updateStatus("stopped");
     void (async () => {
@@ -267,6 +310,8 @@ export function useChatStream(config: {
     targetRef.current = "";
     shownRef.current = 0;
     updateStatus("idle");
+    setStatusText("");
+    setConsultedSteps([]);
     setPendingText("");
     setStreamText("");
     setError("");
@@ -285,6 +330,8 @@ export function useChatStream(config: {
     targetRef.current = "";
     shownRef.current = 0;
     updateStatus("idle");
+    setStatusText("");
+    setConsultedSteps([]);
     setPendingText("");
     setStreamText("");
     setError("");
@@ -304,6 +351,8 @@ export function useChatStream(config: {
   }, [config.userId, config.relationshipId, run, detach, updateStatus]);
   return {
     status,
+    statusText,
+    consultedSteps,
     busy: status === "submitted" || status === "streaming",
     pendingText,
     streamText,

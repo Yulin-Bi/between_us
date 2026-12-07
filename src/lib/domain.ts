@@ -17,7 +17,10 @@ export const noteInput = z.object({
   content: recordContent,
   mood: z.string().max(20),
 });
-export type Space = z.infer<typeof spaceInput> & { id: string };
+export type Space = z.infer<typeof spaceInput> & {
+  id: string;
+  is_companion?: boolean;
+};
 export type Note = z.infer<typeof noteInput> & {
   id: string;
   relationship_id: string;

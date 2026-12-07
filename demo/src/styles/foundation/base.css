@@ -457,6 +457,9 @@ input[type="checkbox"] {
   box-shadow: var(--shadow-dialog);
   overflow: auto;
 }
+.native-sheet[open] {
+  margin: auto;
+}
 .native-sheet::backdrop {
   background: var(--backdrop-scrim);
   backdrop-filter: blur(4px);
@@ -911,7 +914,8 @@ select {
     visibility: hidden;
     pointer-events: none;
   }
-  .native-sheet {
+  .native-sheet,
+  .native-sheet[open] {
     margin: auto auto max(12px, var(--safe-bottom));
     padding: 22px;
   }
