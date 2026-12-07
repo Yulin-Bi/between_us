@@ -216,6 +216,13 @@ async def test_health_and_sse_personal_agent_and_negotiation_endpoints() -> None
             assert neg_resp.status_code == 200
             neg_data = neg_resp.json()
             assert neg_data["result"]["title"] == "周末各自充电再共进晚餐"
+            assert neg_data["result"]["description"] == "周六白天保留各自安静恢复的时间，晚上一起吃顿轻松的饭。"
+            assert neg_data["result"]["rationale_public"] == "兼顾独处恢复与陪伴连接。"
+            assert neg_data["result"]["tasks"] == [
+                {"title": "周六上午各自休息"},
+                {"title": "晚上 7 点一起吃饭"},
+            ]
+            assert neg_data["result"]["privacy_risk_flag"] is False
             assert neg_data["_agentMeta"]["privacyAudit"]["passed"] is True
 
 

@@ -104,7 +104,11 @@ export function RelationshipCover({
                 : alertCount > 0
                   ? `${alertCount} 项协商等你`
                   : summary.data?.received
-                    ? `${summary.data.received} 张卡片待回应`
+                    ? isCompanion
+                      ? summary.data.received === 1
+                        ? "Mango 给你留了一张小卡片"
+                        : `Mango 给你留了 ${summary.data.received} 张小卡片`
+                      : `${summary.data.received} 张卡片待回应`
                     : summary.data?.open
                       ? `${summary.data.open} 件约定进行中`
                       : isCompanion

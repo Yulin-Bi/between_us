@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Link,
+  useLocation,
   useNavigate,
   useParams,
   useSearchParams,
 } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
+import { requireClient } from "../../lib/api";
 import { useConfirm } from "../../components/confirmation";
 import { Icon } from "../../components/ui/icons";
 import { BrandIllustration } from "../../components/brand/assets";
@@ -503,6 +506,18 @@ export function CardChoices({ id }: { id: string }) {
 }
 export function CardComposer() {
   const { id = "", kind } = useParams();
+  const location = useLocation();
+  const queryClient = useQueryClient();
+  const draftState = (location.state ?? null) as {
+    draftContent?: string;
+    draftTitle?: string;
+    sourceMessageId?: string;
+    draftIndex?: number;
+  } | null;
+  const initialDraftText =
+    kind === "message"
+      ? (draftState?.draftContent ?? draftState?.draftTitle ?? "").slice(0, 600)
+      : "";
   const { spaces } = useSpaces();
   const isCompanion = !!spaces.find((item) => item.id === id)?.is_companion;
   const invite = kind === "invitation";
@@ -510,14 +525,17 @@ export function CardComposer() {
   const { send } = useCards(id);
   const myProfile = useProfile().data;
   const dialog = useRef<HTMLDialogElement>(null);
-  const [content, setContent] = useState("");
+  const [content, setContent] = useState(initialDraftText);
   const [when, setWhen] = useState("");
   const [where, setWhere] = useState("");
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  // 两种卡片是同一组件的不同路由；切换方式时必须丢弃上一种的草稿。
+  const prevKindRef = useRef(kind);
+  // 两种卡片是同一组件的不同路由；切换方式时必须丢弃上一种的草稿（保留首次进入时的预填草案）。
   useEffect(() => {
+    if (prevKindRef.current === kind) return;
+    prevKindRef.current = kind;
     setContent("");
     setWhen("");
     setWhere("");
@@ -696,6 +714,25 @@ export function CardComposer() {
                   true,
                   invite ? "invitation" : "message",
                 );
+                if (
+                  draftState?.sourceMessageId &&
+                  !draftState.sourceMessageId.startsWith("local-") &&
+                  typeof draftState.draftIndex === "number"
+                ) {
+                  void Promise.resolve(
+                    requireClient().rpc("update_agent_message_draft_state", {
+                      p_message: draftState.sourceMessageId,
+                      p_index: draftState.draftIndex,
+                      p_state: "saved",
+                    }),
+                  )
+                    .then(() =>
+                      queryClient.invalidateQueries({
+                        queryKey: ["chat-messages"],
+                      }),
+                    )
+                    .catch(() => {});
+                }
                 dialog.current?.close();
                 navigate("/spaces/" + id + "/cards?filter=sent");
               } catch (e) {

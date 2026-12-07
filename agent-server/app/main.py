@@ -423,9 +423,25 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 shared_facts=(claim.get("shared_facts") or []) if isinstance(claim, dict) else [],
                 revision_feedback=body.revisionFeedback or "",
             )
+            raw_prop = mediation.proposal
+            raw_steps = [
+                str(s).strip()
+                for s in (raw_prop.get("steps") or [])
+                if str(s).strip()
+            ]
+            proposal_tasks = [
+                {"title": step[:120]} for step in raw_steps[:5]
+            ] or [{"title": str(raw_prop.get("title") or "共同小约定")[:120]}]
+            db_proposal = {
+                "title": str(raw_prop.get("title") or "共同建议")[:80],
+                "description": str(raw_prop.get("summary") or raw_prop.get("description") or "")[:600],
+                "rationale_public": str(raw_prop.get("reason") or raw_prop.get("rationale_public") or "")[:400],
+                "tasks": proposal_tasks,
+                "privacy_risk_flag": False,
+            }
             saved = await rt.supabase.rpc_as_admin(
                 "generation_action",
-                {"action": "finish", **params, "result": mediation.proposal},
+                {"action": "finish", **params, "result": db_proposal},
             )
             if isinstance(saved, dict):
                 saved = {
@@ -466,6 +482,20 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             "vectorBackend": rt.memory.vector_backend,
             "items": [m.to_dict() for m in items],
         }
+
+    @app.post("/v1/memory/sync")
+    async def memory_sync(request: Request) -> dict[str, Any]:
+        """Keep pgvector strictly 1:1 with confirmed memories right after UI confirm/forget actions."""
+        rt: AppRuntime = request.app.state.runtime
+        token = extract_bearer_token(request)
+        await rt.supabase.verify_jwt(token)
+        active_mems = await rt.supabase.rpc_as_admin(
+            "list_confirmed_memories_for_vectors", {"p_limit": 200}
+        )
+        sync_res = await rt.memory.sync_ledger_vectors(
+            active_mems if isinstance(active_mems, list) else []
+        )
+        return {"ok": True, "vectorBackend": rt.memory.vector_backend, **sync_res}
 
     @app.post("/v1/advice/generate")
     async def advice_generate(body: AdviceGenerateRequest, request: Request) -> dict[str, Any]:

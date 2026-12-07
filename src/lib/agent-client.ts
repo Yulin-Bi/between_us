@@ -122,3 +122,13 @@ export function submitAdviceEvolutionFeedback(payload: {
     payload,
   );
 }
+
+/** Fire-and-forget pgvector sync right after user confirms/forgets a memory in 「个人画像」. */
+export async function syncMemoryVectors(): Promise<void> {
+  if (!isAgentServerEnabled()) return;
+  try {
+    await postAgentJson("/v1/memory/sync", {});
+  } catch {
+    /* background scheduler will reconcile on next cycle */
+  }
+}

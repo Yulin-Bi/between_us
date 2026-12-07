@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { syncMemoryVectors } from "../agent-client";
 import type {
   MemoryProvider,
   PersonalMemory,
@@ -37,8 +38,12 @@ export class SupabaseMemoryProvider implements MemoryProvider {
   skipOnboarding() {
     return this.rpc<void>("skip_preference_onboarding");
   }
-  manage(id: string, action: "confirm" | "archive" | "forget" | "replace") {
-    return this.rpc<void>("manage_memory", { p_id: id, p_action: action });
+  async manage(
+    id: string,
+    action: "confirm" | "archive" | "forget" | "replace",
+  ) {
+    await this.rpc<void>("manage_memory", { p_id: id, p_action: action });
+    void syncMemoryVectors();
   }
   restore(sourceTable: string, sourceId: string) {
     return this.rpc<void>("restore_memory_source", {

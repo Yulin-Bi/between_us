@@ -76,12 +76,14 @@ class FakeWorkerSupabase:
             return [
                 {
                     "user_id": "u-1",
-                    "memos": [{"kind": "todo", "content": "优化 APP 细节"}],
-                    "emotions": [{"mood": "tired", "content": "这周一直很忙"}],
+                    "memos": [{"id": "p-1", "kind": "todo", "content": "优化 APP 细节"}],
+                    "emotions": [{"id": "n-1", "mood": "tired", "content": "这周一直很忙"}],
                     "chat_messages": [{"role": "user", "content": "最近晚上老想早点休息"}],
                     "existing_memories": [],
                 }
             ]
+        if fn_name == "upsert_cross_source_memory_candidates":
+            return len(params.get("p_candidates") or [])
         if fn_name == "claim_review_job":
             if self._review_claimed:
                 return None
@@ -288,9 +290,10 @@ async def test_background_orchestrator_and_internal_admin_endpoint() -> None:
             assert ok.status_code == 200
             data = ok.json()["results"]
             assert data["memory"]["vector_synced"] == 2
-            assert data["memory"]["distilled_indexed"] == 1
+            assert data["memory"]["candidates_created"] == 1
             assert data["recap"]["done"] == 1
             assert data["advice"]["published"] == 1
             assert data["mango_care"]["sent"] == 1
+            assert any(fn == "upsert_cross_source_memory_candidates" for fn, _ in fake_sb.calls)
             assert any(fn == "send_mango_care_card" for fn, _ in fake_sb.calls)
             assert any(fn == "publish_evolved_relationship_advice" for fn, _ in fake_sb.calls)

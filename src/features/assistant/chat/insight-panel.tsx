@@ -164,7 +164,8 @@ function DraftSlip({
     return (
       <div className="chat-draft-slip is-saved" role="status">
         <span className="chat-draft-tag">
-          <Icon name="check" size={16} /> 已加入待办
+          <Icon name="check" size={16} />{" "}
+          {draft.kind === "wish_card" ? "已送出心意卡" : "已加入待办"}
         </span>
         <span className="chat-draft-title">{title}</span>
       </div>
@@ -186,7 +187,14 @@ function DraftSlip({
             type="button"
             className="chat-draft-confirm"
             onClick={() =>
-              navigate(`/spaces/${relationshipId}/cards/new/message`)
+              navigate(`/spaces/${relationshipId}/cards/new/message`, {
+                state: {
+                  draftContent: detail || title,
+                  draftTitle: title,
+                  sourceMessageId: messageId,
+                  draftIndex: index,
+                },
+              })
             }
           >
             去写心意卡

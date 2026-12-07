@@ -245,7 +245,11 @@ export function SpaceHome() {
             <strong>传达心意</strong>
             <small>
               {summary.data?.received
-                ? `${summary.data.received} 张卡片等你回应`
+                ? isCompanion
+                  ? summary.data.received === 1
+                    ? "Mango 给你留了一张小卡片"
+                    : `Mango 给你留了 ${summary.data.received} 张小卡片`
+                  : `${summary.data.received} 张卡片等你回应`
                 : isCompanion
                   ? "给 Mango 说句心里话，或发个小邀请"
                   : "说句心里话，或发个小邀请"}

@@ -69,7 +69,7 @@ class BackgroundWorkerOrchestrator:
             "vector_synced": 0,
             "vector_pruned": 0,
             "cross_source_users": 0,
-            "distilled_indexed": 0,
+            "candidates_created": 0,
             "errors": [],
         }
 
@@ -173,10 +173,12 @@ class BackgroundWorkerOrchestrator:
                                 c for c in res.candidates if str(c.get("temp_id") or "") not in skip_ids
                             ]
                             if fresh:
-                                added = await self._memory.upsert_distilled_memories(
-                                    user_id=uid, items=fresh
+                                created = await self._supabase.rpc_as_admin(
+                                    "upsert_cross_source_memory_candidates",
+                                    {"p_owner": uid, "p_candidates": fresh},
                                 )
-                                stats["distilled_indexed"] += added
+                                if isinstance(created, int):
+                                    stats["candidates_created"] += created
                         except Exception as exc:
                             logger.warning("Cross-source consolidation failed for %s: %s", uid[:8], exc)
                             stats["errors"].append(f"consolidate:{type(exc).__name__}")
@@ -228,9 +230,24 @@ class BackgroundWorkerOrchestrator:
                     confirmed_memories=ctx.get("confirmed_memories") or [],
                 )
                 letter = recap_res.letter
+                summary_text = str(letter.get("summary") or "").strip()
+                connections = [
+                    str(c).strip()
+                    for c in (letter.get("cross_domain_connections") or [])
+                    if str(c).strip()
+                ]
+                trend = str(letter.get("longitudinal_trend") or "").strip()
+                extra_blocks: list[str] = []
+                if connections:
+                    extra_blocks.append("生活与情绪的呼应：" + "；".join(connections[:2]))
+                if trend:
+                    extra_blocks.append("这段时间的变化：" + trend)
+                if extra_blocks:
+                    merged_summary = summary_text + "\n\n" + "\n".join(extra_blocks)
+                    summary_text = merged_summary if len(merged_summary) <= 600 else summary_text
                 result_payload = {
                     "title": str(letter.get("title") or "最近的小回顾")[:48],
-                    "summary": str(letter.get("summary") or "")[:600],
+                    "summary": summary_text[:600],
                     "advice": str(letter.get("advice") or "")[:240],
                 }
                 await self._supabase.rpc_as_admin(

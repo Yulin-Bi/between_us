@@ -225,7 +225,12 @@ class DualDomainMemoryService:
         existing_ledger_ids = set(
             await self._vector_store.list_doc_ids(self._SEMANTIC_COLLECTION, prefix="ledger:")
         )
-        stale_ids = sorted(existing_ledger_ids - active_doc_ids)
+        # Also clean up any legacy unconfirmed `distilled:*` vectors so pgvector stays
+        # strictly 1:1 with user-confirmed entries visible/forgettable in 「个人画像」.
+        legacy_distilled_ids = set(
+            await self._vector_store.list_doc_ids(self._SEMANTIC_COLLECTION, prefix="distilled:")
+        )
+        stale_ids = sorted((existing_ledger_ids - active_doc_ids) | legacy_distilled_ids)
         if stale_ids:
             await self._vector_store.delete_docs_by_ids(self._SEMANTIC_COLLECTION, stale_ids)
 

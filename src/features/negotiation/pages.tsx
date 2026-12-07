@@ -775,6 +775,23 @@ export function Negotiation() {
               {p.description ||
                 "双方找个彼此方便的时间，先确认需求，再一起决定。"}
             </p>
+            {isAgentServerEnabled() && p.tasks_json.length > 0 && (
+              <ul
+                style={{
+                  margin: "10px 0 6px",
+                  paddingLeft: 18,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 6,
+                  fontSize: "var(--text-14)",
+                  lineHeight: 1.6,
+                }}
+              >
+                {p.tasks_json.map((step, idx) => (
+                  <li key={`${idx}-${step.title}`}>{step.title}</li>
+                ))}
+              </ul>
+            )}
             {n.status === "AGREED" && (
               <p className="card-caption">
                 这份共同建议已经得到双方认可，实际安排可以在「我们的约定」中查看。
