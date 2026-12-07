@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { useApp } from "../../app/provider";
 import { requireClient, invoke } from "../../lib/api";
+import { isAgentServerEnabled } from "../../lib/agent-client";
 import { Button } from "../../components/ui/button";
 import { Loading } from "../../components/ui/loading";
 import { Icon } from "../../components/ui/icons";
@@ -781,6 +782,12 @@ export function Negotiation() {
             )}
             {p.rationale_public && (
               <p className="card-caption">{p.rationale_public}</p>
+            )}
+            {isAgentServerEnabled() && (
+              <p className="privacy-footnote" style={{ marginTop: 8 }}>
+                <Icon name="lock" size={16} />
+                由客观第三方中立调解并经隐私边界校验，未引用双方私密原文。
+              </p>
             )}
             {n.status === "PROPOSAL_PENDING" && (
               <>

@@ -139,6 +139,12 @@ class InMemoryBaseVectorStore(BaseVectorStore):
     async def list_collection_names(self) -> List[str]:
         return list(self._docs.keys())
 
+    async def list_doc_ids(self, collection_name: str, *, prefix: str = "") -> List[str]:
+        bucket = self._docs.get(collection_name, {})
+        if not prefix:
+            return list(bucket.keys())
+        return [doc_id for doc_id in bucket.keys() if doc_id.startswith(prefix)]
+
     async def update_schema(self, collection_name: str, operations: List[Any]) -> None:
         return None
 
@@ -364,6 +370,30 @@ class PGVectorBaseVectorStore(BaseVectorStore):
         async with self._engine.connect() as conn:
             rows = (await conn.execute(text("select collection_name from private.openjiuwen_vector_collections"))).fetchall()
             return [r[0] for r in rows]
+
+    async def list_doc_ids(self, collection_name: str, *, prefix: str = "") -> List[str]:
+        async with self._engine.connect() as conn:
+            if prefix:
+                rows = (
+                    await conn.execute(
+                        text(
+                            "select doc_id from private.openjiuwen_memory_vectors "
+                            "where collection_name = :col and doc_id like :pfx"
+                        ),
+                        {"col": collection_name, "pfx": f"{prefix}%"},
+                    )
+                ).fetchall()
+            else:
+                rows = (
+                    await conn.execute(
+                        text(
+                            "select doc_id from private.openjiuwen_memory_vectors "
+                            "where collection_name = :col"
+                        ),
+                        {"col": collection_name},
+                    )
+                ).fetchall()
+            return [str(r[0]) for r in rows]
 
     async def update_schema(self, collection_name: str, operations: List[Any]) -> None:
         return None

@@ -1,0 +1,296 @@
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+from app.agents.advice_engine import AdviceGenerationResult
+from app.agents.mango_care import MangoCareEngine
+from app.agents.recap_engine import RecapResult
+from app.config import Settings
+from app.main import AppRuntime, create_app
+from app.memory.consolidation import ConsolidationResult
+from app.memory.dual_domain import DualDomainMemoryService
+from app.memory.pgvector_adapter import InMemoryBaseVectorStore
+from app.workers.background import BackgroundWorkerOrchestrator
+
+
+class FakeEmbedder:
+    async def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return [[float((len(t) % 7) + 1), 1.0, 0.5, 0.25] for t in texts]
+
+    async def embed_query(self, text: str) -> list[float]:
+        return [float((len(text) % 7) + 1), 1.0, 0.5, 0.25]
+
+
+class FakeCareLLM:
+    def __init__(self, payload: dict[str, Any]) -> None:
+        self._payload = payload
+
+    async def invoke(self, messages, **kwargs):
+        return SimpleNamespace(
+            content=json.dumps(self._payload, ensure_ascii=False),
+            parser_content=self._payload,
+        )
+
+
+class FakeWorkerSupabase:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self._review_claimed = False
+        self._advice_claimed = False
+
+    async def rpc_as_admin(self, fn_name: str, params: dict[str, Any]):
+        self.calls.append((fn_name, params))
+        if fn_name == "maintain_memory_batch":
+            return None
+        if fn_name == "purge_memory_batch":
+            return 2
+        if fn_name == "claim_extraction_job":
+            return None
+        if fn_name == "list_confirmed_memories_for_vectors":
+            return [
+                {
+                    "id": "m-1",
+                    "scope_type": "personal",
+                    "owner_id": "u-1",
+                    "relationship_id": None,
+                    "memory_type": "goal",
+                    "content": "每晚十点半前结束工作并散步十五分钟",
+                    "updated_at": "2026-12-07T00:00:00Z",
+                },
+                {
+                    "id": "m-2",
+                    "scope_type": "shared",
+                    "owner_id": "u-1",
+                    "relationship_id": "r-1",
+                    "memory_type": "shared_fact",
+                    "content": "周末喜欢一起去公园散步喝热茶",
+                    "updated_at": "2026-12-07T00:00:00Z",
+                },
+            ]
+        if fn_name == "list_cross_source_candidates":
+            return [
+                {
+                    "user_id": "u-1",
+                    "memos": [{"kind": "todo", "content": "优化 APP 细节"}],
+                    "emotions": [{"mood": "tired", "content": "这周一直很忙"}],
+                    "chat_messages": [{"role": "user", "content": "最近晚上老想早点休息"}],
+                    "existing_memories": [],
+                }
+            ]
+        if fn_name == "claim_review_job":
+            if self._review_claimed:
+                return None
+            self._review_claimed = True
+            return {"id": "rev-1", "token": "tok-rev-1"}
+        if fn_name == "review_job_context":
+            return {
+                "scope": "memo",
+                "period_start": "2026-12-01T00:00:00Z",
+                "period_end": "2026-12-07T00:00:00Z",
+                "records": [{"content": "早睡看书"}],
+                "previous_review": None,
+                "relationship_ids": [],
+                "confirmed_memories": [],
+            }
+        if fn_name == "finish_review_job":
+            return None
+        if fn_name == "claim_advice_job":
+            if self._advice_claimed:
+                return None
+            self._advice_claimed = True
+            return {"id": "adv-1", "token": "tok-adv-1", "relationship_id": "r-1"}
+        if fn_name == "advice_job_context":
+            return {
+                "emotions": [{"mood": "tired", "content": "加班有点累"}],
+                "confirmed_preferences": [{"field": "care", "content": "简短温暖"}],
+                "recipient_tone": "gentle",
+            }
+        if fn_name == "publish_evolved_relationship_advice":
+            return True
+        if fn_name == "list_mango_care_candidates":
+            return [
+                {
+                    "user_id": "u-1",
+                    "relationship_id": "r-mango",
+                    "recent_emotions": [{"mood": "tired", "content": "连续加班有点累"}],
+                    "open_todos": [{"content": "赶项目交付"}],
+                    "recent_chat": [],
+                }
+            ]
+        if fn_name == "send_mango_care_card":
+            return "card-uuid-1"
+        return None
+
+    async def close(self) -> None:
+        return None
+
+
+@pytest.mark.asyncio
+async def test_sync_ledger_vectors_indexes_and_prunes_revoked_memories() -> None:
+    settings = Settings(
+        embedding_api_key="fake-key",
+        embedding_api_base="https://example.com/v1",
+        embedding_model="test-embed",
+    )
+    mem = DualDomainMemoryService(settings)
+    mem._vector_store = InMemoryBaseVectorStore()
+    mem._embedder = FakeEmbedder()
+    mem._vector_backend = "in_memory_vector"
+
+    first = await mem.sync_ledger_vectors(
+        [
+            {"id": "a", "scope_type": "personal", "owner_id": "u1", "content": "睡前喜欢看纸质书"},
+            {"id": "b", "scope_type": "personal", "owner_id": "u1", "content": "周末想去公园散步"},
+        ]
+    )
+    assert first == {"synced": 2, "pruned": 0, "skipped": 0}
+
+    # Forget memory "b" -> sync must prune "ledger:b" from vector store
+    second = await mem.sync_ledger_vectors(
+        [{"id": "a", "scope_type": "personal", "owner_id": "u1", "content": "睡前喜欢看纸质书"}]
+    )
+    assert second == {"synced": 1, "pruned": 1, "skipped": 0}
+    remaining = await mem._vector_store.list_doc_ids(mem._SEMANTIC_COLLECTION, prefix="ledger:")
+    assert remaining == ["ledger:a"]
+
+
+@pytest.mark.asyncio
+async def test_mango_care_engine_crafts_invitation_and_blocks_uuid_leak() -> None:
+    settings = Settings()
+    good = MangoCareEngine(
+        settings,
+        llm_override=FakeCareLLM(
+            {
+                "should_send": True,
+                "kind": "invitation",
+                "content": "这几天辛苦啦，今晚十点半前合上电脑，给自己泡杯热茶发呆十分钟吧。",
+                "reason": "近期疲惫且待办较多",
+            }
+        ),
+    )
+    res = await good.evaluate(recent_emotions=[{"mood": "tired", "content": "好累"}])
+    assert res.should_send is True
+    assert res.kind == "invitation"
+    assert res.privacy_audit["passed"] is True
+
+    leaky = MangoCareEngine(
+        settings,
+        llm_override=FakeCareLLM(
+            {
+                "should_send": True,
+                "kind": "message",
+                "content": "查到 12345678-1234-1234-1234-1234567890ab 记录啦",
+                "reason": "leak test",
+            }
+        ),
+    )
+    blocked = await leaky.evaluate(recent_emotions=[{"mood": "tired", "content": "好累"}])
+    assert blocked.should_send is False
+    assert blocked.privacy_audit["passed"] is False
+
+
+@pytest.mark.asyncio
+async def test_background_orchestrator_and_internal_admin_endpoint() -> None:
+    settings = Settings(
+        llm_api_key="fake-llm",
+        embedding_api_key="fake-emb",
+        database_url="",
+        memory_vector_backend="memory",
+        worker_admin_secret="super-secret-worker-token",
+    )
+    fake_sb = FakeWorkerSupabase()
+    mem = DualDomainMemoryService(settings)
+    mem._vector_store = InMemoryBaseVectorStore()
+    mem._embedder = FakeEmbedder()
+    mem._vector_backend = "in_memory_vector"
+    mem._initialized = True
+
+    class FakeConsolidation:
+        async def consolidate(self, **kwargs) -> ConsolidationResult:
+            return ConsolidationResult(
+                candidates=[
+                    {
+                        "temp_id": "new_1",
+                        "memory_type": "habit_pattern",
+                        "content": "你在连续忙碌后更需要晚上早点关机安静恢复精力",
+                        "source_kind": "cross_source",
+                    }
+                ],
+                conflict_actions=[],
+            )
+
+    class FakeRecap:
+        async def generate_recap(self, **kwargs) -> RecapResult:
+            return RecapResult(
+                letter={
+                    "title": "慢慢稳住自己的一周",
+                    "summary": "这周你在忙碌里依然留出了睡前看书的安静时间。",
+                    "advice": "下周继续保持十点半收尾的节奏就好。",
+                }
+            )
+
+    class FakeAdvice:
+        async def generate_advice(self, **kwargs) -> AdviceGenerationResult:
+            return AdviceGenerationResult(
+                advice={
+                    "should_suggest": True,
+                    "category": "offer_company",
+                    "title": "顺手递一杯温水",
+                    "suggestion": "今晚回家顺手给对方倒杯温水，安静陪着聊两句轻松的话题就好。",
+                }
+            )
+
+    care = MangoCareEngine(
+        settings,
+        llm_override=FakeCareLLM(
+            {
+                "should_send": True,
+                "kind": "invitation",
+                "content": "最近一直连轴转，今晚留十分钟不看手机，伸个懒腰喝杯温水吧。",
+                "reason": "连续忙碌",
+            }
+        ),
+    )
+    orch = BackgroundWorkerOrchestrator(
+        settings,
+        fake_sb,  # type: ignore[arg-type]
+        mem,
+        FakeConsolidation(),  # type: ignore[arg-type]
+        FakeRecap(),  # type: ignore[arg-type]
+        FakeAdvice(),  # type: ignore[arg-type]
+        care,
+    )
+    runtime = AppRuntime(
+        settings,
+        supabase=fake_sb,  # type: ignore[arg-type]
+        memory=mem,
+        mango_care_engine=care,
+        worker_orchestrator=orch,
+    )
+    app = create_app(runtime_override=runtime)
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # Unauthorized without secret
+            unauth = await client.post("/v1/internal/workers/run", json={"tasks": ["memory"]})
+            assert unauth.status_code == 401
+
+            # Authorized runs all 4 cycles end-to-end
+            ok = await client.post(
+                "/v1/internal/workers/run",
+                headers={"X-Worker-Secret": "super-secret-worker-token"},
+                json={"tasks": ["memory", "recap", "advice", "mango_care"]},
+            )
+            assert ok.status_code == 200
+            data = ok.json()["results"]
+            assert data["memory"]["vector_synced"] == 2
+            assert data["memory"]["distilled_indexed"] == 1
+            assert data["recap"]["done"] == 1
+            assert data["advice"]["published"] == 1
+            assert data["mango_care"]["sent"] == 1
+            assert any(fn == "send_mango_care_card" for fn, _ in fake_sb.calls)
+            assert any(fn == "publish_evolved_relationship_advice" for fn, _ in fake_sb.calls)

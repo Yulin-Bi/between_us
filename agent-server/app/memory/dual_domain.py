@@ -12,6 +12,7 @@ Combines:
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import math
 import re
@@ -107,11 +108,15 @@ class DualDomainMemoryService:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
         self._ltm: LongTermMemory | None = None
+        self._vector_store: PGVectorBaseVectorStore | InMemoryBaseVectorStore | None = None
+        self._embedder: Any = None
         self._pg_engine: AsyncEngine | None = None
         self._vector_backend: str = "lexical_only"
         self._initialized = False
         self._configured_scopes: set[str] = set()
         self._checker = MemUpdateChecker()
+
+    _SEMANTIC_COLLECTION = "zhijian_semantic_memories"
 
     @property
     def vector_backend(self) -> str:
@@ -173,8 +178,132 @@ class DualDomainMemoryService:
             )
         )
         self._ltm = ltm
+        self._vector_store = vector_store
+        self._embedder = embedder
         self._initialized = True
         logger.info("openJiuwen LongTermMemory initialized (backend=%s)", self._vector_backend)
+
+    async def _ensure_semantic_collection(self) -> None:
+        if not self._vector_store:
+            return
+        if not await self._vector_store.collection_exists(self._SEMANTIC_COLLECTION):
+            await self._vector_store.create_collection(
+                self._SEMANTIC_COLLECTION,
+                {"name": self._SEMANTIC_COLLECTION, "dim": self._settings.embedding_dim},
+            )
+
+    async def sync_ledger_vectors(
+        self,
+        active_memories: list[dict[str, Any]],
+    ) -> dict[str, int]:
+        """Synchronize authorized confirmed Supabase memories into pgvector and prune revoked ones."""
+        if not self._vector_store or not self._embedder:
+            return {"synced": 0, "pruned": 0, "skipped": len(active_memories)}
+        await self._ensure_semantic_collection()
+
+        valid_entries: list[tuple[str, str, str, str, str, str]] = []
+        for item in active_memories:
+            mem_id = str(item.get("id") or "").strip()
+            content = str(item.get("content") or "").strip()
+            if not mem_id or not content:
+                continue
+            scope_type = str(item.get("scope_type") or "personal")
+            owner_id = str(item.get("owner_id") or "")
+            rel_id = str(item.get("relationship_id") or "")
+            if scope_type == "shared" and rel_id:
+                scope_id = self.shared_scope(rel_id)
+            elif owner_id:
+                scope_id = self.personal_scope(owner_id)
+            else:
+                continue
+            doc_id = f"ledger:{mem_id}"
+            mem_type = str(item.get("memory_type") or "semantic")
+            updated_at = str(item.get("updated_at") or datetime.now(timezone.utc).isoformat())
+            valid_entries.append((doc_id, scope_id, owner_id, content, mem_type, updated_at))
+
+        active_doc_ids = {entry[0] for entry in valid_entries}
+        existing_ledger_ids = set(
+            await self._vector_store.list_doc_ids(self._SEMANTIC_COLLECTION, prefix="ledger:")
+        )
+        stale_ids = sorted(existing_ledger_ids - active_doc_ids)
+        if stale_ids:
+            await self._vector_store.delete_docs_by_ids(self._SEMANTIC_COLLECTION, stale_ids)
+
+        synced = 0
+        if valid_entries:
+            texts = [entry[3] for entry in valid_entries]
+            vectors = await self._embedder.embed_documents(texts)
+            docs: list[dict[str, Any]] = []
+            for (doc_id, scope_id, owner_id, content, mem_type, updated_at), vec in zip(
+                valid_entries, vectors
+            ):
+                if not vec:
+                    continue
+                docs.append(
+                    {
+                        "id": doc_id,
+                        "scope_id": scope_id,
+                        "user_id": owner_id,
+                        "content": content,
+                        "embedding": list(vec),
+                        "metadata": {
+                            "memory_type": mem_type,
+                            "updated_at": updated_at,
+                            "source": "supabase_ledger",
+                        },
+                    }
+                )
+            if docs:
+                await self._vector_store.add_docs(self._SEMANTIC_COLLECTION, docs)
+                synced = len(docs)
+
+        return {"synced": synced, "pruned": len(stale_ids), "skipped": 0}
+
+    async def upsert_distilled_memories(
+        self,
+        *,
+        user_id: str,
+        items: list[dict[str, Any]],
+    ) -> int:
+        """Index newly consolidated cross-source personal memories into pgvector."""
+        if not self._vector_store or not self._embedder or not items:
+            return 0
+        await self._ensure_semantic_collection()
+        scope_id = self.personal_scope(user_id)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        clean_items: list[tuple[str, str, str, str]] = []
+        for item in items:
+            content = str(item.get("content") or "").strip()
+            if len(content) < 8:
+                continue
+            digest = hashlib.sha1(f"{user_id}:{content.lower()}".encode("utf-8")).hexdigest()[:16]
+            doc_id = f"distilled:{user_id[:8]}:{digest}"
+            mem_type = str(item.get("memory_type") or "semantic")
+            source_kind = str(item.get("source_kind") or "cross_source")
+            clean_items.append((doc_id, content, mem_type, source_kind))
+        if not clean_items:
+            return 0
+        vectors = await self._embedder.embed_documents([c[1] for c in clean_items])
+        docs = [
+            {
+                "id": doc_id,
+                "scope_id": scope_id,
+                "user_id": user_id,
+                "content": content,
+                "embedding": list(vec),
+                "metadata": {
+                    "memory_type": mem_type,
+                    "source_kind": source_kind,
+                    "updated_at": now_iso,
+                    "source": "cross_source_consolidation",
+                },
+            }
+            for (doc_id, content, mem_type, source_kind), vec in zip(clean_items, vectors)
+            if vec
+        ]
+        if docs:
+            await self._vector_store.add_docs(self._SEMANTIC_COLLECTION, docs)
+        return len(docs)
 
     async def close(self) -> None:
         if self._pg_engine is not None:
@@ -277,7 +406,49 @@ class DualDomainMemoryService:
                 )
             )
 
-        # 2) Query openJiuwen LongTermMemory semantic vector store
+        # 2) Query pgvector / in-memory semantic vector collection (strict scope_id isolation)
+        if self._vector_store and self._embedder and self._settings.embedding_configured:
+            vec_scopes: list[tuple[str, str]] = [(self.personal_scope(user_id), "personal_ltm")]
+            if relationship_id:
+                vec_scopes.append((self.shared_scope(relationship_id), "shared_ltm"))
+            try:
+                qvec = await self._embedder.embed_query(query)
+            except Exception as exc:
+                logger.warning("Query embedding skipped: %s", exc)
+                qvec = None
+            if qvec:
+                for scope_id, domain in vec_scopes:
+                    try:
+                        hits = await self._vector_store.search(
+                            collection_name=self._SEMANTIC_COLLECTION,
+                            query_vector=list(qvec),
+                            vector_field="embedding",
+                            top_k=top_k,
+                            filters={"scope_id": scope_id},
+                        )
+                        for hit in hits or []:
+                            fields = getattr(hit, "fields", None) or {}
+                            content = str(fields.get("content") or fields.get("text") or "").strip()
+                            if not content:
+                                continue
+                            sim = float(getattr(hit, "score", 0.0))
+                            if sim < 0.48:
+                                continue
+                            decay = recency_decay(fields.get("updated_at"))
+                            recalled.append(
+                                RecalledMemory(
+                                    mem_id=str(fields.get("id") or ""),
+                                    domain=domain,
+                                    content=content,
+                                    score=sim * decay,
+                                    memory_type=str(fields.get("memory_type") or "semantic"),
+                                    source=f"{self._vector_backend}_semantic",
+                                )
+                            )
+                    except Exception as exc:
+                        logger.warning("Semantic vector search skipped for scope=%s: %s", scope_id, exc)
+
+        # 3) Query openJiuwen LongTermMemory semantic vector store
         if self.ltm_ready and self._ltm and self._settings.embedding_configured:
             scopes: list[tuple[str, str]] = [(self.personal_scope(user_id), "personal_ltm")]
             if relationship_id:

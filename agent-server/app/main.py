@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import logging
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Literal
 from uuid import UUID
 
 import openjiuwen
@@ -16,6 +17,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.agents.advice_engine import FeedbackVote, SelfEvolvingAdviceEngine
+from app.agents.mango_care import MangoCareEngine
 from app.agents.neutral_mediator import NeutralMediatorEngine
 from app.agents.personal_assistant import PersonalAssistantEngine
 from app.agents.recap_engine import CrossDomainRecapEngine
@@ -23,6 +25,7 @@ from app.auth import SupabaseBridge, SupabaseRpcError, extract_bearer_token
 from app.config import Settings, get_settings
 from app.memory.consolidation import MemoryConsolidationService
 from app.memory.dual_domain import DualDomainMemoryService
+from app.workers.background import BackgroundWorkerOrchestrator
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +77,13 @@ class AdviceFeedbackRequest(BaseModel):
     reason: str = ""
 
 
+class WorkerRunRequest(BaseModel):
+    tasks: list[Literal["memory", "recap", "advice", "mango_care"]] = Field(
+        default_factory=lambda: ["memory", "recap", "advice", "mango_care"]
+    )
+    dryRun: bool = False
+
+
 class AppRuntime:
     def __init__(
         self,
@@ -86,6 +96,8 @@ class AppRuntime:
         recap_engine: CrossDomainRecapEngine | None = None,
         advice_engine: SelfEvolvingAdviceEngine | None = None,
         consolidation_service: MemoryConsolidationService | None = None,
+        mango_care_engine: MangoCareEngine | None = None,
+        worker_orchestrator: BackgroundWorkerOrchestrator | None = None,
     ) -> None:
         self.settings = settings
         self.supabase = supabase or SupabaseBridge(settings)
@@ -98,6 +110,16 @@ class AppRuntime:
         self.advice_engine = advice_engine or SelfEvolvingAdviceEngine(settings)
         self.consolidation_service = consolidation_service or MemoryConsolidationService(
             settings, self.memory
+        )
+        self.mango_care_engine = mango_care_engine or MangoCareEngine(settings)
+        self.worker_orchestrator = worker_orchestrator or BackgroundWorkerOrchestrator(
+            settings,
+            self.supabase,
+            self.memory,
+            self.consolidation_service,
+            self.recap_engine,
+            self.advice_engine,
+            self.mango_care_engine,
         )
 
 
@@ -116,8 +138,11 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             await rt.memory.initialize()
         except Exception as exc:
             logger.warning("Memory init degraded gracefully: %s", exc)
+        if runtime_override is None:
+            rt.worker_orchestrator.start_scheduler()
         yield
         if runtime_override is None:
+            await rt.worker_orchestrator.stop_scheduler()
             await rt.memory.close()
             await rt.supabase.close()
 
@@ -161,7 +186,8 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 "neutral_mediator": "openjiuwen.Workflow(neutral-privacy-mediator)",
                 "longitudinal_recap": "openjiuwen.Workflow+TiktokenCounter+Dreaming",
                 "self_evolving_advice": "openjiuwen.ContextEvolver(ACEMemory)+PrivacyFirewallRail",
-                "memory_consolidation": "openjiuwen.Model+MemUpdateChecker",
+                "memory_consolidation": "openjiuwen.Model+MemUpdateChecker+pgvectorSync",
+                "mango_proactive_care": "openjiuwen.Model+PrivacyFirewallRail",
                 "privacy_firewall": "openjiuwen.AgentRail(PrivacyFirewallRail)",
                 "memory_backend": rt.memory.vector_backend,
             },
@@ -170,6 +196,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 "llm": rt.settings.llm_configured,
                 "embedding": rt.settings.embedding_configured,
                 "pgvector": rt.settings.pgvector_ready,
+                "background_workers": rt.settings.enable_background_workers,
             },
         }
 
@@ -487,6 +514,28 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             "relationshipId": str(relationship_id),
             "rules": rt.advice_engine.get_playbook(str(relationship_id)),
         }
+
+    @app.post("/v1/internal/workers/run")
+    async def internal_workers_run(body: WorkerRunRequest, request: Request) -> dict[str, Any]:
+        """Machine-only endpoint for cron/ops execution of openJiuwen background workers."""
+        rt: AppRuntime = request.app.state.runtime
+        expected = rt.settings.effective_worker_secret
+        if not expected:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "WORKER_SECRET_NOT_CONFIGURED", "message": "未配置后台调度密钥。"},
+            )
+        provided = request.headers.get("x-worker-secret", "").strip()
+        if not provided or not hmac.compare_digest(provided, expected):
+            raise HTTPException(
+                status_code=401,
+                detail={"code": "UNAUTHORIZED", "message": "缺少或无效的后台调度密钥。"},
+            )
+        summary = await rt.worker_orchestrator.run_tasks(
+            list(body.tasks),
+            dry_run=body.dryRun,
+        )
+        return {"ok": True, "tasks": list(body.tasks), "dryRun": body.dryRun, "results": summary}
 
     return app
 

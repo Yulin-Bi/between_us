@@ -45,6 +45,15 @@ class Settings(BaseSettings):
     # Memory vector backend: "pgvector" (uses DATABASE_URL) or "memory" (zero-dep fallback)
     memory_vector_backend: Literal["pgvector", "memory"] = "pgvector"
 
+    # Background autonomous workers (memory consolidation + pgvector sync + recap + advice + Mango care)
+    enable_background_workers: bool = True
+    worker_interval_minutes: int = 60
+    worker_admin_secret: str = ""
+
+    @property
+    def effective_worker_secret(self) -> str:
+        return self.worker_admin_secret.strip() or self.supabase_service_role_key.strip()
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
