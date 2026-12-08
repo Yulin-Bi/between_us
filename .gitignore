@@ -36,5 +36,7 @@ agent-server/data/
 agent-server/logs/
 agent-server/**/__pycache__/
 agent-server/.pytest_cache/
+openjiuwen-assets/**/__pycache__/
+.pytest_cache/
 /logs/
 /docs/logs/
