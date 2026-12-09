@@ -11,7 +11,10 @@ import { usePersonalItems } from "./service";
 import { useAdvice, markAdviceRead, acceptAdvice } from "../insights/advice";
 import { useSpaces } from "../spaces/service";
 import { useConfirm } from "../../components/confirmation";
-import { AdviceFeedback } from "../insights/feedback";
+import {
+  AdviceFeedback,
+  AdvicePlaybookSummary,
+} from "../insights/feedback";
 import { requireClient } from "../../lib/api";
 /** 24 小时内截止的待办（本地提醒用）。 */
 function useDueTodos() {
@@ -410,6 +413,10 @@ export function PersonalHub() {
           </div>
         ) : (
           <div className="space-advice-list">
+            <AdvicePlaybookSummary
+              relationshipIds={adviceList.map((i) => i.relationship_id)}
+              spaceName={spaceName}
+            />
             {adviceList.map((item) => (
               <article className="space-advice-card" key={item.id}>
                 <header>
@@ -429,6 +436,7 @@ export function PersonalHub() {
                   adviceId={item.id}
                   relationshipId={item.relationship_id}
                   suggestionText={item.advice}
+                  appliedRuleIds={item.applied_rule_ids}
                 />
               </article>
             ))}

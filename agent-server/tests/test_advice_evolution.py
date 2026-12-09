@@ -80,3 +80,56 @@ async def test_advice_auto_redacts_private_leak_and_evolves_ace_playbook(tmp_pat
     assert any("工作日晚上" in r["content"] for r in playbook)
     seed_3 = next(r for r in playbook if r["id"] == "seed_3")
     assert seed_3["harmful"] == 1
+
+
+@pytest.mark.asyncio
+async def test_ace_playbook_persists_to_postgres_via_supabase_rpc(tmp_path: Path) -> None:
+    saved_store: dict[str, list[dict]] = {}
+
+    class FakeSupabase:
+        async def rpc_as_admin(self, fn_name: str, params: dict):
+            rid = str(params.get("p_relationship") or "")
+            if fn_name == "get_ace_playbook":
+                return list(saved_store.get(rid, []))
+            if fn_name == "save_ace_playbook":
+                saved_store[rid] = list(params.get("p_rules") or [])
+                return len(saved_store[rid])
+            return None
+
+    fake_llm = FakeAdviceLLM(
+        [
+            {
+                "section": "avoidance",
+                "content": "不要在对方刚下班时推荐需要长途外出的活动。",
+            }
+        ]
+    )
+    settings = Settings(
+        supabase_url="https://example.supabase.co",
+        supabase_publishable_key="pub-key",
+        supabase_service_role_key="svc-key",
+    )
+    rel_uuid = "11111111-2222-3333-4444-555555555555"
+    sb = FakeSupabase()
+
+    engine_1 = SelfEvolvingAdviceEngine(
+        settings, supabase=sb, playbook_dir=tmp_path / "dir1", llm_override=fake_llm
+    )
+    fb = await engine_1.record_feedback(
+        relationship_id=rel_uuid,
+        vote="not_helpful",
+        applied_rule_ids=["seed_3"],
+        suggestion_text="一起出门看电影",
+        reason="下班太累不想出远门",
+    )
+    assert fb["distilled_rule"] is not None
+    assert rel_uuid in saved_store
+
+    # Simulate fresh container / empty local disk: engine_2 MUST restore rules from Postgres!
+    engine_2 = SelfEvolvingAdviceEngine(
+        settings, supabase=sb, playbook_dir=tmp_path / "dir2", llm_override=fake_llm
+    )
+    restored = await engine_2.get_playbook_async(rel_uuid)
+    assert any("长途外出" in r["content"] for r in restored)
+    restored_seed_3 = next(r for r in restored if r["id"] == "seed_3")
+    assert restored_seed_3["harmful"] == 1

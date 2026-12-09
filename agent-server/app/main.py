@@ -108,7 +108,9 @@ class AppRuntime:
         )
         self.mediator_engine = mediator_engine or NeutralMediatorEngine(settings)
         self.recap_engine = recap_engine or CrossDomainRecapEngine(settings)
-        self.advice_engine = advice_engine or SelfEvolvingAdviceEngine(settings)
+        self.advice_engine = advice_engine or SelfEvolvingAdviceEngine(
+            settings, supabase=self.supabase
+        )
         self.consolidation_service = consolidation_service or MemoryConsolidationService(
             settings, self.memory
         )
@@ -541,9 +543,18 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         rt: AppRuntime = request.app.state.runtime
         token = extract_bearer_token(request)
         await rt.supabase.verify_jwt(token)
+        # Enforce relationship membership via user-scoped RLS RPC when Supabase is configured
+        if rt.settings.supabase_configured:
+            member_rules = await rt.supabase.rpc_as_user(
+                token, "get_my_ace_playbook", {"p_relationship": str(relationship_id)}
+            )
+            return {
+                "relationshipId": str(relationship_id),
+                "rules": member_rules if isinstance(member_rules, list) else [],
+            }
         return {
             "relationshipId": str(relationship_id),
-            "rules": rt.advice_engine.get_playbook(str(relationship_id)),
+            "rules": await rt.advice_engine.get_playbook_async(str(relationship_id)),
         }
 
     @app.post("/v1/internal/workers/run")

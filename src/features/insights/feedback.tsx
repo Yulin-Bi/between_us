@@ -4,8 +4,10 @@ import { z } from "zod";
 import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
 import {
+  fetchAdvicePlaybook,
   isAgentServerEnabled,
   submitAdviceEvolutionFeedback,
+  type AcePlaybookRule,
 } from "../../lib/agent-client";
 import { Icon } from "../../components/ui/icons";
 import { Button } from "../../components/ui/button";
@@ -21,14 +23,89 @@ const schema = z.object({
   updated_at: z.string(),
 });
 type Feedback = z.infer<typeof schema>;
+const sectionLabels: Record<string, string> = {
+  tone: "语气",
+  timing: "时机",
+  action_strategy: "行动",
+  avoidance: "避坑",
+  privacy: "边界",
+};
+
+export function AdvicePlaybookSummary({
+  relationshipIds,
+  spaceName,
+}: {
+  relationshipIds: string[];
+  spaceName: (id: string) => string;
+}) {
+  const uniqueIds = Array.from(new Set(relationshipIds.filter(Boolean))).slice(
+    0,
+    5,
+  );
+  const query = useQuery({
+    queryKey: ["advice-playbook", uniqueIds.join(",")],
+    enabled: uniqueIds.length > 0,
+    staleTime: 60_000,
+    queryFn: async () => {
+      const entries = await Promise.all(
+        uniqueIds.map(async (rid) => ({
+          relationshipId: rid,
+          rules: (await fetchAdvicePlaybook(rid)).filter((r) =>
+            r.id.startsWith("ace_"),
+          ),
+        })),
+      );
+      return entries.filter((e) => e.rules.length > 0);
+    },
+  });
+  const groups = query.data ?? [];
+  const totalRules = groups.reduce((acc, g) => acc + g.rules.length, 0);
+  if (!totalRules) return null;
+  return (
+    <details className="advice-feedback" style={{ marginBottom: 12 }}>
+      <summary>
+        <span>
+          <Icon name="agent" size={16} /> Mango 根据你的反馈学到了 {totalRules}{" "}
+          条相处偏好
+        </span>
+        <Icon name="next" size={16} />
+      </summary>
+      <div className="advice-feedback-editor">
+        {groups.map((group) => (
+          <div key={group.relationshipId} style={{ marginBottom: 8 }}>
+            {groups.length > 1 && (
+              <p
+                className="advice-feedback-note"
+                style={{ fontWeight: 600, marginBottom: 4 }}
+              >
+                {spaceName(group.relationshipId)}
+              </p>
+            )}
+            <ul style={{ margin: 0, paddingLeft: 18, lineHeight: 1.6 }}>
+              {group.rules.slice(0, 6).map((rule: AcePlaybookRule) => (
+                <li key={rule.id} style={{ fontSize: 13 }}>
+                  <strong>[{sectionLabels[rule.section] ?? "偏好"}]</strong>{" "}
+                  {rule.content}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </details>
+  );
+}
+
 export function AdviceFeedback({
   adviceId,
   relationshipId,
   suggestionText,
+  appliedRuleIds,
 }: {
   adviceId: string;
   relationshipId?: string;
   suggestionText?: string;
+  appliedRuleIds?: string[];
 }) {
   const { user } = useApp();
   const details = useRef<HTMLDetailsElement>(null);
@@ -73,6 +150,7 @@ export function AdviceFeedback({
           adviceId={adviceId}
           relationshipId={relationshipId}
           suggestionText={suggestionText}
+          appliedRuleIds={appliedRuleIds}
           saved={saved}
           disabled={query.isLoading}
           onSaved={(evolved) => {
@@ -88,6 +166,7 @@ function FeedbackEditor({
   adviceId,
   relationshipId,
   suggestionText,
+  appliedRuleIds,
   saved,
   disabled,
   onSaved,
@@ -95,6 +174,7 @@ function FeedbackEditor({
   adviceId: string;
   relationshipId?: string;
   suggestionText?: string;
+  appliedRuleIds?: string[];
   saved?: Feedback;
   disabled: boolean;
   onSaved: (evolved: boolean) => void;
@@ -121,6 +201,7 @@ function FeedbackEditor({
           const evo = await submitAdviceEvolutionFeedback({
             relationshipId,
             vote: feedback,
+            appliedRuleIds: appliedRuleIds ?? [],
             suggestionText: suggestionText ?? "",
             reason: reason ? (reasonLabels[reason] ?? reason) : "",
           });
@@ -130,6 +211,7 @@ function FeedbackEditor({
         }
       }
       await cache.invalidateQueries({ queryKey: ["advice-feedback"] });
+      await cache.invalidateQueries({ queryKey: ["advice-playbook"] });
       onSaved(evolved);
     } catch {
       setError("反馈保存失败，请重试。");

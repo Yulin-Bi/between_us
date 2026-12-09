@@ -273,11 +273,32 @@ class BackgroundWorkerOrchestrator:
 
                 prev_review = ctx.get("previous_review")
                 prev_list = [prev_review] if isinstance(prev_review, dict) else []
+                memos = records if scope == "memo" else []
+                emotions = records if scope == "emotion" else []
+                # Enrich with consent-gated companion domain records + up to 4 past reviews
+                try:
+                    enrich = await self._supabase.rpc_as_admin(
+                        "review_job_cross_domain_enrichment",
+                        {"p_job": job_id, "p_token": token},
+                    )
+                    if isinstance(enrich, dict):
+                        comp_scope = enrich.get("companion_scope")
+                        comp_records = enrich.get("companion_records") or []
+                        if comp_scope == "emotion" and isinstance(comp_records, list):
+                            emotions = comp_records
+                        elif comp_scope == "memo" and isinstance(comp_records, list):
+                            memos = comp_records
+                        multi_prev = enrich.get("previous_reviews") or []
+                        if isinstance(multi_prev, list) and multi_prev:
+                            prev_list = multi_prev[:4]
+                except Exception as exc:
+                    logger.debug("review_job_cross_domain_enrichment skipped: %s", exc)
+
                 recap_res = await self._recap.generate_recap(
-                    scope=scope,
+                    scope="combined" if (memos and emotions) else scope,
                     period_label=f"{str(ctx.get('period_start') or '')[:10]} ~ {str(ctx.get('period_end') or '')[:10]}",
-                    memos=records if scope == "memo" else [],
-                    emotions=records if scope == "emotion" else [],
+                    memos=memos,
+                    emotions=emotions,
                     previous_reviews=prev_list,
                     confirmed_memories=ctx.get("confirmed_memories") or [],
                 )
@@ -298,9 +319,9 @@ class BackgroundWorkerOrchestrator:
                     merged_summary = summary_text + "\n\n" + "\n".join(extra_blocks)
                     summary_text = merged_summary if len(merged_summary) <= 600 else summary_text
                 result_payload = {
-                    "title": str(letter.get("title") or "最近的小回顾")[:48],
+                    "title": str(letter.get("title") or "最近的小回顾")[:40],
                     "summary": summary_text[:600],
-                    "advice": str(letter.get("advice") or "")[:240],
+                    "advice": str(letter.get("advice") or "")[:180],
                 }
                 await self._supabase.rpc_as_admin(
                     "finish_review_job",
@@ -354,18 +375,52 @@ class BackgroundWorkerOrchestrator:
                     if isinstance(p, dict)
                 ]
                 tone_hint = str(ctx.get("recipient_tone") or "gentle")
+                shared_memories: list[str] = []
+                feedback_parts: list[str] = []
+                if tone_hint == "brief":
+                    feedback_parts.append("接收方近期偏爱简短不打扰的表达")
+                try:
+                    adv_enrich = await self._supabase.rpc_as_admin(
+                        "advice_job_enrichment", params
+                    )
+                    if isinstance(adv_enrich, dict):
+                        shared_memories = [
+                            str(x).strip()
+                            for x in (adv_enrich.get("shared_memories") or [])
+                            if str(x).strip()
+                        ][:6]
+                        fb_reason_map = {
+                            "too_generic": "嫌太笼统",
+                            "not_relevant": "时机或节奏不太对",
+                            "offensive": "语气太说教",
+                        }
+                        for fb in (adv_enrich.get("recent_feedback") or [])[:4]:
+                            if not isinstance(fb, dict):
+                                continue
+                            vote_str = str(fb.get("feedback") or "")
+                            reason_str = fb_reason_map.get(str(fb.get("reason") or ""), "")
+                            if vote_str == "not_helpful":
+                                feedback_parts.append(f"近期曾标记无帮助({reason_str or '不太贴合'})")
+                            elif vote_str == "not_now":
+                                feedback_parts.append("近期曾标记暂时不需要打扰")
+                            elif vote_str == "helpful":
+                                feedback_parts.append("近期曾标记有帮助")
+                except Exception as exc:
+                    logger.debug("advice_job_enrichment skipped: %s", exc)
+
                 gen = await self._advice.generate_advice(
                     relationship_id=rel_id,
                     sender_private_signals=signals,
                     recipient_preferences=pref_texts,
-                    shared_memories=[],
-                    recent_feedback_summary=(
-                        "接收方近期偏爱简短不打扰的表达" if tone_hint == "brief" else ""
-                    ),
+                    shared_memories=shared_memories,
+                    recent_feedback_summary="；".join(feedback_parts[:4]),
                 )
                 adv = gen.advice
                 should_suggest = bool(adv.get("should_suggest"))
                 category = str(adv.get("category") or "none")
+                applied_rule_ids = [
+                    str(r).strip() for r in (adv.get("applied_rule_ids") or []) if str(r).strip()
+                ][:6]
                 if not should_suggest or category == "none":
                     await self._supabase.rpc_as_admin(
                         "publish_evolved_relationship_advice",
@@ -374,6 +429,7 @@ class BackgroundWorkerOrchestrator:
                             "p_action": "none",
                             "p_title": "",
                             "p_body": "",
+                            "p_applied_rule_ids": [],
                         },
                     )
                     stats["skipped"] += 1
@@ -386,6 +442,7 @@ class BackgroundWorkerOrchestrator:
                         "p_action": category,
                         "p_title": str(adv.get("title") or "一份轻轻的关心")[:40],
                         "p_body": str(adv.get("suggestion") or "")[:500],
+                        "p_applied_rule_ids": applied_rule_ids,
                     },
                 )
                 if published:

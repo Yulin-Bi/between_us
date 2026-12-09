@@ -54,6 +54,7 @@ const adviceSchema = z.array(
     advice: z.string(),
     is_read: z.boolean().catch(false),
     accepted: z.boolean().catch(false),
+    applied_rule_ids: z.array(z.string()).catch([]),
     created_at: z.string(),
   }),
 );
@@ -67,7 +68,9 @@ export function useAdvice() {
     queryFn: async () => {
       const { data, error } = await requireClient()
         .from("relationship_advice")
-        .select("id,relationship_id,title,advice,is_read,accepted,created_at")
+        .select(
+          "id,relationship_id,title,advice,is_read,accepted,applied_rule_ids,created_at",
+        )
         .eq("target_user_id", user!)
         .order("created_at", { ascending: false })
         .limit(20);

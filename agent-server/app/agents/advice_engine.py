@@ -15,6 +15,7 @@ hardcoded Chinese templates + dumb 3-strike downgrade) with:
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -29,6 +30,8 @@ from openjiuwen.extensions.context_evolver import ACEMemory, JSONFileConnector
 from app.config import Settings
 from app.llm import build_llm
 from app.rails.privacy_firewall import audit_private_disclosure
+
+logger = logging.getLogger(__name__)
 
 FeedbackVote = Literal["helpful", "not_helpful", "not_now"]
 
@@ -179,10 +182,12 @@ class SelfEvolvingAdviceEngine:
         self,
         settings: Settings,
         *,
+        supabase: Any = None,
         playbook_dir: Path | str | None = None,
         llm_override: Any = None,
     ) -> None:
         self._settings = settings
+        self._supabase = supabase
         self._llm_override = llm_override
         default_dir = Path(__file__).resolve().parents[2] / "data" / "ace_playbooks"
         self._store = ACEPlaybookStore(playbook_dir or default_dir)
@@ -191,9 +196,74 @@ class SelfEvolvingAdviceEngine:
     def workspace_id(relationship_id: str) -> str:
         return f"rel_{relationship_id}"
 
+    @staticmethod
+    def _is_valid_uuid(value: str) -> bool:
+        try:
+            uuid.UUID(str(value))
+            return True
+        except Exception:
+            return False
+
+    async def _load_rules_async(self, relationship_id: str) -> list[ACEMemory]:
+        ws = self.workspace_id(relationship_id)
+        if (
+            self._supabase is not None
+            and self._settings.supabase_configured
+            and self._is_valid_uuid(relationship_id)
+        ):
+            try:
+                raw_rows = await self._supabase.rpc_as_admin(
+                    "get_ace_playbook", {"p_relationship": str(relationship_id)}
+                )
+                if isinstance(raw_rows, list) and raw_rows:
+                    parsed: list[ACEMemory] = []
+                    for entry in raw_rows:
+                        if not isinstance(entry, dict):
+                            continue
+                        try:
+                            parsed.append(
+                                ACEMemory.model_validate({"workspace_id": ws, **entry})
+                            )
+                        except Exception:
+                            continue
+                    if parsed:
+                        return parsed
+                # First time for this relationship in Postgres: seed defaults and persist
+                seeded = self._store._seed_defaults(ws)
+                await self._save_rules_async(relationship_id, seeded)
+                return seeded
+            except Exception as exc:
+                logger.warning("Postgres ACE playbook load fallback to JSONFileConnector: %s", exc)
+        return self._store.load(ws)
+
+    async def _save_rules_async(self, relationship_id: str, rules: list[ACEMemory]) -> None:
+        ws = self.workspace_id(relationship_id)
+        # Keep local JSON mirror as best-effort fallback cache
+        try:
+            self._store.save(ws, rules)
+        except Exception:
+            pass
+        if (
+            self._supabase is not None
+            and self._settings.supabase_configured
+            and self._is_valid_uuid(relationship_id)
+        ):
+            try:
+                payload = [r.model_dump(mode="json") for r in rules]
+                await self._supabase.rpc_as_admin(
+                    "save_ace_playbook",
+                    {"p_relationship": str(relationship_id), "p_rules": payload},
+                )
+            except Exception as exc:
+                logger.warning("Postgres ACE playbook save failed (kept local JSON): %s", exc)
+
     def get_playbook(self, relationship_id: str) -> list[dict[str, Any]]:
         ws = self.workspace_id(relationship_id)
         rules = self._store.rank_rules(self._store.load(ws), limit=12)
+        return [r.model_dump(mode="json") for r in rules]
+
+    async def get_playbook_async(self, relationship_id: str) -> list[dict[str, Any]]:
+        rules = self._store.rank_rules(await self._load_rules_async(relationship_id), limit=12)
         return [r.model_dump(mode="json") for r in rules]
 
     async def _invoke_json(self, system_prompt: str, user_prompt: str, temperature: float = 0.4) -> dict[str, Any]:
@@ -218,7 +288,7 @@ class SelfEvolvingAdviceEngine:
         recent_feedback_summary: str = "",
     ) -> AdviceGenerationResult:
         ws = self.workspace_id(relationship_id)
-        active_rules = self._store.rank_rules(self._store.load(ws), limit=8)
+        active_rules = self._store.rank_rules(await self._load_rules_async(relationship_id), limit=8)
 
         # Build privacy-conscious input: LLM sees signals to infer care need,
         # but output MUST pass strict verbatim + attribution firewall against sender_private_signals.
@@ -306,7 +376,7 @@ class SelfEvolvingAdviceEngine:
     ) -> dict[str, Any]:
         """Ingest user feedback and evolve the relationship's ACEMemory playbook."""
         ws = self.workspace_id(relationship_id)
-        rules = self._store.load(ws)
+        rules = await self._load_rules_async(relationship_id)
         now = datetime.now(timezone.utc)
         target_ids = set(applied_rule_ids or [])
 
@@ -357,7 +427,7 @@ class SelfEvolvingAdviceEngine:
         # Cap playbook size cleanly by keeping top 20 rules
         if len(rules) > 20:
             rules = self._store.rank_rules(rules, limit=20)
-        self._store.save(ws, rules)
+        await self._save_rules_async(relationship_id, rules)
 
         return {
             "workspace_id": ws,

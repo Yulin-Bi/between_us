@@ -114,6 +114,16 @@ class FakeWorkerSupabase:
                 "relationship_ids": [],
                 "confirmed_memories": [],
             }
+        if fn_name == "review_job_cross_domain_enrichment":
+            return {
+                "companion_scope": "emotion",
+                "companion_allowed": True,
+                "companion_records": [{"mood": "平静", "content": "晚上看书后放松很多"}],
+                "previous_reviews": [
+                    {"title": "第 47 周", "summary": "刚开始调整作息"},
+                    {"title": "第 48 周", "summary": "尝试早睡半小时"},
+                ],
+            }
         if fn_name == "finish_review_job":
             return None
         if fn_name == "claim_advice_job":
@@ -126,6 +136,11 @@ class FakeWorkerSupabase:
                 "emotions": [{"mood": "tired", "content": "加班有点累"}],
                 "confirmed_preferences": [{"field": "care", "content": "简短温暖"}],
                 "recipient_tone": "gentle",
+            }
+        if fn_name == "advice_job_enrichment":
+            return {
+                "shared_memories": ["晚饭后喜欢散步二十分钟"],
+                "recent_feedback": [{"feedback": "helpful", "reason": None}],
             }
         if fn_name == "publish_evolved_relationship_advice":
             return True
@@ -282,8 +297,11 @@ async def test_background_orchestrator_and_internal_admin_endpoint() -> None:
                 checker_ran=False,
             )
 
+    recap_calls: list[dict[str, Any]] = []
+
     class FakeRecap:
         async def generate_recap(self, **kwargs) -> RecapResult:
+            recap_calls.append(kwargs)
             return RecapResult(
                 letter={
                     "title": "慢慢稳住自己的一周",
@@ -292,14 +310,18 @@ async def test_background_orchestrator_and_internal_admin_endpoint() -> None:
                 }
             )
 
+    advice_calls: list[dict[str, Any]] = []
+
     class FakeAdvice:
         async def generate_advice(self, **kwargs) -> AdviceGenerationResult:
+            advice_calls.append(kwargs)
             return AdviceGenerationResult(
                 advice={
                     "should_suggest": True,
                     "category": "offer_company",
                     "title": "顺手递一杯温水",
                     "suggestion": "今晚回家顺手给对方倒杯温水，安静陪着聊两句轻松的话题就好。",
+                    "applied_rule_ids": ["seed_1", "ace_custom1"],
                 }
             )
 
@@ -355,6 +377,22 @@ async def test_background_orchestrator_and_internal_admin_endpoint() -> None:
             assert any(fn == "send_mango_care_card" for fn, _ in fake_sb.calls)
             assert any(fn == "mark_mango_care_evaluated" for fn, _ in fake_sb.calls)
             assert any(fn == "publish_evolved_relationship_advice" for fn, _ in fake_sb.calls)
+
+            # Verify cross-domain recap enrichment (both memos + emotions + multi-period history)
+            assert len(recap_calls) == 1
+            assert recap_calls[0]["scope"] == "combined"
+            assert len(recap_calls[0]["memos"]) == 1
+            assert len(recap_calls[0]["emotions"]) == 1
+            assert len(recap_calls[0]["previous_reviews"]) == 2
+
+            # Verify advice enrichment (shared_memories + applied_rule_ids persisted)
+            assert len(advice_calls) == 1
+            assert advice_calls[0]["shared_memories"] == ["晚饭后喜欢散步二十分钟"]
+            assert "有帮助" in advice_calls[0]["recent_feedback_summary"]
+            pub_call = next(
+                p for fn, p in fake_sb.calls if fn == "publish_evolved_relationship_advice"
+            )
+            assert pub_call["p_applied_rule_ids"] == ["seed_1", "ace_custom1"]
 
     # Verify daytime off-peak gate & off-window Mango gate block LLM runs when force=False
     daytime_cst = datetime(2026, 12, 9, 15, 0, tzinfo=BEIJING_TZ)
