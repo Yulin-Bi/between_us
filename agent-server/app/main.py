@@ -82,6 +82,7 @@ class WorkerRunRequest(BaseModel):
         default_factory=lambda: ["memory", "recap", "advice", "mango_care"]
     )
     dryRun: bool = False
+    force: bool = False
 
 
 class AppRuntime:
@@ -564,8 +565,15 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         summary = await rt.worker_orchestrator.run_tasks(
             list(body.tasks),
             dry_run=body.dryRun,
+            force=body.force,
         )
-        return {"ok": True, "tasks": list(body.tasks), "dryRun": body.dryRun, "results": summary}
+        return {
+            "ok": True,
+            "tasks": list(body.tasks),
+            "dryRun": body.dryRun,
+            "force": body.force,
+            "results": summary,
+        }
 
     return app
 

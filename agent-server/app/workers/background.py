@@ -25,8 +25,24 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import suppress
+from datetime import datetime, timedelta, timezone
 import logging
 from typing import Any
+
+BEIJING_TZ = timezone(timedelta(hours=8))
+
+
+def is_beijing_offpeak(now: datetime | None = None) -> bool:
+    """Return True during DeepSeek's official off-peak discount window (00:30-08:30 CST / 16:30-00:30 UTC)."""
+    current = (now or datetime.now(timezone.utc)).astimezone(BEIJING_TZ)
+    minute_of_day = current.hour * 60 + current.minute
+    return 30 <= minute_of_day < 510
+
+
+def is_beijing_mango_window(allowed_hours: set[int], now: datetime | None = None) -> bool:
+    """Return True only during configured gentle daytime hours in Beijing time (no hourly polling)."""
+    current = (now or datetime.now(timezone.utc)).astimezone(BEIJING_TZ)
+    return current.hour in allowed_hours
 
 from app.agents.advice_engine import SelfEvolvingAdviceEngine
 from app.agents.mango_care import MangoCareEngine
@@ -62,14 +78,22 @@ class BackgroundWorkerOrchestrator:
         self._scheduler_task: asyncio.Task[None] | None = None
         self._lock = asyncio.Lock()
 
-    async def run_memory_cycle(self, *, consolidate_hours: int = 72) -> dict[str, Any]:
+    async def run_memory_cycle(
+        self,
+        *,
+        consolidate_hours: int | None = None,
+        force_consolidate: bool = False,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
         stats: dict[str, Any] = {
             "purged": 0,
             "shared_jobs_done": 0,
             "vector_synced": 0,
+            "vector_unchanged": 0,
             "vector_pruned": 0,
             "cross_source_users": 0,
             "candidates_created": 0,
+            "consolidation_skipped_reason": None,
             "errors": [],
         }
 
@@ -129,7 +153,7 @@ class BackgroundWorkerOrchestrator:
                 logger.warning("claim_extraction_job loop error: %s", exc)
                 break
 
-        # 3) Sync all active confirmed memories into pgvector & prune revoked vectors
+        # 3) Incrementally sync active confirmed memories into pgvector & prune revoked vectors
         try:
             active_mems = await self._supabase.rpc_as_admin(
                 "list_confirmed_memories_for_vectors", {"p_limit": 200}
@@ -137,17 +161,38 @@ class BackgroundWorkerOrchestrator:
             if isinstance(active_mems, list):
                 sync_res = await self._memory.sync_ledger_vectors(active_mems)
                 stats["vector_synced"] = sync_res.get("synced", 0)
+                stats["vector_unchanged"] = sync_res.get("unchanged", 0)
                 stats["vector_pruned"] = sync_res.get("pruned", 0)
         except Exception as exc:
             logger.warning("pgvector ledger sync failed: %s", exc)
             stats["errors"].append(f"vector_sync:{type(exc).__name__}")
 
-        # 4) Cross-source consolidation (memo + emotion + chat -> MemUpdateChecker -> pgvector)
-        if self._settings.llm_configured:
+        # 4) Cross-source consolidation (every 3 days per user, Beijing off-peak night window 00:30-08:30 CST,
+        #    unconsumed records only, min new activity gate, MemUpdateChecker whitelist dedup)
+        if not self._settings.llm_configured:
+            stats["consolidation_skipped_reason"] = "llm_unconfigured"
+        elif (
+            not force_consolidate
+            and self._settings.memory_consolidation_offpeak_only
+            and not is_beijing_offpeak(now)
+        ):
+            stats["consolidation_skipped_reason"] = "outside_beijing_offpeak_window"
+        else:
             try:
+                effective_hours = (
+                    consolidate_hours
+                    if consolidate_hours is not None
+                    else self._settings.memory_consolidation_interval_hours
+                )
                 candidates = await self._supabase.rpc_as_admin(
                     "list_cross_source_candidates",
-                    {"p_hours": consolidate_hours, "p_limit": 15},
+                    {
+                        "p_hours": effective_hours,
+                        "p_limit": 15,
+                        "p_min_items": self._settings.memory_consolidation_min_items,
+                        "p_min_chars": self._settings.memory_consolidation_min_chars,
+                        "p_max_pending_candidates": self._settings.memory_consolidation_max_pending,
+                    },
                 )
                 if isinstance(candidates, list):
                     stats["cross_source_users"] = len(candidates)
@@ -164,14 +209,13 @@ class BackgroundWorkerOrchestrator:
                                 existing_memories=user_bundle.get("existing_memories") or [],
                                 ingest_to_ltm=False,
                             )
-                            skip_ids = {
-                                str(act.get("memory_id") or "")
-                                for act in res.conflict_actions
-                                if str(act.get("action") or "").upper() in ("REDUNDANT", "NONE", "DELETE")
-                            }
-                            fresh = [
-                                c for c in res.candidates if str(c.get("temp_id") or "") not in skip_ids
-                            ]
+                            # MemUpdateChecker returns a whitelist of ADD items; when checker ran,
+                            # strictly persist only accepted_candidates so redundant items are dropped.
+                            fresh = (
+                                res.accepted_candidates
+                                if res.checker_ran
+                                else (res.accepted_candidates or res.candidates)
+                            )
                             if fresh:
                                 created = await self._supabase.rpc_as_admin(
                                     "upsert_cross_source_memory_candidates",
@@ -179,6 +223,14 @@ class BackgroundWorkerOrchestrator:
                                 )
                                 if isinstance(created, int):
                                     stats["candidates_created"] += created
+                            # Always advance watermark so consumed sources never enter the next run
+                            await self._supabase.rpc_as_admin(
+                                "mark_cross_source_consolidated",
+                                {
+                                    "p_owner": uid,
+                                    "p_source_watermark": user_bundle.get("source_watermark"),
+                                },
+                            )
                         except Exception as exc:
                             logger.warning("Cross-source consolidation failed for %s: %s", uid[:8], exc)
                             stats["errors"].append(f"consolidate:{type(exc).__name__}")
@@ -353,22 +405,42 @@ class BackgroundWorkerOrchestrator:
     async def run_mango_care_cycle(
         self,
         *,
-        cooldown_hours: int = 48,
+        cooldown_hours: int | None = None,
+        eval_cooldown_hours: int | None = None,
         dry_run: bool = False,
+        force: bool = False,
+        now: datetime | None = None,
     ) -> dict[str, Any]:
         stats: dict[str, Any] = {
             "evaluated": 0,
             "sent": 0,
             "would_send": 0,
             "skipped": 0,
+            "skipped_reason": None,
             "cards": [],
         }
         if not self._settings.llm_configured:
+            stats["skipped_reason"] = "llm_unconfigured"
+            return stats
+        if not force and not is_beijing_mango_window(self._settings.mango_care_window_hour_set, now):
+            stats["skipped_reason"] = "outside_care_window"
             return stats
 
+        effective_cooldown = (
+            cooldown_hours if cooldown_hours is not None else self._settings.mango_care_cooldown_hours
+        )
+        effective_eval_cooldown = (
+            eval_cooldown_hours
+            if eval_cooldown_hours is not None
+            else self._settings.mango_care_eval_cooldown_hours
+        )
         candidates = await self._supabase.rpc_as_admin(
             "list_mango_care_candidates",
-            {"p_cooldown_hours": cooldown_hours, "p_limit": 5},
+            {
+                "p_cooldown_hours": effective_cooldown,
+                "p_eval_cooldown_hours": effective_eval_cooldown,
+                "p_limit": 5,
+            },
         )
         if not isinstance(candidates, list):
             return stats
@@ -386,6 +458,14 @@ class BackgroundWorkerOrchestrator:
                 )
                 if not decision.should_send:
                     stats["skipped"] += 1
+                    if not dry_run:
+                        await self._supabase.rpc_as_admin(
+                            "mark_mango_care_evaluated",
+                            {
+                                "p_owner": uid,
+                                "p_source_watermark": cand.get("source_watermark"),
+                            },
+                        )
                     continue
                 if dry_run:
                     stats["would_send"] += 1
@@ -405,6 +485,13 @@ class BackgroundWorkerOrchestrator:
                         "p_user": uid,
                         "p_kind": decision.kind,
                         "p_content": decision.content,
+                    },
+                )
+                await self._supabase.rpc_as_admin(
+                    "mark_mango_care_evaluated",
+                    {
+                        "p_owner": uid,
+                        "p_source_watermark": cand.get("source_watermark"),
                     },
                 )
                 stats["sent"] += 1
@@ -427,18 +514,21 @@ class BackgroundWorkerOrchestrator:
         tasks: list[str] | None = None,
         *,
         dry_run: bool = False,
+        force: bool = False,
     ) -> dict[str, Any]:
         selected = tasks or ["memory", "recap", "advice", "mango_care"]
         async with self._lock:
             results: dict[str, Any] = {}
             if "memory" in selected:
-                results["memory"] = await self.run_memory_cycle()
+                results["memory"] = await self.run_memory_cycle(force_consolidate=force)
             if "recap" in selected:
                 results["recap"] = await self.run_recap_cycle()
             if "advice" in selected:
                 results["advice"] = await self.run_advice_cycle()
             if "mango_care" in selected:
-                results["mango_care"] = await self.run_mango_care_cycle(dry_run=dry_run)
+                results["mango_care"] = await self.run_mango_care_cycle(
+                    dry_run=dry_run, force=force
+                )
             return results
 
     def start_scheduler(self) -> None:

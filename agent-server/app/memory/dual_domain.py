@@ -36,7 +36,11 @@ from openjiuwen.core.memory.manage.update.mem_update_checker import MemUpdateChe
 
 from app.config import Settings
 from app.llm import build_embedding, build_llm, build_model_configs
-from app.memory.pgvector_adapter import InMemoryBaseVectorStore, PGVectorBaseVectorStore
+from app.memory.pgvector_adapter import (
+    InMemoryBaseVectorStore,
+    PGVectorBaseVectorStore,
+    compute_vector_doc_fingerprint,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -196,12 +200,16 @@ class DualDomainMemoryService:
         self,
         active_memories: list[dict[str, Any]],
     ) -> dict[str, int]:
-        """Synchronize authorized confirmed Supabase memories into pgvector and prune revoked ones."""
+        """Incrementally synchronize authorized confirmed memories into pgvector and prune revoked ones.
+
+        Only newly added or content-changed memories trigger an Embedding API call; unchanged
+        vectors are skipped cleanly.
+        """
         if not self._vector_store or not self._embedder:
-            return {"synced": 0, "pruned": 0, "skipped": len(active_memories)}
+            return {"synced": 0, "unchanged": 0, "pruned": 0, "skipped": len(active_memories)}
         await self._ensure_semantic_collection()
 
-        valid_entries: list[tuple[str, str, str, str, str, str]] = []
+        valid_entries: list[tuple[str, str, str, str, str, str, str]] = []
         for item in active_memories:
             mem_id = str(item.get("id") or "").strip()
             content = str(item.get("content") or "").strip()
@@ -219,12 +227,14 @@ class DualDomainMemoryService:
             doc_id = f"ledger:{mem_id}"
             mem_type = str(item.get("memory_type") or "semantic")
             updated_at = str(item.get("updated_at") or datetime.now(timezone.utc).isoformat())
-            valid_entries.append((doc_id, scope_id, owner_id, content, mem_type, updated_at))
+            fingerprint = compute_vector_doc_fingerprint(scope_id, owner_id, content)
+            valid_entries.append((doc_id, scope_id, owner_id, content, mem_type, updated_at, fingerprint))
 
         active_doc_ids = {entry[0] for entry in valid_entries}
-        existing_ledger_ids = set(
-            await self._vector_store.list_doc_ids(self._SEMANTIC_COLLECTION, prefix="ledger:")
+        existing_fingerprints = await self._vector_store.list_doc_fingerprints(
+            self._SEMANTIC_COLLECTION, prefix="ledger:"
         )
+        existing_ledger_ids = set(existing_fingerprints.keys())
         # Also clean up any legacy unconfirmed `distilled:*` vectors so pgvector stays
         # strictly 1:1 with user-confirmed entries visible/forgettable in 「个人画像」.
         legacy_distilled_ids = set(
@@ -234,13 +244,19 @@ class DualDomainMemoryService:
         if stale_ids:
             await self._vector_store.delete_docs_by_ids(self._SEMANTIC_COLLECTION, stale_ids)
 
+        # Strictly incremental: only embed docs that are new or whose (scope_id, user_id, content) changed
+        entries_to_embed = [
+            entry for entry in valid_entries if existing_fingerprints.get(entry[0]) != entry[6]
+        ]
+        unchanged = len(valid_entries) - len(entries_to_embed)
+
         synced = 0
-        if valid_entries:
-            texts = [entry[3] for entry in valid_entries]
+        if entries_to_embed:
+            texts = [entry[3] for entry in entries_to_embed]
             vectors = await self._embedder.embed_documents(texts)
             docs: list[dict[str, Any]] = []
-            for (doc_id, scope_id, owner_id, content, mem_type, updated_at), vec in zip(
-                valid_entries, vectors
+            for (doc_id, scope_id, owner_id, content, mem_type, updated_at, fingerprint), vec in zip(
+                entries_to_embed, vectors
             ):
                 if not vec:
                     continue
@@ -254,6 +270,7 @@ class DualDomainMemoryService:
                         "metadata": {
                             "memory_type": mem_type,
                             "updated_at": updated_at,
+                            "content_hash": fingerprint,
                             "source": "supabase_ledger",
                         },
                     }
@@ -262,7 +279,7 @@ class DualDomainMemoryService:
                 await self._vector_store.add_docs(self._SEMANTIC_COLLECTION, docs)
                 synced = len(docs)
 
-        return {"synced": synced, "pruned": len(stale_ids), "skipped": 0}
+        return {"synced": synced, "unchanged": unchanged, "pruned": len(stale_ids), "skipped": 0}
 
     async def upsert_distilled_memories(
         self,
@@ -411,8 +428,15 @@ class DualDomainMemoryService:
                 )
             )
 
-        # 2) Query pgvector / in-memory semantic vector collection (strict scope_id isolation)
-        if self._vector_store and self._embedder and self._settings.embedding_configured:
+        # 2) Query pgvector / in-memory semantic vector collection (strict scope_id isolation).
+        # Skip embedding API calls for tiny phatic greetings (< 4 non-whitespace chars).
+        meaningful_query = "".join(query.split())
+        if (
+            len(meaningful_query) >= 4
+            and self._vector_store
+            and self._embedder
+            and self._settings.embedding_configured
+        ):
             vec_scopes: list[tuple[str, str]] = [(self.personal_scope(user_id), "personal_ltm")]
             if relationship_id:
                 vec_scopes.append((self.shared_scope(relationship_id), "shared_ltm"))
@@ -454,7 +478,7 @@ class DualDomainMemoryService:
                         logger.warning("Semantic vector search skipped for scope=%s: %s", scope_id, exc)
 
         # 3) Query openJiuwen LongTermMemory semantic vector store
-        if self.ltm_ready and self._ltm and self._settings.embedding_configured:
+        if len(meaningful_query) >= 4 and self.ltm_ready and self._ltm and self._settings.embedding_configured:
             scopes: list[tuple[str, str]] = [(self.personal_scope(user_id), "personal_ltm")]
             if relationship_id:
                 scopes.append((self.shared_scope(relationship_id), "shared_ltm"))

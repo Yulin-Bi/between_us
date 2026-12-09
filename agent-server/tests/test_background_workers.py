@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import json
 from types import SimpleNamespace
 from typing import Any
@@ -15,14 +16,25 @@ from app.main import AppRuntime, create_app
 from app.memory.consolidation import ConsolidationResult
 from app.memory.dual_domain import DualDomainMemoryService
 from app.memory.pgvector_adapter import InMemoryBaseVectorStore
-from app.workers.background import BackgroundWorkerOrchestrator
+from app.workers.background import (
+    BEIJING_TZ,
+    BackgroundWorkerOrchestrator,
+    is_beijing_mango_window,
+    is_beijing_offpeak,
+)
 
 
 class FakeEmbedder:
+    def __init__(self) -> None:
+        self.doc_calls: list[list[str]] = []
+        self.query_calls: list[str] = []
+
     async def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        self.doc_calls.append(list(texts))
         return [[float((len(t) % 7) + 1), 1.0, 0.5, 0.25] for t in texts]
 
     async def embed_query(self, text: str) -> list[float]:
+        self.query_calls.append(text)
         return [float((len(text) % 7) + 1), 1.0, 0.5, 0.25]
 
 
@@ -76,6 +88,7 @@ class FakeWorkerSupabase:
             return [
                 {
                     "user_id": "u-1",
+                    "source_watermark": "2026-12-09T09:00:00Z",
                     "memos": [{"id": "p-1", "kind": "todo", "content": "优化 APP 细节"}],
                     "emotions": [{"id": "n-1", "mood": "tired", "content": "这周一直很忙"}],
                     "chat_messages": [{"role": "user", "content": "最近晚上老想早点休息"}],
@@ -84,6 +97,8 @@ class FakeWorkerSupabase:
             ]
         if fn_name == "upsert_cross_source_memory_candidates":
             return len(params.get("p_candidates") or [])
+        if fn_name == "mark_cross_source_consolidated":
+            return None
         if fn_name == "claim_review_job":
             if self._review_claimed:
                 return None
@@ -119,13 +134,16 @@ class FakeWorkerSupabase:
                 {
                     "user_id": "u-1",
                     "relationship_id": "r-mango",
-                    "recent_emotions": [{"mood": "tired", "content": "连续加班有点累"}],
+                    "source_watermark": "2026-12-09T09:00:00Z",
+                    "recent_emotions": [{"mood": "有点累", "content": "连续加班有点累"}],
                     "open_todos": [{"content": "赶项目交付"}],
                     "recent_chat": [],
                 }
             ]
         if fn_name == "send_mango_care_card":
             return "card-uuid-1"
+        if fn_name == "mark_mango_care_evaluated":
+            return None
         return None
 
     async def close(self) -> None:
@@ -133,15 +151,16 @@ class FakeWorkerSupabase:
 
 
 @pytest.mark.asyncio
-async def test_sync_ledger_vectors_indexes_and_prunes_revoked_memories() -> None:
+async def test_sync_ledger_vectors_is_strictly_incremental_and_prunes_revoked() -> None:
     settings = Settings(
         embedding_api_key="fake-key",
         embedding_api_base="https://example.com/v1",
         embedding_model="test-embed",
     )
     mem = DualDomainMemoryService(settings)
+    embedder = FakeEmbedder()
     mem._vector_store = InMemoryBaseVectorStore()
-    mem._embedder = FakeEmbedder()
+    mem._embedder = embedder
     mem._vector_backend = "in_memory_vector"
 
     first = await mem.sync_ledger_vectors(
@@ -150,15 +169,51 @@ async def test_sync_ledger_vectors_indexes_and_prunes_revoked_memories() -> None
             {"id": "b", "scope_type": "personal", "owner_id": "u1", "content": "周末想去公园散步"},
         ]
     )
-    assert first == {"synced": 2, "pruned": 0, "skipped": 0}
+    assert first == {"synced": 2, "unchanged": 0, "pruned": 0, "skipped": 0}
+    assert len(embedder.doc_calls) == 1
 
-    # Forget memory "b" -> sync must prune "ledger:b" from vector store
-    second = await mem.sync_ledger_vectors(
+    # Re-syncing identical items must NOT call embed_documents again
+    repeat = await mem.sync_ledger_vectors(
+        [
+            {"id": "a", "scope_type": "personal", "owner_id": "u1", "content": "睡前喜欢看纸质书"},
+            {"id": "b", "scope_type": "personal", "owner_id": "u1", "content": "周末想去公园散步"},
+        ]
+    )
+    assert repeat == {"synced": 0, "unchanged": 2, "pruned": 0, "skipped": 0}
+    assert len(embedder.doc_calls) == 1
+
+    # Forget memory "b" while "a" is unchanged -> prune "ledger:b" with ZERO re-embedding
+    pruned = await mem.sync_ledger_vectors(
         [{"id": "a", "scope_type": "personal", "owner_id": "u1", "content": "睡前喜欢看纸质书"}]
     )
-    assert second == {"synced": 1, "pruned": 1, "skipped": 0}
+    assert pruned == {"synced": 0, "unchanged": 1, "pruned": 1, "skipped": 0}
+    assert len(embedder.doc_calls) == 1
     remaining = await mem._vector_store.list_doc_ids(mem._SEMANTIC_COLLECTION, prefix="ledger:")
     assert remaining == ["ledger:a"]
+
+    # Editing memory "a" triggers embedding ONLY for the modified row
+    modified = await mem.sync_ledger_vectors(
+        [{"id": "a", "scope_type": "personal", "owner_id": "u1", "content": "睡前喜欢看散文集并泡脚"}]
+    )
+    assert modified == {"synced": 1, "unchanged": 0, "pruned": 0, "skipped": 0}
+    assert len(embedder.doc_calls) == 2
+    assert embedder.doc_calls[-1] == ["睡前喜欢看散文集并泡脚"]
+
+
+def test_beijing_offpeak_and_mango_care_time_windows() -> None:
+    # DeepSeek off-peak: 00:30 - 08:30 Beijing time
+    assert is_beijing_offpeak(datetime(2026, 12, 9, 0, 29, tzinfo=BEIJING_TZ)) is False
+    assert is_beijing_offpeak(datetime(2026, 12, 9, 0, 30, tzinfo=BEIJING_TZ)) is True
+    assert is_beijing_offpeak(datetime(2026, 12, 9, 3, 15, tzinfo=BEIJING_TZ)) is True
+    assert is_beijing_offpeak(datetime(2026, 12, 9, 8, 29, tzinfo=BEIJING_TZ)) is True
+    assert is_beijing_offpeak(datetime(2026, 12, 9, 8, 30, tzinfo=BEIJING_TZ)) is False
+    assert is_beijing_offpeak(datetime(2026, 12, 9, 14, 0, tzinfo=BEIJING_TZ)) is False
+
+    # Mango gentle daytime windows (11:xx, 20:xx CST)
+    assert is_beijing_mango_window({11, 20}, datetime(2026, 12, 9, 3, 0, tzinfo=BEIJING_TZ)) is False
+    assert is_beijing_mango_window({11, 20}, datetime(2026, 12, 9, 11, 20, tzinfo=BEIJING_TZ)) is True
+    assert is_beijing_mango_window({11, 20}, datetime(2026, 12, 9, 15, 0, tzinfo=BEIJING_TZ)) is False
+    assert is_beijing_mango_window({11, 20}, datetime(2026, 12, 9, 20, 45, tzinfo=BEIJING_TZ)) is True
 
 
 @pytest.mark.asyncio
@@ -214,16 +269,17 @@ async def test_background_orchestrator_and_internal_admin_endpoint() -> None:
 
     class FakeConsolidation:
         async def consolidate(self, **kwargs) -> ConsolidationResult:
+            item = {
+                "temp_id": "new_1",
+                "memory_type": "habit_pattern",
+                "content": "你在连续忙碌后更需要晚上早点关机安静恢复精力",
+                "source_kind": "cross_source",
+            }
             return ConsolidationResult(
-                candidates=[
-                    {
-                        "temp_id": "new_1",
-                        "memory_type": "habit_pattern",
-                        "content": "你在连续忙碌后更需要晚上早点关机安静恢复精力",
-                        "source_kind": "cross_source",
-                    }
-                ],
+                candidates=[item],
+                accepted_candidates=[item],
                 conflict_actions=[],
+                checker_ran=False,
             )
 
     class FakeRecap:
@@ -281,11 +337,11 @@ async def test_background_orchestrator_and_internal_admin_endpoint() -> None:
             unauth = await client.post("/v1/internal/workers/run", json={"tasks": ["memory"]})
             assert unauth.status_code == 401
 
-            # Authorized runs all 4 cycles end-to-end
+            # Authorized with force=True bypasses time-of-day gates for ops/testing
             ok = await client.post(
                 "/v1/internal/workers/run",
                 headers={"X-Worker-Secret": "super-secret-worker-token"},
-                json={"tasks": ["memory", "recap", "advice", "mango_care"]},
+                json={"tasks": ["memory", "recap", "advice", "mango_care"], "force": True},
             )
             assert ok.status_code == 200
             data = ok.json()["results"]
@@ -295,5 +351,18 @@ async def test_background_orchestrator_and_internal_admin_endpoint() -> None:
             assert data["advice"]["published"] == 1
             assert data["mango_care"]["sent"] == 1
             assert any(fn == "upsert_cross_source_memory_candidates" for fn, _ in fake_sb.calls)
+            assert any(fn == "mark_cross_source_consolidated" for fn, _ in fake_sb.calls)
             assert any(fn == "send_mango_care_card" for fn, _ in fake_sb.calls)
+            assert any(fn == "mark_mango_care_evaluated" for fn, _ in fake_sb.calls)
             assert any(fn == "publish_evolved_relationship_advice" for fn, _ in fake_sb.calls)
+
+    # Verify daytime off-peak gate & off-window Mango gate block LLM runs when force=False
+    daytime_cst = datetime(2026, 12, 9, 15, 0, tzinfo=BEIJING_TZ)
+    mem_day = await orch.run_memory_cycle(force_consolidate=False, now=daytime_cst)
+    assert mem_day["consolidation_skipped_reason"] == "outside_beijing_offpeak_window"
+    assert mem_day["vector_synced"] == 0
+    assert mem_day["vector_unchanged"] == 2
+
+    mango_off = await orch.run_mango_care_cycle(force=False, now=daytime_cst)
+    assert mango_off["skipped_reason"] == "outside_care_window"
+    assert mango_off["evaluated"] == 0

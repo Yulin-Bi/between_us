@@ -10,6 +10,7 @@ and provides an in-memory hybrid cosine + token-overlap fallback when `DATABASE_
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import uuid
@@ -45,6 +46,12 @@ def _extract_vector(doc: dict[str, Any]) -> list[float]:
         if isinstance(val, list) and val:
             return [float(x) for x in val]
     return []
+
+
+def compute_vector_doc_fingerprint(scope_id: str, user_id: str, content: str) -> str:
+    """Canonical SHA-256 fingerprint used to skip re-embedding unchanged memories."""
+    canonical = f"{scope_id}\x1f{user_id}\x1f{content.strip()}"
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _matches_filters(doc: dict[str, Any], filters: Optional[Dict[str, Any]]) -> bool:
@@ -147,6 +154,25 @@ class InMemoryBaseVectorStore(BaseVectorStore):
         if not prefix:
             return list(bucket.keys())
         return [doc_id for doc_id in bucket.keys() if doc_id.startswith(prefix)]
+
+    async def list_doc_fingerprints(
+        self, collection_name: str, *, prefix: str = ""
+    ) -> Dict[str, str]:
+        bucket = self._docs.get(collection_name, {})
+        result: dict[str, str] = {}
+        for doc_id, doc in bucket.items():
+            if prefix and not doc_id.startswith(prefix):
+                continue
+            meta = doc.get("metadata") if isinstance(doc.get("metadata"), dict) else {}
+            fp = meta.get("content_hash")
+            if isinstance(fp, str) and fp:
+                result[doc_id] = fp
+            else:
+                scope_id = str(doc.get("scope_id") or meta.get("scope_id") or "")
+                user_id = str(doc.get("user_id") or meta.get("user_id") or "")
+                content = str(doc.get("content") or doc.get("text") or "")
+                result[doc_id] = compute_vector_doc_fingerprint(scope_id, user_id, content)
+        return result
 
     async def update_schema(self, collection_name: str, operations: List[Any]) -> None:
         return None
@@ -407,6 +433,45 @@ class PGVectorBaseVectorStore(BaseVectorStore):
                     )
                 ).fetchall()
             return [str(r[0]) for r in rows]
+
+    async def list_doc_fingerprints(
+        self, collection_name: str, *, prefix: str = ""
+    ) -> Dict[str, str]:
+        async with self._engine.connect() as conn:
+            if prefix:
+                rows = (
+                    await conn.execute(
+                        text(
+                            "select doc_id, scope_id, user_id, content, metadata->>'content_hash' "
+                            "from private.openjiuwen_memory_vectors "
+                            "where collection_name = :col and doc_id like :pfx"
+                        ),
+                        {"col": collection_name, "pfx": f"{prefix}%"},
+                    )
+                ).fetchall()
+            else:
+                rows = (
+                    await conn.execute(
+                        text(
+                            "select doc_id, scope_id, user_id, content, metadata->>'content_hash' "
+                            "from private.openjiuwen_memory_vectors "
+                            "where collection_name = :col"
+                        ),
+                        {"col": collection_name},
+                    )
+                ).fetchall()
+            result: dict[str, str] = {}
+            for doc_id, scope_id, user_id, content, stored_hash in rows:
+                doc_key = str(doc_id)
+                if isinstance(stored_hash, str) and stored_hash:
+                    result[doc_key] = stored_hash
+                else:
+                    result[doc_key] = compute_vector_doc_fingerprint(
+                        str(scope_id or ""),
+                        str(user_id or ""),
+                        str(content or ""),
+                    )
+            return result
 
     async def update_schema(self, collection_name: str, operations: List[Any]) -> None:
         if not operations:

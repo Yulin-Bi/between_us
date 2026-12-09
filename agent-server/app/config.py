@@ -50,6 +50,31 @@ class Settings(BaseSettings):
     worker_interval_minutes: int = 60
     worker_admin_secret: str = ""
 
+    # Cross-source memory consolidation: default every 3 days (72h) during Beijing off-peak
+    # night hours (00:30-08:30 CST = DeepSeek 50%-75% discount window) with strict activity gates.
+    memory_consolidation_interval_hours: int = 72
+    memory_consolidation_min_items: int = 3
+    memory_consolidation_min_chars: int = 60
+    memory_consolidation_max_pending: int = 6
+    memory_consolidation_offpeak_only: bool = True
+
+    # Mango proactive care: no hourly polling — evaluate only in gentle daytime windows (CST)
+    # with strict 72h card cooldown, 24h evaluation cooldown, and high-signal SQL gates.
+    mango_care_cooldown_hours: int = 72
+    mango_care_eval_cooldown_hours: int = 24
+    mango_care_window_hours_cst: str = "11,20"
+
+    @property
+    def mango_care_window_hour_set(self) -> set[int]:
+        hours: set[int] = set()
+        for part in self.mango_care_window_hours_cst.split(","):
+            part = part.strip()
+            if part.isdigit():
+                val = int(part)
+                if 0 <= val <= 23:
+                    hours.add(val)
+        return hours or {11, 20}
+
     @property
     def effective_worker_secret(self) -> str:
         return self.worker_admin_secret.strip() or self.supabase_service_role_key.strip()

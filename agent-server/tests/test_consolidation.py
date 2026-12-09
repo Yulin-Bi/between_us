@@ -26,17 +26,24 @@ class FakeConsolidationLLM:
         )
 
 
-class FakeUpdateChecker:
+class FakeUpdateCheckerWhitelist:
     async def check(self, *, new_memories, old_memories, base_chat_model, retries=2):
         assert "old_1" in old_memories
         assert "new_1" in new_memories
         return [
             SimpleNamespace(
-                action="UPDATE",
-                id="old_1",
+                status=SimpleNamespace(value="add"),
+                id="new_1",
                 memory="连续高强度加班后更需要独处放空来恢复精力",
             )
         ]
+
+
+class FakeUpdateCheckerAllRedundant:
+    """Mimics openjiuwen MemUpdateChecker.check() omitting all redundant new memories."""
+
+    async def check(self, *, new_memories, old_memories, base_chat_model, retries=2):
+        return []
 
 
 @pytest.mark.asyncio
@@ -47,7 +54,7 @@ async def test_cross_source_consolidation_includes_chat_and_resolves_conflicts()
         settings,
         mem,
         llm_override=FakeConsolidationLLM(),
-        checker_override=FakeUpdateChecker(),
+        checker_override=FakeUpdateCheckerWhitelist(),
     )
     res = await svc.consolidate(
         user_id="u1",
@@ -57,7 +64,54 @@ async def test_cross_source_consolidation_includes_chat_and_resolves_conflicts()
         existing_memories=[{"id": "old_1", "content": "工作忙的时候容易累"}],
     )
     assert len(res.candidates) == 1
+    assert len(res.accepted_candidates) == 1
+    assert res.checker_ran is True
     assert res.candidates[0]["source_kind"] == "cross_source"
     assert len(res.conflict_actions) == 1
-    assert res.conflict_actions[0]["action"] == "UPDATE"
+    assert res.conflict_actions[0]["action"] == "add"
     assert res.meta["source_counts"]["chat_messages"] == 1
+
+
+@pytest.mark.asyncio
+async def test_mem_update_checker_empty_whitelist_drops_all_redundant_candidates() -> None:
+    settings = Settings()
+    mem = DualDomainMemoryService(settings)
+    svc = MemoryConsolidationService(
+        settings,
+        mem,
+        llm_override=FakeConsolidationLLM(),
+        checker_override=FakeUpdateCheckerAllRedundant(),
+    )
+    res = await svc.consolidate(
+        user_id="u1",
+        memos=[{"title": "连续三天加班赶项目"}],
+        emotions=[{"content": "回家后只想安静一会儿"}],
+        chat_messages=[{"role": "user", "content": "每次忙完大项目我都不想社交，只想躺着放空"}],
+        existing_memories=[{"id": "old_1", "content": "工作忙完之后习惯安静独处恢复状态"}],
+    )
+    assert res.checker_ran is True
+    assert res.candidates  # LLM produced a candidate
+    # MemUpdateChecker omitted it as REDUNDANT -> accepted_candidates MUST be empty!
+    assert res.accepted_candidates == []
+
+
+@pytest.mark.asyncio
+async def test_local_near_duplicate_guard_blocks_minor_rephrasing() -> None:
+    settings = Settings()
+    mem = DualDomainMemoryService(settings)
+    svc = MemoryConsolidationService(
+        settings,
+        mem,
+        llm_override=FakeConsolidationLLM(),
+        checker_override=FakeUpdateCheckerWhitelist(),
+    )
+    res = await svc.consolidate(
+        user_id="u1",
+        memos=[{"title": "连续三天加班赶项目"}],
+        existing_memories=[
+            {"id": "old_1", "content": "连续高强度加班后更需要独处放空来恢复精力。"}
+        ],
+    )
+    assert res.candidates == []
+    assert res.accepted_candidates == []
+    assert res.checker_ran is False
