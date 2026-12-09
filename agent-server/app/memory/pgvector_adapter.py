@@ -18,11 +18,14 @@ from typing import Any, Dict, List, Optional, Union
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from openjiuwen.core.common.exception.codes import StatusCode
+from openjiuwen.core.common.exception.errors import build_error
 from openjiuwen.core.foundation.store.base_vector_store import (
     BaseVectorStore,
     CollectionSchema,
     VectorSearchResult,
 )
+from openjiuwen.core.foundation.store.vector.utils import convert_cosine_distance
 
 
 def _cosine_similarity(a: list[float], b: list[float]) -> float:
@@ -151,7 +154,7 @@ class InMemoryBaseVectorStore(BaseVectorStore):
     async def update_collection_metadata(
         self, collection_name: str, metadata: Dict[str, Any]
     ) -> None:
-        self._metadata[collection_name] = dict(metadata)
+        self._metadata.setdefault(collection_name, {}).update(metadata)
 
     async def get_collection_metadata(self, collection_name: str) -> Dict[str, Any]:
         return dict(self._metadata.get(collection_name, {}))
@@ -226,45 +229,50 @@ class PGVectorBaseVectorStore(BaseVectorStore):
     ) -> None:
         if not docs:
             return
-        async with self._engine.begin() as conn:
-            for doc in docs:
-                doc_id = str(doc.get("id") or uuid.uuid4())
-                vec = _extract_vector(doc)
-                if not vec:
-                    continue
-                content = str(doc.get("text") or doc.get("content") or "")
-                meta = dict(doc.get("metadata") or {}) if isinstance(doc.get("metadata"), dict) else {}
-                for k, v in doc.items():
-                    if k not in ("id", "embedding", "vector", "vec", "text", "content", "metadata"):
-                        meta[k] = v
-                scope_id = str(doc.get("scope_id") or meta.get("scope_id") or "")
-                user_id = str(doc.get("user_id") or meta.get("user_id") or "")
-                await conn.execute(
-                    text(
-                        """
-                        insert into private.openjiuwen_memory_vectors
-                          (collection_name, doc_id, scope_id, user_id, content, embedding, metadata, updated_at)
-                        values
-                          (:col, :doc_id, :scope_id, :user_id, :content, cast(:vec as extensions.vector), cast(:meta as jsonb), now())
-                        on conflict (collection_name, doc_id) do update set
-                          scope_id = excluded.scope_id,
-                          user_id = excluded.user_id,
-                          content = excluded.content,
-                          embedding = excluded.embedding,
-                          metadata = excluded.metadata,
-                          updated_at = now()
-                        """
-                    ),
-                    {
-                        "col": collection_name,
-                        "doc_id": doc_id,
-                        "scope_id": scope_id,
-                        "user_id": user_id,
-                        "content": content,
-                        "vec": self._vector_literal(vec),
-                        "meta": json.dumps(meta, ensure_ascii=False, default=str),
-                    },
+        rows_payload: list[dict[str, Any]] = []
+        for doc in docs:
+            doc_id = str(doc.get("id") or uuid.uuid4())
+            vec = _extract_vector(doc)
+            if not vec:
+                raise build_error(
+                    StatusCode.STORE_VECTOR_DOC_INVALID,
+                    error_msg=f"Document '{doc_id}' must contain a non-empty vector field",
                 )
+            content = str(doc.get("text") or doc.get("content") or "")
+            meta = dict(doc.get("metadata") or {}) if isinstance(doc.get("metadata"), dict) else {}
+            for k, v in doc.items():
+                if k not in ("id", "embedding", "vector", "vec", "text", "content", "metadata"):
+                    meta[k] = v
+            scope_id = str(doc.get("scope_id") or meta.get("scope_id") or "")
+            user_id = str(doc.get("user_id") or meta.get("user_id") or "")
+            rows_payload.append(
+                {
+                    "col": collection_name,
+                    "doc_id": doc_id,
+                    "scope_id": scope_id,
+                    "user_id": user_id,
+                    "content": content,
+                    "vec": self._vector_literal(vec),
+                    "meta": json.dumps(meta, ensure_ascii=False, default=str),
+                }
+            )
+        upsert_sql = text(
+            """
+            insert into private.openjiuwen_memory_vectors
+              (collection_name, doc_id, scope_id, user_id, content, embedding, metadata, updated_at)
+            values
+              (:col, :doc_id, :scope_id, :user_id, :content, cast(:vec as extensions.vector), cast(:meta as jsonb), now())
+            on conflict (collection_name, doc_id) do update set
+              scope_id = excluded.scope_id,
+              user_id = excluded.user_id,
+              content = excluded.content,
+              embedding = excluded.embedding,
+              metadata = excluded.metadata,
+              updated_at = now()
+            """
+        )
+        async with self._engine.begin() as conn:
+            await conn.execute(upsert_sql, rows_payload)
 
     async def search(
         self,
@@ -303,7 +311,7 @@ class PGVectorBaseVectorStore(BaseVectorStore):
               user_id,
               content,
               metadata,
-              1.0 - (embedding <=> cast(:qvec as extensions.vector)) as similarity
+              (embedding <=> cast(:qvec as extensions.vector)) as raw_distance
             from private.openjiuwen_memory_vectors
             where {' and '.join(where_clauses)}
             order by embedding <=> cast(:qvec as extensions.vector) asc
@@ -313,8 +321,13 @@ class PGVectorBaseVectorStore(BaseVectorStore):
             rows = (await conn.execute(text(sql), params)).fetchall()
 
         results: list[VectorSearchResult] = []
-        for doc_id, scope_id, user_id, content, meta, sim in rows:
+        for doc_id, scope_id, user_id, content, meta, raw_dist in rows:
             meta_dict = meta if isinstance(meta, dict) else (json.loads(meta) if meta else {})
+            norm_score = (
+                max(0.0, min(1.0, convert_cosine_distance(float(raw_dist))))
+                if raw_dist is not None
+                else 0.0
+            )
             fields: dict[str, Any] = {
                 "id": doc_id,
                 "text": content,
@@ -324,7 +337,7 @@ class PGVectorBaseVectorStore(BaseVectorStore):
                 "metadata": meta_dict,
                 **meta_dict,
             }
-            results.append(VectorSearchResult(score=float(sim or 0.0), fields=fields))
+            results.append(VectorSearchResult(score=norm_score, fields=fields))
         return results
 
     async def delete_docs_by_ids(
@@ -396,7 +409,15 @@ class PGVectorBaseVectorStore(BaseVectorStore):
             return [str(r[0]) for r in rows]
 
     async def update_schema(self, collection_name: str, operations: List[Any]) -> None:
-        return None
+        if not operations:
+            return None
+        raise build_error(
+            StatusCode.STORE_VECTOR_SCHEMA_INVALID,
+            error_msg=(
+                f"PGVectorBaseVectorStore.update_schema does not support live migrations "
+                f"for collection={collection_name!r} ({len(operations)} pending operation(s))"
+            ),
+        )
 
     async def update_collection_metadata(
         self, collection_name: str, metadata: Dict[str, Any]
@@ -408,7 +429,9 @@ class PGVectorBaseVectorStore(BaseVectorStore):
                     insert into private.openjiuwen_vector_collections (collection_name, metadata_json, updated_at)
                     values (:name, cast(:meta as jsonb), now())
                     on conflict (collection_name) do update
-                      set metadata_json = excluded.metadata_json, updated_at = now()
+                      set metadata_json = coalesce(private.openjiuwen_vector_collections.metadata_json, '{}'::jsonb)
+                                          || excluded.metadata_json,
+                          updated_at = now()
                     """
                 ),
                 {"name": collection_name, "meta": json.dumps(metadata, ensure_ascii=False)},

@@ -1,7 +1,8 @@
 # Upstream PR #1 (`openJiuwen-ai/agent-core`)
 
-- **Target Repository**: `https://github.com/openJiuwen-ai/agent-core` (base branch: `develop`)
-- **Suggested Branch**: `feat/pg-vector-store-base`
+- **Live GitCode Issue**: https://gitcode.com/openJiuwen/agent-core/issues/2606
+- **Live GitCode PR**: https://gitcode.com/openJiuwen/agent-core/pull/4259 (base branch: `develop`)
+- **Branch**: `feat/pg-vector-store-base`
 - **Conventional Commit**: `feat(store): add PGVectorStore implementing BaseVectorStore for LongTermMemory`
 
 ---
