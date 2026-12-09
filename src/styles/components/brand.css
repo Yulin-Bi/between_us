@@ -106,9 +106,52 @@
   height: 54px;
 }
 .brand-illustration[src*="/scenes-new/"] {
-  background: var(--art-paper);
-  padding: var(--art-padding);
-  border-radius: var(--radius-14);
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+}
+:root[data-theme="dark"] .brand-illustration[src*="/scenes-new/"],
+:root[data-theme="dark"] .dogcat-scene {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(250, 247, 240, 0.9) 46%,
+    rgba(250, 247, 240, 0) 76%
+  );
+  border-radius: var(--radius-18);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .brand-illustration[src*="/scenes-new/"],
+  :root:not([data-theme="light"]) .dogcat-scene {
+    background: radial-gradient(
+      ellipse at center,
+      rgba(250, 247, 240, 0.9) 46%,
+      rgba(250, 247, 240, 0) 76%
+    );
+    border-radius: var(--radius-18);
+  }
+}
+.mango-peek {
+  display: block;
+  height: auto;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes mango-peek-bob {
+  0%,
+  100% {
+    transform: translateY(calc(-100% + 9px));
+  }
+  50% {
+    transform: translateY(calc(-100% + 6px));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mango-peek {
+    transition: none;
+    animation: none !important;
+  }
 }
 @media (max-width: 350px) {
   .prototype-hero .dogcat-scene {

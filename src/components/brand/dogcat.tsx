@@ -61,18 +61,33 @@ export function RelationshipScene({ type }: { type: Space["type"] }) {
     />
   );
 }
+
+/** 趴边探头 Mango：双爪直接搭在卡片、按钮或聊天框上沿，实现画幅与控件融合。 */
+export function MangoPeek({ className = "" }: { className?: string }) {
+  return (
+    <img
+      className={`mango-peek ${className}`.trim()}
+      src={`${root}scenes-new/mango-peek-edge.webp`}
+      alt=""
+      aria-hidden="true"
+      width={440}
+      height={313}
+      loading="lazy"
+    />
+  );
+}
 /** 每个场景的真实宽高比不一致（0.9–1.9），必须逐个声明，否则每张图挂载时都会抖动 40–60px。 */
 const scenes = {
   emotion: { src: "scenes-new/dogcat-entry-emotion-light.webp", w: 540, h: 405 },
   life: { src: "scenes-new/dogcat-entry-life-light.webp", w: 722, h: 790 },
   calendar: { src: "scenes-new/dogcat-entry-calendar-light.webp", w: 790, h: 764 },
   letter: { src: "scenes/dogcat-night-letter-light.webp", w: 540, h: 405 },
-  garden: { src: "scenes/dogcat-garden-light.webp", w: 670, h: 350 },
+  garden: { src: "scenes/dogcat-garden-light.webp", w: 632, h: 639 },
   meet: { src: "dogcat-v15/features/dogcat-invite-note.webp", w: 780, h: 482 },
-  plan: { src: "scenes/dogcat-calendar-light.webp", w: 670, h: 350 },
+  plan: { src: "scenes/dogcat-calendar-light.webp", w: 670, h: 391 },
   words: { src: "scenes/dogcat-heart-letter-light.webp", w: 790, h: 766 },
   decision: { src: "dogcat-v15/features/dogcat-decision-hero.webp", w: 780, h: 478 },
-  agreements: { src: "scenes-new/dogcat-agreements-hero-light.webp", w: 480, h: 340 },
+  agreements: { src: "scenes-new/dogcat-agreements-hero-light.webp", w: 540, h: 501 },
 } as const;
 export function DogcatScene({
   name,

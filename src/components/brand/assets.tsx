@@ -8,7 +8,7 @@ export function FeatureIcon({ name }: { name: "journal" | "decide" | "wish-card"
   return <img className="feature-asset" src={`/assets/brand/icons/features/${name}.svg`} alt="" width={44} height={44} />;
 }
 /** 真实像素尺寸：让浏览器在图片到达前按正确比例占位，避免挂载时抖动。 */
-const illustrationSizes = { "empty-notes": [790, 585], "empty-space": [480, 340], "wish-card": [480, 340], "private-writing": [540, 405], negotiation: [780, 478], "shared-plans": [480, 340], invitation: [556, 560] } as const;
+const illustrationSizes = { "empty-notes": [790, 585], "empty-space": [540, 382], "wish-card": [540, 522], "private-writing": [540, 405], negotiation: [780, 478], "shared-plans": [540, 296], invitation: [556, 560] } as const;
 const illustrations = { "empty-notes": "scenes-new/dogcat-empty-notes-light.webp",
   "empty-space": "scenes-new/dogcat-empty-spaces-light.webp",
   "wish-card": "scenes-new/dogcat-empty-cards-light.webp",

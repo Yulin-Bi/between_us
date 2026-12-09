@@ -517,12 +517,24 @@
   align-items: flex-end;
   gap: 9px;
   width: 100%;
-  margin: 10px 0 0;
+  margin: 34px 0 0;
   padding: 0;
   border: 0;
   background: none;
   box-shadow: none;
   transform: none;
+  overflow: visible;
+}
+.chat-stream-page .chat-composer .composer-mango-peek {
+  position: absolute;
+  top: 0;
+  right: 68px;
+  width: 78px;
+  z-index: 3;
+  transform: translateY(calc(-100% + 9px));
+}
+.chat-stream-page .chat-composer .composer-mango-peek.is-thinking {
+  animation: mango-peek-bob 1.8s ease-in-out infinite;
 }
 .chat-stream-page .chat-composer textarea {
   flex: 1;

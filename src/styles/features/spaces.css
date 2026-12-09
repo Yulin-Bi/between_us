@@ -818,3 +818,39 @@
   text-align: left;
   align-self: flex-start;
 }
+/* 画幅融合式「建立新的关系空间」按钮卡：Mango 双爪搭在卡片右上边框 */
+.app-main .spaces-page .create-space-tile-fused {
+  position: relative;
+  overflow: visible;
+  margin-top: 38px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-tile);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  transition:
+    transform 180ms ease,
+    box-shadow 180ms ease,
+    border-color 180ms ease;
+}
+.app-main .spaces-page .create-space-tile-fused .tile-mango-peek {
+  position: absolute;
+  top: 0;
+  right: 18px;
+  width: 76px;
+  z-index: 2;
+  transform: translateY(calc(-100% + 9px));
+}
+@media (hover: hover) and (pointer: fine) {
+  .app-main .spaces-page .create-space-tile-fused:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-card-hover);
+    border-color: var(--line-strong);
+  }
+  .app-main .spaces-page .create-space-tile-fused:hover .tile-mango-peek {
+    transform: translateY(calc(-100% + 6px));
+  }
+}
+.cover-tile .relationship-scene {
+  margin-bottom: -8px;
+}

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { MangoPeek } from "../../../components/brand/dogcat";
 import { Icon } from "../../../components/ui/icons";
 
 /**
@@ -51,6 +52,9 @@ export function ChatComposer({
         if (!disabled) onSend(value);
       }}
     >
+      <MangoPeek
+        className={`composer-mango-peek${busy ? " is-thinking" : ""}`}
+      />
       <textarea
         ref={textareaRef}
         rows={1}
