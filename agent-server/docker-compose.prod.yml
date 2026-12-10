@@ -36,6 +36,7 @@ services:
       agent-server:
         condition: service_healthy
     environment:
+      - WEB_DOMAIN=${WEB_DOMAIN}
       - AGENT_DOMAIN=${AGENT_DOMAIN}
       - DB_DOMAIN=${DB_DOMAIN}
     ports:
