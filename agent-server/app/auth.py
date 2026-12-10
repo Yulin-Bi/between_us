@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import secrets
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -180,6 +181,56 @@ class SupabaseBridge:
             )
         payload = resp.json()
         return payload if isinstance(payload, list) else []
+
+    async def select_as_admin(
+        self,
+        table: str,
+        params: dict[str, str],
+    ) -> list[dict[str, Any]]:
+        """Read rows via PostgREST using service_role (for background maintenance workers)."""
+        self._require_config()
+        resp = await self._request(
+            "GET",
+            f"{self._base}/rest/v1/{table}",
+            params=params,
+            headers={
+                "apikey": self._settings.supabase_service_role_key,
+                "Authorization": f"Bearer {self._settings.supabase_service_role_key}",
+                "Accept": "application/json",
+            },
+        )
+        if resp.status_code >= 400:
+            raise SupabaseRpcError(
+                "DB_READ_FAILED",
+                f"管理读取 {table} 失败 ({resp.status_code})",
+                status_code=502,
+            )
+        payload = resp.json()
+        return payload if isinstance(payload, list) else []
+
+    async def anonymize_auth_user(self, user_id: str) -> None:
+        """Anonymize & ban an expired deletion account via GoTrue Admin API (preserves shared FKs)."""
+        self._require_config()
+        resp = await self._request(
+            "PUT",
+            f"{self._base}/auth/v1/admin/users/{user_id}",
+            json={
+                "email": f"deleted-{user_id}@anonymized.invalid",
+                "password": secrets.token_urlsafe(32),
+                "ban_duration": "876000h",
+            },
+            headers={
+                "apikey": self._settings.supabase_service_role_key,
+                "Authorization": f"Bearer {self._settings.supabase_service_role_key}",
+                "Content-Type": "application/json",
+            },
+        )
+        if resp.status_code >= 400:
+            raise SupabaseRpcError(
+                "AUTH_ADMIN_FAILED",
+                f"匿名化注销账号失败 ({resp.status_code})",
+                status_code=502,
+            )
 
     async def _rpc(
         self,

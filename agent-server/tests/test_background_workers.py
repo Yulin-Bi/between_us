@@ -404,3 +404,39 @@ async def test_background_orchestrator_and_internal_admin_endpoint() -> None:
     mango_off = await orch.run_mango_care_cycle(force=False, now=daytime_cst)
     assert mango_off["skipped_reason"] == "outside_care_window"
     assert mango_off["evaluated"] == 0
+
+
+@pytest.mark.asyncio
+async def test_account_deletion_cycle_executes_idempotently() -> None:
+    class DeletionSupabase(FakeWorkerSupabase):
+        def __init__(self) -> None:
+            super().__init__()
+            self.anonymized: list[str] = []
+
+        async def select_as_admin(self, table: str, params: dict[str, str]):
+            assert table == "deletion_requests"
+            return [{"user_id": "99999999-0000-0000-0000-000000000001"}]
+
+        async def anonymize_auth_user(self, user_id: str) -> None:
+            self.anonymized.append(user_id)
+
+    settings = Settings()
+    sb = DeletionSupabase()
+    orch = BackgroundWorkerOrchestrator(
+        settings,
+        sb,  # type: ignore[arg-type]
+        DualDomainMemoryService(settings),
+        None,  # type: ignore[arg-type]
+        None,  # type: ignore[arg-type]
+        None,  # type: ignore[arg-type]
+        None,  # type: ignore[arg-type]
+    )
+    dry = await orch.run_account_deletion_cycle(dry_run=True)
+    assert dry == {"due": 1, "deleted": 0, "failed": 0}
+    assert sb.anonymized == []
+
+    real = await orch.run_account_deletion_cycle(dry_run=False)
+    assert real == {"due": 1, "deleted": 1, "failed": 0}
+    assert sb.anonymized == ["99999999-0000-0000-0000-000000000001"]
+    rpc_names = [fn for fn, _ in sb.calls]
+    assert rpc_names == ["execute_account_deletion", "complete_account_deletion"]

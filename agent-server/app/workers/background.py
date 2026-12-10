@@ -78,15 +78,54 @@ class BackgroundWorkerOrchestrator:
         self._scheduler_task: asyncio.Task[None] | None = None
         self._lock = asyncio.Lock()
 
+    async def run_account_deletion_cycle(
+        self,
+        *,
+        dry_run: bool = False,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Execute expired 7-day grace-period account deletions idempotently."""
+        stats: dict[str, Any] = {"due": 0, "deleted": 0, "failed": 0}
+        now_iso = (now or datetime.now(timezone.utc)).isoformat()
+        try:
+            due_rows = await self._supabase.select_as_admin(
+                "deletion_requests",
+                {"select": "user_id", "scheduled_at": f"lte.{now_iso}", "limit": "5"},
+            )
+        except Exception as exc:
+            logger.warning("Failed to inspect deletion_requests: %s", exc)
+            return stats
+
+        stats["due"] = len(due_rows)
+        if dry_run:
+            return stats
+
+        for row in due_rows:
+            uid = str(row.get("user_id") or "").strip()
+            if not uid:
+                continue
+            try:
+                await self._supabase.rpc_as_admin("execute_account_deletion", {"p_user": uid})
+                await self._supabase.anonymize_auth_user(uid)
+                await self._supabase.rpc_as_admin("complete_account_deletion", {"p_user": uid})
+                stats["deleted"] += 1
+            except Exception as exc:
+                logger.warning("Account deletion execution failed for %s: %s", uid[:8], exc)
+                stats["failed"] += 1
+        return stats
+
     async def run_memory_cycle(
         self,
         *,
         consolidate_hours: int | None = None,
         force_consolidate: bool = False,
+        dry_run: bool = False,
         now: datetime | None = None,
     ) -> dict[str, Any]:
         stats: dict[str, Any] = {
             "purged": 0,
+            "deletions_due": 0,
+            "deletions_done": 0,
             "shared_jobs_done": 0,
             "vector_synced": 0,
             "vector_unchanged": 0,
@@ -96,6 +135,14 @@ class BackgroundWorkerOrchestrator:
             "consolidation_skipped_reason": None,
             "errors": [],
         }
+
+        # 0) Process expired 7-day account deletions first so vector sync prunes their embeddings too
+        if hasattr(self._supabase, "select_as_admin") and hasattr(
+            self._supabase, "anonymize_auth_user"
+        ):
+            del_res = await self.run_account_deletion_cycle(dry_run=dry_run, now=now)
+            stats["deletions_due"] = del_res["due"]
+            stats["deletions_done"] = del_res["deleted"]
 
         # 1) Governance maintenance & purge
         try:
@@ -577,7 +624,9 @@ class BackgroundWorkerOrchestrator:
         async with self._lock:
             results: dict[str, Any] = {}
             if "memory" in selected:
-                results["memory"] = await self.run_memory_cycle(force_consolidate=force)
+                results["memory"] = await self.run_memory_cycle(
+                    force_consolidate=force, dry_run=dry_run
+                )
             if "recap" in selected:
                 results["recap"] = await self.run_recap_cycle()
             if "advice" in selected:

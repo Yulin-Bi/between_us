@@ -37,7 +37,7 @@ export function FeedbackPage() {
               知间目前还处于开发阶段，功能与体验都会不断完善和优化。
             </p>
             <p className="first-letter-note">
-              当前数据存储在东京服务器，偶尔可能出现故障或加载较慢，给你带来不便非常抱歉。
+              知间已部署在独立香港服务器（zhijianapp.online），你的私人记录与长期记忆均由你自主授权与管理，并支持随时导出或注销。
               如果你有功能反馈或想法，欢迎写信给{" "}
               <a href="mailto:biyulin@njust.edu.cn">biyulin@njust.edu.cn</a>
               ，每一条都会被认真读到。
