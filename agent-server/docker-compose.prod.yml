@@ -46,6 +46,7 @@ services:
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ../web:/srv/web:ro
+      - ../supabase-selfhost/volumes/auth-templates:/srv/mail-templates:ro
       - caddy_data:/data
       - caddy_config:/config
     networks:

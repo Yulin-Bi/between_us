@@ -1,3 +1,8 @@
+:8090 {
+    root * /srv/mail-templates
+    file_server
+}
+
 {$WEB_DOMAIN} {
     root * /srv/web
     encode zstd gzip

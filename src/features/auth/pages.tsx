@@ -227,11 +227,12 @@ export function Welcome() {
                 className="code-input"
                 inputMode="numeric"
                 autoComplete="one-time-code"
-                maxLength={8}
+                minLength={6}
+                maxLength={6}
                 required
                 value={code}
                 onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
-                placeholder="输入 8 位验证码"
+                placeholder="输入 6 位验证码"
               />
               <button
                 type="button"
@@ -444,11 +445,12 @@ export function PasswordReset() {
               className="code-input"
               inputMode="numeric"
               autoComplete="one-time-code"
-              maxLength={8}
+              minLength={6}
+              maxLength={6}
               required
               value={code}
               onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
-              placeholder="输入 8 位验证码"
+              placeholder="输入 6 位验证码"
             />
             <button
               type="button"
