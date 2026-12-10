@@ -6,7 +6,8 @@ export function useSpaceSummary(id: string) {
   return useQuery({
     queryKey: ["space-summary", user, id],
     enabled: !!user && !!id,
-    refetchInterval: 15000,
+    staleTime: 60_000,
+    refetchInterval: 60_000,
     queryFn: async () => {
       const db = requireClient();
       const [members, tasks, agreements, cards] = await Promise.all([
@@ -56,7 +57,7 @@ export function useEmotionCount(id: string) {
   return useQuery({
     queryKey: ["emotion-count", user, id],
     enabled: !!user && !!id,
-    refetchInterval: 60000,
+    staleTime: 5 * 60_000,
     queryFn: async () => {
       const { count, error } = await requireClient()
         .from("private_notes")

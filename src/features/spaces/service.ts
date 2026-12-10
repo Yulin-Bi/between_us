@@ -24,6 +24,7 @@ export function useSpaceMembers(id: string) {
   return useQuery({
     queryKey: ["space-members", user, id],
     enabled: !!user,
+    staleTime: 10 * 60_000,
     queryFn: async (): Promise<SpaceMember[]> => {
       const db = requireClient();
       const { data: members, error: memberError } = await db
@@ -69,6 +70,7 @@ export function useSpaces() {
   const query = useQuery({
     queryKey: ["spaces", user],
     enabled: !!user,
+    staleTime: 5 * 60_000,
     queryFn: async () => {
       const db = requireClient();
       const load = async () => {

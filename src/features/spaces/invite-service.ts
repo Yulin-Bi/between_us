@@ -17,7 +17,9 @@ export function useInvitations(id: string) {
   return useQuery({
     queryKey: ["relationship-invites", user, id],
     enabled: !!user && z.uuid().safeParse(id).success,
-    refetchInterval: 15000,
+    staleTime: 60_000,
+    refetchInterval: (q) =>
+      q.state.data?.some((item) => item.status === "pending") ? 30_000 : false,
     queryFn: async () => {
       const { data, error } = await requireClient().rpc(
         "list_relationship_invites",

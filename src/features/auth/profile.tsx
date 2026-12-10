@@ -16,7 +16,7 @@ export function useProfile() {
   return useQuery({
     queryKey: ["account-profile", user],
     enabled: !!user,
-    staleTime: 60000,
+    staleTime: 5 * 60_000,
     retry: false,
     queryFn: async () => {
       const { data, error } = await requireClient().auth.getUser();

@@ -7,7 +7,12 @@ import { restoreAppearance } from "./features/auth/appearance";
 restoreAppearance();
 const client = new QueryClient({
   defaultOptions: {
-    queries: { retry: 1, staleTime: 15000 },
+    queries: {
+      retry: 1,
+      staleTime: 120_000,
+      gcTime: 15 * 60_000,
+      refetchOnWindowFocus: false,
+    },
     mutations: { retry: false },
   },
 });

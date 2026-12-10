@@ -47,7 +47,8 @@ export function AgreementsPage() {
   const [error, setError] = useState("");
   const query = useQuery({
     queryKey: ["agreements-page", user, id],
-    refetchInterval: 15000,
+    staleTime: 60_000,
+    refetchInterval: 60_000,
     queryFn: async (): Promise<Agreement[]> => {
       const db = requireClient();
       const [shared, light, agreed] = await Promise.all([

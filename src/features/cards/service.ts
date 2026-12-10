@@ -30,6 +30,7 @@ export function useMemberNames(id: string) {
   return useQuery({
     queryKey: ["member-names", user, id],
     enabled: !!user,
+    staleTime: 10 * 60_000,
     queryFn: async (): Promise<Record<string, string>> => {
       const db = requireClient();
       const { data: members, error: memberError } = await db
@@ -65,6 +66,7 @@ export function useCardActiveDays(
   return useQuery({
     queryKey: ["cards-days", user, id, filter, month],
     enabled: !!user && enabled && !!month,
+    staleTime: 5 * 60_000,
     queryFn: async () => {
       const { start, end } = beijingMonthRangeUtc(month);
       let req = requireClient()

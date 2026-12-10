@@ -36,7 +36,7 @@ export function useReviews(scope: InsightScope) {
     },
     getNextPageParam: (last, pages) =>
       last.length === 20 ? pages.length * 20 : undefined,
-    refetchInterval: 30000,
+    staleTime: 5 * 60_000,
   });
 }
 const memoSchema = z.object({
@@ -187,6 +187,6 @@ export function useLifeCalendar(month: string) {
         .filter((e) => e.day.startsWith(month))
         .sort((a, b) => a.id.localeCompare(b.id));
     },
-    refetchInterval: 30000,
+    staleTime: 5 * 60_000,
   });
 }

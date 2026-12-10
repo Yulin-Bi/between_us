@@ -14,6 +14,7 @@ export function useAdviceSettings() {
   return useQuery({
     queryKey: ["advice-settings", user],
     enabled: !!user,
+    staleTime: 5 * 60_000,
     queryFn: async () => {
       const { data, error } = await requireClient()
         .from("relationship_advice_settings")
@@ -64,7 +65,7 @@ export function useAdvice() {
   return useQuery({
     queryKey: ["relationship-advice", user],
     enabled: !!user,
-    refetchInterval: 30000,
+    staleTime: 3 * 60_000,
     queryFn: async () => {
       const { data, error } = await requireClient()
         .from("relationship_advice")

@@ -19,7 +19,7 @@ export function useAIPermissions() {
   const runtime = useQuery({
     queryKey: ["review-runtime"],
     enabled: !!user,
-    refetchInterval: 60000,
+    staleTime: 10 * 60_000,
     queryFn: async () => {
       const { data, error } = await requireClient()
         .from("review_runtime")
@@ -33,7 +33,7 @@ export function useAIPermissions() {
   const query = useQuery({
     queryKey: ["ai-permissions", user],
     enabled: !!user,
-    refetchInterval: 15000,
+    staleTime: 5 * 60_000,
     queryFn: async () => {
       const { data, error } = await requireClient()
         .from("ai_permissions")

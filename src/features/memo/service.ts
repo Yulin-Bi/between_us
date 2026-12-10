@@ -99,6 +99,7 @@ export function usePersonalActiveDays(
   return useQuery({
     queryKey: ["personal-items-days", user, kind, month],
     enabled: !!user && enabled && !!month,
+    staleTime: 5 * 60_000,
     queryFn: async () => {
       const { start, end } = beijingMonthRangeUtc(month);
       let req = requireClient()
@@ -203,6 +204,8 @@ export function usePersonalItems(
         queryKey: ["personal-items-done-count", user],
       }),
       client.invalidateQueries({ queryKey: ["personal-items-days", user] }),
+      client.invalidateQueries({ queryKey: ["due-todos", user] }),
+      client.invalidateQueries({ queryKey: ["life-calendar", user] }),
     ]);
   return {
     ...query,

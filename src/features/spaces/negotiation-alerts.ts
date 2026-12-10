@@ -16,7 +16,8 @@ export function useNegotiationAlerts(id: string) {
   return useQuery({
     queryKey: ["negotiation-alerts", user, id],
     enabled: !!user && !!id,
-    refetchInterval: 30000,
+    staleTime: 60_000,
+    refetchInterval: 60_000,
     queryFn: async (): Promise<NegotiationAlert[]> => {
       const db = requireClient();
       const { data: topics, error } = await db

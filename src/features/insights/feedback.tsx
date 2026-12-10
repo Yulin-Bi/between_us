@@ -45,7 +45,7 @@ export function AdvicePlaybookSummary({
   const query = useQuery({
     queryKey: ["advice-playbook", uniqueIds.join(",")],
     enabled: uniqueIds.length > 0,
-    staleTime: 60_000,
+    staleTime: 5 * 60_000,
     queryFn: async () => {
       const entries = await Promise.all(
         uniqueIds.map(async (rid) => ({
@@ -113,6 +113,7 @@ export function AdviceFeedback({
   const query = useQuery({
     queryKey: ["advice-feedback", user],
     enabled: !!user,
+    staleTime: 5 * 60_000,
     queryFn: async () => {
       const result = await requireClient()
         .from("advice_feedback")

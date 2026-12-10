@@ -33,6 +33,7 @@ export function useNoteActiveDays(
   return useQuery({
     queryKey: ["notes-days", user, id, month],
     enabled: !!user && validId && enabled && !!month,
+    staleTime: 5 * 60_000,
     queryFn: async () => {
       const { start, end } = beijingMonthRangeUtc(month);
       const { data, error } = await requireClient()
@@ -57,6 +58,7 @@ export function useNotes(id: string, selectedDate?: string) {
     Promise.all([
       client.invalidateQueries({ queryKey: baseKey }),
       client.invalidateQueries({ queryKey: ["notes-days", user, id] }),
+      client.invalidateQueries({ queryKey: ["life-calendar", user] }),
       client.invalidateQueries({
         queryKey: ["emotion-count", user, id],
         refetchType: "all",

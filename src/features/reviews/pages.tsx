@@ -208,7 +208,11 @@ export function ReviewsPage() {
   const latestJob = useQuery({
     queryKey: ["review-status", user, scope],
     enabled: !!permission?.auto_enabled,
-    refetchInterval: 30000,
+    staleTime: 3 * 60_000,
+    refetchInterval: (q) =>
+      q.state.data && ["pending", "running"].includes(q.state.data.status)
+        ? 30_000
+        : false,
     queryFn: async () => {
       const { data, error } = await requireClient()
         .from("review_jobs")

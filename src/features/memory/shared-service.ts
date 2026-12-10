@@ -36,6 +36,7 @@ export function useSharedMemory(id: string) {
   return useQuery<SharedMemoryState>({
     queryKey: ["shared-memory", user, id],
     enabled: !!user && !!id,
+    staleTime: 3 * 60_000,
     queryFn: async () => {
       const r = await requireClient().rpc("shared_memory_state", {
         p_relationship: id,
@@ -51,7 +52,6 @@ export function useSharedMemory(id: string) {
         ),
       };
     },
-    refetchInterval: 15000,
   });
 }
 export function useSharedMemoryOverview() {
@@ -59,11 +59,11 @@ export function useSharedMemoryOverview() {
   return useQuery<SharedMemoryOverview[]>({
     queryKey: ["shared-memory-overview", user],
     enabled: !!user,
+    staleTime: 3 * 60_000,
     queryFn: async () => {
       const r = await requireClient().rpc("shared_memory_overview");
       if (r.error) throw r.error;
       return r.data;
     },
-    refetchInterval: 15000,
   });
 }

@@ -455,7 +455,14 @@ export function Negotiation() {
   const confirm = useConfirm();
   const query = useQuery({
     queryKey: ["negotiation", "detail", user, id],
-    refetchInterval: 15000,
+    staleTime: 30_000,
+    refetchInterval: (q) =>
+      q.state.data &&
+      ["INVITED", "COLLECTING", "READY", "GENERATING", "PROPOSAL_PENDING"].includes(
+        q.state.data.n.status,
+      )
+        ? 30_000
+        : false,
     queryFn: async () => {
       const db = requireClient();
       const [n, c, p, cv] = await Promise.all([

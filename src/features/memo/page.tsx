@@ -32,7 +32,7 @@ function useDueTodos() {
   return useQuery({
     queryKey: ["due-todos", user],
     enabled: !!user,
-    refetchInterval: 60000,
+    staleTime: 5 * 60_000,
     queryFn: async () => {
       const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
       const now = new Date().toISOString();
