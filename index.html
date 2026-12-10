@@ -32,9 +32,84 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="知间" />
     <title>知间 · 关系协作助手</title>
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem("zhijian-appearance");
+          if (t !== "light" && t !== "dark") {
+            t = matchMedia("(prefers-color-scheme: dark)").matches
+              ? "dark"
+              : "light";
+          }
+          document.documentElement.dataset.theme = t;
+          var m = document.querySelector('meta[name="theme-color"]');
+          if (m) m.setAttribute("content", t === "dark" ? "#1e2925" : "#f8f7f2");
+        } catch (e) {}
+      })();
+    </script>
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #f8f7f2;
+        color: #1c2c26;
+      }
+      html[data-theme="dark"],
+      html[data-theme="dark"] body {
+        background: #1e2925;
+        color: #e8ece8;
+      }
+      .app-boot-splash {
+        min-height: 100dvh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        font-family:
+          -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC",
+          sans-serif;
+        letter-spacing: 0.04em;
+      }
+      .app-boot-dot {
+        width: 14px;
+        height: 14px;
+        border-radius: 999px;
+        background: #2f6b55;
+        animation: app-boot-pulse 1.3s ease-in-out infinite;
+      }
+      html[data-theme="dark"] .app-boot-dot {
+        background: #7bc4a4;
+      }
+      .app-boot-title {
+        font-size: 18px;
+        font-weight: 600;
+      }
+      .app-boot-sub {
+        font-size: 13px;
+        opacity: 0.65;
+      }
+      @keyframes app-boot-pulse {
+        0%,
+        100% {
+          transform: scale(0.85);
+          opacity: 0.45;
+        }
+        50% {
+          transform: scale(1.15);
+          opacity: 1;
+        }
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="app-boot-splash" role="status" aria-live="polite">
+        <span class="app-boot-dot" aria-hidden="true"></span>
+        <span class="app-boot-title">知间</span>
+        <span class="app-boot-sub">正在进入…</span>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
