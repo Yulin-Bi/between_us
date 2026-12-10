@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import hmac
 import json
 import logging
+import secrets
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator, Literal
+from typing import Annotated, Any, AsyncIterator, Literal, Union
 from uuid import UUID
 
 import openjiuwen
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.agents.advice_engine import FeedbackVote, SelfEvolvingAdviceEngine
 from app.agents.mango_care import MangoCareEngine
@@ -83,6 +85,97 @@ class WorkerRunRequest(BaseModel):
     )
     dryRun: bool = False
     force: bool = False
+
+
+_TrimmedName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+_TrimmedCardText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=600)]
+_InviteTokenHex = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
+
+
+class RelationshipCreateReq(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["create"]
+    name: _TrimmedName
+    type: Literal["couple", "friend", "roommate", "family", "partner", "custom"]
+
+
+class RelationshipInviteReq(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["invite"]
+    relationshipId: UUID
+
+
+class RelationshipAcceptReq(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["accept"]
+    token: _InviteTokenHex
+
+
+class RelationshipIdActionReq(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["revoke-invite", "leave"]
+    relationshipId: UUID
+
+
+RelationshipRequest = Annotated[
+    Union[
+        RelationshipCreateReq,
+        RelationshipInviteReq,
+        RelationshipAcceptReq,
+        RelationshipIdActionReq,
+    ],
+    Field(discriminator="action"),
+]
+
+
+class WishCardSendReq(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["send"]
+    relationshipId: UUID
+    requestId: UUID
+    content: _TrimmedCardText
+    confirm: Literal[True]
+    kind: Literal["invitation", "message"] = "invitation"
+
+
+class WishCardReplyReq(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["reply"]
+    cardId: UUID
+    decision: Literal["accepted", "revise", "declined"]
+    note: _TrimmedCardText | None = None
+
+
+class WishCardTextReq(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["respond", "repropose"]
+    cardId: UUID
+    content: _TrimmedCardText
+
+
+class WishCardIdReq(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["withdraw", "delete"]
+    cardId: UUID
+
+
+class WishCardCompleteReq(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["complete"]
+    cardId: UUID
+    done: bool
+
+
+WishCardRequest = Annotated[
+    Union[
+        WishCardSendReq,
+        WishCardReplyReq,
+        WishCardTextReq,
+        WishCardIdReq,
+        WishCardCompleteReq,
+    ],
+    Field(discriminator="action"),
+]
 
 
 class AppRuntime:
@@ -468,6 +561,50 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 status_code=502,
                 detail={"code": "MODEL_UNAVAILABLE", "message": "生成建议失败，请稍后重试。"},
             ) from exc
+
+    @app.post("/v1/relationships")
+    async def relationships(body: RelationshipRequest, request: Request) -> JSONResponse:
+        rt: AppRuntime = request.app.state.runtime
+        token = extract_bearer_token(request)
+        await rt.supabase.verify_jwt(token)
+
+        raw_token: str | None = None
+        if isinstance(body, RelationshipInviteReq):
+            raw_token = secrets.token_hex(32)
+            payload: dict[str, Any] = {
+                "relationshipId": str(body.relationshipId),
+                "tokenHash": hashlib.sha256(raw_token.encode("utf-8")).hexdigest(),
+            }
+        elif isinstance(body, RelationshipAcceptReq):
+            payload = {
+                "tokenHash": hashlib.sha256(body.token.encode("utf-8")).hexdigest(),
+            }
+        else:
+            payload = body.model_dump(mode="json", exclude_none=True)
+
+        data = await rt.supabase.rpc_as_user(
+            token,
+            "relationship_action",
+            {"action": body.action, "payload": payload},
+        )
+        result = dict(data) if isinstance(data, dict) else {"data": data}
+        if raw_token is not None:
+            result["token"] = raw_token
+        return JSONResponse(content=result)
+
+    @app.post("/v1/wish-cards")
+    async def wish_cards(body: WishCardRequest, request: Request) -> JSONResponse:
+        rt: AppRuntime = request.app.state.runtime
+        token = extract_bearer_token(request)
+        await rt.supabase.verify_jwt(token)
+
+        payload = body.model_dump(mode="json", exclude_none=True)
+        data = await rt.supabase.rpc_as_user(
+            token,
+            "wish_card_action",
+            {"action": body.action, "payload": payload},
+        )
+        return JSONResponse(content=data)
 
     @app.post("/v1/memory/recall")
     async def memory_recall(body: MemoryRecallRequest, request: Request) -> dict[str, Any]:

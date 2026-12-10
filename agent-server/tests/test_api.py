@@ -1,3 +1,4 @@
+import hashlib
 import json
 import uuid
 
@@ -16,11 +17,13 @@ from app.memory.dual_domain import DualDomainMemoryService
 class FakeSupabaseBridge:
     def __init__(self) -> None:
         self.saved_metadata: list[dict] = []
+        self.user_rpcs: list[tuple[str, dict]] = []
 
     async def verify_jwt(self, access_token: str) -> AuthUser:
         return AuthUser(user_id="10000000-0000-0000-0000-000000000001", access_token=access_token)
 
     async def rpc_as_user(self, access_token: str, fn_name: str, params: dict):
+        self.user_rpcs.append((fn_name, params))
         if fn_name == "begin_chat_request":
             return {
                 "claimed": True,
@@ -290,3 +293,85 @@ async def test_upstream_network_error_preserves_cors_header() -> None:
             assert resp.status_code == 502
             assert resp.headers.get("access-control-allow-origin") == "http://127.0.0.1:5173"
             assert resp.json()["code"] == "UPSTREAM_NETWORK_ERROR"
+
+
+@pytest.mark.asyncio
+async def test_relationships_and_wish_cards_routes_replace_edge_functions() -> None:
+    settings = Settings()
+    fake_sb = FakeSupabaseBridge()
+    runtime = AppRuntime(
+        settings,
+        supabase=fake_sb,  # type: ignore[arg-type]
+        memory=DualDomainMemoryService(settings),
+        personal_engine=FakePersonalEngine(),  # type: ignore[arg-type]
+        mediator_engine=FakeMediatorEngine(),  # type: ignore[arg-type]
+    )
+    app = create_app(runtime_override=runtime)
+    rel_id = str(uuid.uuid4())
+    card_id = str(uuid.uuid4())
+    req_id = str(uuid.uuid4())
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # 1) invite generates 64-hex token and sends SHA-256 tokenHash to RPC
+            inv = await client.post(
+                "/v1/relationships",
+                headers={"Authorization": "Bearer fake-jwt"},
+                json={"action": "invite", "relationshipId": rel_id},
+            )
+            assert inv.status_code == 200
+            inv_data = inv.json()
+            token = inv_data["token"]
+            assert len(token) == 64
+            fn_name, rpc_params = fake_sb.user_rpcs[-1]
+            assert fn_name == "relationship_action"
+            assert rpc_params["action"] == "invite"
+            assert rpc_params["payload"]["relationshipId"] == rel_id
+            assert rpc_params["payload"]["tokenHash"] == hashlib.sha256(token.encode()).hexdigest()
+
+            # 2) accept hashes incoming 64-hex token
+            acc = await client.post(
+                "/v1/relationships",
+                headers={"Authorization": "Bearer fake-jwt"},
+                json={"action": "accept", "token": token},
+            )
+            assert acc.status_code == 200
+            assert fake_sb.user_rpcs[-1][1]["payload"] == {
+                "tokenHash": hashlib.sha256(token.encode()).hexdigest()
+            }
+
+            # 3) invalid token rejected with 422
+            bad_acc = await client.post(
+                "/v1/relationships",
+                headers={"Authorization": "Bearer fake-jwt"},
+                json={"action": "accept", "token": "not-hex"},
+            )
+            assert bad_acc.status_code == 422
+
+            # 4) wish-cards send + complete
+            send = await client.post(
+                "/v1/wish-cards",
+                headers={"Authorization": "Bearer fake-jwt"},
+                json={
+                    "action": "send",
+                    "relationshipId": rel_id,
+                    "requestId": req_id,
+                    "content": "  周末一起去散步吧  ",
+                    "confirm": True,
+                },
+            )
+            assert send.status_code == 200
+            fn_name, rpc_params = fake_sb.user_rpcs[-1]
+            assert fn_name == "wish_card_action"
+            assert rpc_params["payload"]["content"] == "周末一起去散步吧"
+            assert rpc_params["payload"]["kind"] == "invitation"
+
+            comp = await client.post(
+                "/v1/wish-cards",
+                headers={"Authorization": "Bearer fake-jwt"},
+                json={"action": "complete", "cardId": card_id, "done": True},
+            )
+            assert comp.status_code == 200
+            assert fake_sb.user_rpcs[-1][1] == {
+                "action": "complete",
+                "payload": {"action": "complete", "cardId": card_id, "done": True},
+            }

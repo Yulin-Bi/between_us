@@ -208,18 +208,26 @@ class SupabaseBridge:
                 detail_msg = resp.text
             code = "CONFLICT"
             status = 409
-            for known, http_status in (
-                ("RATE_LIMITED", 429),
-                ("FORBIDDEN", 403),
-                ("REQUEST_MISMATCH", 409),
-                ("STALE_CONTEXT", 409),
-                ("NOT_FOUND", 404),
+            friendly_msg = detail_msg or f"RPC {fn_name} failed"
+            for known, http_status, zh_msg in (
+                ("RATE_LIMITED", 429, "请求过于频繁或今日额度已用完"),
+                ("FORBIDDEN", 403, "没有访问权限"),
+                ("SPACE_FULL", 409, "空间已有两名成员"),
+                ("PEER_REQUIRED", 409, "邀请对方加入后，就可以发送意愿卡。"),
+                ("INVITE_INVALID", 409, "邀请无效"),
+                ("INVITE_EXPIRED_OR_USED", 409, "邀请已过期、撤销或使用"),
+                ("ALREADY_MEMBER", 409, "你已经在此空间"),
+                ("NO_RECORDS", 409, "还没有可分析的记录，先写下一条吧。"),
+                ("REQUEST_MISMATCH", 409, "请求内容已变化，请重新发送"),
+                ("STALE_CONTEXT", 409, "状态已变化，请刷新后重试"),
+                ("NOT_FOUND", 404, "记录不存在或已被删除"),
             ):
                 if known in detail_msg:
                     code = known
                     status = http_status
+                    friendly_msg = zh_msg
                     break
-            raise SupabaseRpcError(code, detail_msg or f"RPC {fn_name} failed", status_code=status)
+            raise SupabaseRpcError(code, friendly_msg, status_code=status)
         if not resp.content:
             return None
         return resp.json()

@@ -8,19 +8,23 @@ export function agentServerUrl(path: string): string | null {
   return AGENT_SERVER_BASE ? `${AGENT_SERVER_BASE}${path}` : null;
 }
 
+const AGENT_SERVER_ROUTES: Record<string, string> = {
+  negotiation: "/v1/negotiation",
+  relationships: "/v1/relationships",
+  "wish-cards": "/v1/wish-cards",
+};
+
 export async function invoke<T>(
   fn: string,
   body: Record<string, unknown>,
 ): Promise<T> {
   if (!supabase) throw Error("尚未配置后端");
-  const mediationEndpoint =
-    fn === "negotiation" && body.action === "generate"
-      ? agentServerUrl("/v1/negotiation")
-      : null;
-  if (mediationEndpoint) {
+  const agentPath = AGENT_SERVER_ROUTES[fn];
+  const agentEndpoint = agentPath ? agentServerUrl(agentPath) : null;
+  if (agentEndpoint) {
     const session = (await supabase.auth.getSession()).data.session;
     if (!session) throw Error("登录已过期，请重新登录。");
-    const response = await fetch(mediationEndpoint, {
+    const response = await fetch(agentEndpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
