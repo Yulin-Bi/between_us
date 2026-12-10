@@ -1,0 +1,16 @@
+{$AGENT_DOMAIN} {
+    header {
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    reverse_proxy agent-server:8000 {
+        # Keep SSE (/v1/personal-agent) streaming tokens in real time without buffering
+        flush_interval -1
+        transport http {
+            read_timeout 120s
+            write_timeout 120s
+        }
+    }
+}
