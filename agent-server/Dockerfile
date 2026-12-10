@@ -17,7 +17,7 @@ COPY pyproject.toml ./
 RUN pip install --upgrade pip && python -c "import tomllib, subprocess, sys; deps = tomllib.load(open('pyproject.toml', 'rb'))['project']['dependencies']; subprocess.check_call([sys.executable, '-m', 'pip', 'install', *deps])"
 
 COPY app ./app
-RUN pip install --no-deps --no-build-isolation .
+RUN pip install --no-deps .
 
 EXPOSE 8000
 
