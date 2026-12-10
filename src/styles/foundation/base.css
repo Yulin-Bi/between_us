@@ -2120,49 +2120,74 @@ select option {
 .heading-right-actions {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 8px;
   flex-shrink: 0;
 }
+.section-heading .date-filter-wrap,
 .date-filter-wrap {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  overflow: hidden;
+  transition: border-color 0.16s ease, background 0.16s ease;
 }
+.section-heading .date-filter-wrap.is-active,
+.date-filter-wrap.is-active {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+.section-heading button.date-filter-pill,
 .date-filter-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-height: 32px;
-  padding: 4px 11px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--surface);
+  min-height: 34px;
+  margin-block: 0;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--secondary);
   font-size: var(--text-12);
   font-weight: 500;
+  line-height: 1;
   cursor: pointer;
 }
-.date-filter-pill.is-active {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
-  color: var(--accent);
+.section-heading button.date-filter-pill span,
+.date-filter-pill span {
+  font-size: inherit;
+  color: inherit;
+  line-height: 1;
 }
+.section-heading button.date-filter-pill.is-active,
+.date-filter-pill.is-active {
+  color: var(--accent);
+  font-weight: 600;
+  padding-right: 7px;
+}
+.section-heading button.date-filter-clear,
 .date-filter-clear {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--secondary);
-  font-size: 15px;
+  min-height: 34px;
+  width: 28px;
+  margin-block: 0;
+  padding: 0 4px 0 0;
+  border: 0;
+  border-left: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line));
+  border-radius: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 16px;
+  font-weight: 500;
   line-height: 1;
   cursor: pointer;
 }
 
-/* 通用弹出生活日历弹窗（复用 .calendar-sheet 样式） */
+/* 通用弹出生活日历弹窗（通过 Portal 挂载到 body，复用 .calendar-sheet 样式） */
 .calendar-modal-backdrop {
   position: fixed;
   inset: 0;
@@ -2171,21 +2196,37 @@ select option {
   align-items: center;
   justify-content: center;
   padding: var(--space-4);
-  background: rgba(24, 21, 18, 0.42);
-  backdrop-filter: blur(4px);
+  background: rgba(20, 22, 19, 0.48);
+  backdrop-filter: blur(5px);
 }
 .calendar-modal {
-  width: min(100%, 400px);
+  width: min(100%, 388px);
   max-height: 90dvh;
   overflow-y: auto;
-  padding: var(--space-4);
-  border-radius: var(--radius-20, 20px);
+  padding: 18px 16px 16px;
+  border-radius: 22px;
   border: 1px solid var(--line);
   background: var(--bg);
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.22);
 }
 .calendar-modal .calendar-sheet {
   margin-bottom: 0;
+  padding: 14px 10px 12px;
+  border-radius: 16px;
+}
+.calendar-modal .calendar-grid button {
+  min-height: 44px;
+  padding: 4px 0;
+  gap: 4px;
+  font-size: var(--text-14);
+}
+.calendar-modal .calendar-grid button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 650;
+}
+.calendar-modal .calendar-grid button[aria-pressed="true"] span {
+  color: var(--on-accent);
 }
 .calendar-modal-head {
   display: flex;
@@ -2193,23 +2234,34 @@ select option {
   justify-content: space-between;
   gap: var(--space-3);
   margin-bottom: var(--space-3);
+  padding: 0 2px;
 }
 .calendar-modal-head h3 {
   margin: 0;
   font-size: var(--text-16);
+  font-weight: 700;
   color: var(--text);
 }
 .calendar-modal-actions {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: 10px;
+}
+.calendar-modal-actions .text-action {
+  font-size: var(--text-13);
+  font-weight: 600;
+  color: var(--accent);
+  background: transparent;
+  border: 0;
+  padding: 4px 6px;
+  cursor: pointer;
 }
 .calendar-modal-close {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   border: 0;
   border-radius: 50%;
   background: var(--surface-subtle);

@@ -4,14 +4,18 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "../../components/ui/button";
 import { Loading } from "../../components/ui/loading";
 import { DateFilterButton } from "../../components/calendar-picker";
-import { friendlyDateLabel, groupByDate } from "../../lib/date-groups";
+import {
+  beijingDateKey,
+  friendlyDateLabel,
+  groupByDate,
+} from "../../lib/date-groups";
 import { Icon } from "../../components/ui/icons";
 import { BrandIllustration } from "../../components/brand/assets";
 import { FeatureRow, PageHeader } from "../../components/page-primitives";
 import { useApp } from "../../app/provider";
 import {
   useCompletedTodoCount,
-  useMemoActiveDays,
+  usePersonalActiveDays,
   usePersonalItems,
 } from "./service";
 import { useAdvice, markAdviceRead, acceptAdvice } from "../insights/advice";
@@ -307,22 +311,26 @@ export function PersonalHub() {
   const filter =
     selected === "memo" || selected === "advice" ? selected : "todo";
   const [showCompleted, setShowCompleted] = useState(false);
-  const [memoDate, setMemoDate] = useState<string | undefined>(undefined);
-  const [memoCalMonth, setMemoCalMonth] = useState("");
-  const [memoCalOpen, setMemoCalOpen] = useState(false);
+  const [selectedDate, setSelectedDate] = useState<string | undefined>(
+    undefined,
+  );
+  const [calMonth, setCalMonth] = useState("");
+  const [calOpen, setCalOpen] = useState(false);
   const query = usePersonalItems(filter === "advice" ? "todo" : filter, {
     completed: filter === "todo" ? "open" : "all",
-    selectedDate: filter === "memo" ? memoDate : undefined,
+    selectedDate: filter === "advice" ? undefined : selectedDate,
     enabled: filter !== "advice",
   });
   const completedTodos = usePersonalItems("todo", {
     completed: "done",
+    selectedDate,
     enabled: filter === "todo" && showCompleted,
   });
-  const completedTodoCount = useCompletedTodoCount().data ?? 0;
-  const memoActiveDays = useMemoActiveDays(
-    memoCalMonth,
-    filter === "memo" && memoCalOpen,
+  const completedTodoCount = useCompletedTodoCount(selectedDate).data ?? 0;
+  const personalActiveDays = usePersonalActiveDays(
+    filter === "memo" ? "memo" : "todo",
+    calMonth,
+    filter !== "advice" && calOpen,
   );
   const sortedItems = query.items;
   const [busy, setBusy] = useState(false);
@@ -332,6 +340,16 @@ export function PersonalHub() {
   const spaceName = (rid: string) =>
     (spaces.spaces ?? []).find((s) => s.id === rid)?.name ?? "关系空间";
   const adviceList = (advice.data ?? []).filter((a) => a.accepted);
+  const adviceActiveDays = new Set(
+    adviceList.map((a) => beijingDateKey(a.created_at)),
+  );
+  const visibleAdvice = selectedDate
+    ? adviceList.filter((a) => beijingDateKey(a.created_at) === selectedDate)
+    : adviceList;
+  const activeCalendarDays =
+    filter === "advice" ? adviceActiveDays : personalActiveDays.data;
+  const loadingCalendarDays =
+    filter === "advice" ? advice.isLoading : personalActiveDays.isLoading;
   return (
     <div className="personal-hub">
       <PageHeader
@@ -381,16 +399,14 @@ export function PersonalHub() {
       <div className="section-heading">
         <h2>我的记录</h2>
         <div className="heading-right-actions">
-          {filter === "memo" && (
-            <DateFilterButton
-              value={memoDate}
-              onChange={setMemoDate}
-              activeDays={memoActiveDays.data}
-              loadingDays={memoActiveDays.isLoading}
-              onMonthChange={setMemoCalMonth}
-              onOpenChange={setMemoCalOpen}
-            />
-          )}
+          <DateFilterButton
+            value={selectedDate}
+            onChange={setSelectedDate}
+            activeDays={activeCalendarDays}
+            loadingDays={loadingCalendarDays}
+            onMonthChange={setCalMonth}
+            onOpenChange={setCalOpen}
+          />
           <Button asChild>
             <Link
               aria-label="新建"
@@ -434,19 +450,27 @@ export function PersonalHub() {
       {filter === "advice" ? (
         advice.isLoading ? (
           <Loading label="正在读取建议" />
-        ) : !adviceList.length ? (
+        ) : !visibleAdvice.length ? (
           <div className="journal-empty">
             <BrandIllustration name="empty-notes" />
-            <h2>还没有建议</h2>
-            <p>开启关系建议后，Mango 会在这里给你温和的提示。</p>
+            <h2>
+              {selectedDate
+                ? `${friendlyDateLabel(selectedDate)}没有空间建议`
+                : "还没有建议"}
+            </h2>
+            <p>
+              {selectedDate
+                ? "可以切换其他有小圆点的日期，或查看全部建议。"
+                : "开启关系建议后，Mango 会在这里给你温和的提示。"}
+            </p>
           </div>
         ) : (
           <div className="space-advice-list">
             <AdvicePlaybookSummary
-              relationshipIds={adviceList.map((i) => i.relationship_id)}
+              relationshipIds={visibleAdvice.map((i) => i.relationship_id)}
               spaceName={spaceName}
             />
-            {adviceList.map((item) => (
+            {visibleAdvice.map((item) => (
               <article className="space-advice-card" key={item.id}>
                 <header>
                   <span>
@@ -475,15 +499,15 @@ export function PersonalHub() {
         <div className="journal-empty">
           <BrandIllustration name="empty-notes" />
           <h2>
-            {filter === "memo" && memoDate
-              ? `${friendlyDateLabel(memoDate)}没有随记`
+            {selectedDate
+              ? `${friendlyDateLabel(selectedDate)}没有${filter === "memo" ? "随记" : "未完成待办"}`
               : filter === "todo" && completedTodoCount > 0
                 ? "待办都完成啦"
                 : "这里还是空的"}
           </h2>
           <p>
-            {filter === "memo" && memoDate
-              ? "可以切换其他有小圆点的日期，或查看全部随记。"
+            {selectedDate
+              ? "可以切换其他有小圆点的日期，或查看全部记录。"
               : filter === "todo" && completedTodoCount > 0
                 ? "当前没有未完成的待办，下面可以展开查看已完成记录。"
                 : "记录还没开始，点右上角「＋新建」即可。"}

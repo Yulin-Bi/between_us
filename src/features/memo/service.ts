@@ -65,40 +65,66 @@ export type PersonalItemsOptions = {
   enabled?: boolean;
 };
 
-export function useCompletedTodoCount() {
+export function useCompletedTodoCount(selectedDate?: string) {
   const { user } = useApp();
   return useQuery({
-    queryKey: ["personal-items-done-count", user],
+    queryKey: ["personal-items-done-count", user, selectedDate ?? ""],
     enabled: !!user,
     queryFn: async () => {
-      const { count, error } = await requireClient()
+      let req = requireClient()
         .from("personal_items")
         .select("id", { count: "exact", head: true })
         .eq("owner_id", user!)
         .eq("kind", "todo")
         .not("completed_at", "is", null);
+      if (selectedDate) {
+        const { start, end } = beijingDayRangeUtc(selectedDate);
+        req = req.or(
+          `and(created_at.gte.${start},created_at.lt.${end}),and(due_at.gte.${start},due_at.lt.${end})`,
+        );
+      }
+      const { count, error } = await req;
       if (error) return 0;
       return count ?? 0;
     },
   });
 }
 
-export function useMemoActiveDays(month: string, enabled: boolean) {
+export function usePersonalActiveDays(
+  kind: "memo" | "todo",
+  month: string,
+  enabled: boolean,
+) {
   const { user } = useApp();
   return useQuery({
-    queryKey: ["personal-items-days", user, "memo", month],
+    queryKey: ["personal-items-days", user, kind, month],
     enabled: !!user && enabled && !!month,
     queryFn: async () => {
       const { start, end } = beijingMonthRangeUtc(month);
-      const { data, error } = await requireClient()
+      let req = requireClient()
         .from("personal_items")
-        .select("created_at")
+        .select("created_at,due_at")
         .eq("owner_id", user!)
-        .eq("kind", "memo")
-        .gte("created_at", start)
-        .lt("created_at", end);
+        .eq("kind", kind);
+      if (kind === "todo") {
+        req = req.or(
+          `and(created_at.gte.${start},created_at.lt.${end}),and(due_at.gte.${start},due_at.lt.${end})`,
+        );
+      } else {
+        req = req.gte("created_at", start).lt("created_at", end);
+      }
+      const { data, error } = await req;
       if (error) return new Set<string>();
-      return new Set((data ?? []).map((r) => beijingDateKey(r.created_at)));
+      const days = new Set<string>();
+      for (const row of data ?? []) {
+        const createdKey = beijingDateKey(row.created_at);
+        if (createdKey.startsWith(month)) days.add(createdKey);
+        if (kind === "todo" && row.due_at) {
+          const dueKey = beijingDateKey(row.due_at);
+          if (dueKey.startsWith(month)) days.add(dueKey);
+        }
+      }
+      return days;
     },
   });
 }
@@ -135,12 +161,23 @@ export function usePersonalItems(
           request = request.not("completed_at", "is", null);
         if (selectedDate) {
           const { start, end } = beijingDayRangeUtc(selectedDate);
-          request = request.gte("created_at", start).lt("created_at", end);
+          if (filter === "todo") {
+            request = request.or(
+              `and(created_at.gte.${start},created_at.lt.${end}),and(due_at.gte.${start},due_at.lt.${end})`,
+            );
+          } else {
+            request = request.gte("created_at", start).lt("created_at", end);
+          }
         }
-        if (pageParam)
-          request = request.or(
-            `created_at.lt.${pageParam.created_at},and(created_at.eq.${pageParam.created_at},id.lt.${pageParam.id})`,
-          );
+        if (pageParam) {
+          if (selectedDate && filter === "todo") {
+            request = request.lt("created_at", pageParam.created_at);
+          } else {
+            request = request.or(
+              `created_at.lt.${pageParam.created_at},and(created_at.eq.${pageParam.created_at},id.lt.${pageParam.id})`,
+            );
+          }
+        }
         const { data, error } = await request;
         if (error) throw Error("个人备忘读取失败，请检查网络及数据库迁移。");
         items = z.array(itemSchema).parse(data);

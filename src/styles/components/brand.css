@@ -111,23 +111,21 @@
   border-radius: 0;
 }
 :root[data-theme="dark"] .brand-illustration[src*="/scenes-new/"],
-:root[data-theme="dark"] .dogcat-scene {
-  background: radial-gradient(
-    ellipse at center,
-    rgba(250, 247, 240, 0.9) 46%,
-    rgba(250, 247, 240, 0) 76%
-  );
-  border-radius: var(--radius-18);
+:root[data-theme="dark"] .dogcat-scene,
+:root[data-theme="dark"] .mango-peek {
+  background: transparent;
+  border-radius: 0;
+  filter: drop-shadow(0 0 1.25px rgba(246, 241, 232, 0.92))
+    drop-shadow(0 0 0.8px rgba(246, 241, 232, 0.85));
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .brand-illustration[src*="/scenes-new/"],
-  :root:not([data-theme="light"]) .dogcat-scene {
-    background: radial-gradient(
-      ellipse at center,
-      rgba(250, 247, 240, 0.9) 46%,
-      rgba(250, 247, 240, 0) 76%
-    );
-    border-radius: var(--radius-18);
+  :root:not([data-theme="light"]) .dogcat-scene,
+  :root:not([data-theme="light"]) .mango-peek {
+    background: transparent;
+    border-radius: 0;
+    filter: drop-shadow(0 0 1.25px rgba(246, 241, 232, 0.92))
+      drop-shadow(0 0 0.8px rgba(246, 241, 232, 0.85));
   }
 }
 .mango-peek {

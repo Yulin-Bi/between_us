@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "./ui/icons";
 import {
   dayKey,
@@ -159,8 +160,85 @@ export function DateFilterButton({
     onMonthChange?.(nextMonth);
   };
 
+  const modal =
+    open && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            className="calendar-modal-backdrop"
+            role="presentation"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setPopupOpen(false);
+            }}
+          >
+            <div
+              className="calendar-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-label="按日期筛选"
+            >
+              <header className="calendar-modal-head">
+                <h3>选择日期</h3>
+                <div className="calendar-modal-actions">
+                  <button
+                    type="button"
+                    className="text-action"
+                    onClick={() => {
+                      onChange(today);
+                      setPopupOpen(false);
+                    }}
+                  >
+                    今天
+                  </button>
+                  {value && (
+                    <button
+                      type="button"
+                      className="text-action"
+                      onClick={() => {
+                        onChange(undefined);
+                        setPopupOpen(false);
+                      }}
+                    >
+                      查看全部
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="calendar-modal-close"
+                    aria-label="关闭日历"
+                    onClick={() => setPopupOpen(false)}
+                  >
+                    ×
+                  </button>
+                </div>
+              </header>
+              <CalendarSheet
+                month={month}
+                selected={value}
+                today={today}
+                loading={loadingDays}
+                activeDays={activeDays}
+                onMonthChange={changeMonth}
+                onSelect={(day) => {
+                  onChange(day);
+                  setPopupOpen(false);
+                }}
+                legend={
+                  <div className="calendar-legend">
+                    <span>
+                      <i className="dot-record" />
+                      有记录的日期
+                    </span>
+                  </div>
+                }
+              />
+            </div>
+          </div>,
+          document.body,
+        )
+      : null;
+
   return (
-    <span className="date-filter-wrap">
+    <span className={`date-filter-wrap${value ? " is-active" : ""}`}>
       <button
         type="button"
         className={`date-filter-pill${value ? " is-active" : ""}`}
@@ -182,78 +260,7 @@ export function DateFilterButton({
           ×
         </button>
       )}
-      {open && (
-        <div
-          className="calendar-modal-backdrop"
-          role="presentation"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setPopupOpen(false);
-          }}
-        >
-          <div
-            className="calendar-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-label="按日期筛选"
-          >
-            <header className="calendar-modal-head">
-              <h3>选择日期</h3>
-              <div className="calendar-modal-actions">
-                <button
-                  type="button"
-                  className="text-action"
-                  onClick={() => {
-                    onChange(today);
-                    setPopupOpen(false);
-                  }}
-                >
-                  今天
-                </button>
-                {value && (
-                  <button
-                    type="button"
-                    className="text-action"
-                    onClick={() => {
-                      onChange(undefined);
-                      setPopupOpen(false);
-                    }}
-                  >
-                    查看全部
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="calendar-modal-close"
-                  aria-label="关闭日历"
-                  onClick={() => setPopupOpen(false)}
-                >
-                  ×
-                </button>
-              </div>
-            </header>
-            <CalendarSheet
-              month={month}
-              selected={value}
-              today={today}
-              loading={loadingDays}
-              activeDays={activeDays}
-              onMonthChange={changeMonth}
-              onSelect={(day) => {
-                onChange(day);
-                setPopupOpen(false);
-              }}
-              legend={
-                <div className="calendar-legend">
-                  <span>
-                    <i className="dot-record" />
-                    有记录的日期
-                  </span>
-                </div>
-              }
-            />
-          </div>
-        </div>
-      )}
+      {modal}
     </span>
   );
 }

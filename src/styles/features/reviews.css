@@ -498,7 +498,7 @@
   object-fit: contain;
   flex-shrink: 0;
 }
-:root[data-theme="dark"] .review-entrypoints img {
+:root[data-theme="dark"] .review-entrypoints img:not(.dogcat-scene) {
   filter: none;
 }
 .calendar-toolbar button {

@@ -383,13 +383,16 @@
   min-height: 44px;
   font-size: var(--text-13);
 }
-.personal-hub > .section-heading > .button {
+.personal-hub > .section-heading .button {
   background: var(--accent);
   color: var(--on-accent);
-  padding: 9px 13px;
-  border-radius: var(--radius-12);
-  min-height: 44px;
-  font-size: var(--text-13);
+  padding: 0 13px;
+  border-radius: 999px;
+  min-height: 34px;
+  margin-block: 0;
+  font-size: var(--text-12);
+  font-weight: 600;
+  gap: 4px;
 }
 :root[data-theme="dark"] .dogcat-welcome-suggestion {
   background: var(--tint);
