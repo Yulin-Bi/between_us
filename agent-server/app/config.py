@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     agent_server_host: str = "0.0.0.0"
     agent_server_port: int = 8000
     cors_origins: str = (
-        "http://127.0.0.1:5173,http://localhost:5173,https://zhijian-between.pages.dev,https://localhost,capacitor://localhost"
+        "http://127.0.0.1:5173,http://localhost:5173,https://zhijianapp.online,https://www.zhijianapp.online,https://zhijian-between.pages.dev,https://localhost,capacitor://localhost"
     )
 
     # Supabase (Auth / Postgres / RLS privacy ledger)

@@ -14,3 +14,18 @@
         }
     }
 }
+
+{$DB_DOMAIN} {
+    header {
+        X-Content-Type-Options "nosniff"
+        -Server
+    }
+
+    reverse_proxy zhijian-sb-kong:8000 {
+        flush_interval -1
+        transport http {
+            read_timeout 120s
+            write_timeout 120s
+        }
+    }
+}

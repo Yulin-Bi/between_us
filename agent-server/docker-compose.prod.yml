@@ -13,6 +13,9 @@ services:
       - "127.0.0.1:${AGENT_SERVER_PORT:-8000}:8000"
     volumes:
       - ./data:/app/data
+    networks:
+      - default
+      - zhijian-net
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
       interval: 30s
@@ -34,19 +37,28 @@ services:
         condition: service_healthy
     environment:
       - AGENT_DOMAIN=${AGENT_DOMAIN}
+      - DB_DOMAIN=${DB_DOMAIN}
     ports:
       - "80:80"
       - "443:443"
       - "443:443/udp"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../web:/srv/web:ro
       - caddy_data:/data
       - caddy_config:/config
+    networks:
+      - default
+      - zhijian-net
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
+
+networks:
+  zhijian-net:
+    external: true
 
 volumes:
   caddy_data:
