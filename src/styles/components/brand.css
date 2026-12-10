@@ -115,8 +115,7 @@
 :root[data-theme="dark"] .mango-peek {
   background: transparent;
   border-radius: 0;
-  filter: drop-shadow(0 0 1.25px rgba(246, 241, 232, 0.92))
-    drop-shadow(0 0 0.8px rgba(246, 241, 232, 0.85));
+  filter: none;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .brand-illustration[src*="/scenes-new/"],
@@ -124,8 +123,7 @@
   :root:not([data-theme="light"]) .mango-peek {
     background: transparent;
     border-radius: 0;
-    filter: drop-shadow(0 0 1.25px rgba(246, 241, 232, 0.92))
-      drop-shadow(0 0 0.8px rgba(246, 241, 232, 0.85));
+    filter: none;
   }
 }
 .mango-peek {
