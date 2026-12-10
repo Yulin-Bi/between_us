@@ -252,7 +252,7 @@ export function Welcome() {
                   setBusy(true);
                   setMessage("");
                   try {
-                    const { error } = await client.auth.signUp({
+                    const { data, error } = await client.auth.signUp({
                       email,
                       password,
                       options: {
@@ -263,7 +263,15 @@ export function Welcome() {
                     });
                     coolDown();
                     if (error) setMessage(authErrorMessage(error, "signup"));
-                    else {
+                    else if (
+                      data.user &&
+                      Array.isArray(data.user.identities) &&
+                      data.user.identities.length === 0
+                    ) {
+                      setMessage(
+                        "该邮箱已注册，请直接返回登录；如忘记密码可点击重置密码。",
+                      );
+                    } else {
                       setCodeSent(true);
                       setMessage(
                         "验证码已发送，请查看邮箱（也看看垃圾邮件箱）。",
