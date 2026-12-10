@@ -6,6 +6,11 @@ import {
 import { z } from "zod";
 import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
+import {
+  beijingDateKey,
+  beijingDayRangeUtc,
+  beijingMonthRangeUtc,
+} from "../../lib/date-groups";
 import { recordContent } from "../../lib/record-content";
 export const personalInput = z
   .object({
@@ -54,12 +59,62 @@ export function usePersonalItem(id?: string) {
     },
   });
 }
-export function usePersonalItems(filter: "all" | "memo" | "todo") {
+export type PersonalItemsOptions = {
+  completed?: "open" | "done" | "all";
+  selectedDate?: string;
+  enabled?: boolean;
+};
+
+export function useCompletedTodoCount() {
+  const { user } = useApp();
+  return useQuery({
+    queryKey: ["personal-items-done-count", user],
+    enabled: !!user,
+    queryFn: async () => {
+      const { count, error } = await requireClient()
+        .from("personal_items")
+        .select("id", { count: "exact", head: true })
+        .eq("owner_id", user!)
+        .eq("kind", "todo")
+        .not("completed_at", "is", null);
+      if (error) return 0;
+      return count ?? 0;
+    },
+  });
+}
+
+export function useMemoActiveDays(month: string, enabled: boolean) {
+  const { user } = useApp();
+  return useQuery({
+    queryKey: ["personal-items-days", user, "memo", month],
+    enabled: !!user && enabled && !!month,
+    queryFn: async () => {
+      const { start, end } = beijingMonthRangeUtc(month);
+      const { data, error } = await requireClient()
+        .from("personal_items")
+        .select("created_at")
+        .eq("owner_id", user!)
+        .eq("kind", "memo")
+        .gte("created_at", start)
+        .lt("created_at", end);
+      if (error) return new Set<string>();
+      return new Set((data ?? []).map((r) => beijingDateKey(r.created_at)));
+    },
+  });
+}
+
+export function usePersonalItems(
+  filter: "all" | "memo" | "todo",
+  options?: PersonalItemsOptions,
+) {
   const { user } = useApp();
   const client = useQueryClient();
+  const completed = options?.completed ?? "all";
+  const selectedDate = options?.selectedDate;
+  const enabled = options?.enabled ?? true;
   const query = useInfiniteQuery({
-    queryKey: ["personal-items", user, filter],
-    enabled: !!user,
+    queryKey: ["personal-items", user, filter, completed, selectedDate ?? ""],
+    enabled: !!user && enabled,
     initialPageParam: undefined as Cursor,
     queryFn: async ({ pageParam }) => {
       let items: PersonalItem[];
@@ -74,6 +129,14 @@ export function usePersonalItems(filter: "all" | "memo" | "todo") {
           .order("id", { ascending: false })
           .limit(pageSize + 1);
         if (filter !== "all") request = request.eq("kind", filter);
+        if (filter === "todo" && completed === "open")
+          request = request.is("completed_at", null);
+        else if (filter === "todo" && completed === "done")
+          request = request.not("completed_at", "is", null);
+        if (selectedDate) {
+          const { start, end } = beijingDayRangeUtc(selectedDate);
+          request = request.gte("created_at", start).lt("created_at", end);
+        }
         if (pageParam)
           request = request.or(
             `created_at.lt.${pageParam.created_at},and(created_at.eq.${pageParam.created_at},id.lt.${pageParam.id})`,
@@ -97,7 +160,13 @@ export function usePersonalItems(filter: "all" | "memo" | "todo") {
     getNextPageParam: (page) => page.next,
   });
   const refresh = () =>
-    client.invalidateQueries({ queryKey: ["personal-items", user] });
+    Promise.all([
+      client.invalidateQueries({ queryKey: ["personal-items", user] }),
+      client.invalidateQueries({
+        queryKey: ["personal-items-done-count", user],
+      }),
+      client.invalidateQueries({ queryKey: ["personal-items-days", user] }),
+    ]);
   return {
     ...query,
     items: query.data?.pages.flatMap((page) => page.items) ?? [],

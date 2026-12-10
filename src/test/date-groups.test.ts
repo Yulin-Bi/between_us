@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   beijingDateKey,
+  beijingDayRangeUtc,
+  beijingMonthRangeUtc,
   friendlyDateLabel,
   groupByDate,
 } from "../lib/date-groups";
@@ -24,6 +26,17 @@ describe("date-groups", () => {
       ["2026-12-10", 2],
       ["2026-12-09", 1],
     ]);
+  });
+
+  it("computes exact Beijing UTC ranges for day and month filters", () => {
+    expect(beijingDayRangeUtc("2026-12-10")).toEqual({
+      start: "2026-12-09T16:00:00.000Z",
+      end: "2026-12-10T16:00:00.000Z",
+    });
+    expect(beijingMonthRangeUtc("2026-12")).toEqual({
+      start: "2026-11-30T16:00:00.000Z",
+      end: "2026-12-31T16:00:00.000Z",
+    });
   });
 });
 

@@ -28,6 +28,36 @@ export type DateGroup<T> = {
   items: T[];
 };
 
+/** 将北京时间 YYYY-MM-DD 转为精确的 UTC ISO 查询区间 [start, end)。 */
+export function beijingDayRangeUtc(dateKey: string): {
+  start: string;
+  end: string;
+} {
+  const startMs = Date.parse(`${dateKey}T00:00:00+08:00`);
+  const endMs = startMs + 86_400_000;
+  return {
+    start: new Date(startMs).toISOString(),
+    end: new Date(endMs).toISOString(),
+  };
+}
+
+/** 将北京时间 YYYY-MM 转为精确的 UTC ISO 月度查询区间 [start, end)。 */
+export function beijingMonthRangeUtc(month: string): {
+  start: string;
+  end: string;
+} {
+  const [y, m] = month.split("-").map(Number);
+  const startMs = Date.parse(
+    `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-01T00:00:00+08:00`,
+  );
+  const nextMonth = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
+  const endMs = Date.parse(`${nextMonth}-01T00:00:00+08:00`);
+  return {
+    start: new Date(startMs).toISOString(),
+    end: new Date(endMs).toISOString(),
+  };
+}
+
 /** 保持原列表顺序，按北京时间自然日分组。 */
 export function groupByDate<T extends { created_at: string }>(
   items: T[],

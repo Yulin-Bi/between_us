@@ -18,7 +18,8 @@ import {
   useLifeCalendar,
   type Review,
 } from "./service";
-import { dayKey, monthDays, monthOffset, monthShift } from "./dates";
+import { dayKey } from "./dates";
+import { CalendarSheet } from "../../components/calendar-picker";
 const titles = { memo: "最近生活", emotion: "情绪回顾" };
 export function ReviewEntrypoints() {
   return (
@@ -377,13 +378,11 @@ export function LifeCalendar() {
   const [selected, setSelected] = useState(today);
   const query = useLifeCalendar(month);
   const events = query.data ?? [];
-  const days = monthDays(month);
-  const dayEvents = events.filter((e) => e.day === selected);
-  const navigate = (delta: number) => {
-    const next = monthShift(month, delta);
-    setMonth(next);
-    setSelected(next === today.slice(0, 7) ? today : next + "-01");
+  const navigate = (nextMonth: string) => {
+    setMonth(nextMonth);
+    setSelected(nextMonth === today.slice(0, 7) ? today : nextMonth + "-01");
   };
+  const dayEvents = events.filter((e) => e.day === selected);
   return (
     <div className="life-calendar">
       <BackLink to="/settings" label="我的" />
@@ -405,65 +404,48 @@ export function LifeCalendar() {
         intro="每一件小事，都有自己的位置。"
       />
       <div className="calendar-layout">
-        <section className="calendar-sheet" aria-label="选择日期">
-        <div className="calendar-toolbar">
-          <button aria-label="上个月" onClick={() => navigate(-1)}>
-            <Icon name="back" size={20} />
-          </button>
-          <h2>
-            {Number(month.slice(0, 4))} 年 {Number(month.slice(5))} 月
-          </h2>
-          <button aria-label="下个月" onClick={() => navigate(1)}>
-            <Icon name="next" size={20} />
-          </button>
-        </div>
-        <div className="calendar-week" aria-hidden="true">
-          {"一二三四五六日".split("").map((d) => (
-            <span key={d}>{d}</span>
-          ))}
-        </div>
-        <div className="calendar-grid">
-          {Array.from({ length: monthOffset(month) }, (_, i) => (
-            <span key={"blank" + i} />
-          ))}
-          {days.map((day) => {
-            const matching = events.filter((e) => e.day === day);
-            const kinds = new Set(matching.map((e) => e.kind));
-            return (
-              <button
-                key={day}
-                aria-label={`${day}${matching.length ? `，${matching.length} 项记录` : ""}`}
-                aria-pressed={day === selected}
-                aria-current={day === today ? "date" : undefined}
-                onClick={() => setSelected(day)}
-              >
-                <span>{Number(day.slice(-2))}</span>
-                <span className="calendar-dots" aria-hidden="true">
-                  {(kinds.has("memo") ||
-                    kinds.has("todo") ||
-                    kinds.has("emotion")) && <i className="dot-record" />}
-                  {kinds.has("memo-review") && <i className="dot-life" />}
-                  {kinds.has("emotion-review") && <i className="dot-emotion" />}
-                </span>
-              </button>
+        <CalendarSheet
+          month={month}
+          selected={selected}
+          today={today}
+          loading={query.isLoading}
+          onMonthChange={navigate}
+          onSelect={setSelected}
+          dayAriaLabel={(day) => {
+            const count = events.filter((e) => e.day === day).length;
+            return `${day}${count ? `，${count} 项记录` : ""}`;
+          }}
+          renderDots={(day) => {
+            const kinds = new Set(
+              events.filter((e) => e.day === day).map((e) => e.kind),
             );
-          })}
-        </div>
-        <div className="calendar-legend">
-          <span>
-            <i className="dot-record" />
-            记录 / 待办
-          </span>
-          <span>
-            <i className="dot-life" />
-            生活回顾
-          </span>
-          <span>
-            <i className="dot-emotion" />
-            情绪回顾
-          </span>
-        </div>
-      </section>
+            return (
+              <>
+                {(kinds.has("memo") ||
+                  kinds.has("todo") ||
+                  kinds.has("emotion")) && <i className="dot-record" />}
+                {kinds.has("memo-review") && <i className="dot-life" />}
+                {kinds.has("emotion-review") && <i className="dot-emotion" />}
+              </>
+            );
+          }}
+          legend={
+            <div className="calendar-legend">
+              <span>
+                <i className="dot-record" />
+                记录 / 待办
+              </span>
+              <span>
+                <i className="dot-life" />
+                生活回顾
+              </span>
+              <span>
+                <i className="dot-emotion" />
+                情绪回顾
+              </span>
+            </div>
+          }
+        />
         <div className="calendar-agenda">
           <header className="section-heading">
             <h2>

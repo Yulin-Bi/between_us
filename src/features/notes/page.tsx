@@ -4,13 +4,14 @@ import { DogcatScene, MoodSticker, moods } from "../../components/brand/dogcat";
 import { FeatureRow, PageHeader } from "../../components/page-primitives";
 import { Link, useParams } from "react-router-dom";
 import { Icon } from "../../components/ui/icons";
-import { useNotes } from "./service";
+import { useNoteActiveDays, useNotes } from "./service";
 import { useSpaces } from "../spaces/service";
 import { Button } from "../../components/ui/button";
 import { useConfirm } from "../../components/confirmation";
 import { useAIPermissions } from "../insights/service";
 import { recordLength, RECORD_LIMIT } from "../../lib/record-content";
-import { groupByDate } from "../../lib/date-groups";
+import { friendlyDateLabel, groupByDate } from "../../lib/date-groups";
+import { DateFilterButton } from "../../components/calendar-picker";
 import { Loading } from "../../components/ui/loading";
 export function Notes() {
   const confirm = useConfirm();
@@ -20,6 +21,11 @@ export function Notes() {
   const permissions = useAIPermissions();
   const { spaces } = useSpaces();
   const backLabel = spaces.find((space) => space.id === id)?.name ?? "回到空间";
+  const [selectedDate, setSelectedDate] = useState<string | undefined>(
+    undefined,
+  );
+  const [calMonth, setCalMonth] = useState("");
+  const [calOpen, setCalOpen] = useState(false);
   const {
     notes,
     save,
@@ -29,7 +35,8 @@ export function Notes() {
     hasNextPage,
     isFetchingNextPage,
     fetchNextPage,
-  } = useNotes(id);
+  } = useNotes(id, selectedDate);
+  const noteActiveDays = useNoteActiveDays(id, calMonth, calOpen);
   const noteGroups = groupByDate(notes);
   const [content, setContent] = useState("");
   const [mood, setMood] = useState("平静");
@@ -182,15 +189,35 @@ export function Notes() {
       </form>
       <div className="section-heading">
         <h2>我的情绪记录</h2>
-        <span>{hasNextPage ? `已加载 ${notes.length} 篇` : `${notes.length} 篇`}</span>
+        <div className="heading-right-actions">
+          <DateFilterButton
+            value={selectedDate}
+            onChange={setSelectedDate}
+            activeDays={noteActiveDays.data}
+            loadingDays={noteActiveDays.isLoading}
+            onMonthChange={setCalMonth}
+            onOpenChange={setCalOpen}
+          />
+          <span>
+            {hasNextPage ? `已加载 ${notes.length} 篇` : `${notes.length} 篇`}
+          </span>
+        </div>
       </div>
       {loading && <Loading label="正在读取记录" />}
       {loadError && <p role="alert">笔记读取失败，请刷新重试。</p>}
       {!loading && !loadError && !notes.length && (
         <div className="journal-empty">
           <BrandIllustration name="private-writing" />
-          <h3>这里还是空的</h3>
-          <p>选一个 Mango 表情，把心情记下来。</p>
+          <h3>
+            {selectedDate
+              ? `${friendlyDateLabel(selectedDate)}没有情绪记录`
+              : "这里还是空的"}
+          </h3>
+          <p>
+            {selectedDate
+              ? "可以点开日历换其他带小圆点的日期，或查看全部。"
+              : "选一个 Mango 表情，把心情记下来。"}
+          </p>
         </div>
       )}
       {noteGroups.map((group) => (

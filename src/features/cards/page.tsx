@@ -15,8 +15,14 @@ import { DogcatScene } from "../../components/brand/dogcat";
 import { PageIntro } from "../../components/page-primitives";
 import { Postcard, splitInviteMeta, formatWhen } from "./postcard";
 import { CardReply, CardReplyAction } from "./thread";
-import { useCards, useMemberNames, useWishReplies } from "./service";
-import { groupByDate } from "../../lib/date-groups";
+import {
+  useCardActiveDays,
+  useCards,
+  useMemberNames,
+  useWishReplies,
+} from "./service";
+import { friendlyDateLabel, groupByDate } from "../../lib/date-groups";
+import { DateFilterButton } from "../../components/calendar-picker";
 import { useSpaces } from "../spaces/service";
 import { useProfile } from "../auth/profile";
 import { Button } from "../../components/ui/button";
@@ -98,6 +104,11 @@ export function Cards() {
         ? "all"
         : "received";
   const setFilter = (value: string) => setParams({ filter: value });
+  const [selectedDate, setSelectedDate] = useState<string | undefined>(
+    undefined,
+  );
+  const [calMonth, setCalMonth] = useState("");
+  const [calOpen, setCalOpen] = useState(false);
   const {
     cards,
     waitingCount,
@@ -109,7 +120,8 @@ export function Cards() {
     isFetchingNextPage,
     fetchNextPage,
     refresh,
-  } = useCards(id, filter);
+  } = useCards(id, filter, selectedDate);
+  const cardActiveDays = useCardActiveDays(id, filter, calMonth, calOpen);
   const names = useMemberNames(id).data;
   const myProfile = useProfile().data;
   const [replyCard, setReplyCard] = useState<string | null>(null);
@@ -182,7 +194,19 @@ export function Cards() {
       )}
       <div className="section-heading">
         <h2>往来的心意</h2>
-        <small>{hasNextPage ? `已加载 ${visible.length} 张` : `${visible.length} 张卡片`}</small>
+        <div className="heading-right-actions">
+          <DateFilterButton
+            value={selectedDate}
+            onChange={setSelectedDate}
+            activeDays={cardActiveDays.data}
+            loadingDays={cardActiveDays.isLoading}
+            onMonthChange={setCalMonth}
+            onOpenChange={setCalOpen}
+          />
+          <small>
+            {hasNextPage ? `已加载 ${visible.length} 张` : `${visible.length} 张卡片`}
+          </small>
+        </div>
       </div>
       <div className="segmented" aria-label="筛选意愿卡">
         {[
@@ -213,11 +237,13 @@ export function Cards() {
         <div className="empty">
           <BrandIllustration name="wish-card" />
           <h3>
-            {filter === "received"
-              ? "还没有收到卡片"
-              : filter === "sent"
-                ? "还没有发出卡片"
-                : "这里还没有心意卡"}
+            {selectedDate
+              ? `${friendlyDateLabel(selectedDate)}没有心意卡`
+              : filter === "received"
+                ? "还没有收到卡片"
+                : filter === "sent"
+                  ? "还没有发出卡片"
+                  : "这里还没有心意卡"}
           </h3>
           <p>
             {isCompanion

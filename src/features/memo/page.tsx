@@ -3,12 +3,17 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "../../components/ui/button";
 import { Loading } from "../../components/ui/loading";
-import { groupByDate } from "../../lib/date-groups";
+import { DateFilterButton } from "../../components/calendar-picker";
+import { friendlyDateLabel, groupByDate } from "../../lib/date-groups";
 import { Icon } from "../../components/ui/icons";
 import { BrandIllustration } from "../../components/brand/assets";
 import { FeatureRow, PageHeader } from "../../components/page-primitives";
 import { useApp } from "../../app/provider";
-import { usePersonalItems } from "./service";
+import {
+  useCompletedTodoCount,
+  useMemoActiveDays,
+  usePersonalItems,
+} from "./service";
 import { useAdvice, markAdviceRead, acceptAdvice } from "../insights/advice";
 import { useSpaces } from "../spaces/service";
 import { useConfirm } from "../../components/confirmation";
@@ -301,14 +306,25 @@ export function PersonalHub() {
   const selected = params.get("filter");
   const filter =
     selected === "memo" || selected === "advice" ? selected : "todo";
-  const query = usePersonalItems(filter === "advice" ? "todo" : filter);
-  const sortedItems = [...query.items].sort((a, b) => {
-    if (a.kind === "todo" && b.kind === "todo") {
-      if (a.completed_at && !b.completed_at) return 1;
-      if (!a.completed_at && b.completed_at) return -1;
-    }
-    return 0;
+  const [showCompleted, setShowCompleted] = useState(false);
+  const [memoDate, setMemoDate] = useState<string | undefined>(undefined);
+  const [memoCalMonth, setMemoCalMonth] = useState("");
+  const [memoCalOpen, setMemoCalOpen] = useState(false);
+  const query = usePersonalItems(filter === "advice" ? "todo" : filter, {
+    completed: filter === "todo" ? "open" : "all",
+    selectedDate: filter === "memo" ? memoDate : undefined,
+    enabled: filter !== "advice",
   });
+  const completedTodos = usePersonalItems("todo", {
+    completed: "done",
+    enabled: filter === "todo" && showCompleted,
+  });
+  const completedTodoCount = useCompletedTodoCount().data ?? 0;
+  const memoActiveDays = useMemoActiveDays(
+    memoCalMonth,
+    filter === "memo" && memoCalOpen,
+  );
+  const sortedItems = query.items;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const advice = useAdvice();
@@ -364,15 +380,27 @@ export function PersonalHub() {
       {welcomeError && <p role="alert">{welcomeError}</p>}
       <div className="section-heading">
         <h2>我的记录</h2>
-        <Button asChild>
-          <Link
-            aria-label="新建"
-            to={"/memo/new?kind=" + (filter === "memo" ? "memo" : "todo")}
-          >
-            <Icon name="plus" size={16} />
-            新建
-          </Link>
-        </Button>
+        <div className="heading-right-actions">
+          {filter === "memo" && (
+            <DateFilterButton
+              value={memoDate}
+              onChange={setMemoDate}
+              activeDays={memoActiveDays.data}
+              loadingDays={memoActiveDays.isLoading}
+              onMonthChange={setMemoCalMonth}
+              onOpenChange={setMemoCalOpen}
+            />
+          )}
+          <Button asChild>
+            <Link
+              aria-label="新建"
+              to={"/memo/new?kind=" + (filter === "memo" ? "memo" : "todo")}
+            >
+              <Icon name="plus" size={16} />
+              新建
+            </Link>
+          </Button>
+        </div>
       </div>
       <div className="segmented" aria-label="筛选个人记录">
         {(
@@ -446,8 +474,20 @@ export function PersonalHub() {
       ) : !query.isLoading && !query.error && !sortedItems.length ? (
         <div className="journal-empty">
           <BrandIllustration name="empty-notes" />
-          <h2>这里还是空的</h2>
-          <p>记录还没开始，点右上角「＋新建」即可。</p>
+          <h2>
+            {filter === "memo" && memoDate
+              ? `${friendlyDateLabel(memoDate)}没有随记`
+              : filter === "todo" && completedTodoCount > 0
+                ? "待办都完成啦"
+                : "这里还是空的"}
+          </h2>
+          <p>
+            {filter === "memo" && memoDate
+              ? "可以切换其他有小圆点的日期，或查看全部随记。"
+              : filter === "todo" && completedTodoCount > 0
+                ? "当前没有未完成的待办，下面可以展开查看已完成记录。"
+                : "记录还没开始，点右上角「＋新建」即可。"}
+          </p>
         </div>
       ) : (
         !!sortedItems.length &&
@@ -608,13 +648,131 @@ export function PersonalHub() {
         ))
       )}
       {query.hasNextPage && filter !== "advice" && (
-        <Button
-          variant="outline"
-          disabled={query.isFetchingNextPage}
-          onClick={() => void query.fetchNextPage()}
-        >
-          加载更多
-        </Button>
+        <div className="list-load-more">
+          <Button
+            variant="outline"
+            disabled={query.isFetchingNextPage}
+            onClick={() => void query.fetchNextPage()}
+          >
+            {query.isFetchingNextPage ? "正在加载…" : "加载更多"}
+          </Button>
+        </div>
+      )}
+      {filter === "todo" && completedTodoCount > 0 && (
+        <section className="completed-todos-drawer">
+          <button
+            type="button"
+            className="completed-todos-toggle"
+            aria-expanded={showCompleted}
+            onClick={() => setShowCompleted((prev) => !prev)}
+          >
+            <span>已完成（{completedTodoCount}）</span>
+            <span
+              className={`completed-todos-chevron${showCompleted ? " is-open" : ""}`}
+              aria-hidden="true"
+            >
+              <Icon name="next" size={16} />
+            </span>
+          </button>
+          {showCompleted && (
+            <div className="completed-todos-body">
+              {completedTodos.isLoading && (
+                <Loading label="正在读取已完成待办" />
+              )}
+              <div className="personal-list">
+                {completedTodos.items.map((item) => (
+                  <article
+                    className="personal-record is-completed-row"
+                    key={item.id}
+                    data-kind={item.kind}
+                  >
+                    <div className="personal-record-main">
+                      <input
+                        type="checkbox"
+                        aria-label={`恢复待办：${item.content}`}
+                        checked
+                        disabled={busy}
+                        onChange={async () => {
+                          setBusy(true);
+                          try {
+                            await query.save(
+                              { ...item, completed_at: null },
+                              item.id,
+                              true,
+                            );
+                          } catch {
+                            setError("更新失败，请重试");
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                      />
+                      <div className="personal-record-body">
+                        <p className="is-complete">{item.content}</p>
+                        <small>
+                          已完成
+                          {item.completed_at
+                            ? " · " +
+                              new Date(item.completed_at).toLocaleDateString(
+                                "zh-CN",
+                              )
+                            : ""}
+                        </small>
+                      </div>
+                    </div>
+                    <div className="personal-record-actions">
+                      <Link
+                        aria-label="编辑"
+                        className="personal-icon-btn"
+                        to={"/memo/edit/" + item.id}
+                      >
+                        <Icon name="pencil" size={16} />
+                      </Link>
+                      <button
+                        type="button"
+                        aria-label="删除"
+                        className="personal-icon-btn"
+                        disabled={busy}
+                        onClick={async () => {
+                          if (
+                            !(await confirm(
+                              "删除后无法恢复。",
+                              "删除这条已完成待办？",
+                            ))
+                          )
+                            return;
+                          setBusy(true);
+                          try {
+                            await query.remove(item.id);
+                          } catch {
+                            setError("删除失败，请重试");
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                      >
+                        <Icon name="trash" size={16} />
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+              {completedTodos.hasNextPage && (
+                <div className="list-load-more">
+                  <Button
+                    variant="outline"
+                    disabled={completedTodos.isFetchingNextPage}
+                    onClick={() => void completedTodos.fetchNextPage()}
+                  >
+                    {completedTodos.isFetchingNextPage
+                      ? "正在加载…"
+                      : "加载更多已完成"}
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
       )}
       <FeatureRow
         to="/settings/reviews/memo"

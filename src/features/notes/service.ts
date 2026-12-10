@@ -1,7 +1,16 @@
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { z } from "zod";
 import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
+import {
+  beijingDateKey,
+  beijingDayRangeUtc,
+  beijingMonthRangeUtc,
+} from "../../lib/date-groups";
 import { noteInput } from "../../lib/domain";
 const schema = z.array(
   noteInput.extend({
@@ -13,13 +22,41 @@ const schema = z.array(
 );
 type NoteCursor = { created_at: string; id: string } | undefined;
 const NOTE_PAGE_SIZE = 15;
-export function useNotes(id: string) {
+export function useNoteActiveDays(
+  id: string,
+  month: string,
+  enabled: boolean,
+) {
+  const { user } = useApp();
+  const validId =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+  return useQuery({
+    queryKey: ["notes-days", user, id, month],
+    enabled: !!user && validId && enabled && !!month,
+    queryFn: async () => {
+      const { start, end } = beijingMonthRangeUtc(month);
+      const { data, error } = await requireClient()
+        .from("private_notes")
+        .select("created_at")
+        .eq("relationship_id", id)
+        .eq("owner_id", user!)
+        .gte("created_at", start)
+        .lt("created_at", end);
+      if (error) return new Set<string>();
+      return new Set((data ?? []).map((r) => beijingDateKey(r.created_at)));
+    },
+  });
+}
+
+export function useNotes(id: string, selectedDate?: string) {
   const { user } = useApp();
   const client = useQueryClient();
-  const key = ["notes", user, id];
+  const baseKey = ["notes", user, id];
+  const key = ["notes", user, id, selectedDate ?? ""];
   const refresh = () =>
     Promise.all([
-      client.invalidateQueries({ queryKey: key }),
+      client.invalidateQueries({ queryKey: baseKey }),
+      client.invalidateQueries({ queryKey: ["notes-days", user, id] }),
       client.invalidateQueries({
         queryKey: ["emotion-count", user, id],
         refetchType: "all",
@@ -40,6 +77,10 @@ export function useNotes(id: string) {
         .order("created_at", { ascending: false })
         .order("id", { ascending: false })
         .limit(NOTE_PAGE_SIZE + 1);
+      if (selectedDate) {
+        const { start, end } = beijingDayRangeUtc(selectedDate);
+        req = req.gte("created_at", start).lt("created_at", end);
+      }
       if (pageParam) {
         req = req.or(
           `created_at.lt.${pageParam.created_at},and(created_at.eq.${pageParam.created_at},id.lt.${pageParam.id})`,

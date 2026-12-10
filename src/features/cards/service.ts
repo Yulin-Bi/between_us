@@ -8,6 +8,11 @@ import { z } from "zod";
 import { useApp } from "../../app/provider";
 import { supabase } from "../../lib/client";
 import { invoke, requireClient } from "../../lib/api";
+import {
+  beijingDateKey,
+  beijingDayRangeUtc,
+  beijingMonthRangeUtc,
+} from "../../lib/date-groups";
 export const wishSchema = z.object({
   id: z.string(),
   relationship_id: z.string(),
@@ -50,11 +55,42 @@ export const wishContent = z.string().trim().min(1).max(600);
 export type CardFilter = "received" | "sent" | "all";
 type CardCursor = { created_at: string; id: string } | undefined;
 const CARD_PAGE_SIZE = 15;
-export function useCards(id: string, filter: CardFilter = "all") {
+export function useCardActiveDays(
+  id: string,
+  filter: CardFilter,
+  month: string,
+  enabled: boolean,
+) {
+  const { user } = useApp();
+  return useQuery({
+    queryKey: ["cards-days", user, id, filter, month],
+    enabled: !!user && enabled && !!month,
+    queryFn: async () => {
+      const { start, end } = beijingMonthRangeUtc(month);
+      let req = requireClient()
+        .from("relationship_wish_cards")
+        .select("created_at")
+        .eq("relationship_id", id)
+        .gte("created_at", start)
+        .lt("created_at", end);
+      if (filter === "sent") req = req.eq("sender_id", user!);
+      else if (filter === "received") req = req.eq("recipient_id", user!);
+      const { data, error } = await req;
+      if (error) return new Set<string>();
+      return new Set((data ?? []).map((r) => beijingDateKey(r.created_at)));
+    },
+  });
+}
+
+export function useCards(
+  id: string,
+  filter: CardFilter = "all",
+  selectedDate?: string,
+) {
   const { user } = useApp();
   const client = useQueryClient();
   const baseKey = ["cards", user, id];
-  const queryKey = ["cards", user, id, filter];
+  const queryKey = ["cards", user, id, filter, selectedDate ?? ""];
   const query = useInfiniteQuery({
     queryKey,
     enabled: !!user,
@@ -71,6 +107,10 @@ export function useCards(id: string, filter: CardFilter = "all") {
         .limit(CARD_PAGE_SIZE + 1);
       if (filter === "sent") req = req.eq("sender_id", user!);
       else if (filter === "received") req = req.eq("recipient_id", user!);
+      if (selectedDate) {
+        const { start, end } = beijingDayRangeUtc(selectedDate);
+        req = req.gte("created_at", start).lt("created_at", end);
+      }
       if (pageParam) {
         req = req.or(
           `created_at.lt.${pageParam.created_at},and(created_at.eq.${pageParam.created_at},id.lt.${pageParam.id})`,
@@ -120,6 +160,7 @@ export function useCards(id: string, filter: CardFilter = "all") {
         },
         () => {
           void client.invalidateQueries({ queryKey: ["cards"] });
+          void client.invalidateQueries({ queryKey: ["cards-days"] });
           void client.invalidateQueries({ queryKey: ["cards-waiting"] });
           void client.invalidateQueries({ queryKey: ["light-agreements"] });
           void client.invalidateQueries({ queryKey: ["shared-memory"] });
@@ -160,6 +201,7 @@ export function useCards(id: string, filter: CardFilter = "all") {
         kind,
       });
       await client.invalidateQueries({ queryKey: baseKey });
+      await client.invalidateQueries({ queryKey: ["cards-days", user, id] });
       await client.invalidateQueries({ queryKey: ["cards-waiting", user, id] });
       await client.invalidateQueries({ queryKey: ["wish-replies"] });
       await client.invalidateQueries({ queryKey: ["agreements-page"] });
@@ -184,6 +226,7 @@ export function useCards(id: string, filter: CardFilter = "all") {
           : {}),
       });
       await client.invalidateQueries({ queryKey: baseKey });
+      await client.invalidateQueries({ queryKey: ["cards-days", user, id] });
       await client.invalidateQueries({ queryKey: ["cards-waiting", user, id] });
       await client.invalidateQueries({ queryKey: ["light-agreements"] });
       await client.invalidateQueries({ queryKey: ["wish-replies"] });
