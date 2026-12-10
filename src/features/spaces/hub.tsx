@@ -2,7 +2,6 @@ import { useState, useRef } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Icon } from "../../components/ui/icons";
 import { BrandIllustration } from "../../components/brand/assets";
-import { MangoPeek } from "../../components/brand/dogcat";
 import { useSpaces } from "./service";
 import { kinds, type Space } from "../../lib/domain";
 import { Button } from "../../components/ui/button";
@@ -72,7 +71,6 @@ export function Spaces() {
           className="create-space-tile create-space-tile-fused"
           onClick={() => dialog.current?.showModal()}
         >
-          <MangoPeek className="tile-mango-peek" />
           <span className="create-plus">
             <Icon name="plus" size={20} weight="bold" />
           </span>

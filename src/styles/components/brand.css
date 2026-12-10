@@ -141,10 +141,10 @@
 @keyframes mango-peek-bob {
   0%,
   100% {
-    transform: translateY(calc(-100% + 9px));
+    transform: translateY(calc(-100% + 7px));
   }
   50% {
-    transform: translateY(calc(-100% + 6px));
+    transform: translateY(calc(-100% + 4px));
   }
 }
 @media (prefers-reduced-motion: reduce) {

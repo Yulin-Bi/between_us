@@ -205,7 +205,7 @@ export function Cards() {
       {failure && <p role="alert">{failure}</p>}
       {!loading && !error && !visible.length && (
         <div className="empty">
-          <BrandIllustration name="empty-space" />
+          <BrandIllustration name="wish-card" />
           <h3>
             {filter === "received"
               ? "还没有收到卡片"

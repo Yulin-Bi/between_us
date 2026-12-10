@@ -218,7 +218,7 @@ export function AgreementsPage() {
       {error && <p role="alert">{error}</p>}
       {!query.isLoading && !query.error && !visible.length && (
         <div className="empty">
-          <BrandIllustration name="empty-space" />
+          <BrandIllustration name="shared-plans" />
           <h3>暂时没有这类约定</h3>
           <p>
             {isCompanion
