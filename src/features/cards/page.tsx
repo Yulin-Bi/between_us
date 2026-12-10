@@ -16,6 +16,7 @@ import { PageIntro } from "../../components/page-primitives";
 import { Postcard, splitInviteMeta, formatWhen } from "./postcard";
 import { CardReply, CardReplyAction } from "./thread";
 import { useCards, useMemberNames, useWishReplies } from "./service";
+import { groupByDate } from "../../lib/date-groups";
 import { useSpaces } from "../spaces/service";
 import { useProfile } from "../auth/profile";
 import { Button } from "../../components/ui/button";
@@ -89,7 +90,26 @@ export function Cards() {
   const space = spaces.find((item) => item.id === id);
   const isCompanion = !!space?.is_companion;
   const backLabel = space?.name ?? "回到空间";
-  const { cards, user, action, loading, error, refresh } = useCards(id);
+  const [params, setParams] = useSearchParams();
+  const filter =
+    params.get("filter") === "sent"
+      ? "sent"
+      : params.get("filter") === "all"
+        ? "all"
+        : "received";
+  const setFilter = (value: string) => setParams({ filter: value });
+  const {
+    cards,
+    waitingCount,
+    user,
+    action,
+    loading,
+    error,
+    hasNextPage,
+    isFetchingNextPage,
+    fetchNextPage,
+    refresh,
+  } = useCards(id, filter);
   const names = useMemberNames(id).data;
   const myProfile = useProfile().data;
   const [replyCard, setReplyCard] = useState<string | null>(null);
@@ -103,26 +123,12 @@ export function Cards() {
   const signerOf = (c: { sender_id: string }) =>
     (c.sender_id === user ? myProfile?.nickname : names?.[c.sender_id]) ||
     "知间朋友";
-  const [params, setParams] = useSearchParams();
-  const filter =
-    params.get("filter") === "sent"
-      ? "sent"
-      : params.get("filter") === "all"
-        ? "all"
-        : "received";
-  const setFilter = (value: string) => setParams({ filter: value });
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
-  const visible = cards.filter(
-    (c) =>
-      filter === "all" ||
-      (filter === "sent" ? c.sender_id === user : c.recipient_id === user),
-  );
+  const visible = cards;
+  const cardGroups = groupByDate(visible);
   // 小邀请需要对方回应；心里话（message）不需要。
-  const waiting = cards.filter(
-    (c) =>
-      c.recipient_id === user && c.status === "sent" && c.kind !== "message",
-  ).length;
+  const waiting = waitingCount;
   const act = async (
     cardId: string,
     name: "reply" | "withdraw" | "respond" | "repropose" | "delete",
@@ -176,7 +182,7 @@ export function Cards() {
       )}
       <div className="section-heading">
         <h2>往来的心意</h2>
-        <small>{cards.length} 张卡片</small>
+        <small>{hasNextPage ? `已加载 ${visible.length} 张` : `${visible.length} 张卡片`}</small>
       </div>
       <div className="segmented" aria-label="筛选意愿卡">
         {[
@@ -220,7 +226,12 @@ export function Cards() {
           </p>
         </div>
       )}
-      {visible.map((c) => (
+      {cardGroups.map((group) => (
+        <section className="date-group-section" key={group.key}>
+          <div className="date-group-heading">
+            <span>{group.label}</span>
+          </div>
+          {group.items.map((c) => (
         <article className="card sent-card" key={c.id}>
           <div className="wish-status">
             <span className="tiny-label">
@@ -462,7 +473,20 @@ export function Cards() {
             />
           )}
         </article>
+          ))}
+        </section>
       ))}
+      {hasNextPage && (
+        <div className="list-load-more">
+          <Button
+            variant="outline"
+            disabled={isFetchingNextPage}
+            onClick={() => void fetchNextPage()}
+          >
+            {isFetchingNextPage ? "正在加载…" : "加载更早的心意卡"}
+          </Button>
+        </div>
+      )}
       <p className="privacy-footnote">
         <Icon name="lock" size={16} />
         {isCompanion

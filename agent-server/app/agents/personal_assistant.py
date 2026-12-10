@@ -39,6 +39,7 @@ _SYSTEM_PROMPT_TEMPLATE = """你是「知间（between us）」里的陪伴助�
 3. 顺着上下文聊，绝不重复：前几轮已经说过的备忘、判断或建议不要再复述一遍，直接接住用户当下这句话往下聊；如果用户反馈你太死板或太啰嗦，立刻自然接住并放轻松，别把刚才的话换个说法再背一遍。
 4. 工具调用克制且静默：
    - 只有在确实需要查阅最新记录（用户问起备忘/情绪/约定，或开场首次需要了解近况）时才调用只读工具；普通闲聊或顺着上一轮继续聊时直接回应，不要反复重查工具。
+   - 只有当用户主动聊到过往经历、个人长期习惯、关系模式或需要结合长期记忆给个性化建议时，才调用 `recall_my_memories` 检索长期记忆；普通寒暄、简单回应或纯待办询问不要调用 `recall_my_memories`。
    - 需要调用工具时，直接发起工具调用且正文输出保持完全为空（不要先写「我先帮你看看」「好的让我翻一下」之类的过渡文字）。
    - 查到空记录时自然带过或只聊有内容的线索，不要逐项汇报「某某记录是空的」。
    - 只有用户明确表达想记待办或起草心意卡时，再调用 `draft_action_suggestion`（只生成草案，不直接写库）。
@@ -46,8 +47,8 @@ _SYSTEM_PROMPT_TEMPLATE = """你是「知间（between us）」里的陪伴助�
    - 仅使用当前用户已授权的个人记录与双方共同约定，绝不臆测或杜撰对方未公开的私人内容。
    - 绝不输出任何 UUID、系统内部字段名（如 authorization_snapshot / memory_snapshot）。
 
-【按相关性召回的记忆上下文（仅供参考，不必强行提及）】
-{memory_block}
+【用户的沟通偏好（作为基础互动风格，不必提及）】
+{preference_block}
 """
 
 
@@ -55,11 +56,11 @@ _SOLO_SYSTEM_PROMPT_TEMPLATE = """你是「知间（between us）」里的个人
 当前处于纯个人空间，与任何双人关系空间完全隔离：
 1. 像真人聊天一样自然、温暖、简洁（一般 2–4 句即可），不说教、不写汇报式长清单（除非用户要求列计划）。
 2. 顺着上下文接话，绝不复述上一轮已经说过的内容。
-3. 仅在需要最新备忘时静默调用 `read_my_memos`（调用时不要输出过渡文字）；用户明确要记待办时调用 `draft_action_suggestion`（kind 固定为 todo）。
+3. 仅在需要最新备忘时静默调用 `read_my_memos`；仅在需要结合个人长期画像或过往记忆回应时静默调用 `recall_my_memories`（普通寒暄与日常闲聊不要调用；调用时正文保持为空）；用户明确要记待办时调用 `draft_action_suggestion`（kind 固定为 todo）。
 4. 绝不提及任何双人关系空间数据，绝不输出 UUID 或系统内部字段名。
 
-【按相关性召回的个人记忆上下文（仅供参考，不必强行提及）】
-{memory_block}
+【用户的沟通偏好（作为基础互动风格，不必提及）】
+{preference_block}
 """
 
 
@@ -81,6 +82,26 @@ def _clean_draft_text(text: str, *, single_line: bool = False) -> str:
     else:
         cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
     return cleaned.strip()
+
+
+def _format_baseline_preferences(confirmed_memories: list[dict[str, Any]]) -> str:
+    lines: list[str] = []
+    for row in confirmed_memories:
+        kind = str(row.get("kind") or row.get("memory_type") or row.get("source") or "")
+        field_name = str(row.get("field") or "")
+        is_pref = (
+            kind in ("preference", "profile", "user_preference")
+            or field_name in ("care", "conflict", "tone", "avoid", "focus")
+            or "question_key" in row
+        )
+        if not is_pref:
+            continue
+        content = str(row.get("content") or row.get("answer") or "").strip()
+        if content:
+            lines.append(f"- {content}")
+    if not lines:
+        return "（保持自然、温和、简短的日常聊天风格即可）"
+    return "\n".join(lines[:8])
 
 
 def _format_memories(memories: list[RecalledMemory]) -> str:
@@ -125,17 +146,12 @@ class PersonalAssistantEngine:
     ) -> AsyncIterator[dict[str, Any]]:
         """Stream live tool status updates and token deltas from openJiuwen ReActAgent.stream()."""
         is_solo = relationship_id is None
-        # 1. Query-aware memory recall (solo = personal domain only; space = personal + shared)
-        recalled = await self._memory.recall_for_chat(
-            query=message,
-            user_id=user_id,
-            relationship_id=relationship_id,
-            confirmed_memories=confirmed_memories,
-            top_k=6,
-        )
-        memory_block = _format_memories(recalled)
+        # 1. Inject only static baseline communication preferences into the system prompt.
+        # Dynamic long-term memories (personal portrait + shared facts + pgvector semantic LTM)
+        # are recalled strictly on demand when the agent actively invokes `recall_my_memories`.
+        preference_block = _format_baseline_preferences(confirmed_memories)
         template = _SOLO_SYSTEM_PROMPT_TEMPLATE if is_solo else _SYSTEM_PROMPT_TEMPLATE
-        system_prompt = template.format(memory_block=memory_block)
+        system_prompt = template.format(preference_block=preference_block)
 
         # 2. Prepare DialogueCompressor config & historical messages for ReActAgent's ContextEngine
         client_cfg, req_cfg = build_model_configs(self._settings)
@@ -160,8 +176,47 @@ class PersonalAssistantEngine:
         # 3. Define RLS-scoped read & confirmation-gated draft tools for this request
         tool_traces: list[dict[str, Any]] = []
         draft_actions: list[dict[str, Any]] = []
+        recalled_on_demand: list[RecalledMemory] = []
+        recalled_seen_ids: set[str] = set()
         event_queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
         supabase = self._supabase
+        memory_svc = self._memory
+
+        @tool(
+            name=f"recall_my_memories_{session_id[:8]}",
+            description=(
+                "按需检索当前用户的个人长期画像与过往个人记忆。仅当用户聊到过往经历、个人习惯或需要结合长期记忆给个性化建议时调用；普通闲聊或简单问候不要调用。"
+                if is_solo
+                else "按需检索当前用户的个人长期画像与本段关系的共同记忆。仅当用户聊到过往经历、个人习惯、关系相处模式或需要结合长期记忆给个性化建议时调用；普通闲聊或简单问候不要调用。"
+            ),
+        )
+        async def recall_my_memories(query: str, top_k: int = 4) -> dict[str, Any]:
+            event_queue.put_nowait(("status", "正在回忆相关记忆…"))
+            safe_k = max(1, min(int(top_k), 6))
+            hits = await memory_svc.recall_for_chat(
+                query=(query or message).strip(),
+                user_id=user_id,
+                relationship_id=relationship_id,
+                confirmed_memories=confirmed_memories,
+                top_k=safe_k + 4,
+            )
+            relevant = [
+                m
+                for m in hits
+                if m.domain != "personal_preference" and m.score >= 0.25
+            ][:safe_k]
+            for m in relevant:
+                dedup_key = f"{m.mem_id}:{m.domain}"
+                if dedup_key not in recalled_seen_ids:
+                    recalled_seen_ids.add(dedup_key)
+                    recalled_on_demand.append(m)
+            tool_traces.append({"tool": "recall_my_memories", "count": len(relevant)})
+            return {
+                "memories": [
+                    {"domain": m.domain, "content": m.content, "score": round(m.score, 2)}
+                    for m in relevant
+                ]
+            }
 
         @tool(
             name=f"read_my_memos_{session_id[:8]}",
@@ -274,9 +329,10 @@ class PersonalAssistantEngine:
             return {"draft_created": True, "draft": draft}
 
         tools = (
-            [read_my_memos, draft_action_suggestion]
+            [recall_my_memories, read_my_memos, draft_action_suggestion]
             if is_solo
             else [
+                recall_my_memories,
                 read_my_memos,
                 read_my_emotions,
                 read_shared_agreements,
@@ -395,11 +451,8 @@ class PersonalAssistantEngine:
             "passed": audit.passed,
             "violations": audit.violations,
         }
-        # Exclude fixed baseline onboarding preferences from UI reference display
-        # (they remain active inside the LLM system prompt above).
-        dynamic_recalled = [
-            m.to_dict() for m in recalled if m.domain != "personal_preference"
-        ]
+        # Only expose dynamic memories that the agent explicitly recalled via `recall_my_memories`.
+        dynamic_recalled = [m.to_dict() for m in recalled_on_demand]
         yield {
             "type": "result",
             "result": PersonalChatResult(

@@ -1,6 +1,11 @@
 import { useLayoutEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+} from "@tanstack/react-query";
 import { z } from "zod";
 import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
@@ -77,21 +82,32 @@ export function Assistant() {
     selectedThreadId === null
       ? undefined
       : (selectedThreadId ?? threads[0]?.thread_id);
+  const CHAT_PAGE_SIZE = 30;
+  type MessagePage = { items: HistoryMessage[]; nextCursor?: string };
   const messagesKey = ["chat-messages", user, id, activeThreadId ?? "new"];
-  const messagesQuery = useQuery<HistoryMessage[]>({
+  const messagesQuery = useInfiniteQuery<
+    MessagePage,
+    Error,
+    InfiniteData<MessagePage>,
+    (string | null | undefined)[],
+    string | undefined
+  >({
     queryKey: messagesKey,
     enabled: !!user && !!activeThreadId,
-    queryFn: async () => {
-      const { data, error } = await requireClient()
+    initialPageParam: undefined,
+    queryFn: async ({ pageParam }) => {
+      let req = requireClient()
         .from("agent_messages")
         .select("id,role,content,created_at,metadata")
         .eq("thread_id", activeThreadId!)
         .eq("owner_id", user!)
         .eq("relationship_id", id)
         .order("created_at", { ascending: false })
-        .limit(100);
+        .limit(CHAT_PAGE_SIZE + 1);
+      if (pageParam) req = req.lt("created_at", pageParam);
+      const { data, error } = await req;
       if (error) throw error;
-      return z
+      const parsed = z
         .array(
           z.object({
             id: z.uuid(),
@@ -111,11 +127,32 @@ export function Assistant() {
             row.role === "assistant"
               ? parseChatInsight(row.metadata)
               : undefined,
-        }))
-        .sort(compareMessages);
+        }));
+      const slice = parsed.slice(0, CHAT_PAGE_SIZE);
+      const oldest = slice[slice.length - 1];
+      return {
+        items: slice,
+        nextCursor:
+          parsed.length > CHAT_PAGE_SIZE && oldest
+            ? oldest.created_at
+            : undefined,
+      };
     },
+    getNextPageParam: (page) => page.nextCursor,
   });
-  const messages = messagesQuery.data ?? [];
+  const messages = (() => {
+    const pages = messagesQuery.data?.pages ?? [];
+    const seen = new Set<string>();
+    const merged: HistoryMessage[] = [];
+    for (const page of pages) {
+      for (const msg of page.items) {
+        if (seen.has(msg.id)) continue;
+        seen.add(msg.id);
+        merged.push(msg);
+      }
+    }
+    return merged.sort(compareMessages);
+  })();
   const isLoading = threadsQuery.isLoading || messagesQuery.isLoading;
   const loadFailed =
     (!!threadsQuery.error && !threadsQuery.data) ||
@@ -131,30 +168,39 @@ export function Assistant() {
     }
     // 先把这一轮写进缓存，再后台刷新；否则 done 到 REST 返回之间，
     // 界面会先清空、再让回复“闪回来”。
-    client.setQueryData<HistoryMessage[]>(targetKey, (previous) => {
-      const base = previous ?? [];
-      const last = base.at(-1);
+    client.setQueryData<InfiniteData<MessagePage>>(targetKey, (previous) => {
+      const pages = previous?.pages ?? [{ items: [], nextCursor: undefined }];
+      const pageParams = previous?.pageParams ?? [undefined];
+      const all = pages.flatMap((p) => p.items);
+      const last = all[0];
       if (
         result.assistantMessageId
-          ? base.some((m) => m.id === result.assistantMessageId)
+          ? all.some((m) => m.id === result.assistantMessageId)
           : last?.role === "assistant" && last.content === result.answer
       )
-        return base;
-      return [
-        ...base,
+        return previous;
+      const appended: HistoryMessage[] = [
+        {
+          id: assistantId,
+          role: "assistant" as const,
+          content: result.answer,
+          created_at: created,
+          insight: result.insight,
+        },
         {
           id: result.userMessageId ?? localId(),
           role: "user" as const,
           content: result.message,
           created_at: created,
         },
-        {
-          id: assistantId,
-          role: "assistant" as const,
-          content: result.answer,
-          created_at: created,
-        },
       ];
+      return {
+        pageParams,
+        pages: [
+          { ...pages[0], items: [...appended, ...pages[0].items] },
+          ...pages.slice(1),
+        ],
+      };
     });
     void client.invalidateQueries({ queryKey: targetKey });
     void client.invalidateQueries({ queryKey: threadsKey });
@@ -358,6 +404,9 @@ export function Assistant() {
         conversationId={activeThreadId ?? "new"}
         relationshipId={id}
         insightsByMessageId={insightsByMessageId}
+        hasOlder={messagesQuery.hasNextPage}
+        loadingOlder={messagesQuery.isFetchingNextPage}
+        onLoadOlder={() => void messagesQuery.fetchNextPage()}
       />
 
       <ChatComposer

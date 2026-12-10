@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "../../components/ui/button";
 import { Loading } from "../../components/ui/loading";
+import { groupByDate } from "../../lib/date-groups";
 import { Icon } from "../../components/ui/icons";
 import { BrandIllustration } from "../../components/brand/assets";
 import { FeatureRow, PageHeader } from "../../components/page-primitives";
@@ -449,7 +450,73 @@ export function PersonalHub() {
           <p>记录还没开始，点右上角「＋新建」即可。</p>
         </div>
       ) : (
-        !!sortedItems.length && (
+        !!sortedItems.length &&
+        (filter === "memo" ? (
+          <div className="personal-list">
+            {groupByDate(sortedItems).map((group) => (
+              <section className="date-group-section" key={group.key}>
+                <div className="date-group-heading">
+                  <span>{group.label}</span>
+                </div>
+                {group.items.map((item) => (
+                  <article
+                    className="personal-record"
+                    key={item.id}
+                    data-kind={item.kind}
+                  >
+                    <div className="personal-record-main">
+                      <Icon name="notes" />
+                      <div className="personal-record-body">
+                        <p>{item.content}</p>
+                        <small>
+                          随记 ·{" "}
+                          {new Date(item.created_at).toLocaleTimeString(
+                            "zh-CN",
+                            { hour: "2-digit", minute: "2-digit" },
+                          )}
+                        </small>
+                      </div>
+                    </div>
+                    <div className="personal-record-actions">
+                      <Link
+                        aria-label="编辑"
+                        className="personal-icon-btn"
+                        to={"/memo/edit/" + item.id}
+                      >
+                        <Icon name="pencil" size={16} />
+                      </Link>
+                      <button
+                        type="button"
+                        aria-label="删除"
+                        className="personal-icon-btn"
+                        disabled={busy}
+                        onClick={async () => {
+                          if (
+                            !(await confirm(
+                              "删除后无法恢复。",
+                              "删除这条个人记录？",
+                            ))
+                          )
+                            return;
+                          setBusy(true);
+                          try {
+                            await query.remove(item.id);
+                          } catch {
+                            setError("删除失败，请重试");
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                      >
+                        <Icon name="trash" size={16} />
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </section>
+            ))}
+          </div>
+        ) : (
           <div className="personal-list">
             {sortedItems.map((item) => (
               <article
@@ -538,7 +605,7 @@ export function PersonalHub() {
               </article>
             ))}
           </div>
-        )
+        ))
       )}
       {query.hasNextPage && filter !== "advice" && (
         <Button

@@ -2083,3 +2083,35 @@ select option {
   font-size: var(--text-16);
   margin-block: 22px 12px;
 }
+
+/* 按日期分组的列表标题与分页加载按钮 */
+.date-group-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.date-group-section + .date-group-section {
+  margin-top: var(--space-4);
+}
+.date-group-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-1) 0;
+  font-size: var(--text-12);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--secondary);
+}
+.date-group-heading::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+  opacity: 0.7;
+}
+.list-load-more {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-4) 0 var(--space-2);
+}

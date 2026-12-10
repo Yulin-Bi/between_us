@@ -10,6 +10,7 @@ import { Button } from "../../components/ui/button";
 import { useConfirm } from "../../components/confirmation";
 import { useAIPermissions } from "../insights/service";
 import { recordLength, RECORD_LIMIT } from "../../lib/record-content";
+import { groupByDate } from "../../lib/date-groups";
 import { Loading } from "../../components/ui/loading";
 export function Notes() {
   const confirm = useConfirm();
@@ -19,7 +20,17 @@ export function Notes() {
   const permissions = useAIPermissions();
   const { spaces } = useSpaces();
   const backLabel = spaces.find((space) => space.id === id)?.name ?? "回到空间";
-  const { notes, save, remove, loading, error: loadError } = useNotes(id);
+  const {
+    notes,
+    save,
+    remove,
+    loading,
+    error: loadError,
+    hasNextPage,
+    isFetchingNextPage,
+    fetchNextPage,
+  } = useNotes(id);
+  const noteGroups = groupByDate(notes);
   const [content, setContent] = useState("");
   const [mood, setMood] = useState("平静");
   const [edit, setEdit] = useState<string>();
@@ -171,7 +182,7 @@ export function Notes() {
       </form>
       <div className="section-heading">
         <h2>我的情绪记录</h2>
-        <span>{notes.length} 篇</span>
+        <span>{hasNextPage ? `已加载 ${notes.length} 篇` : `${notes.length} 篇`}</span>
       </div>
       {loading && <Loading label="正在读取记录" />}
       {loadError && <p role="alert">笔记读取失败，请刷新重试。</p>}
@@ -182,57 +193,78 @@ export function Notes() {
           <p>选一个 Mango 表情，把心情记下来。</p>
         </div>
       )}
-      {notes.map((note) => (
-        <article className="journal-entry" key={note.id}>
-          <div className="row">
-            <time dateTime={note.created_at}>
-              {new Date(note.created_at).toLocaleDateString("zh-CN")}
-            </time>
+      {noteGroups.map((group) => (
+        <section className="date-group-section" key={group.key}>
+          <div className="date-group-heading">
+            <span>{group.label}</span>
           </div>
-          <p>{note.content}</p>
-          <div className="dc-entry-bottom">
-            <Button
-              variant="ghost"
-              onClick={() => {
-                setContent(note.content);
-                setMood(note.mood);
-                setEdit(note.id);
-                setError("");
-                editor.current?.focus({ preventScroll: true });
-                editor.current?.scrollIntoView({
-                  block: "center",
-                  behavior: "instant",
-                });
-              }}
-            >
-              编辑
-            </Button>
-            <Button
-              variant="ghost"
-              onClick={async () => {
-                if (
-                  await confirm(
-                    "删除记录不代表回收已经生成的回顾。",
-                    "删除这篇情绪记录？",
-                  )
-                )
-                  try {
-                    await remove(note.id);
-                    if (edit === note.id) cancelEdit();
-                  } catch {
-                    setError("删除失败，请重试");
-                  }
-              }}
-            >
-              <Icon name="trash" size={16} />
-              删除
-            </Button>
-            <span className="dc-mood-stamp" title={note.mood}>
-              <MoodSticker mood={note.mood} />
-            </span>
-          </div>
-        </article>
+          {group.items.map((note) => (
+            <article className="journal-entry" key={note.id}>
+              <div className="row">
+                <time dateTime={note.created_at}>
+                  {new Date(note.created_at).toLocaleTimeString("zh-CN", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </time>
+              </div>
+              <p>{note.content}</p>
+              <div className="dc-entry-bottom">
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    setContent(note.content);
+                    setMood(note.mood);
+                    setEdit(note.id);
+                    setError("");
+                    editor.current?.focus({ preventScroll: true });
+                    editor.current?.scrollIntoView({
+                      block: "center",
+                      behavior: "instant",
+                    });
+                  }}
+                >
+                  编辑
+                </Button>
+                <Button
+                  variant="ghost"
+                  onClick={async () => {
+                    if (
+                      await confirm(
+                        "删除记录不代表回收已经生成的回顾。",
+                        "删除这篇情绪记录？",
+                      )
+                    )
+                      try {
+                        await remove(note.id);
+                        if (edit === note.id) cancelEdit();
+                      } catch {
+                        setError("删除失败，请重试");
+                      }
+                  }}
+                >
+                  <Icon name="trash" size={16} />
+                  删除
+                </Button>
+                <span className="dc-mood-stamp" title={note.mood}>
+                  <MoodSticker mood={note.mood} />
+                </span>
+              </div>
+            </article>
+          ))}
+        </section>
       ))}
+      {hasNextPage && (
+        <div className="list-load-more">
+          <Button
+            variant="outline"
+            disabled={isFetchingNextPage}
+            onClick={() => void fetchNextPage()}
+          >
+            {isFetchingNextPage ? "正在加载…" : "加载更早的记录"}
+          </Button>
+        </div>
+      )}
       <div className="plain-review-hint">
         <div className="row">
           <Icon name="agent" size={20} />

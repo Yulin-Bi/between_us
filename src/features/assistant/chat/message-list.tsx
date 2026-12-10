@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useRef,
@@ -6,6 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { Icon } from "../../../components/ui/icons";
+import { beijingDateKey, friendlyDateLabel } from "../../../lib/date-groups";
 import type { ChatStatus } from "./use-chat-stream";
 import type { ChatInsight } from "../../../lib/agent-client";
 import { MessageBubble } from "./message-bubble";
@@ -40,6 +42,9 @@ export function MessageList({
   conversationId,
   relationshipId,
   insightsByMessageId,
+  hasOlder,
+  loadingOlder,
+  onLoadOlder,
 }: {
   messages: HistoryMessage[];
   status: ChatStatus;
@@ -52,11 +57,15 @@ export function MessageList({
   conversationId?: string;
   relationshipId?: string;
   insightsByMessageId?: Record<string, ChatInsight>;
+  hasOlder?: boolean;
+  loadingOlder?: boolean;
+  onLoadOlder?: () => void;
 }) {
   const listRef = useRef<HTMLElement>(null);
   const atBottomRef = useRef(true);
   const followFrameRef = useRef(0);
   const settledRef = useRef(false);
+  const prependAnchorRef = useRef<number | null>(null);
   const [showJump, setShowJump] = useState(false);
 
   const follow = useCallback((smooth: boolean) => {
@@ -107,6 +116,16 @@ export function MessageList({
     setShowJump(false);
     follow(false);
   }, [messages.length, follow]);
+
+  // 向前加载更早消息后保持当前可视位置不跳动。
+  useEffect(() => {
+    const prevHeight = prependAnchorRef.current;
+    const list = listRef.current;
+    if (prevHeight === null || !list || loadingOlder) return;
+    prependAnchorRef.current = null;
+    const delta = list.scrollHeight - prevHeight;
+    if (delta > 0) list.scrollTop += delta;
+  }, [messages.length, loadingOlder]);
 
   useEffect(() => {
     const list = listRef.current;
@@ -169,20 +188,47 @@ export function MessageList({
         aria-busy={status === "submitted" || status === "streaming"}
       >
         {hasEmpty && empty}
-        {messages.map((message) => (
-          <MessageBubble
-            key={message.id}
-            messageId={message.id}
-            role={message.role}
-            content={message.content}
-            insight={
-              message.role === "assistant"
-                ? (insightsByMessageId?.[message.id] ?? message.insight)
-                : undefined
-            }
-            relationshipId={relationshipId}
-          />
-        ))}
+        {hasOlder && onLoadOlder && (
+          <div className="chat-load-older">
+            <button
+              type="button"
+              disabled={loadingOlder}
+              onClick={() => {
+                if (listRef.current)
+                  prependAnchorRef.current = listRef.current.scrollHeight;
+                onLoadOlder();
+              }}
+            >
+              {loadingOlder ? "正在加载更早消息…" : "加载更早消息"}
+            </button>
+          </div>
+        )}
+        {messages.map((message, idx) => {
+          const dayKey = beijingDateKey(message.created_at);
+          const prevDayKey =
+            idx > 0 ? beijingDateKey(messages[idx - 1].created_at) : null;
+          const showDate = dayKey !== prevDayKey;
+          return (
+            <Fragment key={message.id}>
+              {showDate && (
+                <div className="chat-date-divider" role="separator">
+                  <span>{friendlyDateLabel(dayKey)}</span>
+                </div>
+              )}
+              <MessageBubble
+                messageId={message.id}
+                role={message.role}
+                content={message.content}
+                insight={
+                  message.role === "assistant"
+                    ? (insightsByMessageId?.[message.id] ?? message.insight)
+                    : undefined
+                }
+                relationshipId={relationshipId}
+              />
+            </Fragment>
+          );
+        })}
         {showPendingUser && (
           <MessageBubble role="user" content={pendingText} pending />
         )}

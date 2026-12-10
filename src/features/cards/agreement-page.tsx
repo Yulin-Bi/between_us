@@ -50,30 +50,39 @@ export function AgreementsPage() {
     refetchInterval: 15000,
     queryFn: async (): Promise<Agreement[]> => {
       const db = requireClient();
-      const [shared, light, cards, agreed] = await Promise.all([
+      const [shared, light, agreed] = await Promise.all([
         db
           .from("shared_tasks")
           .select("id,title,status")
           .eq("relationship_id", id)
-          .order("created_at"),
+          .order("created_at", { ascending: false })
+          .limit(50),
         db
           .from("lightweight_agreements")
           .select("id,card_id,title,sender_done,recipient_done")
           .eq("relationship_id", id)
-          .order("created_at"),
-        db
-          .from("relationship_wish_cards")
-          .select("id,sender_id,recipient_id")
-          .eq("relationship_id", id),
+          .order("created_at", { ascending: false })
+          .limit(50),
         db
           .from("negotiations")
           .select("id,topic")
           .eq("relationship_id", id)
           .eq("status", "AGREED")
-          .order("created_at", { ascending: false }),
+          .order("created_at", { ascending: false })
+          .limit(30),
       ]);
-      if (shared.error || light.error || cards.error || agreed.error)
+      if (shared.error || light.error || agreed.error)
         throw Error("约定读取失败，请重试。");
+      const parsedLight = lightSchema.parse(light.data);
+      const lightCardIds = [...new Set(parsedLight.map((a) => a.card_id))];
+      const cardsData = lightCardIds.length
+        ? await db
+            .from("relationship_wish_cards")
+            .select("id,sender_id,recipient_id")
+            .eq("relationship_id", id)
+            .in("id", lightCardIds)
+        : { data: [], error: null };
+      if (cardsData.error) throw Error("约定读取失败，请重试。");
       return [
         ...sharedSchema.parse(shared.data).map((task) => ({
           id: task.id,
@@ -82,8 +91,10 @@ export function AgreementsPage() {
           mine: task.status === "done",
           done: task.status === "done",
         })),
-        ...lightSchema.parse(light.data).map((agreement) => {
-          const card = cards.data.find((card) => card.id === agreement.card_id);
+        ...parsedLight.map((agreement) => {
+          const card = (cardsData.data ?? []).find(
+            (item) => item.id === agreement.card_id,
+          );
           const sender = card?.sender_id === user;
           const recipient = card?.recipient_id === user;
           return {

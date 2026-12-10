@@ -1,5 +1,9 @@
 import { useEffect } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { z } from "zod";
 import { useApp } from "../../app/provider";
 import { supabase } from "../../lib/client";
@@ -43,23 +47,63 @@ export function useMemberNames(id: string) {
   });
 }
 export const wishContent = z.string().trim().min(1).max(600);
-export function useCards(id: string) {
+export type CardFilter = "received" | "sent" | "all";
+type CardCursor = { created_at: string; id: string } | undefined;
+const CARD_PAGE_SIZE = 15;
+export function useCards(id: string, filter: CardFilter = "all") {
   const { user } = useApp();
   const client = useQueryClient();
-  const queryKey = ["cards", user, id];
-  const query = useQuery({
+  const baseKey = ["cards", user, id];
+  const queryKey = ["cards", user, id, filter];
+  const query = useInfiniteQuery({
     queryKey,
     enabled: !!user,
-    queryFn: async () => {
-      const { data, error } = await requireClient()
+    initialPageParam: undefined as CardCursor,
+    queryFn: async ({ pageParam }) => {
+      let req = requireClient()
         .from("relationship_wish_cards")
         .select(
           "id,relationship_id,sender_id,recipient_id,public_content,status,kind,created_at",
         )
         .eq("relationship_id", id)
-        .order("created_at", { ascending: false });
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .limit(CARD_PAGE_SIZE + 1);
+      if (filter === "sent") req = req.eq("sender_id", user!);
+      else if (filter === "received") req = req.eq("recipient_id", user!);
+      if (pageParam) {
+        req = req.or(
+          `created_at.lt.${pageParam.created_at},and(created_at.eq.${pageParam.created_at},id.lt.${pageParam.id})`,
+        );
+      }
+      const { data, error } = await req;
       if (error) throw Error("意愿卡读取失败");
-      return z.array(wishSchema).parse(data);
+      const rows = z.array(wishSchema).parse(data);
+      const items = rows.slice(0, CARD_PAGE_SIZE);
+      const last = items[items.length - 1];
+      return {
+        items,
+        next:
+          rows.length > CARD_PAGE_SIZE && last
+            ? { created_at: last.created_at, id: last.id }
+            : undefined,
+      };
+    },
+    getNextPageParam: (page) => page.next,
+  });
+  const waitingQuery = useQuery({
+    queryKey: ["cards-waiting", user, id],
+    enabled: !!user,
+    queryFn: async () => {
+      const { count, error } = await requireClient()
+        .from("relationship_wish_cards")
+        .select("id", { count: "exact", head: true })
+        .eq("relationship_id", id)
+        .eq("recipient_id", user!)
+        .eq("status", "sent")
+        .neq("kind", "message");
+      if (error) return 0;
+      return count ?? 0;
     },
   });
   useEffect(() => {
@@ -76,6 +120,7 @@ export function useCards(id: string) {
         },
         () => {
           void client.invalidateQueries({ queryKey: ["cards"] });
+          void client.invalidateQueries({ queryKey: ["cards-waiting"] });
           void client.invalidateQueries({ queryKey: ["light-agreements"] });
           void client.invalidateQueries({ queryKey: ["shared-memory"] });
           void client.invalidateQueries({
@@ -89,9 +134,13 @@ export function useCards(id: string) {
     };
   }, [id, user, client]);
   return {
-    cards: query.data ?? [],
+    cards: query.data?.pages.flatMap((page) => page.items) ?? [],
+    waitingCount: waitingQuery.data ?? 0,
     loading: query.isLoading,
     error: query.error,
+    hasNextPage: query.hasNextPage,
+    isFetchingNextPage: query.isFetchingNextPage,
+    fetchNextPage: query.fetchNextPage,
     refresh: query.refetch,
     user: user ?? "",
     send: async (
@@ -110,7 +159,8 @@ export function useCards(id: string) {
         confirm: true,
         kind,
       });
-      await client.invalidateQueries({ queryKey });
+      await client.invalidateQueries({ queryKey: baseKey });
+      await client.invalidateQueries({ queryKey: ["cards-waiting", user, id] });
       await client.invalidateQueries({ queryKey: ["wish-replies"] });
       await client.invalidateQueries({ queryKey: ["agreements-page"] });
       await client.invalidateQueries({ queryKey: ["space-summary"] });
@@ -133,7 +183,8 @@ export function useCards(id: string) {
             : { content }
           : {}),
       });
-      await client.invalidateQueries({ queryKey });
+      await client.invalidateQueries({ queryKey: baseKey });
+      await client.invalidateQueries({ queryKey: ["cards-waiting", user, id] });
       await client.invalidateQueries({ queryKey: ["light-agreements"] });
       await client.invalidateQueries({ queryKey: ["wish-replies"] });
       await client.invalidateQueries({ queryKey: ["shared-memory"] });

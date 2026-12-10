@@ -42,21 +42,35 @@ function isDynamicMemory(m: { domain: string; content: string }): boolean {
   return !fixedPreferencePrefixes.some((prefix) => text.startsWith(prefix));
 }
 
+function activeRecalledMemories(insight: ChatInsight) {
+  const invoked = insight.toolCalls.some(
+    (t) => t.tool === "recall_my_memories",
+  );
+  if (!invoked) return [];
+  return insight.recalledMemories.filter(isDynamicMemory);
+}
+
 export function hasVisibleThought(insight?: ChatInsight): boolean {
   if (!insight) return false;
-  const dynamicMemCount = insight.recalledMemories.filter(isDynamicMemory).length;
+  const dynamicMemCount = activeRecalledMemories(insight).length;
   const consultedToolCount = insight.toolCalls.filter(
-    (t) => t.tool !== "draft_action_suggestion",
+    (t) =>
+      t.tool !== "draft_action_suggestion" &&
+      t.tool !== "recall_my_memories",
   ).length;
   return dynamicMemCount > 0 || consultedToolCount > 0;
 }
 
-/** 气泡左上角默认折叠的思考与参考来源（类似大模型思考过程，克制不打扰）。 */
+/** 气泡左上角默认折叠的思考与参考来源（仅主动调用记忆或查阅工具时才显示，克制不打扰）。 */
 export function AssistantThoughtBlock({ insight }: { insight: ChatInsight }) {
-  const dynamicMemories = insight.recalledMemories.filter(isDynamicMemory);
+  const dynamicMemories = activeRecalledMemories(insight);
   const memCount = dynamicMemories.length;
   const consultedTools = insight.toolCalls
-    .filter((t) => t.tool !== "draft_action_suggestion")
+    .filter(
+      (t) =>
+        t.tool !== "draft_action_suggestion" &&
+        t.tool !== "recall_my_memories",
+    )
     .map((t) => toolLabels[t.tool] ?? t.tool);
   const uniqueTools = [...new Set(consultedTools)];
 

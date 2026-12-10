@@ -13,9 +13,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY pyproject.toml ./
-COPY app ./app
+# Pre-install dependencies in a cached layer so code-only edits rebuild in seconds
+RUN pip install --upgrade pip && python -c "import tomllib, subprocess, sys; deps = tomllib.load(open('pyproject.toml', 'rb'))['project']['dependencies']; subprocess.check_call([sys.executable, '-m', 'pip', 'install', *deps])"
 
-RUN pip install --upgrade pip && pip install .
+COPY app ./app
+RUN pip install --no-deps --no-build-isolation .
 
 EXPOSE 8000
 

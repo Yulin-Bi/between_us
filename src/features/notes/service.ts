@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
@@ -11,6 +11,8 @@ const schema = z.array(
     created_at: z.string(),
   }),
 );
+type NoteCursor = { created_at: string; id: string } | undefined;
+const NOTE_PAGE_SIZE = 15;
 export function useNotes(id: string) {
   const { user } = useApp();
   const client = useQueryClient();
@@ -25,24 +27,46 @@ export function useNotes(id: string) {
     ]);
   const validId =
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
-  const query = useQuery({
+  const query = useInfiniteQuery({
     queryKey: key,
     enabled: !!user && validId,
-    queryFn: async () => {
-      const { data, error } = await requireClient()
+    initialPageParam: undefined as NoteCursor,
+    queryFn: async ({ pageParam }) => {
+      let req = requireClient()
         .from("private_notes")
         .select("id,relationship_id,content,mood,created_at")
         .eq("relationship_id", id)
         .eq("owner_id", user!)
-        .order("created_at", { ascending: false });
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .limit(NOTE_PAGE_SIZE + 1);
+      if (pageParam) {
+        req = req.or(
+          `created_at.lt.${pageParam.created_at},and(created_at.eq.${pageParam.created_at},id.lt.${pageParam.id})`,
+        );
+      }
+      const { data, error } = await req;
       if (error) throw Error("笔记读取失败");
-      return schema.parse(data);
+      const rows = schema.parse(data);
+      const items = rows.slice(0, NOTE_PAGE_SIZE);
+      const last = items[items.length - 1];
+      return {
+        items,
+        next:
+          rows.length > NOTE_PAGE_SIZE && last
+            ? { created_at: last.created_at, id: last.id }
+            : undefined,
+      };
     },
+    getNextPageParam: (page) => page.next,
   });
   return {
-    notes: query.data ?? [],
+    notes: query.data?.pages.flatMap((page) => page.items) ?? [],
     loading: query.isLoading,
     error: query.error,
+    hasNextPage: query.hasNextPage,
+    isFetchingNextPage: query.isFetchingNextPage,
+    fetchNextPage: query.fetchNextPage,
     save: async (input: unknown, noteId?: string) => {
       const value = noteInput.parse(input);
       const db = requireClient();
