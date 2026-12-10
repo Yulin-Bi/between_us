@@ -20,13 +20,14 @@ export function SharedMemorySetting() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const relationshipSpaces = spaces.spaces.filter((s) => !s.is_companion);
   const consents = new Map(
     (query.data ?? [])
       .filter((c) => c.purpose === "space_memory")
       .map((c) => [c.relationship_id, c]),
   );
   const enabled = new Set(
-    spaces.spaces
+    relationshipSpaces
       .filter((s) => consents.get(s.id)?.effective_enabled)
       .map((s) => s.id),
   );
@@ -49,7 +50,7 @@ export function SharedMemorySetting() {
     setError("");
     let saved = 0;
     try {
-      for (const space of spaces.spaces) {
+      for (const space of relationshipSpaces) {
         const on = selected.has(space.id);
         if (on === baseline.current.has(space.id)) continue;
         if (on === enabled.has(space.id)) continue;
@@ -94,7 +95,9 @@ export function SharedMemorySetting() {
           <small>
             {failed
               ? "设置读取失败 · 点击重试"
-              : `整理共同记录与约定 · 已授权 ${enabled.size} 个空间`}
+              : relationshipSpaces.length === 0
+                ? "建立双人关系空间后可按空间授权"
+                : `整理共同记录与约定 · 已授权 ${enabled.size} 个空间`}
           </small>
         </span>
         <Icon name="next" size={16} />
@@ -112,26 +115,32 @@ export function SharedMemorySetting() {
           <p className="tiny-label">
             双方都开启后，才会分析共同可见的心意卡、约定和已达成协商。
           </p>
-          {spaces.spaces.map((space) => (
-            <label className="permission-row" key={space.id}>
-              <span>
-                <strong>{space.name}</strong>
-              </span>
-              <input
-                type="checkbox"
-                role="switch"
-                aria-label={space.name}
-                disabled={busy}
-                checked={selected.has(space.id)}
-                onChange={(e) => {
-                  const next = new Set(selected);
-                  if (e.target.checked) next.add(space.id);
-                  else next.delete(space.id);
-                  setSelected(next);
-                }}
-              />
-            </label>
-          ))}
+          {relationshipSpaces.length === 0 ? (
+            <p className="tiny-label">
+              当前还没有双人关系空间；内置「Mango 猫狗」陪伴空间不参与双人共同记忆。
+            </p>
+          ) : (
+            relationshipSpaces.map((space) => (
+              <label className="permission-row" key={space.id}>
+                <span>
+                  <strong>{space.name}</strong>
+                </span>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label={space.name}
+                  disabled={busy}
+                  checked={selected.has(space.id)}
+                  onChange={(e) => {
+                    const next = new Set(selected);
+                    if (e.target.checked) next.add(space.id);
+                    else next.delete(space.id);
+                    setSelected(next);
+                  }}
+                />
+              </label>
+            ))
+          )}
           {!spaces.spaces.length && <p>还没有关系空间。</p>}
           {error && <p role="alert">{error}</p>}
           <div className="row negotiation-actions">

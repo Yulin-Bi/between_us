@@ -29,6 +29,8 @@ type Context = {
   }[];
 };
 const uuid = () => crypto.randomUUID();
+const daysAgo = (days: number) =>
+  new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
 async function root() {
   await db.exec("reset role");
 }
@@ -174,12 +176,12 @@ async function sharedPattern(extraNeighbour = false) {
   await grant(["relationship_wish_cards"], owner, "space_memory", rid);
   await grant(["relationship_wish_cards"], peer, "space_memory", rid);
   const sources = [
-    await card("shared walk after dinner one", "2026-10-20"),
-    await card("shared walk after dinner two", "2026-10-21"),
-    await card("shared walk after dinner three", "2026-10-22"),
+    await card("shared walk after dinner one", daysAgo(6)),
+    await card("shared walk after dinner two", daysAgo(5)),
+    await card("shared walk after dinner three", daysAgo(4)),
   ];
   const neighbour = extraNeighbour
-    ? await card("unrelated shared neighbour", "2026-10-23")
+    ? await card("unrelated shared neighbour", daysAgo(3))
     : null;
   for (let n = 0; n < 8; n++) {
     const j = (await claim())!;
@@ -585,7 +587,7 @@ it("shared daily patterns leave factual content, quotes, source links and origin
   const { id: old } = await sharedPattern();
   // This helper created a historical pattern via owner-level fixture APIs;
   // queue another real source change for the production daily path.
-  await card("another joint walk", "2026-10-24");
+  await card("another joint walk", daysAgo(2));
   for (let n = 0; n < 5; n++) {
     const j = await v<Job | null>("select public.claim_extraction_job() v");
     if (!j) break;

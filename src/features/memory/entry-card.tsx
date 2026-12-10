@@ -28,15 +28,24 @@ export function MemoryEntryCard({
   shared = false,
   archived = false,
   hideType = false,
+  busy = false,
+  onQuickAction,
 }: {
   item: MemoryItem | SharedMemoryItem;
   to: string;
   shared?: boolean;
   archived?: boolean;
   hideType?: boolean;
+  busy?: boolean;
+  onQuickAction?: (action: "confirm" | "archive") => void;
 }) {
-  return (
-    <Link className="portrait-card memory-entry-card" to={to}>
+  const showQuickActions =
+    !shared &&
+    !archived &&
+    item.confirmation_state !== "confirmed" &&
+    !!onQuickAction;
+  const linkBody = (
+    <>
       <div className="memory-entry-meta">
         {!hideType && (
           <span>{shared ? "相处模式" : memoryTypeLabels[item.type]}</span>
@@ -53,6 +62,37 @@ export function MemoryEntryCard({
         <p>{item.content}</p>
         <Icon name="next" size={16} />
       </div>
-    </Link>
+    </>
+  );
+  if (!showQuickActions) {
+    return (
+      <Link className="portrait-card memory-entry-card" to={to}>
+        {linkBody}
+      </Link>
+    );
+  }
+  return (
+    <article className="portrait-card memory-entry-card memory-entry-card-with-actions">
+      <Link className="memory-entry-link" to={to}>
+        {linkBody}
+      </Link>
+      <div className="memory-card-actions memory-entry-quick-actions">
+        <button
+          type="button"
+          className="memory-primary-action"
+          disabled={busy}
+          onClick={() => onQuickAction("confirm")}
+        >
+          确认符合
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => onQuickAction("archive")}
+        >
+          暂时忽略
+        </button>
+      </div>
+    </article>
   );
 }

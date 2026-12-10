@@ -862,6 +862,23 @@
   color: var(--text);
   padding: 16px 18px;
 }
+.memory-entry-card-with-actions {
+  padding-bottom: 12px;
+}
+.memory-entry-link {
+  display: block;
+  text-decoration: none;
+  color: inherit;
+}
+.memory-entry-quick-actions {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft, var(--line));
+}
+.memory-entry-quick-actions button {
+  min-height: 36px;
+  padding: 0 14px;
+}
 .memory-entry-card:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;

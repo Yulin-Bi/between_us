@@ -18,7 +18,7 @@ function AdviceSettingsSection() {
   const [error, setError] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const activeSpaces = spaces.spaces ?? [];
+  const activeSpaces = (spaces.spaces ?? []).filter((s) => !s.is_companion);
   // 没有显式设置的空间默认开启。
   const disabledSet = new Set(
     (settings.data ?? [])
@@ -71,9 +71,11 @@ function AdviceSettingsSection() {
           <small>
             {settings.isError || spaces.error
               ? "设置状态读取失败 · 点击重试"
-              : enabledCount > 0
-                ? `为对方提供关怀建议 · 已开启 ${enabledCount} 个空间`
-                : "为对方提供关怀建议 · 点击选择空间"}
+              : activeSpaces.length === 0
+                ? "建立双人关系空间后可按空间开启"
+                : enabledCount > 0
+                  ? `为对方提供关怀建议 · 已开启 ${enabledCount} 个空间`
+                  : "为对方提供关怀建议 · 点击选择空间"}
           </small>
         </span>
         <Icon name="next" size={16} />
@@ -95,26 +97,32 @@ function AdviceSettingsSection() {
           <p className="tiny-label">
             原文和个人画像不会公开；对方仍可能从建议推断笼统状态，你可以随时关闭。
           </p>
-          {activeSpaces.map((space) => (
-            <label className="permission-row" key={space.id}>
-              <span>
-                <strong>{space.name}</strong>
-              </span>
-              <input
-                type="checkbox"
-                role="switch"
-                aria-label={space.name}
-                disabled={busy}
-                checked={selected.has(space.id)}
-                onChange={(e) => {
-                  const next = new Set(selected);
-                  if (e.target.checked) next.add(space.id);
-                  else next.delete(space.id);
-                  setSelected(next);
-                }}
-              />
-            </label>
-          ))}
+          {activeSpaces.length === 0 ? (
+            <p className="tiny-label">
+              当前还没有双人关系空间；内置「Mango 猫狗」陪伴空间不需要此开关。
+            </p>
+          ) : (
+            activeSpaces.map((space) => (
+              <label className="permission-row" key={space.id}>
+                <span>
+                  <strong>{space.name}</strong>
+                </span>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label={space.name}
+                  disabled={busy}
+                  checked={selected.has(space.id)}
+                  onChange={(e) => {
+                    const next = new Set(selected);
+                    if (e.target.checked) next.add(space.id);
+                    else next.delete(space.id);
+                    setSelected(next);
+                  }}
+                />
+              </label>
+            ))
+          )}
           {error && <p role="alert">{error}</p>}
           <div className="row negotiation-actions">
             <Button

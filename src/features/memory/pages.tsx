@@ -181,7 +181,10 @@ function SuppressedEntries({ data }: { data: PersonalMemory }) {
 }
 export function PortraitPage() {
   const query = usePersonalMemory();
+  const cache = useQueryClient();
   const [params, setParams] = useSearchParams();
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState("");
   const archived = params.get("archived") === "1";
   const setArchived = (value: boolean) =>
     setParams(value ? { archived: "1" } : {});
@@ -191,6 +194,25 @@ export function PortraitPage() {
       (m) => m.source_kind === "inferred",
     ) ?? [];
   const current = archived ? archiveQuery : query;
+  const handleQuickAction = async (
+    id: string,
+    action: "confirm" | "archive",
+  ) => {
+    if (busyId) return;
+    setBusyId(id);
+    setActionError("");
+    try {
+      await memoryProvider().manage(id, action);
+      await Promise.all([
+        cache.invalidateQueries({ queryKey: ["personal-memory"] }),
+        cache.invalidateQueries({ queryKey: ["archived-memory"] }),
+      ]);
+    } catch {
+      setActionError("操作失败，请稍后重试。");
+    } finally {
+      setBusyId(null);
+    }
+  };
   return (
     <div className="memory-page">
       <MemoryHeader title="个人画像" />
@@ -202,11 +224,16 @@ export function PortraitPage() {
           已归档
         </button>
       </div>
-      {archived && (
+      {archived ? (
         <p className="memory-archive-note">
           归档的画像保留在这里，不再用于建议。新的记录仍可能形成新的分析。
         </p>
+      ) : (
+        <p className="memory-archive-note">
+          当你积累足够新动态时，Mango 会每 3 天在夜间安静整理一次，经你确认后才会记住。
+        </p>
       )}
+      {actionError && <p role="alert">{actionError}</p>}
       {current.isPending ? (
         <QueryState error={false} retry={() => void current.refetch()} />
       ) : current.isError ? (
@@ -230,6 +257,12 @@ export function PortraitPage() {
                   to={`/settings/memory/portrait/${m.id}${archived ? "?archived=1" : ""}`}
                   archived={archived}
                   hideType
+                  busy={busyId === m.id}
+                  onQuickAction={
+                    !archived && m.confirmation_state !== "confirmed"
+                      ? (act) => void handleQuickAction(m.id, act)
+                      : undefined
+                  }
                 />
               ))}
             </section>
