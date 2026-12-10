@@ -355,13 +355,13 @@ class PGVectorBaseVectorStore(BaseVectorStore):
                 else 0.0
             )
             fields: dict[str, Any] = {
+                **meta_dict,
                 "id": doc_id,
                 "text": content,
                 "content": content,
                 "scope_id": scope_id,
                 "user_id": user_id,
                 "metadata": meta_dict,
-                **meta_dict,
             }
             results.append(VectorSearchResult(score=norm_score, fields=fields))
         return results
