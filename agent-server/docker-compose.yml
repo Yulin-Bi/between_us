@@ -11,6 +11,7 @@ services:
       - "${AGENT_SERVER_PORT:-8000}:8000"
     volumes:
       - ./data:/app/data
+      - ../backups:/backups:ro
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
       interval: 30s

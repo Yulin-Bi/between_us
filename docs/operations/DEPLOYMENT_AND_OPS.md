@@ -126,10 +126,16 @@ ssh zhijian-hk "docker exec zhijian-caddy caddy validate --config /etc/caddy/Cad
 
 ```powershell
 scp -r agent-server/app zhijian-hk:~/zhijian/agent-server/
-ssh zhijian-hk "cd ~/zhijian/agent-server && docker compose up -d --build agent-server"
+ssh zhijian-hk "cd ~/zhijian/agent-server && docker compose -f docker-compose.prod.yml up -d --build agent-server"
 ```
 
-### 6.3 线上健康与 CDN 验收
+### 6.3 内置零原文运维看板（`/admin`）
+
+- 看板地址：`https://api.zhijianapp.online/admin`（零额外容器，直接由 `agent-server` 提供）。
+- 鉴权方式：校验请求头 `X-Admin-Secret` 与服务器 `~/zhijian/agent-server/.env` 中的 `ADMIN_DASHBOARD_SECRET`。
+- 监控内容：宿主机内存/Swap/磁盘/负载、PostgreSQL 库体积与连接数、`/backups` 最近自动备份状态、DeepSeek 实时余额（5 分钟缓存）、近 7 日业务趋势与聚合计数（**零用户隐私原文**）、后台 Worker 队列与报错码、以及安全的干跑/手动巡检按钮。
+
+### 6.4 线上健康与 CDN 验收
 
 ```powershell
 # 前端与 CDN 命中检查

@@ -13,10 +13,13 @@ from typing import Annotated, Any, AsyncIterator, Literal, Union
 from uuid import UUID
 
 import openjiuwen
+from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from app.admin import AdminMonitorService
 
 from app.agents.advice_engine import FeedbackVote, SelfEvolvingAdviceEngine
 from app.agents.mango_care import MangoCareEngine
@@ -192,6 +195,7 @@ class AppRuntime:
         consolidation_service: MemoryConsolidationService | None = None,
         mango_care_engine: MangoCareEngine | None = None,
         worker_orchestrator: BackgroundWorkerOrchestrator | None = None,
+        admin_monitor: AdminMonitorService | None = None,
     ) -> None:
         self.settings = settings
         self.supabase = supabase or SupabaseBridge(settings)
@@ -217,6 +221,7 @@ class AppRuntime:
             self.advice_engine,
             self.mango_care_engine,
         )
+        self.admin_monitor = admin_monitor or AdminMonitorService(settings)
 
 
 def _sse_frame(payload: dict[str, Any]) -> str:
@@ -239,6 +244,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         yield
         if runtime_override is None:
             await rt.worker_orchestrator.stop_scheduler()
+            await rt.admin_monitor.close()
             await rt.memory.close()
             await rt.supabase.close()
 
@@ -710,6 +716,63 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 status_code=401,
                 detail={"code": "UNAUTHORIZED", "message": "缺少或无效的后台调度密钥。"},
             )
+        summary = await rt.worker_orchestrator.run_tasks(
+            list(body.tasks),
+            dry_run=body.dryRun,
+            force=body.force,
+        )
+        return {
+            "ok": True,
+            "tasks": list(body.tasks),
+            "dryRun": body.dryRun,
+            "force": body.force,
+            "results": summary,
+        }
+
+    def _verify_admin_secret(request: Request, rt: AppRuntime) -> None:
+        expected = rt.settings.effective_admin_secret
+        if not expected:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "ADMIN_SECRET_NOT_CONFIGURED",
+                    "message": "服务端尚未配置 ADMIN_DASHBOARD_SECRET。",
+                },
+            )
+        provided = request.headers.get("x-admin-secret", "").strip()
+        if not provided or not hmac.compare_digest(provided, expected):
+            raise HTTPException(
+                status_code=401,
+                detail={"code": "UNAUTHORIZED", "message": "管理员口令无效。"},
+            )
+
+    _admin_html_path = Path(__file__).resolve().parent / "admin_ui.html"
+
+    @app.get("/admin", response_class=HTMLResponse)
+    async def admin_dashboard_page() -> HTMLResponse:
+        html = _admin_html_path.read_text(encoding="utf-8")
+        return HTMLResponse(
+            content=html,
+            headers={
+                "Cache-Control": "no-store",
+                "X-Robots-Tag": "noindex, nofollow",
+            },
+        )
+
+    @app.get("/v1/admin/overview")
+    async def admin_overview(
+        request: Request,
+        refreshBalance: bool = False,
+    ) -> JSONResponse:
+        rt: AppRuntime = request.app.state.runtime
+        _verify_admin_secret(request, rt)
+        data = await rt.admin_monitor.build_overview(force_refresh_balance=refreshBalance)
+        return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
+
+    @app.post("/v1/admin/workers/run")
+    async def admin_workers_run(body: WorkerRunRequest, request: Request) -> dict[str, Any]:
+        rt: AppRuntime = request.app.state.runtime
+        _verify_admin_secret(request, rt)
         summary = await rt.worker_orchestrator.run_tasks(
             list(body.tasks),
             dry_run=body.dryRun,

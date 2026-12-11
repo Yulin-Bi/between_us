@@ -50,6 +50,10 @@ class Settings(BaseSettings):
     worker_interval_minutes: int = 60
     worker_admin_secret: str = ""
 
+    # Built-in ops monitoring dashboard (/admin, /v1/admin/*)
+    admin_dashboard_secret: str = ""
+    backup_dir: str = "/backups"
+
     # Cross-source memory consolidation: default every 3 days (72h) during Beijing off-peak
     # night hours (00:30-08:30 CST = DeepSeek 50%-75% discount window) with strict activity gates.
     memory_consolidation_interval_hours: int = 72
@@ -78,6 +82,10 @@ class Settings(BaseSettings):
     @property
     def effective_worker_secret(self) -> str:
         return self.worker_admin_secret.strip() or self.supabase_service_role_key.strip()
+
+    @property
+    def effective_admin_secret(self) -> str:
+        return self.admin_dashboard_secret.strip() or self.worker_admin_secret.strip()
 
     @property
     def cors_origin_list(self) -> list[str]:

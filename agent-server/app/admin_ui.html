@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>知间 · 运维监控看板</title>
+  <style>
+    :root {
+      --bg: #f6f5f0;
+      --card: #ffffff;
+      --ink: #1b2a24;
+      --muted: #5d6f67;
+      --border: #e3e7e2;
+      --accent: #2f6b55;
+      --accent-soft: #e7f2ed;
+      --ok: #1e7d53;
+      --warn: #b86e14;
+      --err: #b83a34;
+    }
+    [data-theme="dark"] {
+      --bg: #17201d;
+      --card: #202c28;
+      --ink: #e8eee9;
+      --muted: #98aba2;
+      --border: #2f403a;
+      --accent: #7bc4a4;
+      --accent-soft: #263a33;
+      --ok: #5cd09b;
+      --warn: #ebb25c;
+      --err: #ee7d76;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.5;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 20px 16px 48px; }
+    header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 12px; margin-bottom: 18px;
+    }
+    h1 { margin: 0; font-size: 20px; letter-spacing: 0.02em; display: flex; align-items: center; gap: 8px; }
+    .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    button {
+      font: inherit; font-size: 13px; padding: 7px 12px; border-radius: 999px;
+      border: 1px solid var(--border); background: var(--card); color: var(--ink);
+      cursor: pointer; transition: opacity .15s;
+    }
+    button:hover { opacity: 0.85; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+    [data-theme="dark"] button.primary { color: #12201a; font-weight: 600; }
+    .banner {
+      background: var(--accent-soft); color: var(--accent); border-radius: 12px;
+      padding: 10px 14px; font-size: 12.5px; margin-bottom: 16px;
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
+    }
+    .grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); margin-bottom: 16px; }
+    .grid-2 { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); margin-bottom: 16px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+      padding: 16px;
+    }
+    .card h2 {
+      margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em;
+      color: var(--muted); display: flex; align-items: center; justify-content: space-between;
+    }
+    .big { font-size: 28px; font-weight: 700; line-height: 1.2; }
+    .meta { font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600;
+      padding: 2px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent);
+    }
+    .pill.ok { color: var(--ok); }
+    .pill.warn { color: var(--warn); background: rgba(184,110,20,.14); }
+    .pill.err { color: var(--err); background: rgba(184,58,52,.14); }
+    .kv { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px dashed var(--border); font-size: 13px; gap: 10px; }
+    .kv:last-child { border-bottom: none; }
+    .kv span:first-child { color: var(--muted); }
+    .kv strong { text-align: right; }
+    .bar-bg { height: 7px; background: var(--border); border-radius: 999px; overflow: hidden; margin-top: 8px; }
+    .bar-fill { height: 100%; background: var(--accent); border-radius: 999px; transition: width .3s; }
+    .trend { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; align-items: end; height: 132px; padding-top: 10px; }
+    .t-col { display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; justify-content: flex-end; }
+    .t-bars { display: flex; gap: 2px; align-items: flex-end; height: 92px; width: 100%; justify-content: center; }
+    .t-b { width: 8px; border-radius: 3px 3px 0 0; min-height: 2px; }
+    .t-b.msg { background: #2f6b55; }
+    .t-b.note { background: #5a967e; }
+    .t-b.item { background: #c49552; }
+    .t-b.card { background: #c76f63; }
+    .t-lbl { font-size: 11px; color: var(--muted); }
+    .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+    .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+    .auth-box {
+      max-width: 400px; margin: 14vh auto; background: var(--card); border: 1px solid var(--border);
+      border-radius: 16px; padding: 24px;
+    }
+    .auth-box h1 { margin-bottom: 6px; }
+    .auth-box input {
+      width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--ink); font: inherit; margin: 14px 0 12px;
+    }
+    .err-msg { color: var(--err); font-size: 13px; margin-top: 8px; }
+    pre.log {
+      margin: 10px 0 0; padding: 10px; border-radius: 10px; background: var(--bg);
+      font-size: 12px; overflow: auto; max-height: 220px; border: 1px solid var(--border);
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div id="auth-view" class="auth-box">
+    <h1>知间 · 运维监控看板</h1>
+    <div class="sub">仅限管理员访问 · 零用户隐私原文</div>
+    <form id="auth-form">
+      <input id="secret-input" type="password" placeholder="输入管理员口令（ADMIN_DASHBOARD_SECRET）" autocomplete="current-password" required />
+      <button type="submit" class="primary" style="width:100%">进入看板</button>
+    </form>
+    <div id="auth-err" class="err-msg hidden"></div>
+  </div>
+
+  <div id="dash-view" class="wrap hidden">
+    <header>
+      <div>
+        <h1>知间 · 后端监控看板 <span id="status-pill" class="pill ok">运行中</span></h1>
+        <div class="sub" id="updated-at">正在加载…</div>
+      </div>
+      <div class="toolbar">
+        <button id="btn-refresh" class="primary">立即刷新</button>
+        <button id="btn-balance">刷新 DeepSeek 余额</button>
+        <button id="btn-theme">切换明暗</button>
+        <button id="btn-logout">锁屏退出</button>
+      </div>
+    </header>
+
+    <div class="banner">
+      <span id="privacy-notice">零原文监控模式：仅统计聚合计数、任务状态与资源水位，不读取任何用户私人文本。</span>
+      <span id="uptime-label"></span>
+    </div>
+
+    <div class="grid" id="kpi-cards"></div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2>服务器与数据库健康 <span id="backup-pill" class="pill">备份检查中</span></h2>
+        <div id="infra-kv"></div>
+      </div>
+      <div class="card">
+        <h2>模型提供商与实时余额 <span id="balance-pill" class="pill">检查中</span></h2>
+        <div id="provider-kv"></div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2>近 7 日业务活跃趋势（北京时间）</h2>
+        <div class="trend" id="trend-chart"></div>
+        <div class="legend">
+          <span><i style="background:#2f6b55"></i>助手消息</span>
+          <span><i style="background:#5a967e"></i>情绪海</span>
+          <span><i style="background:#c49552"></i>备忘/待办</span>
+          <span><i style="background:#c76f63"></i>心意卡</span>
+        </div>
+      </div>
+      <div class="card">
+        <h2>记忆、向量库与关系互动</h2>
+        <div id="memory-kv"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>
+        后台自治 Worker 与任务队列
+        <span class="toolbar">
+          <button id="btn-dry-run">干跑巡检 (Dry Run)</button>
+          <button id="btn-run-now">立即触发一轮巡检</button>
+        </span>
+      </h2>
+      <div class="grid-2" style="margin-bottom:0">
+        <div id="worker-config-kv"></div>
+        <div id="queue-kv"></div>
+      </div>
+      <pre id="worker-output" class="log hidden"></pre>
+    </div>
+  </div>
+
+  <script>
+    const SECRET_KEY = "zhijian_admin_secret";
+    const THEME_KEY = "zhijian_admin_theme";
+    const $ = (id) => document.getElementById(id);
+
+    function applyTheme(t) {
+      document.documentElement.dataset.theme = t;
+      localStorage.setItem(THEME_KEY, t);
+    }
+    applyTheme(localStorage.getItem(THEME_KEY) || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+    $("btn-theme").onclick = () => applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+
+    function getSecret() { return sessionStorage.getItem(SECRET_KEY) || ""; }
+    function showAuth(msg) {
+      $("dash-view").classList.add("hidden");
+      $("auth-view").classList.remove("hidden");
+      if (msg) { $("auth-err").textContent = msg; $("auth-err").classList.remove("hidden"); }
+      else { $("auth-err").classList.add("hidden"); }
+    }
+    function showDash() {
+      $("auth-view").classList.add("hidden");
+      $("dash-view").classList.remove("hidden");
+    }
+
+    function esc(s) {
+      return String(s ?? "—").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    }
+    function kvHtml(rows) {
+      return rows.map(([k, v]) => `<div class="kv"><span>${esc(k)}</span><strong>${v}</strong></div>`).join("");
+    }
+    function fmtUptime(sec) {
+      const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
+      return d > 0 ? `${d}天 ${h}小时` : (h > 0 ? `${h}小时 ${m}分` : `${m}分钟`);
+    }
+    function fmtMap(obj) {
+      const entries = Object.entries(obj || {});
+      return entries.length ? entries.map(([k, v]) => `${esc(k)}:${v}`).join(" · ") : "无记录";
+    }
+
+    function render(data) {
+      const sys = data.system || {};
+      const db = data.database || {};
+      const prov = data.providers || {};
+      const sched = data.scheduler || {};
+
+      $("updated-at").textContent = `最近刷新：${sys.serverTimeCst || "—"} · 60 秒自动刷新`;
+      $("uptime-label").textContent = `进程已连续运行 ${fmtUptime(sys.uptimeSeconds || 0)}`;
+      $("privacy-notice").textContent = data.privacyNotice || "";
+
+      const ok = db.connected === true;
+      $("status-pill").textContent = ok ? "全部正常" : "数据库异常";
+      $("status-pill").className = "pill " + (ok ? "ok" : "err");
+
+      // KPI cards
+      const u = db.users || {}, sp = db.spaces || {}, act = db.activity || {}, mem = db.memory || {};
+      const kpis = [
+        { title: "注册用户", val: u.total ?? "—", meta: `已确认 ${u.confirmed ?? 0} · 近7日 +${u.new7d ?? 0} · 待注销 ${u.pendingDeletions ?? 0}` },
+        { title: "关系空间", val: sp.total ?? "—", meta: `双人空间 ${sp.twoPerson ?? 0} · Mango 陪伴 ${sp.companion ?? 0}` },
+        { title: "私人助手消息", val: act.messagesTotal ?? "—", meta: `近24h +${act.messages24h ?? 0} · 近7日 +${act.messages7d ?? 0} · ${act.threadsTotal ?? 0} 会话` },
+        { title: "记忆与向量", val: mem.vectorsTotal ?? "—", meta: `有效记忆 ${mem.activeTotal ?? 0}（已确认 ${mem.confirmed ?? 0}）· Playbook ${mem.playbooksTotal ?? 0}` },
+      ];
+      $("kpi-cards").innerHTML = kpis.map((c) => `
+        <div class="card">
+          <h2>${esc(c.title)}</h2>
+          <div class="big">${esc(c.val)}</div>
+          <div class="meta">${esc(c.meta)}</div>
+        </div>
+      `).join("");
+
+      // System & DB
+      const m = sys.memory, d = sys.disk, bk = sys.backups || {};
+      const bLatest = bk.latest;
+      $("backup-pill").textContent = bLatest ? (bLatest.stale ? `备份已过 ${bLatest.ageHours}h` : `备份正常 (${bLatest.ageHours}h 前)`) : "未检测到备份";
+      $("backup-pill").className = "pill " + (bLatest ? (bLatest.stale ? "warn" : "ok") : "warn");
+
+      const infraRows = [
+        ["宿主机内存", m ? `${m.usedMb} / ${m.totalMb} MiB (${m.usedPercent}%) · 空闲 ${m.availableMb} MiB` : "不可用"],
+        ["Swap 交换分区", m ? `${m.swapUsedMb} / ${m.swapTotalMb} MiB` : "—"],
+        ["CPU 负载 (1/5/15m)", sys.loadAvg ? sys.loadAvg.join(" / ") : "—"],
+        ["磁盘占用 (/)", d ? `${d.usedGb} / ${d.totalGb} GB (${d.usedPercent}%) · 剩余 ${d.freeGb} GB` : "—"],
+        ["PostgreSQL 库体积", db.db ? `${db.db.sizeMb} MB · 连接 ${db.db.activeConnections}/${db.db.totalConnections}` : esc(db.error || "未连接")],
+        ["最近自动备份", bLatest ? `${esc(bLatest.createdAtCst)} (${bLatest.sizeKb} KB · 共 ${bk.count} 份)` : "暂无挂载备份"],
+      ];
+      $("infra-kv").innerHTML = kvHtml(infraRows) + (m ? `<div class="bar-bg"><div class="bar-fill" style="width:${Math.min(100, m.usedPercent)}%"></div></div>` : "");
+
+      // Providers & DeepSeek balance
+      const llm = prov.llm || {}, bal = llm.balance || {}, emb = prov.embedding || {};
+      const balList = bal.balances || [];
+      let balText = "未配置";
+      if (bal.status === "available" && balList.length) {
+        balText = balList.map((b) => `${b.currency} ${b.total}（赠送 ${b.granted} / 充值 ${b.toppedUp}）`).join(" ; ");
+        $("balance-pill").textContent = "DeepSeek 可用";
+        $("balance-pill").className = "pill ok";
+      } else if (bal.status === "exhausted") {
+        balText = "余额不足";
+        $("balance-pill").textContent = "余额不足";
+        $("balance-pill").className = "pill err";
+      } else if (bal.error) {
+        balText = `查询失败 (${bal.error})`;
+        $("balance-pill").textContent = "查询失败";
+        $("balance-pill").className = "pill warn";
+      } else {
+        $("balance-pill").textContent = llm.configured ? "已配置" : "未配置";
+      }
+
+      $("provider-kv").innerHTML = kvHtml([
+        ["对话模型", `${esc(llm.provider)} / ${esc(llm.model)}`],
+        ["DeepSeek 实时余额", esc(balText)],
+        ["余额缓存时间", esc(prov.cachedAtCst || "—")],
+        ["向量模型", `${esc(emb.provider)} / ${esc(emb.model)} (${emb.dim || 0}d)`],
+        ["向量额度说明", esc(emb.note || "—")],
+      ]);
+
+      // 7-day trend chart
+      const trend = db.trend7d || [];
+      const maxVal = Math.max(1, ...trend.flatMap((t) => [t.messages, t.notes, t.items, t.cards]));
+      $("trend-chart").innerHTML = trend.map((t) => {
+        const h = (v) => Math.max(v > 0 ? 5 : 2, Math.round((v / maxVal) * 88));
+        const tip = `${t.label}: 消息${t.messages} / 情绪${t.notes} / 备忘${t.items} / 卡片${t.cards}`;
+        return `
+          <div class="t-col" title="${esc(tip)}">
+            <div class="t-bars">
+              <div class="t-b msg" style="height:${h(t.messages)}px"></div>
+              <div class="t-b note" style="height:${h(t.notes)}px"></div>
+              <div class="t-b item" style="height:${h(t.items)}px"></div>
+              <div class="t-b card" style="height:${h(t.cards)}px"></div>
+            </div>
+            <div class="t-lbl">${esc(t.label)}</div>
+          </div>
+        `;
+      }).join("");
+
+      // Memory & business details
+      $("memory-kv").innerHTML = kvHtml([
+        ["情绪海记录", `${act.notesTotal ?? 0} 条（近7日 +${act.notes7d ?? 0}）`],
+        ["个人待办 / 随记", `未完成 ${act.todosOpen ?? 0} · 已完成 ${act.todosDone ?? 0} · 随记 ${act.memosTotal ?? 0}`],
+        ["心意卡", `${act.cardsTotal ?? 0} 张（近7日 +${act.cards7d ?? 0}）`],
+        ["一起决定（协商）", `共 ${act.negotiationsTotal ?? 0} · 进行中 ${act.negotiationsActive ?? 0} · 已达成 ${act.negotiationsAgreed ?? 0}`],
+        ["周期来信回顾", `${act.reviewsTotal ?? 0} 封（近7日 +${act.reviews7d ?? 0}）`],
+        ["关系建议", `共 ${act.adviceTotal ?? 0} · 已采纳 ${act.adviceAccepted ?? 0}（近7日 +${act.advice7d ?? 0}）`],
+        ["双域记忆分布", `个人 ${mem.personal ?? 0} · 共享 ${mem.shared ?? 0} · 向量 ${mem.vectorsTotal ?? 0}`],
+      ]);
+
+      // Workers & Queues
+      const q = db.queues || {}, ws = q.workerState || {};
+      $("worker-config-kv").innerHTML = kvHtml([
+        ["后台调度器", sched.enabled ? `运行中（每 ${sched.heartbeatMinutes} 分钟心跳）` : "已关闭"],
+        ["跨源记忆提炼粒度", `每 ${sched.memoryIntervalHours}h · ≥${sched.memoryMinItems} 条 · ${sched.memoryOffpeakOnly ? "仅北京夜间谷价" : "全天"}`],
+        ["Mango 主动关怀窗口", `北京 ${(sched.mangoWindowsCst || []).map((h) => h + ":00").join(" / ")} · ${sched.mangoCooldownHours}h 冷却`],
+        ["最近记忆提炼时间", esc(ws.latestConsolidationCst || "暂无")],
+        ["最近 Mango 评估时间", esc(ws.latestMangoEvalCst || "暂无")],
+      ]);
+
+      const errList = (q.recentReviewErrors || [])
+        .map((e) => `${esc(e.scope)}:${esc(e.errorCode)} (${esc(e.createdAtCst)})`)
+        .join(" ; ");
+      $("queue-kv").innerHTML = kvHtml([
+        ["review_jobs 队列", fmtMap(q.reviewJobs)],
+        ["advice_jobs 队列", fmtMap(q.adviceJobs)],
+        ["memory_daily_batches", fmtMap(q.memoryDailyBatches)],
+        ["已追踪活跃用户数", String(ws.trackedUsers ?? 0)],
+        ["近7日回顾报错码", errList || "无错误"],
+      ]);
+    }
+
+    async function loadOverview(forceBalance = false) {
+      const secret = getSecret();
+      if (!secret) { showAuth(); return; }
+      const url = "/v1/admin/overview" + (forceBalance ? "?refreshBalance=true" : "");
+      try {
+        const res = await fetch(url, { headers: { "X-Admin-Secret": secret } });
+        if (res.status === 401 || res.status === 403) {
+          sessionStorage.removeItem(SECRET_KEY);
+          showAuth("口令无效，请重新输入。");
+          return;
+        }
+        if (!res.ok) {
+          const text = await res.text();
+          showAuth(`看板请求失败 (${res.status}): ${text}`);
+          return;
+        }
+        const data = await res.json();
+        showDash();
+        render(data);
+      } catch (e) {
+        $("status-pill").textContent = "网络异常";
+        $("status-pill").className = "pill err";
+      }
+    }
+
+    async function triggerWorkers(dryRun) {
+      const btn = dryRun ? $("btn-dry-run") : $("btn-run-now");
+      btn.disabled = true;
+      $("worker-output").classList.remove("hidden");
+      $("worker-output").textContent = dryRun ? "正在执行干跑巡检（不写数据、不调模型）…" : "正在触发一轮后台巡检…";
+      try {
+        const res = await fetch("/v1/admin/workers/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Admin-Secret": getSecret() },
+          body: JSON.stringify({ tasks: ["memory", "recap", "advice", "mango_care"], dryRun, force: false }),
+        });
+        const data = await res.json();
+        $("worker-output").textContent = JSON.stringify(data, null, 2);
+        await loadOverview(false);
+      } catch (e) {
+        $("worker-output").textContent = "触发失败: " + e.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    $("auth-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const val = $("secret-input").value.trim();
+      if (!val) return;
+      sessionStorage.setItem(SECRET_KEY, val);
+      $("secret-input").value = "";
+      await loadOverview(false);
+    };
+    $("btn-refresh").onclick = () => loadOverview(false);
+    $("btn-balance").onclick = () => loadOverview(true);
+    $("btn-logout").onclick = () => { sessionStorage.removeItem(SECRET_KEY); showAuth(); };
+    $("btn-dry-run").onclick = () => triggerWorkers(true);
+    $("btn-run-now").onclick = () => {
+      if (confirm("确认立即执行一轮后台巡检（遵守所有冷却与谷价门禁）？")) triggerWorkers(false);
+    };
+
+    if (getSecret()) loadOverview(false);
+    setInterval(() => { if (getSecret() && !$("dash-view").classList.contains("hidden")) loadOverview(false); }, 60000);
+  </script>
+</body>
+</html>
