@@ -762,11 +762,88 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
     @app.get("/v1/admin/overview")
     async def admin_overview(
         request: Request,
+        days: int = 7,
         refreshBalance: bool = False,
     ) -> JSONResponse:
         rt: AppRuntime = request.app.state.runtime
         _verify_admin_secret(request, rt)
-        data = await rt.admin_monitor.build_overview(force_refresh_balance=refreshBalance)
+        data = await rt.admin_monitor.build_overview(
+            days=days,
+            force_refresh_balance=refreshBalance,
+        )
+        return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
+
+    @app.get("/v1/admin/users")
+    async def admin_users(
+        request: Request,
+        q: str = "",
+        limit: int = 50,
+        offset: int = 0,
+    ) -> JSONResponse:
+        rt: AppRuntime = request.app.state.runtime
+        _verify_admin_secret(request, rt)
+        data = await rt.admin_monitor.list_users(q=q, limit=limit, offset=offset)
+        return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
+
+    @app.get("/v1/admin/spaces")
+    async def admin_spaces(
+        request: Request,
+        kind: str = "all",
+        limit: int = 50,
+        offset: int = 0,
+    ) -> JSONResponse:
+        rt: AppRuntime = request.app.state.runtime
+        _verify_admin_secret(request, rt)
+        data = await rt.admin_monitor.list_spaces(kind=kind, limit=limit, offset=offset)
+        return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
+
+    @app.get("/v1/admin/vectors")
+    async def admin_vectors(
+        request: Request,
+        collection: str = "",
+        userId: str = "",
+        includePreview: bool = False,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> JSONResponse:
+        rt: AppRuntime = request.app.state.runtime
+        _verify_admin_secret(request, rt)
+        data = await rt.admin_monitor.list_vectors(
+            collection=collection,
+            user_id=userId,
+            include_preview=includePreview,
+            limit=limit,
+            offset=offset,
+        )
+        return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
+
+    @app.get("/v1/admin/memories")
+    async def admin_memories(
+        request: Request,
+        scopeType: str = "",
+        confirmationState: str = "",
+        userId: str = "",
+        includePreview: bool = False,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> JSONResponse:
+        rt: AppRuntime = request.app.state.runtime
+        _verify_admin_secret(request, rt)
+        data = await rt.admin_monitor.list_memories(
+            scope_type=scopeType,
+            confirmation_state=confirmationState,
+            user_id=userId,
+            include_preview=includePreview,
+            limit=limit,
+            offset=offset,
+        )
+        return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
+
+    @app.get("/v1/admin/jobs")
+    async def admin_jobs(request: Request, limit: int = 50) -> JSONResponse:
+        rt: AppRuntime = request.app.state.runtime
+        _verify_admin_secret(request, rt)
+        data = await rt.admin_monitor.list_jobs(limit=limit)
         return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
 
     @app.post("/v1/admin/workers/run")

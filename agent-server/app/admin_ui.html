@@ -3,31 +3,45 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>知间 · 运维监控看板</title>
+  <title>知间 · 运维监控与数据后台</title>
   <style>
     :root {
-      --bg: #f6f5f0;
-      --card: #ffffff;
-      --ink: #1b2a24;
+      --bg: #f5f5f1;
+      --surface: #ffffff;
+      --surface-2: #f9faf8;
+      --ink: #182620;
       --muted: #5d6f67;
-      --border: #e3e7e2;
-      --accent: #2f6b55;
-      --accent-soft: #e7f2ed;
-      --ok: #1e7d53;
-      --warn: #b86e14;
-      --err: #b83a34;
+      --border: #e2e6e1;
+      --accent: #2c6852;
+      --accent-soft: #e6f2ec;
+      --ok: #1b7f54;
+      --warn: #b86c11;
+      --err: #c23b35;
+      --c-msg: #2c6852;
+      --c-note: #3b82a6;
+      --c-item: #cc8b2c;
+      --c-card: #c75b57;
+      --c-user: #7c5cbf;
+      --shadow: 0 8px 28px rgba(20, 36, 29, 0.08);
     }
     [data-theme="dark"] {
-      --bg: #17201d;
-      --card: #202c28;
-      --ink: #e8eee9;
-      --muted: #98aba2;
-      --border: #2f403a;
-      --accent: #7bc4a4;
-      --accent-soft: #263a33;
+      --bg: #131b18;
+      --surface: #1b2622;
+      --surface-2: #212f2a;
+      --ink: #e8efe9;
+      --muted: #93a79e;
+      --border: #2c3c36;
+      --accent: #74c4a2;
+      --accent-soft: #223830;
       --ok: #5cd09b;
       --warn: #ebb25c;
-      --err: #ee7d76;
+      --err: #f07b75;
+      --c-msg: #74c4a2;
+      --c-note: #6eb8de;
+      --c-item: #e4b15e;
+      --c-card: #e8847f;
+      --c-user: #b398eb;
+      --shadow: 0 10px 32px rgba(0, 0, 0, 0.35);
     }
     * { box-sizing: border-box; }
     body {
@@ -36,155 +50,528 @@
       background: var(--bg);
       color: var(--ink);
       line-height: 1.5;
+      font-size: 13.5px;
     }
-    .wrap { max-width: 1120px; margin: 0 auto; padding: 20px 16px 48px; }
-    header {
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-      gap: 12px; margin-bottom: 18px;
-    }
-    h1 { margin: 0; font-size: 20px; letter-spacing: 0.02em; display: flex; align-items: center; gap: 8px; }
-    .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
-    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .hidden { display: none !important; }
+    button, input, select { font: inherit; color: inherit; }
     button {
-      font: inherit; font-size: 13px; padding: 7px 12px; border-radius: 999px;
-      border: 1px solid var(--border); background: var(--card); color: var(--ink);
-      cursor: pointer; transition: opacity .15s;
+      padding: 6px 12px; border-radius: 9px; border: 1px solid var(--border);
+      background: var(--surface); cursor: pointer; transition: background .15s, opacity .15s;
+      display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px;
     }
-    button:hover { opacity: 0.85; }
+    button:hover { background: var(--surface-2); }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
-    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
-    [data-theme="dark"] button.primary { color: #12201a; font-weight: 600; }
-    .banner {
-      background: var(--accent-soft); color: var(--accent); border-radius: 12px;
-      padding: 10px 14px; font-size: 12.5px; margin-bottom: 16px;
-      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
+    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 500; }
+    [data-theme="dark"] button.primary { color: #102019; font-weight: 600; }
+    button.primary:hover { opacity: 0.9; background: var(--accent); }
+    button.active-seg { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); font-weight: 600; }
+    input[type="text"], input[type="password"], select {
+      padding: 6px 10px; border-radius: 9px; border: 1px solid var(--border);
+      background: var(--surface); font-size: 13px;
     }
-    .grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); margin-bottom: 16px; }
+    code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+
+    /* Auth Gate */
+    .auth-box {
+      max-width: 400px; margin: 14vh auto; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 16px; padding: 26px; box-shadow: var(--shadow);
+    }
+    .auth-box h1 { margin: 0 0 4px; font-size: 20px; }
+    .auth-box input { width: 100%; padding: 10px 12px; margin: 16px 0 12px; }
+    .err-msg { color: var(--err); font-size: 12.5px; margin-top: 8px; }
+
+    /* App Shell (PocketBase-style left sidebar + content pane) */
+    .shell { display: flex; min-height: 100vh; }
+    .sidebar {
+      width: 224px; flex: 0 0 224px; background: var(--surface); border-right: 1px solid var(--border);
+      padding: 18px 12px; display: flex; flex-direction: column; gap: 4px;
+      position: sticky; top: 0; height: 100vh; overflow-y: auto;
+    }
+    .brand { padding: 4px 10px 14px; border-bottom: 1px solid var(--border); margin-bottom: 8px; }
+    .brand-title { font-size: 16px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+    .brand-dot { width: 9px; height: 9px; border-radius: 999px; background: var(--ok); display: inline-block; }
+    .brand-dot.err { background: var(--err); }
+    .brand-sub { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
+    .nav-btn {
+      width: 100%; justify-content: space-between; border: none; background: transparent;
+      padding: 9px 11px; border-radius: 10px; font-size: 13.5px; color: var(--muted);
+    }
+    .nav-btn:hover { background: var(--surface-2); color: var(--ink); }
+    .nav-btn.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+    .nav-badge {
+      font-size: 11px; padding: 1px 7px; border-radius: 999px;
+      background: var(--bg); color: var(--muted); font-weight: 600;
+    }
+    .nav-btn.active .nav-badge { background: var(--surface); color: var(--accent); }
+    .sidebar-foot { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+    .sidebar-foot button { width: 100%; justify-content: center; }
+
+    .main { flex: 1; min-width: 0; padding: 20px 24px 48px; max-width: 1280px; }
+    .topbar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 10px; margin-bottom: 16px;
+    }
+    .topbar h1 { margin: 0; font-size: 19px; display: flex; align-items: center; gap: 8px; }
+    .sub { font-size: 12px; color: var(--muted); }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+    .notice {
+      background: var(--accent-soft); color: var(--accent); border-radius: 10px;
+      padding: 8px 13px; font-size: 12px; margin-bottom: 16px;
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+    }
+
+    /* Cards & Grids */
+    .grid-4 { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin-bottom: 16px; }
     .grid-2 { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); margin-bottom: 16px; }
     .card {
-      background: var(--card); border: 1px solid var(--border); border-radius: 14px;
-      padding: 16px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 13px;
+      padding: 15px 16px; margin-bottom: 14px;
     }
-    .card h2 {
-      margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em;
-      color: var(--muted); display: flex; align-items: center; justify-content: space-between;
+    .grid-4 .card, .grid-2 .card { margin-bottom: 0; }
+    .card.clickable { cursor: pointer; transition: border-color .15s, transform .12s; }
+    .card.clickable:hover { border-color: var(--accent); transform: translateY(-1px); }
+    .card-hd {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      margin-bottom: 10px; flex-wrap: wrap;
     }
-    .big { font-size: 28px; font-weight: 700; line-height: 1.2; }
-    .meta { font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+    .card-hd h2 {
+      margin: 0; font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.04em;
+      color: var(--muted); font-weight: 600;
+    }
+    .big { font-size: 27px; font-weight: 700; line-height: 1.15; }
+    .meta { font-size: 12px; color: var(--muted); margin-top: 6px; }
+    .drill-hint { font-size: 11.5px; color: var(--accent); font-weight: 500; }
+
     .pill {
-      display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600;
-      padding: 2px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent);
+      display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600;
+      padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent);
+      white-space: nowrap;
     }
     .pill.ok { color: var(--ok); }
-    .pill.warn { color: var(--warn); background: rgba(184,110,20,.14); }
-    .pill.err { color: var(--err); background: rgba(184,58,52,.14); }
+    .pill.warn { color: var(--warn); background: rgba(184,108,17,.14); }
+    .pill.err { color: var(--err); background: rgba(194,59,53,.14); }
+    .pill.muted { color: var(--muted); background: var(--bg); }
+
     .kv { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px dashed var(--border); font-size: 13px; gap: 10px; }
     .kv:last-child { border-bottom: none; }
     .kv span:first-child { color: var(--muted); }
-    .kv strong { text-align: right; }
-    .bar-bg { height: 7px; background: var(--border); border-radius: 999px; overflow: hidden; margin-top: 8px; }
+    .kv strong { text-align: right; word-break: break-all; }
+
+    .gauge-row { margin-bottom: 10px; }
+    .gauge-hd { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 4px; }
+    .bar-bg { height: 7px; background: var(--border); border-radius: 999px; overflow: hidden; }
     .bar-fill { height: 100%; background: var(--accent); border-radius: 999px; transition: width .3s; }
-    .trend { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; align-items: end; height: 132px; padding-top: 10px; }
-    .t-col { display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; justify-content: flex-end; }
-    .t-bars { display: flex; gap: 2px; align-items: flex-end; height: 92px; width: 100%; justify-content: center; }
-    .t-b { width: 8px; border-radius: 3px 3px 0 0; min-height: 2px; }
-    .t-b.msg { background: #2f6b55; }
-    .t-b.note { background: #5a967e; }
-    .t-b.item { background: #c49552; }
-    .t-b.card { background: #c76f63; }
-    .t-lbl { font-size: 11px; color: var(--muted); }
-    .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); margin-top: 8px; }
-    .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
-    .auth-box {
-      max-width: 400px; margin: 14vh auto; background: var(--card); border: 1px solid var(--border);
-      border-radius: 16px; padding: 24px;
+    .bar-fill.warn { background: var(--warn); }
+    .bar-fill.err { background: var(--err); }
+
+    /* Interactive SVG Axis Chart (Umami / Beszel style) */
+    .chart-wrap { position: relative; width: 100%; }
+    .chart-svg { width: 100%; height: 240px; display: block; overflow: visible; }
+    .chart-tooltip {
+      position: absolute; pointer-events: none; background: var(--surface);
+      border: 1px solid var(--border); border-radius: 10px; padding: 8px 11px;
+      box-shadow: var(--shadow); font-size: 12px; min-width: 150px; z-index: 10;
+      transition: left .06s linear;
     }
-    .auth-box h1 { margin-bottom: 6px; }
-    .auth-box input {
-      width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
-      background: var(--bg); color: var(--ink); font: inherit; margin: 14px 0 12px;
+    .chart-tooltip .tt-date { font-weight: 700; margin-bottom: 5px; border-bottom: 1px solid var(--border); padding-bottom: 3px; }
+    .chart-tooltip .tt-row { display: flex; justify-content: space-between; gap: 14px; padding: 1px 0; }
+    .series-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .chip {
+      font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border);
+      background: var(--surface-2); cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+      user-select: none;
     }
-    .err-msg { color: var(--err); font-size: 13px; margin-top: 8px; }
+    .chip.off { opacity: 0.4; }
+    .chip i { width: 8px; height: 8px; border-radius: 999px; display: inline-block; }
+
+    /* Data Tables (PocketBase style) */
+    .table-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+    .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 11px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { padding: 9px 11px; text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    th { background: var(--surface-2); color: var(--muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.03em; }
+    tbody tr:last-child td { border-bottom: none; }
+    tbody tr.row-click { cursor: pointer; }
+    tbody tr.row-click:hover { background: var(--surface-2); }
+    td.wrap-cell { white-space: normal; max-width: 320px; word-break: break-word; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .empty-row { text-align: center; color: var(--muted); padding: 26px !important; }
+    .pager { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; font-size: 12px; color: var(--muted); }
+
+    /* Slide-over Drawer */
+    .drawer-mask {
+      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); z-index: 40;
+      display: flex; justify-content: flex-end;
+    }
+    .drawer {
+      width: min(520px, 95vw); height: 100%; background: var(--surface);
+      border-left: 1px solid var(--border); padding: 20px; overflow-y: auto;
+      box-shadow: var(--shadow);
+    }
+    .drawer-hd { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 14px; border-bottom: 1px solid var(--border); padding-bottom: 12px; }
+    .drawer-hd h3 { margin: 0; font-size: 16px; }
     pre.log {
-      margin: 10px 0 0; padding: 10px; border-radius: 10px; background: var(--bg);
-      font-size: 12px; overflow: auto; max-height: 220px; border: 1px solid var(--border);
+      margin: 8px 0 0; padding: 10px; border-radius: 10px; background: var(--bg);
+      font-size: 11.5px; overflow: auto; max-height: 280px; border: 1px solid var(--border);
+      white-space: pre-wrap; word-break: break-word;
     }
-    .hidden { display: none !important; }
+    label.check-lbl { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+
+    @media (max-width: 820px) {
+      .shell { flex-direction: column; }
+      .sidebar {
+        width: 100%; flex: none; height: auto; position: static; flex-direction: row;
+        flex-wrap: wrap; align-items: center; padding: 10px; border-right: none; border-bottom: 1px solid var(--border);
+      }
+      .brand { border-bottom: none; margin: 0 8px 0 0; padding: 4px; }
+      .brand-sub { display: none; }
+      .nav-btn { width: auto; padding: 6px 10px; font-size: 12.5px; }
+      .sidebar-foot { flex-direction: row; margin: 0 0 0 auto; padding: 0; border: none; }
+      .sidebar-foot button { width: auto; }
+      .main { padding: 14px 12px 40px; }
+    }
   </style>
 </head>
 <body>
   <div id="auth-view" class="auth-box">
-    <h1>知间 · 运维监控看板</h1>
-    <div class="sub">仅限管理员访问 · 零用户隐私原文</div>
+    <h1>知间 · 运维监控后台</h1>
+    <div class="sub">PocketBase 风格钻取表 · Beszel 风格资源仪 · 管理员专用</div>
     <form id="auth-form">
       <input id="secret-input" type="password" placeholder="输入管理员口令（ADMIN_DASHBOARD_SECRET）" autocomplete="current-password" required />
-      <button type="submit" class="primary" style="width:100%">进入看板</button>
+      <button type="submit" class="primary" style="width:100%;justify-content:center;padding:9px">进入后台</button>
     </form>
     <div id="auth-err" class="err-msg hidden"></div>
   </div>
 
-  <div id="dash-view" class="wrap hidden">
-    <header>
-      <div>
-        <h1>知间 · 后端监控看板 <span id="status-pill" class="pill ok">运行中</span></h1>
-        <div class="sub" id="updated-at">正在加载…</div>
+  <div id="app-shell" class="shell hidden">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-title"><span id="health-dot" class="brand-dot"></span> 知间 Ops</div>
+        <div class="brand-sub">zhijianapp.online</div>
       </div>
-      <div class="toolbar">
-        <button id="btn-refresh" class="primary">立即刷新</button>
-        <button id="btn-balance">刷新 DeepSeek 余额</button>
+      <button class="nav-btn active" data-tab="overview"><span>概览与趋势</span></button>
+      <button class="nav-btn" data-tab="users"><span>注册用户</span><span class="nav-badge" id="badge-users">-</span></button>
+      <button class="nav-btn" data-tab="spaces"><span>关系空间</span><span class="nav-badge" id="badge-spaces">-</span></button>
+      <button class="nav-btn" data-tab="vectors"><span>记忆与向量</span><span class="nav-badge" id="badge-vectors">-</span></button>
+      <button class="nav-btn" data-tab="jobs"><span>任务与巡检</span><span class="nav-badge" id="badge-jobs">-</span></button>
+      <button class="nav-btn" data-tab="system"><span>数据库与备份</span></button>
+      <div class="sidebar-foot">
         <button id="btn-theme">切换明暗</button>
         <button id="btn-logout">锁屏退出</button>
       </div>
-    </header>
+    </aside>
 
-    <div class="banner">
-      <span id="privacy-notice">零原文监控模式：仅统计聚合计数、任务状态与资源水位，不读取任何用户私人文本。</span>
-      <span id="uptime-label"></span>
-    </div>
-
-    <div class="grid" id="kpi-cards"></div>
-
-    <div class="grid-2">
-      <div class="card">
-        <h2>服务器与数据库健康 <span id="backup-pill" class="pill">备份检查中</span></h2>
-        <div id="infra-kv"></div>
-      </div>
-      <div class="card">
-        <h2>模型提供商与实时余额 <span id="balance-pill" class="pill">检查中</span></h2>
-        <div id="provider-kv"></div>
-      </div>
-    </div>
-
-    <div class="grid-2">
-      <div class="card">
-        <h2>近 7 日业务活跃趋势（北京时间）</h2>
-        <div class="trend" id="trend-chart"></div>
-        <div class="legend">
-          <span><i style="background:#2f6b55"></i>助手消息</span>
-          <span><i style="background:#5a967e"></i>情绪海</span>
-          <span><i style="background:#c49552"></i>备忘/待办</span>
-          <span><i style="background:#c76f63"></i>心意卡</span>
+    <main class="main">
+      <div class="topbar">
+        <div>
+          <h1 id="page-title">概览与趋势</h1>
+          <div class="sub" id="updated-at">正在加载…</div>
+        </div>
+        <div class="toolbar">
+          <button id="btn-refresh" class="primary">刷新当前页</button>
+          <button id="btn-balance">刷新 DeepSeek 余额</button>
         </div>
       </div>
-      <div class="card">
-        <h2>记忆、向量库与关系互动</h2>
-        <div id="memory-kv"></div>
-      </div>
-    </div>
 
-    <div class="card">
-      <h2>
-        后台自治 Worker 与任务队列
-        <span class="toolbar">
-          <button id="btn-dry-run">干跑巡检 (Dry Run)</button>
-          <button id="btn-run-now">立即触发一轮巡检</button>
-        </span>
-      </h2>
-      <div class="grid-2" style="margin-bottom:0">
-        <div id="worker-config-kv"></div>
-        <div id="queue-kv"></div>
+      <div class="notice">
+        <span id="privacy-notice">默认零原文监控：业务列表仅展示元数据、统计数与向量维度。</span>
+        <span id="uptime-label"></span>
       </div>
-      <pre id="worker-output" class="log hidden"></pre>
+
+      <!-- TAB 1: OVERVIEW -->
+      <section id="tab-overview">
+        <div class="grid-4" id="kpi-cards"></div>
+
+        <div class="card">
+          <div class="card-hd">
+            <h2>业务活跃趋势（北京时间 · 含纵轴刻度）</h2>
+            <div class="toolbar">
+              <button class="range-btn active-seg" data-days="7">近 7 天</button>
+              <button class="range-btn" data-days="14">近 14 天</button>
+              <button class="range-btn" data-days="30">近 30 天</button>
+            </div>
+          </div>
+          <div class="chart-wrap" id="trend-wrap">
+            <svg id="trend-svg" class="chart-svg"></svg>
+            <div id="trend-tooltip" class="chart-tooltip hidden"></div>
+          </div>
+          <div class="series-chips" id="series-chips"></div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-hd">
+              <h2>服务器与数据库水位</h2>
+              <span id="backup-pill" class="pill">检查中</span>
+            </div>
+            <div id="infra-gauges"></div>
+            <div id="infra-kv"></div>
+          </div>
+          <div class="card">
+            <div class="card-hd">
+              <h2>模型提供商与实时余额</h2>
+              <span id="balance-pill" class="pill">检查中</span>
+            </div>
+            <div id="provider-kv"></div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-hd"><h2>业务功能明细统计</h2></div>
+            <div id="biz-detail-kv"></div>
+          </div>
+          <div class="card">
+            <div class="card-hd">
+              <h2>后台自治调度配置与队列摘要</h2>
+              <button onclick="switchTab('jobs')">查看队列明细 →</button>
+            </div>
+            <div id="worker-summary-kv"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: USERS -->
+      <section id="tab-users" class="hidden">
+        <div class="card">
+          <div class="table-tools">
+            <div class="toolbar">
+              <input id="user-search" type="text" placeholder="按邮箱 / 昵称 / UUID 搜索…" style="min-width:240px" />
+              <button id="btn-user-search" class="primary">搜索</button>
+              <button id="btn-user-clear">重置</button>
+            </div>
+            <div class="sub" id="users-summary">点击任意用户行可展开详细权限与后台水位</div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>用户（邮箱 / 昵称）</th>
+                  <th>状态</th>
+                  <th>注册时间</th>
+                  <th>最近登录</th>
+                  <th class="num">空间</th>
+                  <th class="num">消息</th>
+                  <th class="num">情绪/备忘</th>
+                  <th class="num">记忆</th>
+                  <th class="num">向量</th>
+                </tr>
+              </thead>
+              <tbody id="users-tbody"></tbody>
+            </table>
+          </div>
+          <div class="pager" id="users-pager"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: SPACES -->
+      <section id="tab-spaces" class="hidden">
+        <div class="card">
+          <div class="table-tools">
+            <div class="toolbar">
+              <button class="space-kind-btn active-seg" data-kind="all">全部空间</button>
+              <button class="space-kind-btn" data-kind="two_person">双人空间</button>
+              <button class="space-kind-btn" data-kind="companion">Mango 陪伴</button>
+            </div>
+            <div class="sub" id="spaces-summary"></div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>空间名称 / 类型</th>
+                  <th>成员</th>
+                  <th>创建时间</th>
+                  <th class="num">消息</th>
+                  <th class="num">心意卡</th>
+                  <th class="num">协商</th>
+                  <th class="num">共享记忆</th>
+                  <th class="num">建议/规则</th>
+                </tr>
+              </thead>
+              <tbody id="spaces-tbody"></tbody>
+            </table>
+          </div>
+          <div class="pager" id="spaces-pager"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: VECTORS & MEMORIES -->
+      <section id="tab-vectors" class="hidden">
+        <div class="card">
+          <div class="table-tools">
+            <div class="toolbar">
+              <button id="sub-vec-btn" class="active-seg">pgvector 向量索引</button>
+              <button id="sub-mem-btn">长期记忆账本 (memory_units)</button>
+            </div>
+            <label class="check-lbl" title="默认关闭以保护隐私；仅在排查自己测试号记忆时开启">
+              <input type="checkbox" id="toggle-preview" />
+              开启开发调试内容摘要（前 160 字）
+            </label>
+          </div>
+
+          <!-- Sub-view A: pgvector -->
+          <div id="sub-vec-view">
+            <div class="table-tools">
+              <div class="toolbar">
+                <select id="vec-coll-filter"><option value="">全部 Collection</option></select>
+                <input id="vec-user-filter" type="text" placeholder="按 user_id 筛选（可选）" style="min-width:220px" />
+                <button id="btn-vec-filter" class="primary">筛选</button>
+                <button id="btn-vec-reset">重置</button>
+              </div>
+              <div class="sub" id="vec-summary">点击任意向量行查看完整 metadata 与索引详情</div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Collection</th>
+                    <th>所属用户</th>
+                    <th>Scope / Doc ID</th>
+                    <th class="num">维度</th>
+                    <th class="num">显著度</th>
+                    <th class="num">字数</th>
+                    <th>Metadata / 摘要</th>
+                    <th>更新时间</th>
+                  </tr>
+                </thead>
+                <tbody id="vec-tbody"></tbody>
+              </table>
+            </div>
+            <div class="pager" id="vec-pager"></div>
+          </div>
+
+          <!-- Sub-view B: memory_units -->
+          <div id="sub-mem-view" class="hidden">
+            <div id="mem-breakdown" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px"></div>
+            <div class="table-tools">
+              <div class="toolbar">
+                <select id="mem-scope-filter">
+                  <option value="">全部作用域</option>
+                  <option value="personal">personal（个人）</option>
+                  <option value="shared">shared（共享）</option>
+                </select>
+                <select id="mem-confirm-filter">
+                  <option value="">全部确认态</option>
+                  <option value="confirmed">confirmed</option>
+                  <option value="pending">pending</option>
+                  <option value="rejected">rejected</option>
+                </select>
+                <input id="mem-user-filter" type="text" placeholder="按 owner_id 筛选（可选）" style="min-width:220px" />
+                <button id="btn-mem-filter" class="primary">筛选</button>
+                <button id="btn-mem-reset">重置</button>
+              </div>
+              <div class="sub" id="mem-summary"></div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>作用域 / 类型</th>
+                    <th>确认 / 生命周期</th>
+                    <th>所属用户</th>
+                    <th class="num">置信度</th>
+                    <th class="num">字数</th>
+                    <th>标签 / 摘要</th>
+                    <th>更新时间</th>
+                  </tr>
+                </thead>
+                <tbody id="mem-tbody"></tbody>
+              </table>
+            </div>
+            <div class="pager" id="mem-pager"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: JOBS & WORKERS -->
+      <section id="tab-jobs" class="hidden">
+        <div class="card">
+          <div class="card-hd"><h2>手动后台巡检控制台</h2></div>
+          <div class="toolbar" style="margin-bottom:10px">
+            <label class="check-lbl"><input type="checkbox" class="wk-task" value="memory" checked /> memory（记忆+向量同步）</label>
+            <label class="check-lbl"><input type="checkbox" class="wk-task" value="recap" checked /> recap（周期回顾）</label>
+            <label class="check-lbl"><input type="checkbox" class="wk-task" value="advice" checked /> advice（关系建议）</label>
+            <label class="check-lbl"><input type="checkbox" class="wk-task" value="mango_care" checked /> mango_care（Mango 关怀）</label>
+            <label class="check-lbl"><input type="checkbox" id="wk-dry" checked /> Dry Run（仅模拟）</label>
+            <button id="btn-run-workers" class="primary">执行所选任务</button>
+          </div>
+          <pre id="worker-output" class="log hidden"></pre>
+        </div>
+
+        <div class="card">
+          <div class="card-hd"><h2>周期回顾任务队列 (review_jobs · 最近 50 条)</h2></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>用户</th><th>类型</th><th>状态</th><th class="num">重试</th><th>周期范围</th><th>错误码</th><th>创建时间</th></tr>
+              </thead>
+              <tbody id="review-jobs-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-hd"><h2>关系建议队列 (advice_jobs)</h2></div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>目标用户</th><th>状态</th><th>创建时间</th></tr></thead>
+                <tbody id="advice-jobs-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-hd"><h2>注销冷静期队列 (deletion_requests)</h2></div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>用户邮箱</th><th>申请时间</th><th>计划清理时间</th></tr></thead>
+                <tbody id="deletion-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 6: DATABASE & BACKUPS -->
+      <section id="tab-system" class="hidden">
+        <div class="card">
+          <div class="card-hd"><h2>数据库自动备份文件清单 (/backups)</h2></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>文件名</th><th class="num">体积</th><th>备份时间 (CST)</th><th class="num">距今 (小时)</th><th>状态</th></tr></thead>
+              <tbody id="backups-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-hd"><h2>PostgreSQL 核心表体积与行数 Top 25</h2></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Schema.Table</th><th class="num">估计活行数</th><th class="num">死元组</th><th class="num">总占用 (KB)</th><th>最近 Autovacuum</th></tr>
+              </thead>
+              <tbody id="tables-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Slide-over Detail Drawer -->
+  <div id="drawer-mask" class="drawer-mask hidden">
+    <div class="drawer">
+      <div class="drawer-hd">
+        <div>
+          <h3 id="drawer-title">详情</h3>
+          <div class="sub" id="drawer-sub"></div>
+        </div>
+        <button id="drawer-close">关闭</button>
+      </div>
+      <div id="drawer-body"></div>
     </div>
   </div>
 
@@ -192,6 +579,36 @@
     const SECRET_KEY = "zhijian_admin_secret";
     const THEME_KEY = "zhijian_admin_theme";
     const $ = (id) => document.getElementById(id);
+
+    const state = {
+      tab: "overview",
+      days: 7,
+      overview: null,
+      seriesVisible: { messages: true, notes: true, items: true, cards: true, signups: true },
+      users: { q: "", offset: 0, limit: 30, data: null },
+      spaces: { kind: "all", offset: 0, limit: 30, data: null },
+      vecSub: "vectors",
+      vectors: { collection: "", userId: "", offset: 0, limit: 30, data: null },
+      memories: { scopeType: "", confirmationState: "", userId: "", offset: 0, limit: 30, data: null },
+      jobs: null,
+    };
+
+    const SERIES_META = [
+      { key: "messages", label: "助手消息", color: "var(--c-msg)" },
+      { key: "notes", label: "情绪海", color: "var(--c-note)" },
+      { key: "items", label: "备忘/待办", color: "var(--c-item)" },
+      { key: "cards", label: "心意卡", color: "var(--c-card)" },
+      { key: "signups", label: "新注册", color: "var(--c-user)" },
+    ];
+
+    const TAB_TITLES = {
+      overview: "概览与趋势",
+      users: "注册用户明细",
+      spaces: "关系空间明细",
+      vectors: "记忆与向量索引",
+      jobs: "后台任务与巡检",
+      system: "数据库表空间与备份",
+    };
 
     function applyTheme(t) {
       document.documentElement.dataset.theme = t;
@@ -201,17 +618,6 @@
     $("btn-theme").onclick = () => applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
 
     function getSecret() { return sessionStorage.getItem(SECRET_KEY) || ""; }
-    function showAuth(msg) {
-      $("dash-view").classList.add("hidden");
-      $("auth-view").classList.remove("hidden");
-      if (msg) { $("auth-err").textContent = msg; $("auth-err").classList.remove("hidden"); }
-      else { $("auth-err").classList.add("hidden"); }
-    }
-    function showDash() {
-      $("auth-view").classList.add("hidden");
-      $("dash-view").classList.remove("hidden");
-    }
-
     function esc(s) {
       return String(s ?? "—").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
     }
@@ -222,201 +628,696 @@
       const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
       return d > 0 ? `${d}天 ${h}小时` : (h > 0 ? `${h}小时 ${m}分` : `${m}分钟`);
     }
-    function fmtMap(obj) {
-      const entries = Object.entries(obj || {});
-      return entries.length ? entries.map(([k, v]) => `${esc(k)}:${v}`).join(" · ") : "无记录";
+    function statusPill(st) {
+      const s = String(st || "unknown");
+      const cls = ["done", "confirmed", "active", "available", "AGREED"].includes(s)
+        ? "ok" : (["failed", "exhausted", "rejected"].includes(s) ? "err" : (["pending", "running", "skipped"].includes(s) ? "warn" : "muted"));
+      return `<span class="pill ${cls}">${esc(s)}</span>`;
+    }
+    function shortId(id) { return id ? `${id.slice(0, 8)}…` : "—"; }
+
+    function showAuth(msg) {
+      $("app-shell").classList.add("hidden");
+      $("auth-view").classList.remove("hidden");
+      if (msg) { $("auth-err").textContent = msg; $("auth-err").classList.remove("hidden"); }
+      else { $("auth-err").classList.add("hidden"); }
+    }
+    function showApp() {
+      $("auth-view").classList.add("hidden");
+      $("app-shell").classList.remove("hidden");
     }
 
-    function render(data) {
-      const sys = data.system || {};
-      const db = data.database || {};
-      const prov = data.providers || {};
-      const sched = data.scheduler || {};
+    async function apiFetch(url, opts = {}) {
+      const secret = getSecret();
+      if (!secret) { showAuth(); throw new Error("NO_SECRET"); }
+      const headers = Object.assign({ "X-Admin-Secret": secret }, opts.headers || {});
+      const res = await fetch(url, Object.assign({}, opts, { headers }));
+      if (res.status === 401 || res.status === 403) {
+        sessionStorage.removeItem(SECRET_KEY);
+        showAuth("管理员口令无效或已失效，请重新输入。");
+        throw new Error("UNAUTHORIZED");
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+      return res.json();
+    }
 
+    function openDrawer(title, sub, html) {
+      $("drawer-title").textContent = title;
+      $("drawer-sub").textContent = sub || "";
+      $("drawer-body").innerHTML = html;
+      $("drawer-mask").classList.remove("hidden");
+    }
+    function closeDrawer() { $("drawer-mask").classList.add("hidden"); }
+    $("drawer-close").onclick = closeDrawer;
+    $("drawer-mask").onclick = (e) => { if (e.target === $("drawer-mask")) closeDrawer(); };
+
+    // ---------- TAB SWITCHING ----------
+    window.switchTab = async function(tab) {
+      state.tab = tab;
+      $("page-title").textContent = TAB_TITLES[tab] || tab;
+      document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+      ["overview", "users", "spaces", "vectors", "jobs", "system"].forEach((t) => {
+        $("tab-" + t).classList.toggle("hidden", t !== tab);
+      });
+      await refreshActiveTab(false);
+    };
+    document.querySelectorAll(".nav-btn").forEach((b) => { b.onclick = () => switchTab(b.dataset.tab); });
+
+    async function refreshActiveTab(forceBalance = false) {
+      try {
+        if (state.tab === "overview" || state.tab === "system" || !state.overview) {
+          await loadOverview(forceBalance);
+        }
+        if (state.tab === "users") await loadUsers();
+        else if (state.tab === "spaces") await loadSpaces();
+        else if (state.tab === "vectors") {
+          if (state.vecSub === "vectors") await loadVectors();
+          else await loadMemories();
+        }
+        else if (state.tab === "jobs") await loadJobs();
+      } catch (e) {
+        if (e.message !== "UNAUTHORIZED" && e.message !== "NO_SECRET") console.error(e);
+      }
+    }
+
+    // ---------- OVERVIEW + AXIS SVG CHART ----------
+    async function loadOverview(forceBalance = false) {
+      const data = await apiFetch(`/v1/admin/overview?days=${state.days}&refreshBalance=${forceBalance}`);
+      state.overview = data;
+      showApp();
+      renderOverview(data);
+      renderSystemTab(data);
+    }
+
+    function renderOverview(data) {
+      const sys = data.system || {}, db = data.database || {}, prov = data.providers || {}, sched = data.scheduler || {};
+      const ok = db.connected === true;
+      $("health-dot").className = "brand-dot" + (ok ? "" : " err");
       $("updated-at").textContent = `最近刷新：${sys.serverTimeCst || "—"} · 60 秒自动刷新`;
-      $("uptime-label").textContent = `进程已连续运行 ${fmtUptime(sys.uptimeSeconds || 0)}`;
+      $("uptime-label").textContent = `服务已连续运行 ${fmtUptime(sys.uptimeSeconds || 0)}`;
       $("privacy-notice").textContent = data.privacyNotice || "";
 
-      const ok = db.connected === true;
-      $("status-pill").textContent = ok ? "全部正常" : "数据库异常";
-      $("status-pill").className = "pill " + (ok ? "ok" : "err");
+      const u = db.users || {}, sp = db.spaces || {}, act = db.activity || {}, mem = db.memory || {}, q = db.queues || {};
+      $("badge-users").textContent = u.total ?? "-";
+      $("badge-spaces").textContent = sp.total ?? "-";
+      $("badge-vectors").textContent = mem.vectorsTotal ?? "-";
+      const jobTotal = Object.values(q.reviewJobs || {}).reduce((a, b) => a + b, 0);
+      $("badge-jobs").textContent = jobTotal;
 
-      // KPI cards
-      const u = db.users || {}, sp = db.spaces || {}, act = db.activity || {}, mem = db.memory || {};
+      // Clickable KPI cards
       const kpis = [
-        { title: "注册用户", val: u.total ?? "—", meta: `已确认 ${u.confirmed ?? 0} · 近7日 +${u.new7d ?? 0} · 待注销 ${u.pendingDeletions ?? 0}` },
-        { title: "关系空间", val: sp.total ?? "—", meta: `双人空间 ${sp.twoPerson ?? 0} · Mango 陪伴 ${sp.companion ?? 0}` },
-        { title: "私人助手消息", val: act.messagesTotal ?? "—", meta: `近24h +${act.messages24h ?? 0} · 近7日 +${act.messages7d ?? 0} · ${act.threadsTotal ?? 0} 会话` },
-        { title: "记忆与向量", val: mem.vectorsTotal ?? "—", meta: `有效记忆 ${mem.activeTotal ?? 0}（已确认 ${mem.confirmed ?? 0}）· Playbook ${mem.playbooksTotal ?? 0}` },
+        { tab: "users", title: "注册用户", val: u.total ?? "—", meta: `已验证 ${u.confirmed ?? 0} · 近7日 +${u.new7d ?? 0} · 待注销 ${u.pendingDeletions ?? 0}` },
+        { tab: "spaces", title: "关系空间", val: sp.total ?? "—", meta: `双人 ${sp.twoPerson ?? 0} · Mango 陪伴 ${sp.companion ?? 0}` },
+        { tab: "vectors", title: "记忆与 pgvector 向量", val: `${mem.vectorsTotal ?? 0} 向量`, meta: `有效记忆 ${mem.activeTotal ?? 0}（个人 ${mem.personal ?? 0} / 共享 ${mem.shared ?? 0}）` },
+        { tab: "jobs", title: "私人助手消息", val: act.messagesTotal ?? "—", meta: `近24h +${act.messages24h ?? 0} · 近7日 +${act.messages7d ?? 0} · ${act.threadsTotal ?? 0} 会话` },
       ];
       $("kpi-cards").innerHTML = kpis.map((c) => `
-        <div class="card">
-          <h2>${esc(c.title)}</h2>
+        <div class="card clickable" onclick="switchTab('${c.tab}')">
+          <div class="card-hd"><h2>${esc(c.title)}</h2><span class="drill-hint">查看明细 →</span></div>
           <div class="big">${esc(c.val)}</div>
           <div class="meta">${esc(c.meta)}</div>
         </div>
       `).join("");
 
-      // System & DB
-      const m = sys.memory, d = sys.disk, bk = sys.backups || {};
-      const bLatest = bk.latest;
+      // Multi-series SVG chart with Y-axis ticks & interactive tooltip
+      renderTrendChart(db.trend7d || []);
+
+      // System gauges
+      const m = sys.memory, d = sys.disk, bk = sys.backups || {}, bLatest = bk.latest;
       $("backup-pill").textContent = bLatest ? (bLatest.stale ? `备份已过 ${bLatest.ageHours}h` : `备份正常 (${bLatest.ageHours}h 前)`) : "未检测到备份";
       $("backup-pill").className = "pill " + (bLatest ? (bLatest.stale ? "warn" : "ok") : "warn");
 
-      const infraRows = [
-        ["宿主机内存", m ? `${m.usedMb} / ${m.totalMb} MiB (${m.usedPercent}%) · 空闲 ${m.availableMb} MiB` : "不可用"],
+      const gauge = (label, pct, sub) => {
+        const cls = pct >= 85 ? "err" : (pct >= 70 ? "warn" : "");
+        return `<div class="gauge-row"><div class="gauge-hd"><span>${esc(label)}</span><strong>${esc(sub)}</strong></div><div class="bar-bg"><div class="bar-fill ${cls}" style="width:${Math.min(100, pct)}%"></div></div></div>`;
+      };
+      let gauges = "";
+      if (m) gauges += gauge("宿主机内存", m.usedPercent, `${m.usedMb} / ${m.totalMb} MiB (${m.usedPercent}%)`);
+      if (d) gauges += gauge("系统盘 (/)", d.usedPercent, `${d.usedGb} / ${d.totalGb} GB (${d.usedPercent}%)`);
+      $("infra-gauges").innerHTML = gauges;
+      $("infra-kv").innerHTML = kvHtml([
+        ["CPU 负载 (1 / 5 / 15m)", sys.loadAvg ? sys.loadAvg.join(" / ") : "—"],
         ["Swap 交换分区", m ? `${m.swapUsedMb} / ${m.swapTotalMb} MiB` : "—"],
-        ["CPU 负载 (1/5/15m)", sys.loadAvg ? sys.loadAvg.join(" / ") : "—"],
-        ["磁盘占用 (/)", d ? `${d.usedGb} / ${d.totalGb} GB (${d.usedPercent}%) · 剩余 ${d.freeGb} GB` : "—"],
-        ["PostgreSQL 库体积", db.db ? `${db.db.sizeMb} MB · 连接 ${db.db.activeConnections}/${db.db.totalConnections}` : esc(db.error || "未连接")],
-        ["最近自动备份", bLatest ? `${esc(bLatest.createdAtCst)} (${bLatest.sizeKb} KB · 共 ${bk.count} 份)` : "暂无挂载备份"],
-      ];
-      $("infra-kv").innerHTML = kvHtml(infraRows) + (m ? `<div class="bar-bg"><div class="bar-fill" style="width:${Math.min(100, m.usedPercent)}%"></div></div>` : "");
+        ["PostgreSQL 库体积与连接", db.db ? `${db.db.sizeMb} MB · 活跃 ${db.db.activeConnections} / 总连接 ${db.db.totalConnections}` : esc(db.error || "未连接")],
+        ["最近自动备份", bLatest ? `${esc(bLatest.createdAtCst)} (${bLatest.sizeKb} KB · 共 ${bk.count} 份)` : "暂无"],
+      ]);
 
-      // Providers & DeepSeek balance
+      // Provider balance
       const llm = prov.llm || {}, bal = llm.balance || {}, emb = prov.embedding || {};
-      const balList = bal.balances || [];
       let balText = "未配置";
-      if (bal.status === "available" && balList.length) {
-        balText = balList.map((b) => `${b.currency} ${b.total}（赠送 ${b.granted} / 充值 ${b.toppedUp}）`).join(" ; ");
+      if (bal.status === "available" && (bal.balances || []).length) {
+        balText = bal.balances.map((b) => `${b.currency} ${b.total}（赠送 ${b.granted} / 充值 ${b.toppedUp}）`).join(" ; ");
         $("balance-pill").textContent = "DeepSeek 可用";
         $("balance-pill").className = "pill ok";
       } else if (bal.status === "exhausted") {
-        balText = "余额不足";
-        $("balance-pill").textContent = "余额不足";
-        $("balance-pill").className = "pill err";
+        balText = "余额不足"; $("balance-pill").textContent = "余额不足"; $("balance-pill").className = "pill err";
       } else if (bal.error) {
-        balText = `查询失败 (${bal.error})`;
-        $("balance-pill").textContent = "查询失败";
-        $("balance-pill").className = "pill warn";
-      } else {
-        $("balance-pill").textContent = llm.configured ? "已配置" : "未配置";
+        balText = `查询失败 (${bal.error})`; $("balance-pill").textContent = "查询失败"; $("balance-pill").className = "pill warn";
       }
-
       $("provider-kv").innerHTML = kvHtml([
         ["对话模型", `${esc(llm.provider)} / ${esc(llm.model)}`],
         ["DeepSeek 实时余额", esc(balText)],
         ["余额缓存时间", esc(prov.cachedAtCst || "—")],
-        ["向量模型", `${esc(emb.provider)} / ${esc(emb.model)} (${emb.dim || 0}d)`],
+        ["向量模型", `${esc(emb.provider)} / ${esc(emb.model)} (${emb.dim || 0} 维)`],
         ["向量额度说明", esc(emb.note || "—")],
       ]);
 
-      // 7-day trend chart
-      const trend = db.trend7d || [];
-      const maxVal = Math.max(1, ...trend.flatMap((t) => [t.messages, t.notes, t.items, t.cards]));
-      $("trend-chart").innerHTML = trend.map((t) => {
-        const h = (v) => Math.max(v > 0 ? 5 : 2, Math.round((v / maxVal) * 88));
-        const tip = `${t.label}: 消息${t.messages} / 情绪${t.notes} / 备忘${t.items} / 卡片${t.cards}`;
-        return `
-          <div class="t-col" title="${esc(tip)}">
-            <div class="t-bars">
-              <div class="t-b msg" style="height:${h(t.messages)}px"></div>
-              <div class="t-b note" style="height:${h(t.notes)}px"></div>
-              <div class="t-b item" style="height:${h(t.items)}px"></div>
-              <div class="t-b card" style="height:${h(t.cards)}px"></div>
-            </div>
-            <div class="t-lbl">${esc(t.label)}</div>
-          </div>
-        `;
-      }).join("");
-
-      // Memory & business details
-      $("memory-kv").innerHTML = kvHtml([
-        ["情绪海记录", `${act.notesTotal ?? 0} 条（近7日 +${act.notes7d ?? 0}）`],
+      // Business detail breakdown
+      $("biz-detail-kv").innerHTML = kvHtml([
+        ["情绪海记录", `${act.notesTotal ?? 0} 条（近 7 日 +${act.notes7d ?? 0}）`],
         ["个人待办 / 随记", `未完成 ${act.todosOpen ?? 0} · 已完成 ${act.todosDone ?? 0} · 随记 ${act.memosTotal ?? 0}`],
-        ["心意卡", `${act.cardsTotal ?? 0} 张（近7日 +${act.cards7d ?? 0}）`],
+        ["心意卡", `${act.cardsTotal ?? 0} 张（近 7 日 +${act.cards7d ?? 0}）`],
         ["一起决定（协商）", `共 ${act.negotiationsTotal ?? 0} · 进行中 ${act.negotiationsActive ?? 0} · 已达成 ${act.negotiationsAgreed ?? 0}`],
-        ["周期来信回顾", `${act.reviewsTotal ?? 0} 封（近7日 +${act.reviews7d ?? 0}）`],
-        ["关系建议", `共 ${act.adviceTotal ?? 0} · 已采纳 ${act.adviceAccepted ?? 0}（近7日 +${act.advice7d ?? 0}）`],
-        ["双域记忆分布", `个人 ${mem.personal ?? 0} · 共享 ${mem.shared ?? 0} · 向量 ${mem.vectorsTotal ?? 0}`],
+        ["周期来信回顾", `${act.reviewsTotal ?? 0} 封（近 7 日 +${act.reviews7d ?? 0}）`],
+        ["关系建议 & Playbook", `建议 ${act.adviceTotal ?? 0}（采纳 ${act.adviceAccepted ?? 0}）· 规则 ${mem.playbooksTotal ?? 0}`],
       ]);
 
-      // Workers & Queues
-      const q = db.queues || {}, ws = q.workerState || {};
-      $("worker-config-kv").innerHTML = kvHtml([
-        ["后台调度器", sched.enabled ? `运行中（每 ${sched.heartbeatMinutes} 分钟心跳）` : "已关闭"],
-        ["跨源记忆提炼粒度", `每 ${sched.memoryIntervalHours}h · ≥${sched.memoryMinItems} 条 · ${sched.memoryOffpeakOnly ? "仅北京夜间谷价" : "全天"}`],
-        ["Mango 主动关怀窗口", `北京 ${(sched.mangoWindowsCst || []).map((h) => h + ":00").join(" / ")} · ${sched.mangoCooldownHours}h 冷却`],
-        ["最近记忆提炼时间", esc(ws.latestConsolidationCst || "暂无")],
-        ["最近 Mango 评估时间", esc(ws.latestMangoEvalCst || "暂无")],
-      ]);
-
-      const errList = (q.recentReviewErrors || [])
-        .map((e) => `${esc(e.scope)}:${esc(e.errorCode)} (${esc(e.createdAtCst)})`)
-        .join(" ; ");
-      $("queue-kv").innerHTML = kvHtml([
-        ["review_jobs 队列", fmtMap(q.reviewJobs)],
-        ["advice_jobs 队列", fmtMap(q.adviceJobs)],
-        ["memory_daily_batches", fmtMap(q.memoryDailyBatches)],
-        ["已追踪活跃用户数", String(ws.trackedUsers ?? 0)],
-        ["近7日回顾报错码", errList || "无错误"],
+      // Worker summary
+      const ws = q.workerState || {};
+      const fmtMap = (o) => Object.entries(o || {}).map(([k, v]) => `${k}:${v}`).join(" · ") || "无记录";
+      $("worker-summary-kv").innerHTML = kvHtml([
+        ["调度心跳", sched.enabled ? `运行中 · 每 ${sched.heartbeatMinutes} 分钟` : "已关闭"],
+        ["记忆提炼门禁", `每 ${sched.memoryIntervalHours}h · ≥${sched.memoryMinItems} 条 · ${sched.memoryOffpeakOnly ? "仅北京谷价 00:30-08:30" : "全天"}`],
+        ["Mango 关怀门禁", `北京 ${(sched.mangoWindowsCst || []).map((h) => h + ":00").join(" / ")} · ${sched.mangoCooldownHours}h 冷却`],
+        ["review_jobs 状态分布", esc(fmtMap(q.reviewJobs))],
+        ["最近记忆提炼 / Mango 评估", `${esc(ws.latestConsolidationCst || "暂无")} / ${esc(ws.latestMangoEvalCst || "暂无")}`],
       ]);
     }
 
-    async function loadOverview(forceBalance = false) {
-      const secret = getSecret();
-      if (!secret) { showAuth(); return; }
-      const url = "/v1/admin/overview" + (forceBalance ? "?refreshBalance=true" : "");
-      try {
-        const res = await fetch(url, { headers: { "X-Admin-Secret": secret } });
-        if (res.status === 401 || res.status === 403) {
-          sessionStorage.removeItem(SECRET_KEY);
-          showAuth("口令无效，请重新输入。");
-          return;
-        }
-        if (!res.ok) {
-          const text = await res.text();
-          showAuth(`看板请求失败 (${res.status}): ${text}`);
-          return;
-        }
-        const data = await res.json();
-        showDash();
-        render(data);
-      } catch (e) {
-        $("status-pill").textContent = "网络异常";
-        $("status-pill").className = "pill err";
+    function renderTrendChart(rows) {
+      const svg = $("trend-svg");
+      const wrap = $("trend-wrap");
+      const tip = $("trend-tooltip");
+
+      // Series toggle chips
+      $("series-chips").innerHTML = SERIES_META.map((s) => `
+        <span class="chip ${state.seriesVisible[s.key] ? "" : "off"}" data-skey="${s.key}">
+          <i style="background:${s.color}"></i>${esc(s.label)}
+        </span>
+      `).join("");
+      $("series-chips").querySelectorAll(".chip").forEach((el) => {
+        el.onclick = () => {
+          const k = el.dataset.skey;
+          state.seriesVisible[k] = !state.seriesVisible[k];
+          renderTrendChart(rows);
+        };
+      });
+
+      if (!rows.length) { svg.innerHTML = ""; return; }
+
+      const W = Math.max(560, wrap.clientWidth || 720);
+      const H = 240;
+      const pad = { top: 18, right: 18, bottom: 32, left: 44 };
+      const plotW = W - pad.left - pad.right;
+      const plotH = H - pad.top - pad.bottom;
+
+      const activeSeries = SERIES_META.filter((s) => state.seriesVisible[s.key]);
+      const rawMax = Math.max(1, ...rows.flatMap((r) => activeSeries.map((s) => Number(r[s.key] || 0))));
+      // Compute clean integer Y-axis ticks (4-5 intervals)
+      const niceStep = (() => {
+        const rough = rawMax / 4;
+        if (rough <= 1) return 1;
+        if (rough <= 2) return 2;
+        if (rough <= 5) return 5;
+        const mag = Math.pow(10, Math.floor(Math.log10(rough)));
+        const norm = rough / mag;
+        return (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10) * mag;
+      })();
+      const yMax = Math.max(niceStep * 4, Math.ceil(rawMax / niceStep) * niceStep);
+      const yTicks = [];
+      for (let v = 0; v <= yMax; v += niceStep) yTicks.push(v);
+
+      const xPos = (i) => pad.left + (rows.length === 1 ? plotW / 2 : (i / (rows.length - 1)) * plotW);
+      const yPos = (v) => pad.top + plotH - (v / yMax) * plotH;
+
+      let out = "";
+      // Horizontal gridlines & Y-axis labels
+      for (const v of yTicks) {
+        const y = yPos(v);
+        out += `<line x1="${pad.left}" y1="${y}" x2="${W - pad.right}" y2="${y}" stroke="var(--border)" stroke-dasharray="${v === 0 ? "" : "3 3"}" />`;
+        out += `<text x="${pad.left - 8}" y="${y + 4}" text-anchor="end" fill="var(--muted)" font-size="11">${v}</text>`;
       }
+      // Y-axis line
+      out += `<line x1="${pad.left}" y1="${pad.top}" x2="${pad.left}" y2="${pad.top + plotH}" stroke="var(--border)" />`;
+
+      // X-axis labels (thin out when 30 days)
+      const xStep = rows.length > 16 ? 3 : (rows.length > 9 ? 2 : 1);
+      rows.forEach((r, i) => {
+        if (i % xStep === 0 || i === rows.length - 1) {
+          out += `<text x="${xPos(i)}" y="${H - 10}" text-anchor="middle" fill="var(--muted)" font-size="11">${esc(r.label)}</text>`;
+        }
+      });
+
+      // Lines + points per active series
+      for (const s of activeSeries) {
+        const pts = rows.map((r, i) => [xPos(i), yPos(Number(r[s.key] || 0))]);
+        const dLine = pts.map((p, i) => `${i === 0 ? "M" : "L"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
+        out += `<path d="${dLine}" fill="none" stroke="${s.color}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" />`;
+        for (const [cx, cy] of pts) {
+          out += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${rows.length > 16 ? 2.5 : 3.5}" fill="var(--surface)" stroke="${s.color}" stroke-width="2" />`;
+        }
+      }
+
+      // Crosshair line + invisible hover bands
+      out += `<line id="chart-crosshair" x1="0" y1="${pad.top}" x2="0" y2="${pad.top + plotH}" stroke="var(--accent)" stroke-dasharray="3 3" opacity="0" />`;
+      const bandW = rows.length > 1 ? plotW / (rows.length - 1) : plotW;
+      rows.forEach((r, i) => {
+        const x = xPos(i) - bandW / 2;
+        out += `<rect class="hover-band" data-idx="${i}" x="${Math.max(pad.left, x)}" y="${pad.top}" width="${bandW}" height="${plotH}" fill="transparent" style="cursor:crosshair" />`;
+      });
+
+      svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+      svg.innerHTML = out;
+
+      const crosshair = svg.querySelector("#chart-crosshair");
+      svg.querySelectorAll(".hover-band").forEach((band) => {
+        band.addEventListener("mouseenter", () => {
+          const i = Number(band.dataset.idx);
+          const r = rows[i];
+          const cx = xPos(i);
+          crosshair.setAttribute("x1", cx);
+          crosshair.setAttribute("x2", cx);
+          crosshair.setAttribute("opacity", "0.75");
+          tip.innerHTML = `<div class="tt-date">${esc(r.fullDate || r.label)}</div>` +
+            activeSeries.map((s) => `<div class="tt-row"><span style="color:${s.color}">● ${esc(s.label)}</span><strong>${r[s.key] ?? 0}</strong></div>`).join("");
+          tip.classList.remove("hidden");
+          const relLeft = (cx / W) * wrap.clientWidth;
+          const tipW = tip.offsetWidth || 160;
+          tip.style.left = (relLeft + tipW + 18 > wrap.clientWidth ? Math.max(8, relLeft - tipW - 12) : relLeft + 12) + "px";
+          tip.style.top = "14px";
+        });
+      });
+      svg.onmouseleave = () => {
+        crosshair.setAttribute("opacity", "0");
+        tip.classList.add("hidden");
+      };
     }
 
-    async function triggerWorkers(dryRun) {
-      const btn = dryRun ? $("btn-dry-run") : $("btn-run-now");
+    document.querySelectorAll(".range-btn").forEach((btn) => {
+      btn.onclick = async () => {
+        state.days = Number(btn.dataset.days);
+        document.querySelectorAll(".range-btn").forEach((b) => b.classList.toggle("active-seg", b === btn));
+        await loadOverview(false);
+      };
+    });
+
+    // ---------- USERS TAB ----------
+    async function loadUsers() {
+      const { q, limit, offset } = state.users;
+      const data = await apiFetch(`/v1/admin/users?q=${encodeURIComponent(q)}&limit=${limit}&offset=${offset}`);
+      state.users.data = data;
+      $("users-summary").textContent = `共 ${data.total} 位注册用户 · 点击任意行查看详情`;
+      const tbody = $("users-tbody");
+      if (!data.items.length) {
+        tbody.innerHTML = `<tr><td colspan="9" class="empty-row">没有匹配的用户</td></tr>`;
+      } else {
+        tbody.innerHTML = data.items.map((u, idx) => `
+          <tr class="row-click" data-uidx="${idx}">
+            <td>
+              <strong>${esc(u.email || "无邮箱")}</strong>
+              <div class="sub">${esc(u.nickname)} · <span class="mono">${shortId(u.id)}</span></div>
+            </td>
+            <td>
+              ${u.confirmed ? `<span class="pill ok">已验证</span>` : `<span class="pill warn">未验证</span>`}
+              ${u.deletionScheduledCst ? ` <span class="pill err">待注销</span>` : ""}
+            </td>
+            <td>${esc(u.createdAtCst)}</td>
+            <td>${esc(u.lastSignInCst || "从未")}</td>
+            <td class="num">${u.counts.spaces}</td>
+            <td class="num">${u.counts.messages}</td>
+            <td class="num">${u.counts.notes} / ${u.counts.items}</td>
+            <td class="num">${u.counts.memories}</td>
+            <td class="num"><strong>${u.counts.vectors}</strong></td>
+          </tr>
+        `).join("");
+        tbody.querySelectorAll("tr.row-click").forEach((tr) => {
+          tr.onclick = () => showUserDrawer(data.items[Number(tr.dataset.uidx)]);
+        });
+      }
+      renderPager("users-pager", data.total, limit, offset, (nextOff) => { state.users.offset = nextOff; loadUsers(); });
+    }
+
+    function showUserDrawer(u) {
+      const perms = (u.aiPermissions || []).map((p) =>
+        `${esc(p.scope)}: ${p.enabled ? "已授权" : "关闭"} / 自动回顾=${p.autoEnabled ? "开" : "关"}${p.nextRunAt ? " · 下次 " + esc(p.nextRunAt.slice(0, 10)) : ""}`
+      ).join("<br>") || "未开启任何 AI 回顾授权";
+      const html = `
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+          <button class="primary" onclick="jumpUserVectors('${esc(u.id)}')">查看该用户的 pgvector 向量 (${u.counts.vectors})</button>
+          <button onclick="jumpUserMemories('${esc(u.id)}')">查看该用户的长期记忆 (${u.counts.memories})</button>
+        </div>
+        ${kvHtml([
+          ["用户 UUID", `<span class="mono">${esc(u.id)}</span>`],
+          ["注册邮箱", esc(u.email)],
+          ["展示昵称", esc(u.nickname)],
+          ["邮箱验证状态", u.confirmed ? "已验证" : "未验证"],
+          ["注册时间", esc(u.createdAtCst)],
+          ["最近登录", esc(u.lastSignInCst || "从未")],
+          ["注销冷静期", esc(u.deletionScheduledCst || "无")],
+          ["空间 / 助手消息", `${u.counts.spaces} 个空间 · ${u.counts.messages} 条消息`],
+          ["情绪海 / 备忘 / 回顾", `${u.counts.notes} 情绪 · ${u.counts.items} 备忘 · ${u.counts.reviews} 来信`],
+          ["有效记忆 / 向量索引", `${u.counts.memories} 条记忆 · ${u.counts.vectors} 条向量`],
+          ["最近跨源记忆提炼", esc(u.lastConsolidatedCst || "尚未执行")],
+          ["最近 Mango 关怀评估", esc(u.lastMangoEvalCst || "尚未执行")],
+          ["AI 自动回顾权限", perms],
+        ])}
+      `;
+      openDrawer(u.nickname || u.email, u.email, html);
+    }
+
+    window.jumpUserVectors = (uid) => {
+      closeDrawer();
+      state.vecSub = "vectors";
+      state.vectors.userId = uid;
+      state.vectors.offset = 0;
+      $("vec-user-filter").value = uid;
+      syncVecSubButtons();
+      switchTab("vectors");
+    };
+    window.jumpUserMemories = (uid) => {
+      closeDrawer();
+      state.vecSub = "memories";
+      state.memories.userId = uid;
+      state.memories.offset = 0;
+      $("mem-user-filter").value = uid;
+      syncVecSubButtons();
+      switchTab("vectors");
+    };
+
+    $("btn-user-search").onclick = () => { state.users.q = $("user-search").value; state.users.offset = 0; loadUsers(); };
+    $("user-search").onkeydown = (e) => { if (e.key === "Enter") $("btn-user-search").click(); };
+    $("btn-user-clear").onclick = () => { $("user-search").value = ""; state.users.q = ""; state.users.offset = 0; loadUsers(); };
+
+    // ---------- SPACES TAB ----------
+    async function loadSpaces() {
+      const { kind, limit, offset } = state.spaces;
+      const data = await apiFetch(`/v1/admin/spaces?kind=${kind}&limit=${limit}&offset=${offset}`);
+      state.spaces.data = data;
+      $("spaces-summary").textContent = `共 ${data.total} 个空间`;
+      const tbody = $("spaces-tbody");
+      if (!data.items.length) {
+        tbody.innerHTML = `<tr><td colspan="8" class="empty-row">暂无空间</td></tr>`;
+      } else {
+        tbody.innerHTML = data.items.map((s) => {
+          const members = (s.members || []).map((m) => `${esc(m.nickname || m.email || shortId(m.id))}`).join("、") || "—";
+          return `
+            <tr>
+              <td>
+                <strong>${esc(s.name)}</strong>
+                <div class="sub">${s.isCompanion ? '<span class="pill">Mango 陪伴</span>' : `<span class="pill ok">双人 · ${esc(s.type)}</span>`} <span class="mono">${shortId(s.id)}</span></div>
+              </td>
+              <td class="wrap-cell">${members} <span class="sub">(${(s.members || []).length}人)</span></td>
+              <td>${esc(s.createdAtCst)}</td>
+              <td class="num">${s.counts.messages}</td>
+              <td class="num">${s.counts.cards}</td>
+              <td class="num">${s.counts.negotiations}</td>
+              <td class="num">${s.counts.sharedMemories}</td>
+              <td class="num">${s.counts.advice} / ${s.counts.playbooks}</td>
+            </tr>
+          `;
+        }).join("");
+      }
+      renderPager("spaces-pager", data.total, limit, offset, (nextOff) => { state.spaces.offset = nextOff; loadSpaces(); });
+    }
+    document.querySelectorAll(".space-kind-btn").forEach((b) => {
+      b.onclick = () => {
+        state.spaces.kind = b.dataset.kind; state.spaces.offset = 0;
+        document.querySelectorAll(".space-kind-btn").forEach((x) => x.classList.toggle("active-seg", x === b));
+        loadSpaces();
+      };
+    });
+
+    // ---------- VECTORS & MEMORIES TAB ----------
+    function syncVecSubButtons() {
+      $("sub-vec-btn").classList.toggle("active-seg", state.vecSub === "vectors");
+      $("sub-mem-btn").classList.toggle("active-seg", state.vecSub === "memories");
+      $("sub-vec-view").classList.toggle("hidden", state.vecSub !== "vectors");
+      $("sub-mem-view").classList.toggle("hidden", state.vecSub !== "memories");
+    }
+    $("sub-vec-btn").onclick = () => { state.vecSub = "vectors"; syncVecSubButtons(); loadVectors(); };
+    $("sub-mem-btn").onclick = () => { state.vecSub = "memories"; syncVecSubButtons(); loadMemories(); };
+    $("toggle-preview").onchange = () => {
+      if (state.vecSub === "vectors") loadVectors();
+      else loadMemories();
+    };
+
+    async function loadVectors() {
+      const { collection, userId, limit, offset } = state.vectors;
+      const preview = $("toggle-preview").checked;
+      const data = await apiFetch(
+        `/v1/admin/vectors?collection=${encodeURIComponent(collection)}&userId=${encodeURIComponent(userId)}&includePreview=${preview}&limit=${limit}&offset=${offset}`
+      );
+      state.vectors.data = data;
+
+      // Populate collection filter dropdown
+      const sel = $("vec-coll-filter");
+      const current = sel.value;
+      sel.innerHTML = `<option value="">全部 Collection (${data.collections.reduce((a, c) => a + c.count, 0)})</option>` +
+        data.collections.map((c) => `<option value="${esc(c.name)}">${esc(c.name)} (${c.count})</option>`).join("");
+      sel.value = current || collection;
+
+      $("vec-summary").textContent = `命中 ${data.total} 条 pgvector 向量 · 点击任意行展开完整 Metadata`;
+      const tbody = $("vec-tbody");
+      if (!data.items.length) {
+        tbody.innerHTML = `<tr><td colspan="8" class="empty-row">当前条件下暂无向量记录</td></tr>`;
+      } else {
+        tbody.innerHTML = data.items.map((v, idx) => {
+          const metaKeys = Object.keys(v.metadata || {}).slice(0, 4).map((k) => `<span class="pill muted">${esc(k)}</span>`).join(" ");
+          const desc = v.contentPreview ? `<div>${esc(v.contentPreview)}</div>` : (metaKeys || '<span class="sub">（已隐藏原文）</span>');
+          return `
+            <tr class="row-click" data-vidx="${idx}">
+              <td><span class="mono">${esc(v.collectionName)}</span></td>
+              <td><strong>${esc(v.userName || v.userEmail || shortId(v.userId))}</strong><div class="sub">${esc(v.userEmail || v.userId)}</div></td>
+              <td><div class="mono">${esc(v.scopeId)}</div><div class="sub mono">${shortId(v.docId)}</div></td>
+              <td class="num"><span class="pill ok">${v.embeddingDim}d</span></td>
+              <td class="num">${v.salience ?? "—"}</td>
+              <td class="num">${v.charLen}</td>
+              <td class="wrap-cell">${desc}</td>
+              <td>${esc(v.updatedAtCst)}</td>
+            </tr>
+          `;
+        }).join("");
+        tbody.querySelectorAll("tr.row-click").forEach((tr) => {
+          tr.onclick = () => {
+            const v = data.items[Number(tr.dataset.vidx)];
+            openDrawer(
+              "pgvector 向量记录详情",
+              `${v.collectionName} · ${v.docId}`,
+              kvHtml([
+                ["Collection", `<span class="mono">${esc(v.collectionName)}</span>`],
+                ["Doc ID", `<span class="mono">${esc(v.docId)}</span>`],
+                ["Scope ID", `<span class="mono">${esc(v.scopeId)}</span>`],
+                ["所属用户", `${esc(v.userName || "—")} (${esc(v.userEmail || v.userId)})`],
+                ["向量维度", `${v.embeddingDim} 维 (pgvector)`],
+                ["显著度 (salience)", String(v.salience ?? "—")],
+                ["文本字符数", `${v.charLen} 字`],
+                ["最近召回时间", esc(v.lastAccessedAtCst || "尚未召回")],
+                ["创建时间 / 更新时间", `${esc(v.createdAtCst)} / ${esc(v.updatedAtCst)}`],
+              ]) +
+              (v.contentPreview ? `<h4 style="margin:14px 0 4px">调试内容摘要（前 160 字）</h4><pre class="log">${esc(v.contentPreview)}</pre>` : "") +
+              `<h4 style="margin:14px 0 4px">Metadata JSON</h4><pre class="log">${esc(JSON.stringify(v.metadata || {}, null, 2))}</pre>`
+            );
+          };
+        });
+      }
+      renderPager("vec-pager", data.total, limit, offset, (nextOff) => { state.vectors.offset = nextOff; loadVectors(); });
+    }
+    $("btn-vec-filter").onclick = () => {
+      state.vectors.collection = $("vec-coll-filter").value;
+      state.vectors.userId = $("vec-user-filter").value.trim();
+      state.vectors.offset = 0;
+      loadVectors();
+    };
+    $("btn-vec-reset").onclick = () => {
+      $("vec-coll-filter").value = ""; $("vec-user-filter").value = "";
+      state.vectors.collection = ""; state.vectors.userId = ""; state.vectors.offset = 0;
+      loadVectors();
+    };
+
+    async function loadMemories() {
+      const { scopeType, confirmationState, userId, limit, offset } = state.memories;
+      const preview = $("toggle-preview").checked;
+      const data = await apiFetch(
+        `/v1/admin/memories?scopeType=${encodeURIComponent(scopeType)}&confirmationState=${encodeURIComponent(confirmationState)}&userId=${encodeURIComponent(userId)}&includePreview=${preview}&limit=${limit}&offset=${offset}`
+      );
+      state.memories.data = data;
+
+      $("mem-breakdown").innerHTML = (data.breakdown || []).map((b) =>
+        `<span class="pill muted">${esc(b.scopeType)} · ${esc(b.memoryType)} · ${esc(b.confirmationState)} (${esc(b.lifecycleState)}): <strong>${b.count}</strong></span>`
+      ).join("");
+      $("mem-summary").textContent = `命中 ${data.total} 条记忆账本记录`;
+
+      const tbody = $("mem-tbody");
+      if (!data.items.length) {
+        tbody.innerHTML = `<tr><td colspan="7" class="empty-row">当前条件下暂无记忆记录</td></tr>`;
+      } else {
+        tbody.innerHTML = data.items.map((m, idx) => `
+          <tr class="row-click" data-midx="${idx}">
+            <td><strong>${esc(m.scopeType)}</strong> / ${esc(m.memoryType)}<div class="sub mono">${shortId(m.id)} · v${m.version}</div></td>
+            <td>${statusPill(m.confirmationState)} ${statusPill(m.lifecycleState)}</td>
+            <td><strong>${esc(m.ownerName || m.ownerEmail || shortId(m.ownerId))}</strong><div class="sub">${esc(m.ownerEmail || "")}</div></td>
+            <td class="num">${m.confidence ?? "—"}</td>
+            <td class="num">${m.charLen}</td>
+            <td class="wrap-cell">${m.contentPreview ? esc(m.contentPreview) : (m.contextTag ? `<span class="pill">${esc(m.contextTag)}</span>` : '<span class="sub">（已隐藏原文）</span>')}</td>
+            <td>${esc(m.updatedAtCst)}</td>
+          </tr>
+        `).join("");
+        tbody.querySelectorAll("tr.row-click").forEach((tr) => {
+          tr.onclick = () => {
+            const m = data.items[Number(tr.dataset.midx)];
+            openDrawer(
+              "长期记忆账本详情",
+              `${m.scopeType} / ${m.memoryType} · ${m.id}`,
+              kvHtml([
+                ["Memory ID", `<span class="mono">${esc(m.id)}</span>`],
+                ["作用域 / 类型", `${esc(m.scopeType)} / ${esc(m.memoryType)}`],
+                ["确认态 / 生命周期", `${esc(m.confirmationState)} / ${esc(m.lifecycleState)}`],
+                ["所属用户", `${esc(m.ownerName || "—")} (${esc(m.ownerEmail || m.ownerId)})`],
+                ["关联空间 ID", `<span class="mono">${esc(m.relationshipId || "无（个人域）")}</span>`],
+                ["置信度 / 版本", `${m.confidence ?? "—"} / v${m.version}`],
+                ["标签 / 字数", `${esc(m.contextTag || "无")} · ${m.charLen} 字`],
+                ["创建时间 / 更新时间", `${esc(m.createdAtCst)} / ${esc(m.updatedAtCst)}`],
+              ]) +
+              (m.contentPreview ? `<h4 style="margin:14px 0 4px">调试内容摘要（前 160 字）</h4><pre class="log">${esc(m.contentPreview)}</pre>` : "")
+            );
+          };
+        });
+      }
+      renderPager("mem-pager", data.total, limit, offset, (nextOff) => { state.memories.offset = nextOff; loadMemories(); });
+    }
+    $("btn-mem-filter").onclick = () => {
+      state.memories.scopeType = $("mem-scope-filter").value;
+      state.memories.confirmationState = $("mem-confirm-filter").value;
+      state.memories.userId = $("mem-user-filter").value.trim();
+      state.memories.offset = 0;
+      loadMemories();
+    };
+    $("btn-mem-reset").onclick = () => {
+      $("mem-scope-filter").value = ""; $("mem-confirm-filter").value = ""; $("mem-user-filter").value = "";
+      state.memories.scopeType = ""; state.memories.confirmationState = ""; state.memories.userId = ""; state.memories.offset = 0;
+      loadMemories();
+    };
+
+    // ---------- JOBS TAB ----------
+    async function loadJobs() {
+      const data = await apiFetch("/v1/admin/jobs?limit=50");
+      state.jobs = data;
+      const rTbody = $("review-jobs-tbody");
+      rTbody.innerHTML = data.reviewJobs.length
+        ? data.reviewJobs.map((j) => `
+            <tr>
+              <td>${esc(j.ownerEmail || "—")}</td>
+              <td><span class="pill muted">${esc(j.scope)}</span></td>
+              <td>${statusPill(j.status)}</td>
+              <td class="num">${j.attempts}</td>
+              <td class="sub">${esc((j.periodStartCst || "").slice(0, 10))} ~ ${esc((j.periodEndCst || "").slice(0, 10))}</td>
+              <td>${j.errorCode ? `<span class="pill err">${esc(j.errorCode)}</span>` : "—"}</td>
+              <td>${esc(j.createdAtCst)}</td>
+            </tr>
+          `).join("")
+        : `<tr><td colspan="7" class="empty-row">暂无回顾任务</td></tr>`;
+
+      const aTbody = $("advice-jobs-tbody");
+      aTbody.innerHTML = data.adviceJobs.length
+        ? data.adviceJobs.map((j) => `<tr><td>${esc(j.targetEmail || shortId(j.relationshipId))}</td><td>${statusPill(j.status)}</td><td>${esc(j.createdAtCst)}</td></tr>`).join("")
+        : `<tr><td colspan="3" class="empty-row">暂无建议队列任务</td></tr>`;
+
+      const dTbody = $("deletion-tbody");
+      dTbody.innerHTML = data.deletionRequests.length
+        ? data.deletionRequests.map((d) => `<tr><td>${esc(d.email || shortId(d.userId))}</td><td>${esc(d.requestedAtCst)}</td><td>${esc(d.scheduledAtCst)}</td></tr>`).join("")
+        : `<tr><td colspan="3" class="empty-row">当前没有处于注销冷静期的账号</td></tr>`;
+    }
+
+    $("btn-run-workers").onclick = async () => {
+      const tasks = Array.from(document.querySelectorAll(".wk-task:checked")).map((c) => c.value);
+      if (!tasks.length) return alert("请至少勾选一个后台任务");
+      const dryRun = $("wk-dry").checked;
+      if (!dryRun && !confirm(`确认执行真实巡检（${tasks.join(", ")}）？将遵守冷却与谷价门禁。`)) return;
+      const btn = $("btn-run-workers");
       btn.disabled = true;
       $("worker-output").classList.remove("hidden");
-      $("worker-output").textContent = dryRun ? "正在执行干跑巡检（不写数据、不调模型）…" : "正在触发一轮后台巡检…";
+      $("worker-output").textContent = "正在执行…";
       try {
-        const res = await fetch("/v1/admin/workers/run", {
+        const res = await apiFetch("/v1/admin/workers/run", {
           method: "POST",
-          headers: { "Content-Type": "application/json", "X-Admin-Secret": getSecret() },
-          body: JSON.stringify({ tasks: ["memory", "recap", "advice", "mango_care"], dryRun, force: false }),
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tasks, dryRun, force: false }),
         });
-        const data = await res.json();
-        $("worker-output").textContent = JSON.stringify(data, null, 2);
-        await loadOverview(false);
+        $("worker-output").textContent = JSON.stringify(res, null, 2);
+        await loadJobs();
       } catch (e) {
-        $("worker-output").textContent = "触发失败: " + e.message;
+        $("worker-output").textContent = "执行失败: " + e.message;
       } finally {
         btn.disabled = false;
       }
+    };
+
+    // ---------- SYSTEM & BACKUPS TAB ----------
+    function renderSystemTab(data) {
+      const files = (data.system?.backups?.files) || [];
+      $("backups-tbody").innerHTML = files.length
+        ? files.map((f) => `
+            <tr>
+              <td class="mono">${esc(f.filename)}</td>
+              <td class="num">${f.sizeKb} KB</td>
+              <td>${esc(f.createdAtCst)}</td>
+              <td class="num">${f.ageHours}h</td>
+              <td>${f.stale ? '<span class="pill warn">较旧</span>' : '<span class="pill ok">最新有效</span>'}</td>
+            </tr>
+          `).join("")
+        : `<tr><td colspan="5" class="empty-row">未检测到备份文件</td></tr>`;
+
+      const tables = (data.database?.tables) || [];
+      $("tables-tbody").innerHTML = tables.length
+        ? tables.map((t) => `
+            <tr>
+              <td class="mono">${esc(t.schema)}.${esc(t.name)}</td>
+              <td class="num">${t.liveRows}</td>
+              <td class="num">${t.deadRows}</td>
+              <td class="num"><strong>${t.sizeKb} KB</strong></td>
+              <td class="sub">${esc(t.lastAutovacuumCst || "—")}</td>
+            </tr>
+          `).join("")
+        : `<tr><td colspan="5" class="empty-row">暂无表空间数据</td></tr>`;
     }
 
+    // ---------- SHARED PAGER ----------
+    function renderPager(elId, total, limit, offset, onPage) {
+      const el = $(elId);
+      const from = total === 0 ? 0 : offset + 1;
+      const to = Math.min(total, offset + limit);
+      el.innerHTML = `
+        <span>显示第 ${from} – ${to} 条 / 共 ${total} 条</span>
+        <span class="toolbar">
+          <button id="${elId}-prev" ${offset <= 0 ? "disabled" : ""}>上一页</button>
+          <button id="${elId}-next" ${offset + limit >= total ? "disabled" : ""}>下一页</button>
+        </span>
+      `;
+      $(elId + "-prev").onclick = () => onPage(Math.max(0, offset - limit));
+      $(elId + "-next").onclick = () => onPage(offset + limit);
+    }
+
+    // ---------- AUTH & AUTO-REFRESH ----------
     $("auth-form").onsubmit = async (e) => {
       e.preventDefault();
       const val = $("secret-input").value.trim();
       if (!val) return;
       sessionStorage.setItem(SECRET_KEY, val);
       $("secret-input").value = "";
-      await loadOverview(false);
+      await refreshActiveTab(false);
     };
-    $("btn-refresh").onclick = () => loadOverview(false);
+    $("btn-refresh").onclick = () => refreshActiveTab(false);
     $("btn-balance").onclick = () => loadOverview(true);
     $("btn-logout").onclick = () => { sessionStorage.removeItem(SECRET_KEY); showAuth(); };
-    $("btn-dry-run").onclick = () => triggerWorkers(true);
-    $("btn-run-now").onclick = () => {
-      if (confirm("确认立即执行一轮后台巡检（遵守所有冷却与谷价门禁）？")) triggerWorkers(false);
-    };
 
-    if (getSecret()) loadOverview(false);
-    setInterval(() => { if (getSecret() && !$("dash-view").classList.contains("hidden")) loadOverview(false); }, 60000);
+    window.addEventListener("resize", () => {
+      if (state.tab === "overview" && state.overview?.database?.trend7d) {
+        renderTrendChart(state.overview.database.trend7d);
+      }
+    });
+
+    if (getSecret()) refreshActiveTab(false);
+    setInterval(() => { if (getSecret() && !$("app-shell").classList.contains("hidden")) refreshActiveTab(false); }, 60000);
   </script>
 </body>
 </html>

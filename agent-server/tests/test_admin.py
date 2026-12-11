@@ -89,6 +89,21 @@ def test_admin_workers_run_requires_secret_and_dispatches():
         assert "memory" in data["results"]
 
 
+def test_admin_drilldown_endpoints_require_secret_and_handle_no_db():
+    with _make_client(admin_secret="secret-drill") as client:
+        for path in [
+            "/v1/admin/users",
+            "/v1/admin/spaces",
+            "/v1/admin/vectors",
+            "/v1/admin/memories",
+            "/v1/admin/jobs",
+        ]:
+            assert client.get(path).status_code == 401
+            ok = client.get(path, headers={"X-Admin-Secret": "secret-drill"})
+            assert ok.status_code == 200
+            assert ok.json()["connected"] is False
+
+
 def test_inspect_backups_picks_latest_gz_file(tmp_path: Path):
     f1 = tmp_path / "zhijian-pg-20261209T033000Z.sql.gz"
     f2 = tmp_path / "zhijian-pg-20261210T033000Z.sql.gz"

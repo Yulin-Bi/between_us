@@ -1,8 +1,7 @@
-"""Zero-PII operational monitoring service for 知间（Between Us）admin dashboard.
+"""Operational monitoring & drill-down inspection service for 知间（Between Us）admin dashboard.
 
-Strictly enforces privacy boundaries:
-- Queries ONLY aggregate counts, status histograms, timestamps, DB sizes, and error codes.
-- NEVER queries or returns user emails, nicknames, private notes, memos, chats, or memory texts.
+Design inspired by PocketBase Admin UI (master-detail tables & slide-over drawers),
+Beszel (lightweight resource & container/DB gauges), and Umami (multi-range axis charts).
 """
 
 from __future__ import annotations
@@ -34,6 +33,14 @@ def _normalize_async_db_url(raw_url: str) -> str:
     if url.startswith("postgresql://") and "+asyncpg" not in url:
         return "postgresql+asyncpg://" + url[len("postgresql://") :]
     return url
+
+
+def _fmt_cst(ts: datetime | None) -> str | None:
+    if ts is None:
+        return None
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    return ts.astimezone(BEIJING_TZ).strftime("%Y-%m-%d %H:%M CST")
 
 
 def _read_linux_meminfo() -> dict[str, Any] | None:
@@ -82,7 +89,7 @@ def _read_loadavg() -> list[float] | None:
 def _inspect_backups(backup_dir: str) -> dict[str, Any]:
     path = Path(backup_dir)
     if not path.exists() or not path.is_dir():
-        return {"available": False, "count": 0, "latest": None}
+        return {"available": False, "count": 0, "latest": None, "files": []}
 
     files = sorted(
         path.glob("zhijian-pg-*.sql.gz"),
@@ -90,27 +97,34 @@ def _inspect_backups(backup_dir: str) -> dict[str, Any]:
         reverse=True,
     )
     if not files:
-        return {"available": True, "count": 0, "latest": None}
+        return {"available": True, "count": 0, "latest": None, "files": []}
 
-    latest = files[0]
-    st = latest.stat()
-    mtime_dt = datetime.fromtimestamp(st.st_mtime, tz=timezone.utc)
-    age_hours = round((datetime.now(timezone.utc) - mtime_dt).total_seconds() / 3600, 1)
+    now_utc = datetime.now(timezone.utc)
+    items: list[dict[str, Any]] = []
+    for f in files[:20]:
+        st = f.stat()
+        mtime_dt = datetime.fromtimestamp(st.st_mtime, tz=timezone.utc)
+        age_hours = round((now_utc - mtime_dt).total_seconds() / 3600, 1)
+        items.append(
+            {
+                "filename": f.name,
+                "sizeKb": round(st.st_size / 1024, 1),
+                "createdAtCst": mtime_dt.astimezone(BEIJING_TZ).strftime("%Y-%m-%d %H:%M:%S CST"),
+                "ageHours": age_hours,
+                "stale": age_hours > 30,
+            }
+        )
+
     return {
         "available": True,
         "count": len(files),
-        "latest": {
-            "filename": latest.name,
-            "sizeKb": round(st.st_size / 1024, 1),
-            "createdAtCst": mtime_dt.astimezone(BEIJING_TZ).strftime("%Y-%m-%d %H:%M:%S CST"),
-            "ageHours": age_hours,
-            "stale": age_hours > 30,
-        },
+        "latest": items[0],
+        "files": items,
     }
 
 
 class AdminMonitorService:
-    """Collects non-PII infrastructure, aggregate business, worker, and balance metrics."""
+    """Collects infrastructure, aggregate business, drill-down, worker, and balance metrics."""
 
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
@@ -125,8 +139,8 @@ class AdminMonitorService:
         if self._engine is None:
             self._engine = create_async_engine(
                 _normalize_async_db_url(self._settings.database_url),
-                pool_size=2,
-                max_overflow=2,
+                pool_size=3,
+                max_overflow=3,
                 pool_pre_ping=True,
             )
         return self._engine
@@ -238,14 +252,16 @@ class AdminMonitorService:
         self._balance_cached_at = now
         return result
 
-    async def collect_database_metrics(self) -> dict[str, Any]:
+    async def collect_database_metrics(self, *, days: int = 7) -> dict[str, Any]:
         engine = self._get_engine()
         if engine is None:
             return {"connected": False, "error": "DATABASE_URL 未配置"}
 
+        safe_days = days if days in (7, 14, 30) else 7
+        lookback = safe_days - 1
+
         try:
             async with engine.connect() as conn:
-                # 1. PostgreSQL health & size
                 db_row = (
                     await conn.execute(
                         text(
@@ -259,7 +275,6 @@ class AdminMonitorService:
                     )
                 ).mappings().one()
 
-                # 2. Aggregate business counts (ZERO PII / ZERO user content)
                 biz_row = (
                     await conn.execute(
                         text(
@@ -314,7 +329,6 @@ class AdminMonitorService:
                     )
                 ).mappings().one()
 
-                # 3. Job queues & worker state
                 review_jobs = (
                     await conn.execute(
                         text("SELECT status, count(*) AS cnt FROM public.review_jobs GROUP BY status")
@@ -357,37 +371,52 @@ class AdminMonitorService:
                     )
                 ).mappings().one()
 
-                # 4. 7-day Beijing-time daily activity trend (pure date counts)
                 trend_rows = (
                     await conn.execute(
                         text(
                             """
                             WITH days AS (
                               SELECT generate_series(
-                                (now() AT TIME ZONE 'Asia/Shanghai')::date - interval '6 days',
+                                (now() AT TIME ZONE 'Asia/Shanghai')::date - (:lookback * interval '1 day'),
                                 (now() AT TIME ZONE 'Asia/Shanghai')::date,
                                 interval '1 day'
                               )::date AS day
                             )
                             SELECT
                               to_char(d.day, 'MM-DD') AS label,
+                              to_char(d.day, 'YYYY-MM-DD') AS full_date,
                               coalesce((SELECT count(*) FROM public.agent_messages m WHERE (m.created_at AT TIME ZONE 'Asia/Shanghai')::date = d.day), 0) AS messages,
                               coalesce((SELECT count(*) FROM public.private_notes n WHERE (n.created_at AT TIME ZONE 'Asia/Shanghai')::date = d.day), 0) AS notes,
                               coalesce((SELECT count(*) FROM public.personal_items i WHERE (i.created_at AT TIME ZONE 'Asia/Shanghai')::date = d.day), 0) AS items,
-                              coalesce((SELECT count(*) FROM public.relationship_wish_cards c WHERE (c.created_at AT TIME ZONE 'Asia/Shanghai')::date = d.day), 0) AS cards
+                              coalesce((SELECT count(*) FROM public.relationship_wish_cards c WHERE (c.created_at AT TIME ZONE 'Asia/Shanghai')::date = d.day), 0) AS cards,
+                              coalesce((SELECT count(*) FROM auth.users u WHERE (u.created_at AT TIME ZONE 'Asia/Shanghai')::date = d.day), 0) AS signups
                             FROM days d
                             ORDER BY d.day ASC
+                            """
+                        ),
+                        {"lookback": lookback},
+                    )
+                ).mappings().all()
+
+                table_rows = (
+                    await conn.execute(
+                        text(
+                            """
+                            SELECT
+                              schemaname AS schema_name,
+                              relname AS table_name,
+                              n_live_tup AS live_rows,
+                              n_dead_tup AS dead_rows,
+                              pg_total_relation_size(relid) AS total_bytes,
+                              last_autovacuum
+                            FROM pg_stat_user_tables
+                            WHERE schemaname IN ('public', 'private', 'auth')
+                            ORDER BY pg_total_relation_size(relid) DESC
+                            LIMIT 25
                             """
                         )
                     )
                 ).mappings().all()
-
-            def _fmt_cst(ts: datetime | None) -> str | None:
-                if ts is None:
-                    return None
-                if ts.tzinfo is None:
-                    ts = ts.replace(tzinfo=timezone.utc)
-                return ts.astimezone(BEIJING_TZ).strftime("%Y-%m-%d %H:%M CST")
 
             return {
                 "connected": True,
@@ -459,27 +488,634 @@ class AdminMonitorService:
                         "latestMangoEvalCst": _fmt_cst(worker_state_row["latest_mango_eval_at"]),
                     },
                 },
+                "trendDays": safe_days,
                 "trend7d": [
                     {
                         "label": str(r["label"]),
+                        "fullDate": str(r["full_date"]),
                         "messages": int(r["messages"]),
                         "notes": int(r["notes"]),
                         "items": int(r["items"]),
                         "cards": int(r["cards"]),
+                        "signups": int(r["signups"]),
                     }
                     for r in trend_rows
+                ],
+                "tables": [
+                    {
+                        "schema": str(r["schema_name"]),
+                        "name": str(r["table_name"]),
+                        "liveRows": int(r["live_rows"]),
+                        "deadRows": int(r["dead_rows"]),
+                        "sizeKb": round(int(r["total_bytes"]) / 1024, 1),
+                        "lastAutovacuumCst": _fmt_cst(r["last_autovacuum"]),
+                    }
+                    for r in table_rows
                 ],
             }
         except Exception as exc:
             logger.warning("Admin database metrics query failed: %s", exc)
             return {"connected": False, "error": f"{type(exc).__name__}: {exc}"}
 
-    async def build_overview(self, *, force_refresh_balance: bool = False) -> dict[str, Any]:
+    async def list_users(
+        self,
+        *,
+        q: str = "",
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        engine = self._get_engine()
+        if engine is None:
+            return {"connected": False, "total": 0, "items": []}
+
+        safe_limit = max(1, min(limit, 100))
+        safe_offset = max(0, offset)
+        pattern = f"%{q.strip()}%"
+
+        async with engine.connect() as conn:
+            total = int(
+                (
+                    await conn.execute(
+                        text(
+                            """
+                            SELECT count(*)
+                            FROM auth.users u
+                            LEFT JOIN public.profiles p ON p.id = u.id
+                            WHERE (:q = '' OR coalesce(u.email, '') ILIKE :pattern OR coalesce(p.display_name, '') ILIKE :pattern OR u.id::text ILIKE :pattern)
+                            """
+                        ),
+                        {"q": q.strip(), "pattern": pattern},
+                    )
+                ).scalar_one()
+            )
+            rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT
+                          u.id::text AS id,
+                          coalesce(u.email, '') AS email,
+                          coalesce(p.display_name, '') AS nickname,
+                          (u.confirmed_at IS NOT NULL) AS confirmed,
+                          u.created_at,
+                          u.last_sign_in_at,
+                          dr.scheduled_at AS deletion_scheduled_at,
+                          ws.last_memory_consolidated_at,
+                          ws.last_mango_evaluated_at,
+                          (SELECT count(*) FROM public.relationship_members rm WHERE rm.user_id = u.id) AS space_count,
+                          (SELECT count(*) FROM public.agent_messages am JOIN public.agent_threads at ON at.id = am.thread_id WHERE at.owner_id = u.id) AS message_count,
+                          (SELECT count(*) FROM public.private_notes pn WHERE pn.owner_id = u.id) AS note_count,
+                          (SELECT count(*) FROM public.personal_items pi WHERE pi.owner_id = u.id) AS item_count,
+                          (SELECT count(*) FROM public.personal_reviews pr WHERE pr.owner_id = u.id) AS review_count,
+                          (SELECT count(*) FROM private.memory_units mu WHERE mu.owner_id = u.id AND mu.lifecycle_state = 'active') AS memory_count,
+                          (SELECT count(*) FROM private.openjiuwen_memory_vectors mv WHERE mv.user_id = u.id::text) AS vector_count,
+                          coalesce((
+                            SELECT json_agg(json_build_object('scope', ap.scope, 'enabled', ap.enabled, 'autoEnabled', ap.auto_enabled, 'nextRunAt', ap.next_run_at))
+                            FROM public.ai_permissions ap WHERE ap.owner_id = u.id
+                          ), '[]'::json) AS ai_permissions
+                        FROM auth.users u
+                        LEFT JOIN public.profiles p ON p.id = u.id
+                        LEFT JOIN public.deletion_requests dr ON dr.user_id = u.id
+                        LEFT JOIN private.user_worker_state ws ON ws.user_id = u.id
+                        WHERE (:q = '' OR coalesce(u.email, '') ILIKE :pattern OR coalesce(p.display_name, '') ILIKE :pattern OR u.id::text ILIKE :pattern)
+                        ORDER BY u.created_at DESC
+                        LIMIT :limit OFFSET :offset
+                        """
+                    ),
+                    {"q": q.strip(), "pattern": pattern, "limit": safe_limit, "offset": safe_offset},
+                )
+            ).mappings().all()
+
+        return {
+            "connected": True,
+            "total": total,
+            "limit": safe_limit,
+            "offset": safe_offset,
+            "items": [
+                {
+                    "id": r["id"],
+                    "email": r["email"],
+                    "nickname": r["nickname"] or "未设置昵称",
+                    "confirmed": bool(r["confirmed"]),
+                    "createdAtCst": _fmt_cst(r["created_at"]),
+                    "lastSignInCst": _fmt_cst(r["last_sign_in_at"]),
+                    "deletionScheduledCst": _fmt_cst(r["deletion_scheduled_at"]),
+                    "lastConsolidatedCst": _fmt_cst(r["last_memory_consolidated_at"]),
+                    "lastMangoEvalCst": _fmt_cst(r["last_mango_evaluated_at"]),
+                    "counts": {
+                        "spaces": int(r["space_count"]),
+                        "messages": int(r["message_count"]),
+                        "notes": int(r["note_count"]),
+                        "items": int(r["item_count"]),
+                        "reviews": int(r["review_count"]),
+                        "memories": int(r["memory_count"]),
+                        "vectors": int(r["vector_count"]),
+                    },
+                    "aiPermissions": r["ai_permissions"] if isinstance(r["ai_permissions"], list) else [],
+                }
+                for r in rows
+            ],
+        }
+
+    async def list_spaces(
+        self,
+        *,
+        kind: str = "all",
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        engine = self._get_engine()
+        if engine is None:
+            return {"connected": False, "total": 0, "items": []}
+
+        safe_limit = max(1, min(limit, 100))
+        safe_offset = max(0, offset)
+        safe_kind = kind if kind in ("all", "two_person", "companion") else "all"
+
+        async with engine.connect() as conn:
+            total = int(
+                (
+                    await conn.execute(
+                        text(
+                            """
+                            SELECT count(*) FROM public.relationships r
+                            WHERE (:kind = 'all')
+                               OR (:kind = 'companion' AND coalesce(r.is_companion, false) = true)
+                               OR (:kind = 'two_person' AND coalesce(r.is_companion, false) = false)
+                            """
+                        ),
+                        {"kind": safe_kind},
+                    )
+                ).scalar_one()
+            )
+            rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT
+                          r.id::text AS id,
+                          r.name,
+                          r.type,
+                          coalesce(r.is_companion, false) AS is_companion,
+                          r.status,
+                          r.created_at,
+                          coalesce((
+                            SELECT json_agg(json_build_object(
+                              'id', rm.user_id::text,
+                              'email', coalesce(u.email, ''),
+                              'nickname', coalesce(p.display_name, '')
+                            ) ORDER BY rm.joined_at ASC)
+                            FROM public.relationship_members rm
+                            LEFT JOIN auth.users u ON u.id = rm.user_id
+                            LEFT JOIN public.profiles p ON p.id = rm.user_id
+                            WHERE rm.relationship_id = r.id
+                          ), '[]'::json) AS members,
+                          (SELECT count(*) FROM public.agent_messages am JOIN public.agent_threads at ON at.id = am.thread_id WHERE at.relationship_id = r.id) AS message_count,
+                          (SELECT count(*) FROM public.relationship_wish_cards wc WHERE wc.relationship_id = r.id) AS card_count,
+                          (SELECT count(*) FROM public.negotiations n WHERE n.relationship_id = r.id) AS negotiation_count,
+                          (SELECT count(*) FROM private.memory_units mu WHERE mu.relationship_id = r.id AND mu.lifecycle_state = 'active') AS shared_memory_count,
+                          (SELECT count(*) FROM public.relationship_advice ra WHERE ra.relationship_id = r.id) AS advice_count,
+                          (SELECT count(*) FROM private.ace_advice_playbooks ap WHERE ap.relationship_id = r.id) AS playbook_count
+                        FROM public.relationships r
+                        WHERE (:kind = 'all')
+                           OR (:kind = 'companion' AND coalesce(r.is_companion, false) = true)
+                           OR (:kind = 'two_person' AND coalesce(r.is_companion, false) = false)
+                        ORDER BY r.created_at DESC
+                        LIMIT :limit OFFSET :offset
+                        """
+                    ),
+                    {"kind": safe_kind, "limit": safe_limit, "offset": safe_offset},
+                )
+            ).mappings().all()
+
+        return {
+            "connected": True,
+            "total": total,
+            "limit": safe_limit,
+            "offset": safe_offset,
+            "items": [
+                {
+                    "id": r["id"],
+                    "name": r["name"],
+                    "type": r["type"],
+                    "isCompanion": bool(r["is_companion"]),
+                    "status": r["status"],
+                    "createdAtCst": _fmt_cst(r["created_at"]),
+                    "members": r["members"] if isinstance(r["members"], list) else [],
+                    "counts": {
+                        "messages": int(r["message_count"]),
+                        "cards": int(r["card_count"]),
+                        "negotiations": int(r["negotiation_count"]),
+                        "sharedMemories": int(r["shared_memory_count"]),
+                        "advice": int(r["advice_count"]),
+                        "playbooks": int(r["playbook_count"]),
+                    },
+                }
+                for r in rows
+            ],
+        }
+
+    async def list_vectors(
+        self,
+        *,
+        collection: str = "",
+        user_id: str = "",
+        include_preview: bool = False,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        engine = self._get_engine()
+        if engine is None:
+            return {"connected": False, "total": 0, "collections": [], "items": []}
+
+        safe_limit = max(1, min(limit, 100))
+        safe_offset = max(0, offset)
+        coll = collection.strip()
+        uid = user_id.strip()
+
+        async with engine.connect() as conn:
+            collections = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT collection_name, count(*) AS cnt
+                        FROM private.openjiuwen_memory_vectors
+                        GROUP BY collection_name
+                        ORDER BY cnt DESC, collection_name ASC
+                        """
+                    )
+                )
+            ).mappings().all()
+
+            total = int(
+                (
+                    await conn.execute(
+                        text(
+                            """
+                            SELECT count(*)
+                            FROM private.openjiuwen_memory_vectors v
+                            WHERE (:coll = '' OR v.collection_name = :coll)
+                              AND (:uid = '' OR v.user_id = :uid)
+                            """
+                        ),
+                        {"coll": coll, "uid": uid},
+                    )
+                ).scalar_one()
+            )
+
+            rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT
+                          v.collection_name,
+                          v.doc_id,
+                          v.scope_id,
+                          v.user_id,
+                          coalesce(u.email, '') AS user_email,
+                          coalesce(p.display_name, '') AS user_name,
+                          vector_dims(v.embedding) AS embedding_dim,
+                          v.salience,
+                          v.metadata,
+                          char_length(coalesce(v.content, '')) AS char_len,
+                          CASE WHEN :preview THEN left(coalesce(v.content, ''), 160) ELSE NULL END AS content_preview,
+                          v.last_accessed_at,
+                          v.created_at,
+                          v.updated_at
+                        FROM private.openjiuwen_memory_vectors v
+                        LEFT JOIN auth.users u ON u.id::text = v.user_id
+                        LEFT JOIN public.profiles p ON p.id::text = v.user_id
+                        WHERE (:coll = '' OR v.collection_name = :coll)
+                          AND (:uid = '' OR v.user_id = :uid)
+                        ORDER BY v.updated_at DESC
+                        LIMIT :limit OFFSET :offset
+                        """
+                    ),
+                    {
+                        "coll": coll,
+                        "uid": uid,
+                        "preview": include_preview,
+                        "limit": safe_limit,
+                        "offset": safe_offset,
+                    },
+                )
+            ).mappings().all()
+
+        return {
+            "connected": True,
+            "total": total,
+            "limit": safe_limit,
+            "offset": safe_offset,
+            "includePreview": include_preview,
+            "collections": [
+                {"name": str(c["collection_name"]), "count": int(c["cnt"])} for c in collections
+            ],
+            "items": [
+                {
+                    "collectionName": r["collection_name"],
+                    "docId": r["doc_id"],
+                    "scopeId": r["scope_id"],
+                    "userId": r["user_id"],
+                    "userEmail": r["user_email"],
+                    "userName": r["user_name"],
+                    "embeddingDim": int(r["embedding_dim"]) if r["embedding_dim"] is not None else 0,
+                    "salience": round(float(r["salience"]), 3) if r["salience"] is not None else None,
+                    "metadata": r["metadata"] if isinstance(r["metadata"], dict) else {},
+                    "charLen": int(r["char_len"]),
+                    "contentPreview": r["content_preview"],
+                    "lastAccessedAtCst": _fmt_cst(r["last_accessed_at"]),
+                    "createdAtCst": _fmt_cst(r["created_at"]),
+                    "updatedAtCst": _fmt_cst(r["updated_at"]),
+                }
+                for r in rows
+            ],
+        }
+
+    async def list_memories(
+        self,
+        *,
+        scope_type: str = "",
+        confirmation_state: str = "",
+        user_id: str = "",
+        include_preview: bool = False,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        engine = self._get_engine()
+        if engine is None:
+            return {"connected": False, "total": 0, "breakdown": [], "items": []}
+
+        safe_limit = max(1, min(limit, 100))
+        safe_offset = max(0, offset)
+        st = scope_type.strip()
+        cs = confirmation_state.strip()
+        uid = user_id.strip()
+
+        async with engine.connect() as conn:
+            breakdown = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT scope_type, memory_type, confirmation_state, lifecycle_state, count(*) AS cnt
+                        FROM private.memory_units
+                        GROUP BY scope_type, memory_type, confirmation_state, lifecycle_state
+                        ORDER BY cnt DESC
+                        """
+                    )
+                )
+            ).mappings().all()
+
+            total = int(
+                (
+                    await conn.execute(
+                        text(
+                            """
+                            SELECT count(*)
+                            FROM private.memory_units m
+                            WHERE (:st = '' OR m.scope_type = :st)
+                              AND (:cs = '' OR m.confirmation_state = :cs)
+                              AND (:uid = '' OR m.owner_id::text = :uid)
+                            """
+                        ),
+                        {"st": st, "cs": cs, "uid": uid},
+                    )
+                ).scalar_one()
+            )
+
+            rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT
+                          m.id::text AS id,
+                          m.scope_type,
+                          m.memory_type,
+                          m.confirmation_state,
+                          m.lifecycle_state,
+                          m.confidence,
+                          m.version,
+                          m.context_tag,
+                          m.owner_id::text AS owner_id,
+                          coalesce(u.email, '') AS owner_email,
+                          coalesce(p.display_name, '') AS owner_name,
+                          m.relationship_id::text AS relationship_id,
+                          char_length(coalesce(m.content, '')) AS char_len,
+                          CASE WHEN :preview THEN left(coalesce(m.content, ''), 160) ELSE NULL END AS content_preview,
+                          m.created_at,
+                          m.updated_at
+                        FROM private.memory_units m
+                        LEFT JOIN auth.users u ON u.id = m.owner_id
+                        LEFT JOIN public.profiles p ON p.id = m.owner_id
+                        WHERE (:st = '' OR m.scope_type = :st)
+                          AND (:cs = '' OR m.confirmation_state = :cs)
+                          AND (:uid = '' OR m.owner_id::text = :uid)
+                        ORDER BY m.updated_at DESC
+                        LIMIT :limit OFFSET :offset
+                        """
+                    ),
+                    {
+                        "st": st,
+                        "cs": cs,
+                        "uid": uid,
+                        "preview": include_preview,
+                        "limit": safe_limit,
+                        "offset": safe_offset,
+                    },
+                )
+            ).mappings().all()
+
+        return {
+            "connected": True,
+            "total": total,
+            "limit": safe_limit,
+            "offset": safe_offset,
+            "includePreview": include_preview,
+            "breakdown": [
+                {
+                    "scopeType": r["scope_type"],
+                    "memoryType": r["memory_type"],
+                    "confirmationState": r["confirmation_state"],
+                    "lifecycleState": r["lifecycle_state"],
+                    "count": int(r["cnt"]),
+                }
+                for r in breakdown
+            ],
+            "items": [
+                {
+                    "id": r["id"],
+                    "scopeType": r["scope_type"],
+                    "memoryType": r["memory_type"],
+                    "confirmationState": r["confirmation_state"],
+                    "lifecycleState": r["lifecycle_state"],
+                    "confidence": round(float(r["confidence"]), 2) if r["confidence"] is not None else None,
+                    "version": int(r["version"]) if r["version"] is not None else 1,
+                    "contextTag": r["context_tag"],
+                    "ownerId": r["owner_id"],
+                    "ownerEmail": r["owner_email"],
+                    "ownerName": r["owner_name"],
+                    "relationshipId": r["relationship_id"],
+                    "charLen": int(r["char_len"]),
+                    "contentPreview": r["content_preview"],
+                    "createdAtCst": _fmt_cst(r["created_at"]),
+                    "updatedAtCst": _fmt_cst(r["updated_at"]),
+                }
+                for r in rows
+            ],
+        }
+
+    async def list_jobs(self, *, limit: int = 50) -> dict[str, Any]:
+        engine = self._get_engine()
+        if engine is None:
+            return {
+                "connected": False,
+                "reviewJobs": [],
+                "adviceJobs": [],
+                "memoryBatches": [],
+                "deletionRequests": [],
+            }
+
+        safe_limit = max(1, min(limit, 100))
+        async with engine.connect() as conn:
+            review_rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT
+                          j.id::text AS id,
+                          coalesce(u.email, '') AS owner_email,
+                          j.scope,
+                          j.status,
+                          j.attempts,
+                          j.error_code,
+                          j.period_start,
+                          j.period_end,
+                          j.created_at
+                        FROM public.review_jobs j
+                        LEFT JOIN auth.users u ON u.id = j.owner_id
+                        ORDER BY j.created_at DESC
+                        LIMIT :limit
+                        """
+                    ),
+                    {"limit": safe_limit},
+                )
+            ).mappings().all()
+
+            advice_rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT
+                          j.id::text AS id,
+                          j.relationship_id::text AS relationship_id,
+                          coalesce(u.email, '') AS target_email,
+                          j.status,
+                          j.created_at
+                        FROM private.advice_jobs j
+                        LEFT JOIN auth.users u ON u.id = j.target_id
+                        ORDER BY j.created_at DESC
+                        LIMIT :limit
+                        """
+                    ),
+                    {"limit": safe_limit},
+                )
+            ).mappings().all()
+
+            batch_rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT
+                          event_id::text AS id,
+                          scope_key,
+                          status,
+                          window_end,
+                          created_at
+                        FROM private.memory_daily_batches
+                        ORDER BY created_at DESC
+                        LIMIT :limit
+                        """
+                    ),
+                    {"limit": safe_limit},
+                )
+            ).mappings().all()
+
+            del_rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT
+                          d.user_id::text AS user_id,
+                          coalesce(u.email, '') AS email,
+                          d.requested_at,
+                          d.scheduled_at
+                        FROM public.deletion_requests d
+                        LEFT JOIN auth.users u ON u.id = d.user_id
+                        ORDER BY d.scheduled_at ASC
+                        LIMIT :limit
+                        """
+                    ),
+                    {"limit": safe_limit},
+                )
+            ).mappings().all()
+
+        return {
+            "connected": True,
+            "reviewJobs": [
+                {
+                    "id": r["id"],
+                    "ownerEmail": r["owner_email"],
+                    "scope": r["scope"],
+                    "status": r["status"],
+                    "attempts": int(r["attempts"] or 0),
+                    "errorCode": r["error_code"],
+                    "periodStartCst": _fmt_cst(r["period_start"]),
+                    "periodEndCst": _fmt_cst(r["period_end"]),
+                    "createdAtCst": _fmt_cst(r["created_at"]),
+                }
+                for r in review_rows
+            ],
+            "adviceJobs": [
+                {
+                    "id": r["id"],
+                    "relationshipId": r["relationship_id"],
+                    "targetEmail": r["target_email"],
+                    "status": r["status"],
+                    "createdAtCst": _fmt_cst(r["created_at"]),
+                }
+                for r in advice_rows
+            ],
+            "memoryBatches": [
+                {
+                    "id": r["id"],
+                    "scopeKey": r["scope_key"],
+                    "status": r["status"],
+                    "windowEndCst": _fmt_cst(r["window_end"]),
+                    "createdAtCst": _fmt_cst(r["created_at"]),
+                }
+                for r in batch_rows
+            ],
+            "deletionRequests": [
+                {
+                    "userId": r["user_id"],
+                    "email": r["email"],
+                    "requestedAtCst": _fmt_cst(r["requested_at"]),
+                    "scheduledAtCst": _fmt_cst(r["scheduled_at"]),
+                }
+                for r in del_rows
+            ],
+        }
+
+    async def build_overview(
+        self,
+        *,
+        days: int = 7,
+        force_refresh_balance: bool = False,
+    ) -> dict[str, Any]:
         system = self.collect_system()
-        db_metrics = await self.collect_database_metrics()
+        db_metrics = await self.collect_database_metrics(days=days)
         providers = await self.fetch_provider_status(force_refresh=force_refresh_balance)
         return {
-            "privacyNotice": "零原文监控模式：仅统计聚合计数、任务状态与资源水位，不读取任何用户私人文本。",
+            "privacyNotice": "默认零原文监控：业务列表仅显示元数据、统计数与向量维度；向量/记忆摘要需显式开启「开发调试预览」。",
             "system": system,
             "providers": providers,
             "scheduler": {
