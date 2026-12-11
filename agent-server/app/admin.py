@@ -23,6 +23,7 @@ from app.config import Settings
 logger = logging.getLogger(__name__)
 
 BEIJING_TZ = timezone(timedelta(hours=8))
+_SYSTEM_BOT_USER_ID = "00000000-0000-4000-8000-0000000000a1"
 _BALANCE_CACHE_TTL_SECONDS = 300.0
 
 
@@ -280,10 +281,10 @@ class AdminMonitorService:
                         text(
                             """
                             SELECT
-                              (SELECT count(*) FROM auth.users) AS users_total,
-                              (SELECT count(*) FROM auth.users WHERE confirmed_at IS NOT NULL) AS users_confirmed,
-                              (SELECT count(*) FROM auth.users WHERE created_at >= now() - interval '7 days') AS users_7d,
-                              (SELECT count(*) FROM auth.users WHERE created_at >= now() - interval '24 hours') AS users_24h,
+                              (SELECT count(*) FROM auth.users WHERE id <> '00000000-0000-4000-8000-0000000000a1') AS users_total,
+                              (SELECT count(*) FROM auth.users WHERE id <> '00000000-0000-4000-8000-0000000000a1' AND confirmed_at IS NOT NULL) AS users_confirmed,
+                              (SELECT count(*) FROM auth.users WHERE id <> '00000000-0000-4000-8000-0000000000a1' AND created_at >= now() - interval '7 days') AS users_7d,
+                              (SELECT count(*) FROM auth.users WHERE id <> '00000000-0000-4000-8000-0000000000a1' AND created_at >= now() - interval '24 hours') AS users_24h,
                               (SELECT count(*) FROM public.deletion_requests) AS deletion_pending,
 
                               (SELECT count(*) FROM public.relationships) AS spaces_total,
@@ -389,7 +390,7 @@ class AdminMonitorService:
                               coalesce((SELECT count(*) FROM public.private_notes n WHERE (n.created_at AT TIME ZONE 'Asia/Shanghai')::date = d.day), 0) AS notes,
                               coalesce((SELECT count(*) FROM public.personal_items i WHERE (i.created_at AT TIME ZONE 'Asia/Shanghai')::date = d.day), 0) AS items,
                               coalesce((SELECT count(*) FROM public.relationship_wish_cards c WHERE (c.created_at AT TIME ZONE 'Asia/Shanghai')::date = d.day), 0) AS cards,
-                              coalesce((SELECT count(*) FROM auth.users u WHERE (u.created_at AT TIME ZONE 'Asia/Shanghai')::date = d.day), 0) AS signups
+                              coalesce((SELECT count(*) FROM auth.users u WHERE u.id <> '00000000-0000-4000-8000-0000000000a1' AND (u.created_at AT TIME ZONE 'Asia/Shanghai')::date = d.day), 0) AS signups
                             FROM days d
                             ORDER BY d.day ASC
                             """
@@ -541,7 +542,8 @@ class AdminMonitorService:
                             SELECT count(*)
                             FROM auth.users u
                             LEFT JOIN public.profiles p ON p.id = u.id
-                            WHERE (:q = '' OR coalesce(u.email, '') ILIKE :pattern OR coalesce(p.display_name, '') ILIKE :pattern OR u.id::text ILIKE :pattern)
+                            WHERE u.id <> '00000000-0000-4000-8000-0000000000a1'
+                              AND (:q = '' OR coalesce(u.email, '') ILIKE :pattern OR coalesce(p.display_name, '') ILIKE :pattern OR u.id::text ILIKE :pattern)
                             """
                         ),
                         {"q": q.strip(), "pattern": pattern},
@@ -577,7 +579,8 @@ class AdminMonitorService:
                         LEFT JOIN public.profiles p ON p.id = u.id
                         LEFT JOIN public.deletion_requests dr ON dr.user_id = u.id
                         LEFT JOIN private.user_worker_state ws ON ws.user_id = u.id
-                        WHERE (:q = '' OR coalesce(u.email, '') ILIKE :pattern OR coalesce(p.display_name, '') ILIKE :pattern OR u.id::text ILIKE :pattern)
+                        WHERE u.id <> '00000000-0000-4000-8000-0000000000a1'
+                          AND (:q = '' OR coalesce(u.email, '') ILIKE :pattern OR coalesce(p.display_name, '') ILIKE :pattern OR u.id::text ILIKE :pattern)
                         ORDER BY u.created_at DESC
                         LIMIT :limit OFFSET :offset
                         """
