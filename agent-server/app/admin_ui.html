@@ -776,8 +776,10 @@
       } else if (bal.error) {
         balText = `查询失败 (${bal.error})`; $("balance-pill").textContent = "查询失败"; $("balance-pill").className = "pill warn";
       }
+      const calls = data.modelCalls || {};
       $("provider-kv").innerHTML = kvHtml([
         ["对话模型", `${esc(llm.provider)} / ${esc(llm.model)}`],
+        ["模型调用失败率", calls.calls ? `${(calls.failureRate * 100).toFixed(2)}%（${calls.failed}/${calls.calls}，近 ${calls.windowMinutes} 分钟）` : "暂无样本"],
         ["DeepSeek 实时余额", esc(balText)],
         ["余额缓存时间", esc(prov.cachedAtCst || "—")],
         ["向量模型", `${esc(emb.provider)} / ${esc(emb.model)} (${emb.dim || 0} 维)`],
@@ -797,9 +799,17 @@
       // Worker summary
       const ws = q.workerState || {};
       const fmtMap = (o) => Object.entries(o || {}).map(([k, v]) => `${k}:${v}`).join(" · ") || "无记录";
+      const waiting = (name) => {
+        const row = q.waiting?.[name];
+        if (!row) return "暂无数据";
+        return row.count ? `${row.count} 项 · 最早 ${esc(row.oldestCst)}` : "0 项";
+      };
       $("worker-summary-kv").innerHTML = kvHtml([
-        ["调度心跳", sched.enabled ? `运行中 · 每 ${sched.heartbeatMinutes} 分钟` : "已关闭"],
-        ["记忆提炼门禁", `每 ${sched.memoryIntervalHours}h · ≥${sched.memoryMinItems} 条 · ${sched.memoryOffpeakOnly ? "仅北京谷价 00:30-08:30" : "全天"}`],
+        ["调度心跳", sched.enabled ? `${esc(sched.lastSuccessCst || "尚无成功记录")} · 每 ${sched.heartbeatMinutes} 分钟` : "已关闭"],
+        ["记忆提炼门禁", `每 ${sched.memoryIntervalHours}h · ≥${sched.memoryMinItems} 条 · ${sched.memoryOffpeakOnly ? "北京时间 00:30-08:30" : "全天"}`],
+        ["待处理回顾", waiting("reviews")],
+        ["待处理建议来源", waiting("adviceSources")],
+        ["待处理记忆事件", waiting("memoryEvents")],
         ["Mango 关怀门禁", `北京 ${(sched.mangoWindowsCst || []).map((h) => h + ":00").join(" / ")} · ${sched.mangoCooldownHours}h 冷却`],
         ["review_jobs 状态分布", esc(fmtMap(q.reviewJobs))],
         ["最近记忆提炼 / Mango 评估", `${esc(ws.latestConsolidationCst || "暂无")} / ${esc(ws.latestMangoEvalCst || "暂无")}`],

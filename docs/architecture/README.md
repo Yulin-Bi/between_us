@@ -20,7 +20,7 @@ flowchart TD
   Auth & Rest & RT --> PG[(zhijian-sb-db PostgreSQL 15 + pgvector)]
   Agent -->|Docker 内网直连 <1ms| Kong
   Agent -->|asyncpg + pgvector HNSW| PG
-  Agent --> LLM[DeepSeek Chat + 阿里云百炼 text-embedding-v3]
+  Agent --> LLM[deepseek-flash + 阿里云百炼 text-embedding-v3]
   Auth -->|SMTP SSL 465| Exmail[腾讯企业邮]
   Auth -->|Docker 内网 :8090| MailTpl[Caddy 邮件模板静态服务]
   Demo[独立 Demo demo/src/] --> Local[浏览器本地存储]

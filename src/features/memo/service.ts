@@ -20,9 +20,8 @@ export const personalInput = z
       .string()
       .regex(/^\d{4}-\d{2}-\d{2}$/)
       .nullable(),
-    completed_at: z.string().nullable(),
   })
-  .refine((v) => v.kind === "todo" || (!v.due_at && !v.completed_at));
+  .refine((v) => v.kind === "todo" || !v.due_at);
 const itemSchema = z.object({
   id: z.uuid(),
   kind: z.enum(["memo", "todo"]),
@@ -115,7 +114,7 @@ export function usePersonalActiveDays(
         req = req.gte("created_at", start).lt("created_at", end);
       }
       const { data, error } = await req;
-      if (error) return new Set<string>();
+      if (error) throw Error("备忘日期读取失败，请重试。");
       const days = new Set<string>();
       for (const row of data ?? []) {
         const createdKey = beijingDateKey(row.created_at);
@@ -207,48 +206,55 @@ export function usePersonalItems(
       client.invalidateQueries({ queryKey: ["due-todos", user] }),
       client.invalidateQueries({ queryKey: ["life-calendar", user] }),
     ]);
+  const refreshItem = async (id: string) => {
+    await refresh();
+    await client.invalidateQueries({ queryKey: ["personal-item", user, id] });
+  };
   return {
     ...query,
     items: query.data?.pages.flatMap((page) => page.items) ?? [],
-    save: async (value: PersonalInput, id: string, existing: boolean) => {
+    save: async (value: PersonalInput, id: string, expectedUpdatedAt?: string) => {
       const input = personalInput.parse(value);
-      {
-        const db = requireClient();
-        const result = existing
-          ? await db
-              .from("personal_items")
-              .update(input)
-              .eq("id", id)
-              .eq("owner_id", user!)
-              .select("id")
-              .single()
-          : await db
-              .from("personal_items")
-              .insert({ ...input, id })
-              .select("id")
-              .single();
-        if (result.error) {
-          // A retry after an uncertain insert must not create a second copy.
-          if (!existing && result.error.code === "23505") {
-            const saved = await db
-              .from("personal_items")
-              .select("content,kind,due_at,completed_at")
-              .eq("id", id)
-              .eq("owner_id", user!)
-              .single();
-            if (
-              saved.error ||
-              saved.data.content !== input.content ||
-              saved.data.kind !== input.kind ||
-              saved.data.due_at !== input.due_at ||
-              saved.data.completed_at !== input.completed_at
-            )
-              throw Error("保存状态不确定，请刷新后检查；草稿已保留。");
-          } else throw Error("保存失败，草稿已保留，请重试。");
-        }
+      const db = requireClient();
+      if (expectedUpdatedAt) {
+        const { data, error } = await db
+          .from("personal_items")
+          // Conversion to a memo clears fields that only exist on a todo.
+          .update(input.kind === "memo" ? { ...input, completed_at: null } : input)
+          .eq("id", id)
+          .eq("owner_id", user!)
+          .eq("updated_at", expectedUpdatedAt)
+          .select("id")
+          .maybeSingle();
+        if (error) throw Error("保存失败，草稿已保留，请重试。");
+        if (!data) throw Error("记录已在别处修改，请核对最新记录。当前草稿已保留。");
+      } else {
+        const { error } = await db.from("personal_items").insert({ ...input, id });
+        if (error?.code === "23505") {
+          // The same ID may already have committed after a lost response.
+          const saved = await db.from("personal_items")
+            .select("content,kind,due_at")
+            .eq("id", id)
+            .eq("owner_id", user!)
+            .single();
+          if (saved.error || saved.data.content !== input.content ||
+              saved.data.kind !== input.kind || saved.data.due_at !== input.due_at)
+            throw Error("保存状态不确定，请刷新后检查；草稿已保留。");
+        } else if (error) throw Error("保存失败，草稿已保留，请重试。");
       }
-      await refresh();
-      await client.invalidateQueries({ queryKey: ["personal-item", user, id] });
+      await refreshItem(id);
+    },
+    toggleCompleted: async (id: string, previous: string | null) => {
+      const request = requireClient().from("personal_items")
+        .update({ completed_at: previous ? null : new Date().toISOString() })
+        .eq("id", id)
+        .eq("owner_id", user!)
+        .eq("kind", "todo");
+      const filtered = previous ? request.eq("completed_at", previous) : request.is("completed_at", null);
+      const { data, error } = await filtered.select("id").maybeSingle();
+      if (error) throw Error("更新失败，请重试。");
+      await refreshItem(id);
+      if (!data) throw Error("待办状态已变化，请核对最新记录。");
     },
     remove: async (id: string) => {
       {

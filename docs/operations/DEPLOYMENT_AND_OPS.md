@@ -93,6 +93,14 @@
 ssh zhijian-hk "bash ~/zhijian/supabase-selfhost/scripts/backup-db.sh"
 ```
 
+备份使用 PostgreSQL custom archive，包含认证、业务和向量数据、ACL、RLS 与 publication。角色的全局配置由同版本 Supabase 镜像及服务器环境另行初始化。生产备份需配置独立存储挂载点 `BACKUP_OFFSITE_DIR` 和 `age` 公钥 `BACKUP_AGE_RECIPIENT`。脚本只发送加密副本，解密私钥留在恢复端。异地存储单独设置保留期。
+
+在独立运维机先解密归档，再用 [隔离恢复脚本](../../infra/supabase-selfhost/scripts/restore-drill.sh) 演练。脚本启动无网络的临时容器，检查 Auth、RLS、授权、Realtime publication 和向量索引，结束后移除临时容器。Supabase 自带的 `issue_*` 事件触发器和一项 GraphQL 包装函数授权由服务栈初始化管理。保存归档时间、恢复耗时和验证结果。恢复窗口还需在隔离服务栈验证登录、Realtime 订阅与向量查询。
+
+```bash
+bash infra/supabase-selfhost/scripts/restore-drill.sh /secure/zhijian-pg-example.dump
+```
+
 ---
 
 ## 6. 日常发版与运维命令
@@ -115,7 +123,7 @@ ssh zhijian-hk 'docker exec zhijian-caddy caddy validate --config /etc/caddy/Cad
 
 > 说明：`bootstrap` 会保留 `~/zhijian/web` 根目录原有的旧 `index.html`/`assets/` 作为兜底，新 Caddyfile 生效后所有流量只读取 `.current` 与 `.immutable`；待连续稳定发版后再按需清理旧散落文件即可。
 
-**日常发布**。在已审核的提交上构建。发布编号含 Git 提交号，同一提交重发时调整 `r1` 后缀。
+**日常发布**。在已审核的提交上构建。发布编号含 Git 提交号，同一提交重发时调整 `r1` 后缀。`vite.config.ts` 会在 `build` 阶段强制校验 `VITE_SUPABASE_URL`、`VITE_SUPABASE_PUBLISHABLE_KEY`、`VITE_AGENT_SERVER_URL` 与 `VITE_PUBLIC_WEB_URL`，干净检出或 CI 构建前需先提供 `.env` 或对应环境变量。
 
 ```powershell
 New-Item -ItemType Directory -Force "$PWD\.tmp-build\esbuild-tmp" | Out-Null
@@ -143,17 +151,21 @@ ssh zhijian-hk 'python3 ~/zhijian/publish-web.py rollback legacy'
 
 ```powershell
 scp -r agent-server/app zhijian-hk:~/zhijian/agent-server/
-scp agent-server/Dockerfile agent-server/pyproject.toml agent-server/docker-compose.prod.yml zhijian-hk:~/zhijian/agent-server/
+scp agent-server/Dockerfile agent-server/pyproject.toml agent-server/uv.lock agent-server/docker-compose.prod.yml zhijian-hk:~/zhijian/agent-server/
 ssh zhijian-hk "cd ~/zhijian/agent-server && docker compose -f docker-compose.prod.yml up -d --build agent-server"
 ```
 
 发版记录使用同一 Git 提交号关联 Web 发布编号、Agent 实际运行的镜像 ID 和数据库已执行的迁移版本。可用 `ssh zhijian-hk "docker inspect --format '{{.Image}}' zhijian-agent-server"` 查看运行镜像。数据库变更记录本次已应用的 [迁移文件](../../supabase/migrations)。
 
+本批 Web 发版前先应用迁移 `202612110077_stable_history_and_agreements.sql` 并执行 `NOTIFY pgrst, 'reload schema'`。香港 Agent 的 `agent-server/.env` 设 `LLM_MODEL=deepseek-flash`（后端对 `deepseek-flash` 自动附带 `thinking={"type":"disabled"}` 以保持 `openjiuwen==0.1.22` 的对话/工具调用协议），若同步更新了锁定摘要的 Caddy 镜像，可执行 `docker compose -f docker-compose.prod.yml up -d --build` 一并更新。后台记忆提炼按北京时间 00:30–08:30 调度，供应商按其独立计费时段结算。
+
+前端依赖由 `npm ci` 安装，Agent 依赖由 `uv.lock` 和 `uv sync --locked` 安装。2026-12-11 使用 npm 官方源复核时，生产依赖报告 0 项，完整开发工具链报告 6 项。React Router 已在原主版本内升级。开发侧剩余项涉及 Vitest 及其 Worker 依赖，以及打包工具的归档和文件匹配依赖。CI 用 [项目工作流](../../.github/workflows/ci.yml) 跑类型、Lint、浏览器、Python 和 PostgreSQL 15 完整迁移回归。
+
 ### 6.3 内置零原文运维看板（`/admin`）
 
 - 看板地址：`https://api.zhijianapp.online/admin`（零额外容器，直接由 `agent-server` 提供）。
 - 鉴权方式：校验请求头 `X-Admin-Secret` 与服务器 `~/zhijian/agent-server/.env` 中的 `ADMIN_DASHBOARD_SECRET`。
-- 监控内容：宿主机内存/Swap/磁盘/负载、PostgreSQL 库体积与连接数、`/backups` 最近自动备份状态、DeepSeek 实时余额（5 分钟缓存）、近 7 日业务趋势与聚合计数（**零用户隐私原文**）、后台 Worker 队列与报错码、以及安全的干跑/手动巡检按钮。
+- 监控内容：宿主机内存/Swap/磁盘/负载、PostgreSQL 库体积与连接数、`/backups` 最近自动备份状态（兼容 `.dump` 与历史 `.sql.gz`）、DeepSeek 实时余额（5 分钟缓存）、近 7 日业务趋势与聚合计数（**零用户隐私原文**）、待处理队列积压与最早等待时间（`queues.waiting`）、调度最近成功心跳（`scheduler.lastSuccessCst`）、进程内近 1 小时模型调用失败率（`modelCalls`，最多 10,000 条样本、容器重启清零、不留存任何输入输出）、以及安全的干跑/手动巡检按钮。
 
 ### 6.4 线上健康与 CDN 验收
 

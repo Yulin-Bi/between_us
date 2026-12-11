@@ -71,12 +71,20 @@ class DebugErrorBoundary extends React.Component<
 import { Layout } from "../components/app-shell";
 import { ConfirmationProvider } from "../components/confirmation";
 import { Loading } from "../components/ui/loading";
-import { Spaces } from "../features/spaces/hub";
-import { Welcome, Settings } from "../features/auth/pages";
-import { PersonalHub } from "../features/memo/page";
-import { PreferenceOnboarding } from "../features/memory/pages";
+import { PreferenceOnboarding } from "../features/memory/preference-onboarding";
 
-// 次级页面按需懒加载，缩短首屏 JS 下载体积；主 Tab 保持即时切换。
+const Welcome = lazy(() =>
+  import("../features/auth/public-auth").then((m) => ({ default: m.Welcome })),
+);
+const Spaces = lazy(() =>
+  import("../features/spaces/hub").then((m) => ({ default: m.Spaces })),
+);
+const PersonalHub = lazy(() =>
+  import("../features/memo/page").then((m) => ({ default: m.PersonalHub })),
+);
+const Settings = lazy(() =>
+  import("../features/auth/pages").then((m) => ({ default: m.Settings })),
+);
 const SpaceHome = lazy(() =>
   import("../features/spaces/hub").then((m) => ({ default: m.SpaceHome })),
 );
@@ -84,7 +92,7 @@ const Notes = lazy(() =>
   import("../features/notes/page").then((m) => ({ default: m.Notes })),
 );
 const PasswordReset = lazy(() =>
-  import("../features/auth/pages").then((m) => ({ default: m.PasswordReset })),
+  import("../features/auth/public-auth").then((m) => ({ default: m.PasswordReset })),
 );
 const PrivacyPage = lazy(() =>
   import("../features/auth/pages").then((m) => ({ default: m.PrivacyPage })),

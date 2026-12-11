@@ -83,14 +83,15 @@ export function Assistant() {
       ? undefined
       : (selectedThreadId ?? threads[0]?.thread_id);
   const CHAT_PAGE_SIZE = 30;
-  type MessagePage = { items: HistoryMessage[]; nextCursor?: string };
+  type MessageCursor = Pick<HistoryMessage, "created_at" | "id">;
+  type MessagePage = { items: HistoryMessage[]; nextCursor?: MessageCursor };
   const messagesKey = ["chat-messages", user, id, activeThreadId ?? "new"];
   const messagesQuery = useInfiniteQuery<
     MessagePage,
     Error,
     InfiniteData<MessagePage>,
     (string | null | undefined)[],
-    string | undefined
+    MessageCursor | undefined
   >({
     queryKey: messagesKey,
     enabled: !!user && !!activeThreadId,
@@ -103,8 +104,12 @@ export function Assistant() {
         .eq("owner_id", user!)
         .eq("relationship_id", id)
         .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
         .limit(CHAT_PAGE_SIZE + 1);
-      if (pageParam) req = req.lt("created_at", pageParam);
+      if (pageParam) {
+        const { created_at, id } = pageParam;
+        req = req.or(`created_at.lt.${created_at},and(created_at.eq.${created_at},id.lt.${id})`);
+      }
       const { data, error } = await req;
       if (error) throw error;
       const parsed = z
@@ -134,7 +139,7 @@ export function Assistant() {
         items: slice,
         nextCursor:
           parsed.length > CHAT_PAGE_SIZE && oldest
-            ? oldest.created_at
+            ? { created_at: oldest.created_at, id: oldest.id }
             : undefined,
       };
     },

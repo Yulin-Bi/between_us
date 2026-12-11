@@ -220,7 +220,7 @@ async def test_sync_ledger_vectors_is_strictly_incremental_and_prunes_revoked() 
 
 
 def test_beijing_offpeak_and_mango_care_time_windows() -> None:
-    # DeepSeek off-peak: 00:30 - 08:30 Beijing time
+    # The local application schedule is independent of provider billing hours.
     assert is_beijing_offpeak(datetime(2026, 12, 9, 0, 29, tzinfo=BEIJING_TZ)) is False
     assert is_beijing_offpeak(datetime(2026, 12, 9, 0, 30, tzinfo=BEIJING_TZ)) is True
     assert is_beijing_offpeak(datetime(2026, 12, 9, 3, 15, tzinfo=BEIJING_TZ)) is True

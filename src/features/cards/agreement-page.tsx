@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { useApp } from "../../app/provider";
 import { requireClient, invoke } from "../../lib/api";
@@ -10,127 +10,69 @@ import { BrandIllustration } from "../../components/brand/assets";
 import { PageIntro } from "../../components/page-primitives";
 import { Loading } from "../../components/ui/loading";
 import { splitInviteMeta } from "./postcard";
-const sharedSchema = z.array(
-  z.object({
-    id: z.uuid(),
-    title: z.string(),
-    status: z.enum(["open", "done"]),
-  }),
-);
-const lightSchema = z.array(
-  z.object({
-    id: z.uuid(),
-    card_id: z.uuid(),
-    title: z.string(),
-    sender_done: z.boolean(),
-    recipient_done: z.boolean(),
-  }),
-);
-type Agreement = {
-  id: string;
-  title: string;
-  origin: "decision" | "card" | "negotiation";
-  mine: boolean | null;
-  done: boolean;
-  peer?: boolean;
-  cardId?: string;
-  negotiationId?: string;
-};
+const PAGE_SIZE = 30;
+const agreementSchema = z.object({
+  id: z.uuid(),
+  title: z.string(),
+  origin: z.enum(["decision", "card", "negotiation"]),
+  created_at: z.string(),
+  mine: z.boolean().nullable(),
+  peer: z.boolean().nullable(),
+  done: z.boolean(),
+  card_id: z.uuid().nullable(),
+});
+const pageSchema = z.object({
+  items: z.array(agreementSchema),
+  counts: z.object({ ongoing: z.number(), done: z.number() }).nullable(),
+});
+type Agreement = z.infer<typeof agreementSchema>;
+type Filter = "ongoing" | "done" | "all";
+type Cursor = Pick<Agreement, "created_at" | "origin" | "id">;
+const filters: [Filter, string][] = [
+  ["ongoing", "进行中"],
+  ["done", "已完成"],
+  ["all", "全部"],
+];
 export function AgreementsPage() {
   const { id = "" } = useParams();
   const { user } = useApp();
   const { spaces } = useSpaces();
   const isCompanion = !!spaces.find((s) => s.id === id)?.is_companion;
   const cache = useQueryClient();
-  const [filter, setFilter] = useState("ongoing");
+  const [filter, setFilter] = useState<Filter>("ongoing");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const query = useQuery({
-    queryKey: ["agreements-page", user, id],
+  const query = useInfiniteQuery({
+    queryKey: ["agreements-page", user, id, filter],
+    enabled: !!user && !!id,
     staleTime: 60_000,
     refetchInterval: 60_000,
-    queryFn: async (): Promise<Agreement[]> => {
-      const db = requireClient();
-      const [shared, light, agreed] = await Promise.all([
-        db
-          .from("shared_tasks")
-          .select("id,title,status")
-          .eq("relationship_id", id)
-          .order("created_at", { ascending: false })
-          .limit(50),
-        db
-          .from("lightweight_agreements")
-          .select("id,card_id,title,sender_done,recipient_done")
-          .eq("relationship_id", id)
-          .order("created_at", { ascending: false })
-          .limit(50),
-        db
-          .from("negotiations")
-          .select("id,topic")
-          .eq("relationship_id", id)
-          .eq("status", "AGREED")
-          .order("created_at", { ascending: false })
-          .limit(30),
-      ]);
-      if (shared.error || light.error || agreed.error)
-        throw Error("约定读取失败，请重试。");
-      const parsedLight = lightSchema.parse(light.data);
-      const lightCardIds = [...new Set(parsedLight.map((a) => a.card_id))];
-      const cardsData = lightCardIds.length
-        ? await db
-            .from("relationship_wish_cards")
-            .select("id,sender_id,recipient_id")
-            .eq("relationship_id", id)
-            .in("id", lightCardIds)
-        : { data: [], error: null };
-      if (cardsData.error) throw Error("约定读取失败，请重试。");
-      return [
-        ...sharedSchema.parse(shared.data).map((task) => ({
-          id: task.id,
-          title: task.title,
-          origin: "decision" as const,
-          mine: task.status === "done",
-          done: task.status === "done",
-        })),
-        ...parsedLight.map((agreement) => {
-          const card = (cardsData.data ?? []).find(
-            (item) => item.id === agreement.card_id,
-          );
-          const sender = card?.sender_id === user;
-          const recipient = card?.recipient_id === user;
-          return {
-            id: agreement.id,
-            title: agreement.title,
-            origin: "card" as const,
-            cardId: agreement.card_id,
-            mine: sender
-              ? agreement.sender_done
-              : recipient
-                ? agreement.recipient_done
-                : null,
-            peer: sender ? agreement.recipient_done : agreement.sender_done,
-            done: agreement.sender_done && agreement.recipient_done,
-          };
-        }),
-        ...z
-          .array(z.object({ id: z.uuid(), topic: z.string() }))
-          .parse(agreed.data ?? [])
-          .map((neg) => ({
-            id: neg.id,
-            title: `完成了关于「${neg.topic}」的协商`,
-            origin: "negotiation" as const,
-            negotiationId: neg.id,
-            mine: null,
-            done: true,
-          })),
-      ];
+    initialPageParam: undefined as Cursor | undefined,
+    queryFn: async ({ pageParam }) => {
+      const { data, error } = await requireClient().rpc("list_relationship_agreements", {
+        p_relationship: id,
+        p_filter: filter,
+        p_before_at: pageParam?.created_at,
+        p_before_origin: pageParam?.origin,
+        p_before_id: pageParam?.id,
+        p_limit: PAGE_SIZE + 1,
+      });
+      if (error) throw Error("约定读取失败，请重试。");
+      const { items, counts } = pageSchema.parse(data);
+      const visible = items.slice(0, PAGE_SIZE);
+      const last = visible.at(-1);
+      return {
+        items: visible,
+        counts,
+        next: items.length > PAGE_SIZE && last
+          ? { created_at: last.created_at, origin: last.origin, id: last.id }
+          : undefined,
+      };
     },
+    getNextPageParam: (page) => page.next,
   });
-  const rows = query.data ?? [];
-  const open = rows.filter((row) => !row.done).length;
-  const visible = rows.filter(
-    (row) => filter === "all" || (filter === "done" ? row.done : !row.done),
-  );
+  const counts = query.data?.pages[0]?.counts;
+  const visible = query.data?.pages.flatMap((page) => page.items) ?? [];
   async function toggle(agreement: Agreement) {
     if (agreement.mine === null) return;
     setBusy(true);
@@ -139,7 +81,7 @@ export function AgreementsPage() {
       if (agreement.origin === "card")
         await invoke("wish-cards", {
           action: "complete",
-          cardId: agreement.cardId,
+          cardId: agreement.card_id,
           done: !agreement.mine,
         });
       else
@@ -179,7 +121,7 @@ export function AgreementsPage() {
               ? "正在读取"
               : query.error
                 ? "概览暂不可用"
-                : `${open} 件事情`}
+                : `${counts?.ongoing ?? "—"} 件事情`}
             <br />
             正在慢慢实现
           </h3>
@@ -189,12 +131,12 @@ export function AgreementsPage() {
       </div>
       <div className="agreement-stats">
         <div>
-          <strong>{query.isLoading || query.error ? "—" : open}</strong>
+          <strong>{counts?.ongoing ?? "—"}</strong>
           <small>进行中</small>
         </div>
         <div>
           <strong>
-            {query.isLoading || query.error ? "—" : rows.length - open}
+            {counts?.done ?? "—"}
           </strong>
           <small>已完成</small>
         </div>
@@ -204,11 +146,7 @@ export function AgreementsPage() {
         <small>{isCompanion ? "完成后直接勾选即可" : "状态以双方确认规则为准"}</small>
       </div>
       <div className="segmented">
-        {[
-          ["ongoing", "进行中"],
-          ["done", "已完成"],
-          ["all", "全部"],
-        ].map(([value, label]) => (
+        {filters.map(([value, label]) => (
           <button
             key={value}
             aria-pressed={value === filter}
@@ -242,7 +180,7 @@ export function AgreementsPage() {
       {!!visible.length && (
         <div className="agreement-list-card">
           {visible.map((agreement) => (
-            <div className="agreement-item checkbox" key={agreement.id}>
+            <div className="agreement-item checkbox" key={`${agreement.origin}:${agreement.id}`}>
               {agreement.origin === "negotiation" ? (
                 <span className="grow">
                   <strong>{agreement.title}</strong>
@@ -308,6 +246,16 @@ export function AgreementsPage() {
             </div>
           ))}
         </div>
+      )}
+      {query.hasNextPage && (
+        <button
+          type="button"
+          className="text-action"
+          disabled={query.isFetching}
+          onClick={() => void query.fetchNextPage()}
+        >
+          {query.isFetchingNextPage ? "正在读取…" : "加载更多约定"}
+        </button>
       )}
       <div className="card about-completion">
         <h3>关于完成状态</h3>

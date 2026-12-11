@@ -43,6 +43,16 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+it("streams on WebViews without AbortSignal.any", async () => {
+  vi.spyOn(AbortSignal, "any").mockImplementation(() => {
+    throw new Error("AbortSignal.any is unavailable in this WebView");
+  });
+  const db = backend(async () => response([frame({ type: "done", ...result })]));
+  await expect(executeChatRequest(
+    request, db, new AbortController().signal, () => {}, () => {},
+  )).resolves.toMatchObject({ answer: result.answer });
 });
 it("buffered body can arrive after 22 seconds; heartbeat does not count as body", async () => {
   let output = "",

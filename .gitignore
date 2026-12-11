@@ -12,8 +12,29 @@ apk
 .env.local
 .env.*.local
 supabase/.temp/
-# Android / Capacitor 生成物
-android
+# Android native sources, wrapper and art are build inputs. Capacitor regenerates the rest.
+/android/*
+!/android/.gitignore
+!/android/build.gradle
+!/android/settings.gradle
+!/android/variables.gradle
+!/android/gradle.properties
+!/android/gradlew
+!/android/gradlew.bat
+!/android/gradle/
+!/android/app/
+/android/app/*
+!/android/app/build.gradle
+!/android/app/proguard-rules.pro
+!/android/app/src/
+/android/app/src/*
+!/android/app/src/main/
+!/android/app/src/debug/
+/android/app/src/main/assets/
+/android/**/google-services.json
+/android/**/*.jks
+/android/**/*.keystore
+/android/**/*.p12
 
 # 本地审核与 Playwright 测试产物
 /doc/audit-assets/

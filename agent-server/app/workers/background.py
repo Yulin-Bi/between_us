@@ -33,7 +33,7 @@ BEIJING_TZ = timezone(timedelta(hours=8))
 
 
 def is_beijing_offpeak(now: datetime | None = None) -> bool:
-    """Return True during DeepSeek's official off-peak discount window (00:30-08:30 CST / 16:30-00:30 UTC)."""
+    """Return True during the consolidation schedule (00:30–08:30 Beijing time)."""
     current = (now or datetime.now(timezone.utc)).astimezone(BEIJING_TZ)
     minute_of_day = current.hour * 60 + current.minute
     return 30 <= minute_of_day < 510
@@ -149,6 +149,7 @@ class BackgroundWorkerOrchestrator:
         self._advice = advice
         self._mango_care = mango_care
         self._scheduler_task: asyncio.Task[None] | None = None
+        self.last_scheduler_success_at: datetime | None = None
         self._lock = asyncio.Lock()
 
     async def run_account_deletion_cycle(
@@ -759,15 +760,17 @@ class BackgroundWorkerOrchestrator:
                 )
             return results
 
-    async def _mark_review_runtime_ready(self) -> None:
-        """Sync public.review_runtime.ready with actual LLM availability so UI cannot enable unrunnable reviews."""
+    async def _mark_review_runtime_ready(self) -> bool:
+        """Sync the review toggle gate and report whether the control-plane write succeeded."""
         try:
             await self._supabase.rpc_as_admin(
                 "set_review_runtime_ready",
                 {"p_ready": self._settings.enable_background_workers and self._settings.llm_configured},
             )
+            return True
         except Exception as exc:
             logger.debug("set_review_runtime_ready skipped: %s", exc)
+            return False
 
     async def start_scheduler(self) -> None:
         if not self._settings.supabase_configured:
@@ -785,8 +788,10 @@ class BackgroundWorkerOrchestrator:
             await asyncio.sleep(15)
             while True:
                 try:
-                    await self._mark_review_runtime_ready()
+                    control_plane_ok = await self._mark_review_runtime_ready()
                     summary = await self.run_tasks(["memory", "recap", "advice", "mango_care"])
+                    if control_plane_ok:
+                        self.last_scheduler_success_at = datetime.now(timezone.utc)
                     logger.info("Background worker cycle finished: %s", summary)
                 except asyncio.CancelledError:
                     raise

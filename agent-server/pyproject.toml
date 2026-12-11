@@ -9,7 +9,7 @@ dependencies = [
     "httpx>=0.27.0",
     "pydantic>=2.9.0",
     "pydantic-settings>=2.6.0",
-    "openjiuwen[postgres,pgvector]>=0.1.21",
+    "openjiuwen[postgres,pgvector]==0.1.22",
     "sqlalchemy[asyncio]>=2.0.35",
     "asyncpg>=0.30.0",
     "pgvector>=0.3.5",

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
-const container = "supabase_db_about_us",
+const container = process.env.TEST_POSTGRES_CONTAINER || "supabase_db_about_us",
   database = `p4_validation_${Date.now()}`;
 const lit = (x) => `'${String(x).replaceAll("'", "''")}'`;
 function launch(app = "p4-test", db = database) {
@@ -151,6 +151,34 @@ try {
   );
   for (const file of readdirSync("supabase/migrations").sort())
     await sql(readFileSync("supabase/migrations/" + file, "utf8"));
+  await test("agreements filter before paging, preserve equal timestamps, and respect RLS", async () => {
+    const f = await fixture();
+    await sql(`insert into public.negotiations(relationship_id,created_by,topic,status,created_at)
+      select ${lit(f.rid)},${lit(f.a)},'synthetic agreement '||n,'AGREED','2026-11-01T00:00:00Z'
+      from generate_series(1,42) as n`);
+    const asUser = (owner) => `set role authenticated;set "request.jwt.claim.sub"=${lit(owner)};`;
+    const list = (owner, filter, cursor) => scalar(`${asUser(owner)}select public.list_relationship_agreements(
+      ${lit(f.rid)},${lit(filter)},${cursor ? `${lit(cursor.created_at)},${lit(cursor.origin)},${lit(cursor.id)}` : "null,null,null"},30);`);
+    const first = await list(f.a, "done");
+    const second = await list(f.a, "done", first.items.at(-1));
+    assert.deepEqual(first.counts, { done: 42, ongoing: 0 });
+    assert.equal(first.items.length, 30);
+    assert.equal(second.items.length, 12);
+    assert.equal(new Set([...first.items, ...second.items].map((item) => item.id)).size, 42);
+    assert.equal((await list(f.a, "ongoing")).items.length, 0);
+    assert.equal((await list(randomUUID(), "all")).items.length, 0);
+  });
+  await test("stale memo saves cannot reverse a concurrent completion", async () => {
+    const f = await fixture();
+    const id = randomUUID();
+    await sql(`insert into public.personal_items(id,owner_id,kind,content) values(${lit(id)},${lit(f.a)},'todo','synthetic')`);
+    const version = await scalar(`select to_jsonb(updated_at) from public.personal_items where id=${lit(id)}`);
+    await sql(`set role authenticated;set "request.jwt.claim.sub"=${lit(f.a)};
+      update public.personal_items set completed_at=now() where id=${lit(id)};
+      update public.personal_items set content='stale' where id=${lit(id)} and updated_at=${lit(version)};`);
+    assert.deepEqual(await scalar(`select jsonb_build_object('content',content,'done',completed_at is not null)
+      from public.personal_items where id=${lit(id)}`), { content: "synthetic", done: true });
+  });
   await test("concurrent workers claim one window exactly once", async () => {
     await fixture();
     const jobs = await Promise.all([claim(), claim()]);

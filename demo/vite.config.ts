@@ -9,6 +9,8 @@ const productionRoot = fileURLToPath(new URL("../src/", import.meta.url))
 
 export default defineConfig({
   root: fileURLToPath(new URL(".", import.meta.url)),
+  cacheDir: fileURLToPath(new URL("../node_modules/.vite-demo/", import.meta.url)),
+  optimizeDeps: { entries: ["index.html"] },
   // Demo has no access to the production environment or backend credentials.
   envDir: fileURLToPath(new URL("./environment", import.meta.url)),
   publicDir: fileURLToPath(new URL("../public", import.meta.url)),

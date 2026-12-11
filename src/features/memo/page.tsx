@@ -26,7 +26,7 @@ import {
   AdvicePlaybookSummary,
 } from "../insights/feedback";
 import { requireClient } from "../../lib/api";
-/** 24 小时内截止的待办（本地提醒用）。 */
+/** 今天和明天到期的待办，按北京时间的日历日期筛选。 */
 function useDueTodos() {
   const { user } = useApp();
   return useQuery({
@@ -34,9 +34,10 @@ function useDueTodos() {
     enabled: !!user,
     staleTime: 5 * 60_000,
     queryFn: async () => {
-      const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
-      const now = new Date().toISOString();
-      const { data } = await requireClient()
+      const now = Date.now();
+      const today = beijingDateKey(new Date(now).toISOString());
+      const tomorrow = beijingDateKey(new Date(now + 86_400_000).toISOString());
+      const { data, error } = await requireClient()
         .from("personal_items")
         .select("id,content,due_at")
         .eq("owner_id", user!)
@@ -44,7 +45,8 @@ function useDueTodos() {
         .is("completed_at", null)
         .not("due_at", "is", null)
         .lte("due_at", tomorrow)
-        .gte("due_at", now);
+        .gte("due_at", today);
+      if (error) throw Error("到期待办读取失败，请重试。");
       return (data ?? []) as {
         id: string;
         content: string;
@@ -84,7 +86,13 @@ function SuggestionCarousel({
     (d) => !dismissed.has("due-" + d.id),
   );
   const total = (welcomeVisible ? 1 : 0) + adviceItems.length + dueItems.length;
-  if (total === 0) return null;
+  const dueError = dueTodos.error && (
+    <p role="alert">
+      {dueTodos.error.message}
+      <button type="button" className="text-action" onClick={() => void dueTodos.refetch()}>重试</button>
+    </p>
+  );
+  if (total === 0) return dueError;
   const goTo = (i: number) => {
     const el = track.current;
     if (!el) return;
@@ -113,6 +121,7 @@ function SuggestionCarousel({
   };
   return (
     <section>
+      {dueError}
       <div className="section-heading">
         <h2>来自关系空间</h2>
         {total > 1 && (
@@ -369,10 +378,8 @@ export function PersonalHub() {
                 content:
                   "欢迎来到 Mango 的知间APP，希望你在这里收获温暖和成长。",
                 due_at: null,
-                completed_at: null,
               },
               crypto.randomUUID(),
-              false,
             );
             hideWelcome();
           } catch {
@@ -384,14 +391,7 @@ export function PersonalHub() {
         onWelcomeDismiss={hideWelcome}
         welcomeBusy={welcomeBusy}
         onCompleteTodo={async (id) => {
-          const item = query.items.find((i) => i.id === id);
-          if (item) {
-            await query.save(
-              { ...item, completed_at: new Date().toISOString() },
-              id,
-              true,
-            );
-          }
+          await query.toggleCompleted(id, null);
         }}
         spaceName={spaceName}
       />
@@ -404,6 +404,8 @@ export function PersonalHub() {
             onChange={setSelectedDate}
             activeDays={activeCalendarDays}
             loadingDays={loadingCalendarDays}
+            daysError={filter === "advice" ? advice.error : personalActiveDays.error}
+            onRetryDays={() => void (filter === "advice" ? advice.refetch() : personalActiveDays.refetch())}
             onMonthChange={setCalMonth}
             onOpenChange={setCalOpen}
           />
@@ -598,18 +600,9 @@ export function PersonalHub() {
                       onChange={async () => {
                         setBusy(true);
                         try {
-                          await query.save(
-                            {
-                              ...item,
-                              completed_at: item.completed_at
-                                ? null
-                                : new Date().toISOString(),
-                            },
-                            item.id,
-                            true,
-                          );
-                        } catch {
-                          setError("更新失败，请重试");
+                          await query.toggleCompleted(item.id, item.completed_at);
+                        } catch (e) {
+                          setError(e instanceof Error ? e.message : "更新失败，请重试");
                         } finally {
                           setBusy(false);
                         }
@@ -719,13 +712,9 @@ export function PersonalHub() {
                         onChange={async () => {
                           setBusy(true);
                           try {
-                            await query.save(
-                              { ...item, completed_at: null },
-                              item.id,
-                              true,
-                            );
-                          } catch {
-                            setError("更新失败，请重试");
+                            await query.toggleCompleted(item.id, item.completed_at);
+                          } catch (e) {
+                            setError(e instanceof Error ? e.message : "更新失败，请重试");
                           } finally {
                             setBusy(false);
                           }

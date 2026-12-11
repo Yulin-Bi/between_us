@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 
-// android/ is generated and ignored by Git. Reapply native routes after every sync.
+// Keep native link schemes aligned with each application ID.
 const path = 'android/app/src/main/AndroidManifest.xml';
 let manifest = readFileSync(path, 'utf8');
 const routes = [
@@ -8,7 +8,7 @@ const routes = [
   { host: 'join' },
 ];
 for (const route of routes) {
-  const data = `android:scheme="com.zhijian.between.tokyo" android:host="${route.host}"`;
+  const data = `android:scheme="\${applicationId}" android:host="${route.host}"`;
   if (manifest.includes(data)) continue;
   if (!manifest.includes('</activity>')) throw new Error('Main activity missing from AndroidManifest.xml');
   const filter = `

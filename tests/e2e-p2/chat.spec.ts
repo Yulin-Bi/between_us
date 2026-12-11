@@ -17,7 +17,7 @@ const result = {
 };
 async function fixture(
   page: Page,
-  mode: "normal" | "lost-done" | "reload" | "cancelled" | "uncertain",
+  mode: "normal" | "lost-done" | "reload" | "cancelled" | "uncertain" | "history",
 ) {
   const user = {
     id: uid,
@@ -67,12 +67,19 @@ async function fixture(
     { user, token, expires, mode, rid, uid },
   );
   const posts: { requestId: string; message: string }[] = [];
-  let saved = mode === "reload",
+  let saved = mode === "reload" || mode === "history",
     cancelled = false;
+  const sameTimestamp = "2026-10-28T01:00:00+00:00";
+  const history = Array.from({ length: 32 }, (_, index) => ({
+    id: `50000000-0000-4000-8000-${String(200 - index).padStart(12, "0")}`,
+    role: index === 30 ? "user" : "assistant",
+    content: index === 30 ? "同一轮的问题" : index === 29 ? "同一轮的回答" : `旧消息 ${index}`,
+    created_at: sameTimestamp,
+  }));
   await page.routeWebSocket("wss://p2-fixture.supabase.co/**", (ws) =>
     ws.close(),
   );
-  await page.route("https://p2-fixture.supabase.co/**", async (route) => {
+  await page.route(/^https:\/\/(?:p2-fixture\.supabase\.co|p2-agent\.fixture\.invalid)\//, async (route) => {
     const path = new URL(route.request().url()).pathname;
     const json = (body: unknown) =>
       route.fulfill({
@@ -110,6 +117,16 @@ async function fixture(
             ]
           : [],
       );
+    if (path === "/rest/v1/agent_messages" && mode === "history") {
+      const params = new URL(route.request().url()).searchParams;
+      expect(params.get("order")).toBe("created_at.desc,id.desc");
+      const filter = params.get("or");
+      if (filter) {
+        expect(filter).toContain(`created_at.eq.${sameTimestamp},id.lt.${history[29].id}`);
+        return json(history.slice(30));
+      }
+      return json(history.slice(0, 31));
+    }
     if (path === "/rest/v1/agent_messages")
       return json(
         saved
@@ -140,7 +157,7 @@ async function fixture(
       );
     if (path === "/rest/v1/rpc/cancel_chat_request")
       return json(saved ? result : { status: "cancelled" });
-    if (path === "/functions/v1/personal-agent") {
+    if (path === "/v1/personal-agent") {
       posts.push(route.request().postDataJSON());
       if (mode === "uncertain" && posts.length === 1)
         return route.fulfill({
@@ -169,6 +186,17 @@ async function fixture(
   });
   return posts;
 }
+test("loads an older question sharing its answer's timestamp", async ({ page }) => {
+  await fixture(page, "history");
+  await page.goto(`/spaces/${rid}/assistant`);
+  await expect(page.getByText("同一轮的回答")).toBeVisible();
+  await expect(page.getByText("同一轮的问题")).toHaveCount(0);
+  await page.getByRole("button", { name: "加载更早消息" }).click();
+  await expect(page.getByText("同一轮的问题", { exact: true })).toHaveCount(1);
+  await expect(page.getByText("同一轮的回答", { exact: true })).toHaveCount(1);
+  const messages = await page.getByText(/同一轮的/).allTextContents();
+  expect(messages).toEqual(["同一轮的问题", "同一轮的回答"]);
+});
 test("buffered saved response stays single after reload", async ({ page }) => {
   const posts = await fixture(page, "normal");
   await page.goto(`/spaces/${rid}/assistant`);

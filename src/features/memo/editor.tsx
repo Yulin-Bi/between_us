@@ -39,6 +39,7 @@ function MemoForm({ item }: { item?: PersonalItem }) {
   const [content, setContent] = useState(item?.content ?? "");
   const [due, setDue] = useState(item?.due_at ?? "");
   const [id] = useState(item?.id ?? crypto.randomUUID());
+  const [expectedUpdatedAt] = useState(item?.updated_at);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   return (
@@ -62,11 +63,9 @@ function MemoForm({ item }: { item?: PersonalItem }) {
                 kind,
                 content,
                 due_at: kind === "todo" && due ? due : null,
-                completed_at:
-                  kind === "todo" ? (item?.completed_at ?? null) : null,
               },
               id,
-              !!item,
+              expectedUpdatedAt,
             );
             navigate("/memo?filter=" + kind);
           } catch (e) {

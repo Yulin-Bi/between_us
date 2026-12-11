@@ -117,6 +117,8 @@ export function DateFilterButton({
   onChange,
   activeDays,
   loadingDays,
+  daysError,
+  onRetryDays,
   onMonthChange,
   onOpenChange,
   label = "按日期",
@@ -125,6 +127,8 @@ export function DateFilterButton({
   onChange: (day?: string) => void;
   activeDays?: ReadonlySet<string>;
   loadingDays?: boolean;
+  daysError?: Error | null;
+  onRetryDays?: () => void;
   onMonthChange?: (month: string) => void;
   onOpenChange?: (open: boolean) => void;
   label?: string;
@@ -211,6 +215,12 @@ export function DateFilterButton({
                   </button>
                 </div>
               </header>
+              {daysError && (
+                <p role="alert">
+                  记录日期读取失败。
+                  <button type="button" className="text-action" onClick={onRetryDays}>重试</button>
+                </p>
+              )}
               <CalendarSheet
                 month={month}
                 selected={value}

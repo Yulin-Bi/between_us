@@ -1,2 +1,5 @@
 import { defineConfig } from "vitest/config";
-export default defineConfig({ test: { include: ["src/**/*.test.ts"] } });
+export default defineConfig({
+  cacheDir: "node_modules/.vite-test",
+  test: { include: ["src/**/*.test.ts"] },
+});

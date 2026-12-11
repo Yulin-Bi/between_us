@@ -195,6 +195,8 @@ export function Notes() {
             onChange={setSelectedDate}
             activeDays={noteActiveDays.data}
             loadingDays={noteActiveDays.isLoading}
+            daysError={noteActiveDays.error}
+            onRetryDays={() => void noteActiveDays.refetch()}
             onMonthChange={setCalMonth}
             onOpenChange={setCalOpen}
           />

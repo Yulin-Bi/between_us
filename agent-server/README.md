@@ -4,7 +4,7 @@
 
 ## 核心模块
 
-- **LLM 与 Embedding**（[app/llm.py](app/llm.py)）：基于 `openjiuwen.core.foundation.llm.Model`（DeepSeek Chat）与 `OpenAIEmbedding`（SiliconFlow `BAAI/bge-m3`，1024 维）。
+- **LLM 与 Embedding**（[app/llm.py](app/llm.py)）：基于 `openjiuwen.core.foundation.llm.Model`（默认 `deepseek-flash`）与 `OpenAIEmbedding`（SiliconFlow `BAAI/bge-m3`，1024 维）。
 - **双域隐私记忆与混合检索**（[app/memory/](app/memory)）：`openjiuwen.core.memory.LongTermMemory` + `MemUpdateChecker` + `PGVectorBaseVectorStore`（PostgreSQL `pgvector` HNSW 索引），严格隔离 `personal:{user_id}` 与 `shared:{relationship_id}`。
 - **隐私防火墙护栏**（[app/rails/privacy_firewall.py](app/rails/privacy_firewall.py)）：标准 `openjiuwen.core.single_agent.rail.AgentRail`，防止跨成员原文泄露。
 - **私人陪伴助手**（[app/agents/personal_assistant.py](app/agents/personal_assistant.py)）：`ReActAgent` + `ContextEngine`（`DialogueCompressor` + `TiktokenCounter`）+ 按需记忆召回工具 `recall_my_memories`（仅主动调用时前端展示「已参考记忆」徽章）。

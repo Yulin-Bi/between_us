@@ -65,15 +65,18 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
     const stop = () =>
       reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
-    if (signal.aborted) {
-      stop();
-      return;
-    }
-    signal.addEventListener("abort", stop, { once: true });
+    if (signal.aborted) stop();
+    else signal.addEventListener("abort", stop, { once: true });
     promise
       .then(resolve, reject)
       .finally(() => signal.removeEventListener("abort", stop));
   });
+}
+function forwardAbort(source: AbortSignal, target: AbortController) {
+  const stop = () => target.abort(source.reason);
+  if (source.aborted) stop();
+  else source.addEventListener("abort", stop, { once: true });
+  return () => source.removeEventListener("abort", stop);
 }
 function pause(signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
@@ -105,8 +108,10 @@ export async function executeChatRequest(
     () => total.abort(new Error("请求超时，请重试恢复结果")),
     CHAT_TIMEOUTS.total,
   );
-  const lifetime = AbortSignal.any([signal, total.signal]);
+  const lifetime = total.signal;
   const streamAbort = new AbortController();
+  const stopForwardingUserAbort = forwardAbort(signal, total);
+  const stopForwardingLifetimeAbort = forwardAbort(lifetime, streamAbort);
   let firstTimer: ReturnType<typeof setTimeout> | undefined;
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   const recover = async (): Promise<ChatFinish | null> => {
@@ -141,8 +146,8 @@ export async function executeChatRequest(
     setFirstDeadline("stream");
     try {
       const res = await abortable(
-        backend.send(request, AbortSignal.any([lifetime, streamAbort.signal])),
-        lifetime,
+        backend.send(request, streamAbort.signal),
+        streamAbort.signal,
       );
       if (!res.ok || !res.body) {
         const body = await abortable(
@@ -157,7 +162,7 @@ export async function executeChatRequest(
       while (true) {
         const { done, value } = await abortable(
           reader.read(),
-          AbortSignal.any([lifetime, streamAbort.signal]),
+          streamAbort.signal,
         );
         if (done) break;
         buffer = (buffer + decoder.decode(value, { stream: true })).replace(
@@ -231,6 +236,8 @@ export async function executeChatRequest(
   } finally {
     clearTimeout(firstTimer);
     clearTimeout(totalTimer);
+    stopForwardingUserAbort();
+    stopForwardingLifetimeAbort();
     streamAbort.abort();
     void reader?.cancel().catch(() => {});
   }

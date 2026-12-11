@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     llm_provider: str = "DeepSeek"
     llm_api_key: str = ""
     llm_api_base: str = "https://api.deepseek.com/v1"
-    llm_model: str = "deepseek-chat"
+    llm_model: str = "deepseek-flash"
     llm_temperature: float = 0.4
     llm_max_tokens: int = 2048
     llm_timeout_seconds: float = 90.0
@@ -55,8 +55,7 @@ class Settings(BaseSettings):
     admin_allow_content_preview: bool = False
     backup_dir: str = "/backups"
 
-    # Cross-source memory consolidation: default every 3 days (72h) during Beijing off-peak
-    # night hours (00:30-08:30 CST = DeepSeek 50%-75% discount window) with strict activity gates.
+    # Consolidation runs every three days, by default during the local overnight window.
     memory_consolidation_interval_hours: int = 72
     memory_consolidation_min_items: int = 3
     memory_consolidation_min_chars: int = 60

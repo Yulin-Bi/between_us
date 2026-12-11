@@ -19,6 +19,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from app.config import Settings
+from app.model_metrics import model_metrics
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +94,7 @@ def _inspect_backups(backup_dir: str) -> dict[str, Any]:
         return {"available": False, "count": 0, "latest": None, "files": []}
 
     files = sorted(
-        path.glob("zhijian-pg-*.sql.gz"),
+        [*path.glob("zhijian-pg-*.dump"), *path.glob("zhijian-pg-*.sql.gz")],
         key=lambda p: p.stat().st_mtime,
         reverse=True,
     )
@@ -358,6 +359,16 @@ class AdminMonitorService:
                         text("SELECT status, count(*) AS cnt FROM private.memory_daily_batches GROUP BY status")
                     )
                 ).mappings().all()
+                waiting = (await conn.execute(text("""
+                    select 'reviews' as queue, count(*) as count, min(created_at) as oldest
+                    from public.review_jobs where status = 'pending' and retry_at <= now()
+                    union all
+                    select 'adviceSources', count(*), min(created_at)
+                    from private.advice_source_events where processed_at is null and retry_at <= now()
+                    union all
+                    select 'memoryEvents', count(*), min(created_at)
+                    from private.memory_outbox where status = 'pending' and retry_at <= now()
+                """))).mappings().all()
                 worker_state_row = (
                     await conn.execute(
                         text(
@@ -470,6 +481,10 @@ class AdminMonitorService:
                     "playbooksTotal": int(biz_row["playbooks_total"]),
                 },
                 "queues": {
+                    "waiting": {
+                        row["queue"]: {"count": int(row["count"]), "oldestCst": _fmt_cst(row["oldest"])}
+                        for row in waiting
+                    },
                     "reviewJobs": {r["status"]: int(r["cnt"]) for r in review_jobs},
                     "recentReviewErrors": [
                         {
@@ -1113,6 +1128,7 @@ class AdminMonitorService:
         *,
         days: int = 7,
         force_refresh_balance: bool = False,
+        last_scheduler_success_at: datetime | None = None,
     ) -> dict[str, Any]:
         system = self.collect_system()
         db_metrics = await self.collect_database_metrics(days=days)
@@ -1126,9 +1142,11 @@ class AdminMonitorService:
             "allowContentPreview": self._settings.admin_allow_content_preview,
             "system": system,
             "providers": providers,
+            "modelCalls": model_metrics(),
             "scheduler": {
                 "enabled": self._settings.enable_background_workers,
                 "heartbeatMinutes": self._settings.worker_interval_minutes,
+                "lastSuccessCst": _fmt_cst(last_scheduler_success_at),
                 "memoryIntervalHours": self._settings.memory_consolidation_interval_hours,
                 "memoryMinItems": self._settings.memory_consolidation_min_items,
                 "memoryOffpeakOnly": self._settings.memory_consolidation_offpeak_only,

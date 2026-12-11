@@ -112,6 +112,8 @@ export function Cards() {
   const {
     cards,
     waitingCount,
+    waitingError,
+    retryWaitingCount,
     user,
     action,
     loading,
@@ -192,6 +194,12 @@ export function Cards() {
           {waiting} 张邀请等你回应
         </p>
       )}
+      {waitingError && (
+        <p role="alert">
+          {waitingError.message}
+          <button type="button" className="text-action" onClick={() => void retryWaitingCount()}>重试</button>
+        </p>
+      )}
       <div className="section-heading">
         <h2>往来的心意</h2>
         <div className="heading-right-actions">
@@ -200,6 +208,8 @@ export function Cards() {
             onChange={setSelectedDate}
             activeDays={cardActiveDays.data}
             loadingDays={cardActiveDays.isLoading}
+            daysError={cardActiveDays.error}
+            onRetryDays={() => void cardActiveDays.refetch()}
             onMonthChange={setCalMonth}
             onOpenChange={setCalOpen}
           />

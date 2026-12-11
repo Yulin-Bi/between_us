@@ -30,6 +30,7 @@ from app.auth import SupabaseBridge, SupabaseRpcError, extract_bearer_token
 from app.config import Settings, get_settings
 from app.memory.consolidation import MemoryConsolidationService
 from app.memory.dual_domain import DualDomainMemoryService
+from app.model_metrics import start_model_metrics
 from app.readiness import Readiness
 from app.workers.background import (
     BackgroundWorkerOrchestrator,
@@ -242,6 +243,8 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
     async def lifespan(app: FastAPI):
         rt = runtime_override or AppRuntime(settings)
         app.state.runtime = rt
+        if runtime_override is None:
+            start_model_metrics()
         try:
             await rt.memory.initialize()
         except Exception as exc:
@@ -884,6 +887,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         data = await rt.admin_monitor.build_overview(
             days=days,
             force_refresh_balance=refreshBalance,
+            last_scheduler_success_at=rt.worker_orchestrator.last_scheduler_success_at,
         )
         return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
 

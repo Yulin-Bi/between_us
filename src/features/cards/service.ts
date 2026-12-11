@@ -78,7 +78,7 @@ export function useCardActiveDays(
       if (filter === "sent") req = req.eq("sender_id", user!);
       else if (filter === "received") req = req.eq("recipient_id", user!);
       const { data, error } = await req;
-      if (error) return new Set<string>();
+      if (error) throw Error("心意卡日期读取失败，请重试。");
       return new Set((data ?? []).map((r) => beijingDateKey(r.created_at)));
     },
   });
@@ -144,7 +144,7 @@ export function useCards(
         .eq("recipient_id", user!)
         .eq("status", "sent")
         .neq("kind", "message");
-      if (error) return 0;
+      if (error) throw Error("待回应邀请数量读取失败。");
       return count ?? 0;
     },
   });
@@ -178,7 +178,9 @@ export function useCards(
   }, [id, user, client]);
   return {
     cards: query.data?.pages.flatMap((page) => page.items) ?? [],
-    waitingCount: waitingQuery.data ?? 0,
+    waitingCount: waitingQuery.data,
+    waitingError: waitingQuery.error,
+    retryWaitingCount: waitingQuery.refetch,
     loading: query.isLoading,
     error: query.error,
     hasNextPage: query.hasNextPage,

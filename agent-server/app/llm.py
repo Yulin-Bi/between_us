@@ -37,8 +37,10 @@ def build_model_configs(
 ) -> tuple[ModelClientConfig, ModelRequestConfig]:
     if not settings.llm_configured:
         raise RuntimeError("MODEL_NOT_CONFIGURED: LLM_API_KEY / LLM_API_BASE / LLM_MODEL required")
+    provider = resolve_provider(settings.llm_provider)
+    use_deepseek = provider == ProviderType.DeepSeek
     client_cfg = ModelClientConfig(
-        client_provider=resolve_provider(settings.llm_provider),
+        client_provider=provider,
         api_key=settings.llm_api_key,
         api_base=settings.llm_api_base,
         timeout=settings.llm_timeout_seconds,
@@ -48,6 +50,11 @@ def build_model_configs(
         model_name=settings.llm_model,
         temperature=settings.llm_temperature if temperature is None else temperature,
         max_tokens=settings.llm_max_tokens if max_tokens is None else max_tokens,
+        # openJiuwen 0.1.22's reasoning profiles predate the Flash alias.
+        # Send the provider's wire flag to preserve the chat/tool-call protocol.
+        thinking={"type": "disabled"} if (
+            use_deepseek and settings.llm_model == "deepseek-flash"
+        ) else None,
     )
     return client_cfg, req_cfg
 

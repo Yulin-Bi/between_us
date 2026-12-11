@@ -43,7 +43,7 @@ export function useNoteActiveDays(
         .eq("owner_id", user!)
         .gte("created_at", start)
         .lt("created_at", end);
-      if (error) return new Set<string>();
+      if (error) throw Error("情绪记录日期读取失败，请重试。");
       return new Set((data ?? []).map((r) => beijingDateKey(r.created_at)));
     },
   });
