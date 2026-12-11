@@ -12,6 +12,7 @@ function documents(directory) {
     const path = resolve(directory, entry.name);
     if (evidenceRoots.some((directory) => within(path, directory))) return [];
     if (entry.isDirectory()) return documents(path);
+    if (/^PROJECT_AUDIT_.*\.md$/i.test(entry.name)) return [];
     return entry.name.endsWith(".md") ? [path] : [];
   });
 }
@@ -21,7 +22,6 @@ const defaults = [
   "demo/README.md",
   "src/styles/README.md",
   "tests/e2e-styles/README.md",
-  "supabase/seed/README.md",
   "supabase/tests/README.md",
 ].map((path) => resolve(root, path));
 const files = process.argv.length > 2

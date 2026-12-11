@@ -1,7 +1,7 @@
--- Hosted Supabase PostgreSQL pgvector setup for openJiuwen LongTermMemory
--- Run in Supabase SQL Editor or via: psql "$DATABASE_URL" -f supabase/setup/memory-pgvector.sql
--- Kept under supabase/setup/ (alongside review-cron.sql and memory-cron.sql) so
--- portable PGlite unit tests in supabase/migrations/ stay extension-free.
+-- Self-hosted PostgreSQL pgvector setup for openJiuwen LongTermMemory
+-- Run via: psql "$DATABASE_URL" -f supabase/setup/memory-pgvector.sql
+-- Kept under supabase/setup/ so portable PGlite unit tests in supabase/migrations/
+-- stay extension-free.
 
 create extension if not exists vector with schema extensions;
 

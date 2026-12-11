@@ -106,7 +106,7 @@ async function run() {
         json: sent ? [...history, { id: "aaaaaaa1-0000-4000-8000-000000000005", role: "user", content: "帮我整理最近的情绪", created_at: "2026-10-26T05:00:00.000Z" }, { id: "aaaaaaa1-0000-4000-8000-000000000006", role: "assistant", content: "我在呢。今天想从哪件事说起？", created_at: "2026-10-26T05:00:20.000Z" }] : history,
       }),
     );
-    await page.route("**/functions/v1/personal-agent", async (route) => {
+    await page.route("**/v1/personal-agent", async (route) => {
       sent = true;
       // 模拟首字延迟：期间页面应显示等待动画（.chat-typing）
       await page.waitForTimeout(900);

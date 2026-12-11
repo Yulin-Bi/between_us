@@ -17,9 +17,7 @@ import {
 } from "./request-protocol";
 export type { ChatFinish, ChatInsight } from "./request-protocol";
 
-const AGENT_URL =
-  agentServerUrl("/v1/personal-agent") ??
-  `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/personal-agent`;
+const AGENT_URL = agentServerUrl("/v1/personal-agent");
 export type ChatStatus =
   "idle" | "submitted" | "streaming" | "error" | "stopped";
 
@@ -135,6 +133,7 @@ export function useChatStream(config: {
         if (!rafRef.current) rafRef.current = requestAnimationFrame(paint);
       };
       try {
+        if (!AGENT_URL) throw new Error("尚未配置智能体服务地址，请检查环境配置。");
         const client = requireClient();
         const session = (await client.auth.getSession()).data.session;
         if (!alive()) return;
