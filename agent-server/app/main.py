@@ -30,7 +30,10 @@ from app.auth import SupabaseBridge, SupabaseRpcError, extract_bearer_token
 from app.config import Settings, get_settings
 from app.memory.consolidation import MemoryConsolidationService
 from app.memory.dual_domain import DualDomainMemoryService
-from app.workers.background import BackgroundWorkerOrchestrator
+from app.workers.background import (
+    BackgroundWorkerOrchestrator,
+    fetch_all_confirmed_memories_for_vectors,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -635,11 +638,10 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         rt: AppRuntime = request.app.state.runtime
         token = extract_bearer_token(request)
         await rt.supabase.verify_jwt(token)
-        active_mems = await rt.supabase.rpc_as_admin(
-            "list_confirmed_memories_for_vectors", {"p_limit": 200}
-        )
+        active_mems, complete = await fetch_all_confirmed_memories_for_vectors(rt.supabase)
         sync_res = await rt.memory.sync_ledger_vectors(
-            active_mems if isinstance(active_mems, list) else []
+            active_mems,
+            prune_missing=complete,
         )
         return {"ok": True, "vectorBackend": rt.memory.vector_backend, **sync_res}
 

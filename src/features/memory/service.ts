@@ -11,6 +11,8 @@ export function usePersonalMemory(enabled = true) {
   return useQuery({
     queryKey: ["personal-memory", user],
     enabled: !!user && enabled,
+    staleTime: 0,
+    gcTime: 0,
     queryFn: () => memoryProvider().load(),
     refetchOnWindowFocus: false,
     refetchOnReconnect: "always",

@@ -199,11 +199,14 @@ class DualDomainMemoryService:
     async def sync_ledger_vectors(
         self,
         active_memories: list[dict[str, Any]],
+        *,
+        prune_missing: bool = True,
     ) -> dict[str, int]:
         """Incrementally synchronize authorized confirmed memories into pgvector and prune revoked ones.
 
         Only newly added or content-changed memories trigger an Embedding API call; unchanged
-        vectors are skipped cleanly.
+        vectors are skipped cleanly. Set `prune_missing=False` when syncing a partial slice so
+        valid vectors outside the slice are never pruned.
         """
         if not self._vector_store or not self._embedder:
             return {"synced": 0, "unchanged": 0, "pruned": 0, "skipped": len(active_memories)}
@@ -240,7 +243,11 @@ class DualDomainMemoryService:
         legacy_distilled_ids = set(
             await self._vector_store.list_doc_ids(self._SEMANTIC_COLLECTION, prefix="distilled:")
         )
-        stale_ids = sorted((existing_ledger_ids - active_doc_ids) | legacy_distilled_ids)
+        stale_ids = (
+            sorted((existing_ledger_ids - active_doc_ids) | legacy_distilled_ids)
+            if prune_missing
+            else sorted(legacy_distilled_ids)
+        )
         if stale_ids:
             await self._vector_store.delete_docs_by_ids(self._SEMANTIC_COLLECTION, stale_ids)
 
@@ -428,11 +435,26 @@ class DualDomainMemoryService:
                 )
             )
 
+        # Build strict read-time authorization whitelist from Supabase's live ledger so archived,
+        # forgotten, or source-deleted memories can NEVER leak from pgvector before sync completes.
+        authorized_ledger_ids: set[str] = {
+            str(row.get("id") or "").strip()
+            for row in confirmed_memories
+            if str(row.get("id") or "").strip()
+        }
+        authorized_texts: set[str] = {
+            str(row.get("content") or row.get("answer") or "").strip().lower()
+            for row in confirmed_memories
+            if str(row.get("content") or row.get("answer") or "").strip()
+        }
+
         # 2) Query pgvector / in-memory semantic vector collection (strict scope_id isolation).
-        # Skip embedding API calls for tiny phatic greetings (< 4 non-whitespace chars).
+        # Skip embedding API calls for tiny phatic greetings (< 4 non-whitespace chars) or when
+        # the user has zero authorized memories in the live ledger.
         meaningful_query = "".join(query.split())
         if (
             len(meaningful_query) >= 4
+            and (authorized_ledger_ids or authorized_texts)
             and self._vector_store
             and self._embedder
             and self._settings.embedding_configured
@@ -457,8 +479,16 @@ class DualDomainMemoryService:
                         )
                         for hit in hits or []:
                             fields = getattr(hit, "fields", None) or {}
+                            doc_id = str(fields.get("id") or "").strip()
                             content = str(fields.get("content") or fields.get("text") or "").strip()
                             if not content:
+                                continue
+                            # Enforce 0ms revocation: ledger:* vectors must match live confirmed_memories IDs.
+                            if doc_id.startswith("ledger:"):
+                                ledger_id = doc_id[len("ledger:") :]
+                                if ledger_id not in authorized_ledger_ids:
+                                    continue
+                            elif content.lower() not in authorized_texts:
                                 continue
                             sim = float(getattr(hit, "score", 0.0))
                             if sim < 0.48:
@@ -466,7 +496,7 @@ class DualDomainMemoryService:
                             decay = recency_decay(fields.get("updated_at"))
                             recalled.append(
                                 RecalledMemory(
-                                    mem_id=str(fields.get("id") or ""),
+                                    mem_id=doc_id,
                                     domain=domain,
                                     content=content,
                                     score=sim * decay,
@@ -477,8 +507,14 @@ class DualDomainMemoryService:
                     except Exception as exc:
                         logger.warning("Semantic vector search skipped for scope=%s: %s", scope_id, exc)
 
-        # 3) Query openJiuwen LongTermMemory semantic vector store
-        if len(meaningful_query) >= 4 and self.ltm_ready and self._ltm and self._settings.embedding_configured:
+        # 3) Query openJiuwen LongTermMemory semantic vector store (also gated by authorized ledger)
+        if (
+            len(meaningful_query) >= 4
+            and authorized_texts
+            and self.ltm_ready
+            and self._ltm
+            and self._settings.embedding_configured
+        ):
             scopes: list[tuple[str, str]] = [(self.personal_scope(user_id), "personal_ltm")]
             if relationship_id:
                 scopes.append((self.shared_scope(relationship_id), "shared_ltm"))
@@ -495,7 +531,7 @@ class DualDomainMemoryService:
                     for hit in hits or []:
                         mem_info = getattr(hit, "mem_info", None)
                         content = getattr(mem_info, "content", "") if mem_info else ""
-                        if not content:
+                        if not content or content.strip().lower() not in authorized_texts:
                             continue
                         recalled.append(
                             RecalledMemory(

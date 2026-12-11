@@ -62,7 +62,7 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
       ].map((key) => cache.invalidateQueries({ queryKey: [key] })),
     );
   const manage = async (
-    action: "confirm" | "archive" | "forget" | "replace",
+    action: "confirm" | "archive" | "forget" | "replace" | "restore",
   ) => {
     if (!item || busy) return;
     const messages = {
@@ -73,7 +73,7 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
         "确认这条记忆？",
       ],
       archive: [
-        "将这条结论移出当前画像，不再用于建议。之后可在「个人画像 → 已归档」查看；新的记录仍可能形成新的分析。",
+        "将这条结论移出当前画像，不再用于建议。之后可在「个人画像 → 已归档」查看或恢复；新的记录仍可能形成新的分析。",
         "归档这条画像？",
       ],
       forget: [
@@ -83,6 +83,10 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
       replace: [
         "这条结论会替换关联的旧分析，旧分析移入已归档。你手动填写的偏好保持原样。",
         "替换旧分析？",
+      ],
+      restore: [
+        "将这条已归档的画像恢复到「当前画像」中继续使用。",
+        "恢复这条画像？",
       ],
     };
     const destructive = action === "forget" || action === "archive";
@@ -108,6 +112,8 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
       } else await memoryProvider().manage(item.id, action);
       if (action === "archive" || action === "forget")
         navigate(back, { replace: true });
+      else if (action === "restore")
+        navigate("/settings/memory/portrait", { replace: true });
       await refresh();
     } catch {
       setError("这条记忆或来源可能已更新，请刷新后重试。");
@@ -297,9 +303,27 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
             </section>
           )}
           {archived && (
-            <p className="memory-archive-note">
-              这条画像已归档，不再用于建议。
-            </p>
+            <section className="memory-detail-actions">
+              <div className="memory-detail-buttons">
+                <Button
+                  disabled={busy || paused}
+                  onClick={() => void manage("restore")}
+                >
+                  恢复使用
+                </Button>
+                <Button
+                  variant="outline"
+                  className="danger-outline"
+                  disabled={busy || paused}
+                  onClick={() => void manage("forget")}
+                >
+                  不再记忆
+                </Button>
+              </div>
+              <p className="memory-archive-note">
+                这条画像已归档，不再用于建议；若原记录仍在，可随时恢复使用。
+              </p>
+            </section>
           )}
           {paused && <p role="status">注销期间暂不可修改。</p>}
           {error && (

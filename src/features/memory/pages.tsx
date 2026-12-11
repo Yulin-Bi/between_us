@@ -226,7 +226,7 @@ export function PortraitPage() {
       </div>
       {archived ? (
         <p className="memory-archive-note">
-          归档的画像保留在这里，不再用于建议。新的记录仍可能形成新的分析。
+          归档的画像保留在这里，不再用于建议；点进任意一条可随时恢复使用。
         </p>
       ) : (
         <p className="memory-archive-note">

@@ -40,7 +40,7 @@ export class SupabaseMemoryProvider implements MemoryProvider {
   }
   async manage(
     id: string,
-    action: "confirm" | "archive" | "forget" | "replace",
+    action: "confirm" | "archive" | "forget" | "replace" | "restore",
   ) {
     await this.rpc<void>("manage_memory", { p_id: id, p_action: action });
     void syncMemoryVectors();

@@ -85,7 +85,7 @@ export interface MemoryProvider {
   skipOnboarding(): Promise<void>;
   manage(
     id: string,
-    action: "confirm" | "archive" | "forget" | "replace",
+    action: "confirm" | "archive" | "forget" | "replace" | "restore",
   ): Promise<void>;
   restore(sourceTable: string, sourceId: string): Promise<void>;
 }

@@ -44,6 +44,51 @@ def is_beijing_mango_window(allowed_hours: set[int], now: datetime | None = None
     current = (now or datetime.now(timezone.utc)).astimezone(BEIJING_TZ)
     return current.hour in allowed_hours
 
+
+async def fetch_all_confirmed_memories_for_vectors(
+    supabase: Any,
+    *,
+    page_size: int = 500,
+    max_pages: int = 20,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Paginate through ALL confirmed active memories so vector sync never truncates at 200 rows.
+
+    Returns `(items, complete)` where `complete=False` signals the caller NOT to prune missing IDs.
+    """
+    collected: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    offset = 0
+    for _ in range(max_pages):
+        try:
+            batch = await supabase.rpc_as_admin(
+                "list_confirmed_memories_for_vectors",
+                {"p_limit": page_size, "p_offset": offset},
+            )
+        except Exception:
+            if offset == 0:
+                # Backward-compatible fallback for older DBs before migration 073
+                batch = await supabase.rpc_as_admin(
+                    "list_confirmed_memories_for_vectors",
+                    {"p_limit": page_size},
+                )
+                if isinstance(batch, list):
+                    return batch, len(batch) < page_size
+                return [], False
+            raise
+        if not isinstance(batch, list):
+            return collected, False
+        for row in batch:
+            mid = str(row.get("id") or "")
+            if mid and mid in seen_ids:
+                continue
+            if mid:
+                seen_ids.add(mid)
+            collected.append(row)
+        if len(batch) < page_size:
+            return collected, True
+        offset += page_size
+    return collected, False
+
 from app.agents.advice_engine import SelfEvolvingAdviceEngine
 from app.agents.mango_care import MangoCareEngine
 from app.agents.recap_engine import CrossDomainRecapEngine
@@ -200,16 +245,16 @@ class BackgroundWorkerOrchestrator:
                 logger.warning("claim_extraction_job loop error: %s", exc)
                 break
 
-        # 3) Incrementally sync active confirmed memories into pgvector & prune revoked vectors
+        # 3) Incrementally sync ALL active confirmed memories (paginated) & prune revoked vectors
         try:
-            active_mems = await self._supabase.rpc_as_admin(
-                "list_confirmed_memories_for_vectors", {"p_limit": 200}
+            active_mems, complete = await fetch_all_confirmed_memories_for_vectors(self._supabase)
+            sync_res = await self._memory.sync_ledger_vectors(
+                active_mems,
+                prune_missing=complete,
             )
-            if isinstance(active_mems, list):
-                sync_res = await self._memory.sync_ledger_vectors(active_mems)
-                stats["vector_synced"] = sync_res.get("synced", 0)
-                stats["vector_unchanged"] = sync_res.get("unchanged", 0)
-                stats["vector_pruned"] = sync_res.get("pruned", 0)
+            stats["vector_synced"] = sync_res.get("synced", 0)
+            stats["vector_unchanged"] = sync_res.get("unchanged", 0)
+            stats["vector_pruned"] = sync_res.get("pruned", 0)
         except Exception as exc:
             logger.warning("pgvector ledger sync failed: %s", exc)
             stats["errors"].append(f"vector_sync:{type(exc).__name__}")

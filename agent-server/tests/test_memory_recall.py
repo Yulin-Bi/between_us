@@ -68,3 +68,69 @@ async def test_in_memory_base_vector_store_implements_openjiuwen_contract() -> N
     )
     assert len(hits) == 1
     assert hits[0].fields["id"] == "a"
+
+
+@pytest.mark.asyncio
+async def test_recall_blocks_revoked_or_archived_vectors_immediately() -> None:
+    """Even if a stale vector still exists in pgvector, recall_for_chat drops it with 0ms lag."""
+    from unittest.mock import AsyncMock
+
+    settings = Settings(_env_file=None, embedding_api_key="test-key")
+    svc = DualDomainMemoryService(settings)
+    store = InMemoryBaseVectorStore()
+    await store.create_collection(svc._SEMANTIC_COLLECTION, {"fields": []})
+    await store.add_docs(
+        svc._SEMANTIC_COLLECTION,
+        [
+            {
+                "id": "ledger:mem-revoked",
+                "embedding": [1.0, 0.0],
+                "content": "这是一条刚刚被用户遗忘的敏感记忆",
+                "scope_id": "personal:u1",
+                "user_id": "u1",
+            },
+            {
+                "id": "ledger:mem-active",
+                "embedding": [0.99, 0.01],
+                "content": "喜欢晚上去江边慢跑放松心情",
+                "scope_id": "personal:u1",
+                "user_id": "u1",
+            },
+        ],
+    )
+    embedder = AsyncMock()
+    embedder.embed_query = AsyncMock(return_value=[1.0, 0.0])
+    svc._vector_store = store
+    svc._embedder = embedder
+    svc._vector_backend = "in_memory_vector"
+
+    recalled = await svc.recall_for_chat(
+        query="晚上怎么放松心情比较好",
+        user_id="u1",
+        relationship_id=None,
+        confirmed_memories=[
+            {"id": "mem-active", "kind": "inferred", "content": "喜欢晚上去江边慢跑放松心情"}
+        ],
+        top_k=5,
+    )
+    texts = [m.content for m in recalled]
+    assert any("江边慢跑" in t for t in texts)
+    assert not any("遗忘的敏感记忆" in t for t in texts)
+
+
+@pytest.mark.asyncio
+async def test_fetch_all_confirmed_memories_paginates_without_truncation() -> None:
+    from unittest.mock import AsyncMock
+    from app.workers.background import fetch_all_confirmed_memories_for_vectors
+
+    sb = AsyncMock()
+    sb.rpc_as_admin = AsyncMock(
+        side_effect=[
+            [{"id": "m1", "content": "a"}, {"id": "m2", "content": "b"}],
+            [{"id": "m3", "content": "c"}],
+        ]
+    )
+    items, complete = await fetch_all_confirmed_memories_for_vectors(sb, page_size=2, max_pages=5)
+    assert complete is True
+    assert [i["id"] for i in items] == ["m1", "m2", "m3"]
+    assert sb.rpc_as_admin.await_count == 2
