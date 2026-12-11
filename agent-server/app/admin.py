@@ -88,19 +88,27 @@ def _read_loadavg() -> list[float] | None:
         return None
 
 
+def _last_restore_drill(directory: Path) -> dict[str, str | None] | None:
+    try:
+        checked_at, archive = (directory / "restore-drill.latest").read_text(encoding="utf-8").splitlines()
+        timestamp = datetime.fromisoformat(checked_at)
+        if timestamp.tzinfo is None or not archive or Path(archive).name != archive:
+            return None
+        return {"checkedAtCst": _fmt_cst(timestamp), "archive": archive}
+    except (OSError, ValueError):
+        return None
+
+
 def _inspect_backups(backup_dir: str) -> dict[str, Any]:
     path = Path(backup_dir)
     if not path.exists() or not path.is_dir():
-        return {"available": False, "count": 0, "latest": None, "files": []}
+        return {"available": False, "count": 0, "latest": None, "files": [], "lastRestore": None}
 
     files = sorted(
         [*path.glob("zhijian-pg-*.dump"), *path.glob("zhijian-pg-*.sql.gz")],
         key=lambda p: p.stat().st_mtime,
         reverse=True,
     )
-    if not files:
-        return {"available": True, "count": 0, "latest": None, "files": []}
-
     now_utc = datetime.now(timezone.utc)
     items: list[dict[str, Any]] = []
     for f in files[:20]:
@@ -120,8 +128,9 @@ def _inspect_backups(backup_dir: str) -> dict[str, Any]:
     return {
         "available": True,
         "count": len(files),
-        "latest": items[0],
+        "latest": items[0] if items else None,
         "files": items,
+        "lastRestore": _last_restore_drill(path),
     }
 
 
@@ -981,7 +990,7 @@ class AdminMonitorService:
             ],
         }
 
-    async def list_jobs(self, *, limit: int = 50) -> dict[str, Any]:
+    async def list_jobs(self, *, limit: int = 50, attention_only: bool = False) -> dict[str, Any]:
         engine = self._get_engine()
         if engine is None:
             return {
@@ -1010,11 +1019,17 @@ class AdminMonitorService:
                           j.created_at
                         FROM public.review_jobs j
                         LEFT JOIN auth.users u ON u.id = j.owner_id
-                        ORDER BY j.created_at DESC
+                        WHERE NOT :attention_only
+                           OR (j.status = 'pending' AND j.retry_at <= now())
+                           OR (j.status = 'running' AND j.lease_until <= now())
+                           OR (j.status = 'failed' AND j.created_at >= now() - interval '7 days')
+                        ORDER BY CASE WHEN :attention_only AND j.status = 'failed' THEN 0 ELSE 1 END,
+                                 CASE WHEN :attention_only AND j.status <> 'failed' THEN j.created_at END ASC,
+                                 j.created_at DESC, j.id DESC
                         LIMIT :limit
                         """
                     ),
-                    {"limit": safe_limit},
+                    {"limit": safe_limit, "attention_only": attention_only},
                 )
             ).mappings().all()
 
@@ -1030,11 +1045,14 @@ class AdminMonitorService:
                           j.created_at
                         FROM private.advice_jobs j
                         LEFT JOIN auth.users u ON u.id = j.target_id
+                        WHERE NOT :attention_only
+                           OR (j.status = 'running' AND j.lease_until <= now())
+                           OR (j.status = 'failed' AND j.created_at >= now() - interval '7 days')
                         ORDER BY j.created_at DESC
                         LIMIT :limit
                         """
                     ),
-                    {"limit": safe_limit},
+                    {"limit": safe_limit, "attention_only": attention_only},
                 )
             ).mappings().all()
 
@@ -1049,11 +1067,14 @@ class AdminMonitorService:
                           window_end,
                           created_at
                         FROM private.memory_daily_batches
+                        WHERE NOT :attention_only
+                           OR (status = 'running' AND lease_until <= now())
+                           OR (status = 'failed' AND created_at >= now() - interval '7 days')
                         ORDER BY created_at DESC
                         LIMIT :limit
                         """
                     ),
-                    {"limit": safe_limit},
+                    {"limit": safe_limit, "attention_only": attention_only},
                 )
             ).mappings().all()
 
@@ -1134,6 +1155,7 @@ class AdminMonitorService:
         db_metrics = await self.collect_database_metrics(days=days)
         providers = await self.fetch_provider_status(force_refresh=force_refresh_balance)
         return {
+            "environment": self._settings.admin_environment_label,
             "privacyNotice": (
                 "开发调试预览已启用（ADMIN_ALLOW_CONTENT_PREVIEW=true）"
                 if self._settings.admin_allow_content_preview

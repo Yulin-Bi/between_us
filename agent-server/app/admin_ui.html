@@ -3,333 +3,490 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>知间 · 运维监控与数据后台</title>
+  <title>知间运维台</title>
+  <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAMAAADVRocKAAAAwFBMVEX6+PEHBwYXFxUAAAAnJiRYV1S3t7R3d3L+/v3KycZISEU3NzTX1tKoqKTr6uWYl5Ti4dxpaGWHh4P6+vb6+fT7+/b8+/aUonwhIR6bqoJhY1qCgX2ipJmMmnZCQj3g3tnCwb39/fiisodsdlt4g2W//////wD/AAAgHx1gX1xAPz2gn5xeZlA9QTXAv7uAf30fIB0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAe5DqrAAAAQHRSTlP+//8A/////wX/////////////MmjTs/////////////9W////BAEB////////////AAAAAAAAAAAAAAAAAAAAylUIcQAABWZJREFUeNrlWtmaqygQBppFQXDJZszay5x1tvd/uilQI2qi5kzzzcXURXditHbqrwLRS0u/vbx8Xa23G/SvaLNdr746Zg2h5n8UvUTrLfoU2q4jy68nAL6+btCn0ebVsewERC+rLfpU2q4aCajhjz6dGgnI8X9FAejVSUCB9L/ZgOBPhAIRsH5BX6JoG0rANoq+gJQ1CkZr8E4UbcIJ2EQRCmmANQGFNMCagFYoKK3QOqyANdqGFbBFm7ACArP/byll348h+ecYSMbh9MfkhySYpIH4G4qVQSkhuAhmAId/sSJYPLwpS3OpJCt+xY9nLGse6rENBcU1EZY8yz8muHG+UbePAydK4CxFIRjIeTpUB0xbpTJKnLeGxEDx2jfJgUw58i5J56Hs4p4nxEozsT7kTMqzlEyk/IBJx3M6VJ7VraYJdY4/E6ciJ1hqBjw8IoSwgb86LxWPHCZwXn/gGHMbCEKS+rpjXipZCSCwg8KFXu4YhW+OFJg+EHBtDS1wCZw18IXF4DwG4eReqphYDLQEo2nW8L8bM9Q4Q9RlQjkxEDxnU5LOpzo865ymJ/jbu/JaY+bEgAA8neJxx6yowxBLPhln91c5QxjEQOpJ/hnB2ks9OqGN8ZyQ1UnE8LQydfZIf3WyLiGz0bqRaSs/+eaM5T/nM/voa1207r8K2iZkV93sgi9uquiFKzLp3arwuZYKWTcy3uiKNFJ/TibCcM17qmqCLQhe5eF+1mW3ENBsqQDhMroTpxaB5XIDILH9m/kS5/5JRgGayiPVu1tiNvsIe8JBdeXJekg4Bz7XJ2EY8ujgfStxOhuBBQbwPPEtvvhYOwMMF7ogAqC18r8w38HVbDtxHembjG6iJParXOEJyOdCPMrkGh36kE0w91PnBvrQTx3mGi4xujQC3BSXpF8ciTAt2lznYEOPHE6GyQ2B6l1JALDpgceckbl1cCePEzJeeUlq2hqd1TBmmzCL3NLMlhYzrmedVaafwqJZNKCEUoBPqphfxnKclKx5TOeKUsU675u84B0GxnG8pPo+9KFWrh2Clj6+pxhDC8s7e1xjayq9nJK0uja/yicFGK616beiLXnVBrCxuAMLS2Jgm6K4l103ouaeffJJgMr69UF2+t8LwSIcaDT9dmOshQ/nZcNf3ePfdMvLJo9mdjXMLxC66a0fJLqYx5lOVday7NWMWDDGDvwhMM+t4Du6LH0C2WEUQi8LsxABGVpORgtma0RpJwaqF5qwfKLjtB533ne707vCOF3Uh5DO+wk/pscRoBmeHkSRcjsJKSZEiau33X6/Yz0YmkokcnDuTGVZD2Qy9dybiXZcU5Sw3XH/9o7JaX/a7d7OdW86KwHsVmkSg8mYKqmse9VNNW27ZAUpBWII+TgC473C6rTfnXYnusgElIGtdrohuevyDc/hs25XIqbN3kH8F0T3Yw8CoFDRD/ARmLBwvXEG4ze9eoNwk712pE18Wymovv8dwIycK/Hxx/KBnPXnoaRZgGf8w/Tjxd5O+woz0cTlicEiHTYS7DuTwzyB4uhcJACmYRuALeUPKD7ohSz024QalH0OCWSD/PS+FbQJZiggF2LUlsF9O0hTunTh85aK4RZLjksdx8UADWDKpKL6mzDtk5kATNJudUASpbcWJdEWcOofaPd8clRuVq9/64hNpE4HjLZ4ySq3ex+qxLh3Obd7IpW0S45aKqlPZCJV445sG3gjynh7WfqXqzhLMp8ul+yyeD5KNGjPWCUKfvGVSEUFl1le6Av6X1Dw7f3gBxTBj1iCHxIFP+YKf1AX+qgx+GFp8OPe4AfW4Y/cw780EP61h/AvboR/9ST8yzPhXv/5B+sGP9hHmmwiAAAAAElFTkSuQmCC" />
   <style>
     :root {
-      --bg: #f5f5f1;
+      color-scheme: light;
+      --bg: #f4f6f3;
       --surface: #ffffff;
-      --surface-2: #f9faf8;
-      --ink: #182620;
-      --muted: #5d6f67;
-      --border: #e2e6e1;
-      --accent: #2c6852;
-      --accent-soft: #e6f2ec;
-      --ok: #1b7f54;
-      --warn: #b86c11;
-      --err: #c23b35;
-      --c-msg: #2c6852;
-      --c-note: #3b82a6;
-      --c-item: #cc8b2c;
-      --c-card: #c75b57;
-      --c-user: #7c5cbf;
-      --shadow: 0 8px 28px rgba(20, 36, 29, 0.08);
+      --surface-2: #f2f5f1;
+      --ink: #182a24;
+      --muted: #53665d;
+      --border: #dbe4dd;
+      --sidebar: #18352c;
+      --sidebar-ink: #f7fbf5;
+      --sidebar-muted: #aac1b5;
+      --sidebar-active: #2c4b3f;
+      --accent: #235b46;
+      --accent-soft: #e4eee7;
+      --primary: #235b46;
+      --primary-ink: #fff;
+      --ok: #246448;
+      --ok-bg: #e5f1e8;
+      --warn: #805015;
+      --warn-bg: #fff2d8;
+      --err: #a93631;
+      --err-bg: #fae8e4;
+      --c-msg: #286e53;
+      --c-note: #366f98;
+      --c-item: #9a611f;
+      --c-card: #ad5049;
+      --c-user: #795f9c;
+      --shadow: 0 14px 44px #1a352823;
+      --radius: 12px;
     }
     [data-theme="dark"] {
-      --bg: #131b18;
-      --surface: #1b2622;
-      --surface-2: #212f2a;
-      --ink: #e8efe9;
-      --muted: #93a79e;
-      --border: #2c3c36;
-      --accent: #74c4a2;
-      --accent-soft: #223830;
-      --ok: #5cd09b;
-      --warn: #ebb25c;
-      --err: #f07b75;
-      --c-msg: #74c4a2;
-      --c-note: #6eb8de;
-      --c-item: #e4b15e;
-      --c-card: #e8847f;
-      --c-user: #b398eb;
-      --shadow: 0 10px 32px rgba(0, 0, 0, 0.35);
+      color-scheme: dark;
+      --bg: #131c18;
+      --surface: #1d2a23;
+      --surface-2: #24362c;
+      --ink: #eef4ef;
+      --muted: #acbfb4;
+      --border: #384a3f;
+      --sidebar: #172e25;
+      --sidebar-active: #2e4d40;
+      --accent: #a1d4b5;
+      --accent-soft: #2d4436;
+      --primary: #9fd2b1;
+      --primary-ink: #163524;
+      --ok: #9bddb1;
+      --ok-bg: #243f31;
+      --warn: #f2c77e;
+      --warn-bg: #41351f;
+      --err: #f3a29b;
+      --err-bg: #49312e;
+      --c-msg: #86c9a6;
+      --c-note: #92c4e8;
+      --c-item: #f0bd78;
+      --c-card: #ef9e97;
+      --c-user: #c3a9de;
+      --shadow: 0 16px 44px #0006;
     }
-    * { box-sizing: border-box; }
+    *, *::before, *::after { box-sizing: border-box; }
     body {
-      margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Segoe UI", sans-serif;
-      background: var(--bg);
-      color: var(--ink);
-      line-height: 1.5;
-      font-size: 13.5px;
+      margin: 0; background: var(--bg); color: var(--ink);
+      font: 14px/1.52 "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
     }
-    .hidden { display: none !important; }
+    .hidden, [hidden] { display: none !important; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
     button, input, select { font: inherit; color: inherit; }
     button {
-      padding: 6px 12px; border-radius: 9px; border: 1px solid var(--border);
-      background: var(--surface); cursor: pointer; transition: background .15s, opacity .15s;
-      display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px;
+      min-height: 36px; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--surface); cursor: pointer; font-size: 13px;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      transition: background .16s, border-color .16s;
     }
     button:hover { background: var(--surface-2); }
-    button:disabled { opacity: 0.45; cursor: not-allowed; }
-    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 500; }
-    [data-theme="dark"] button.primary { color: #102019; font-weight: 600; }
-    button.primary:hover { opacity: 0.9; background: var(--accent); }
-    button.active-seg { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); font-weight: 600; }
+    button:disabled { opacity: .53; cursor: default; }
+    button.primary { background: var(--primary); border-color: var(--primary); color: var(--primary-ink); font-weight: 650; }
+    button.primary:hover { filter: brightness(.94); }
+    button.danger { background: var(--err-bg); color: var(--err); border-color: currentColor; font-weight: 650; }
+    button.active-seg { background: var(--accent-soft); color: var(--accent); border-color: transparent; font-weight: 650; }
+    button.text-button {
+      color: var(--accent); min-height: 28px; padding: 2px 5px; border: 0; background: transparent; font-weight: 600;
+    }
+    button.text-button:hover { text-decoration: underline; text-underline-offset: 3px; }
     input[type="text"], input[type="password"], select {
-      padding: 6px 10px; border-radius: 9px; border: 1px solid var(--border);
-      background: var(--surface); font-size: 13px;
+      min-height: 36px; max-width: 100%; padding: 7px 10px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--surface); font-size: 13px;
     }
-    code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+    input[type="checkbox"] { accent-color: var(--primary); width: 16px; height: 16px; }
+    code, .mono { font: 12px ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace; }
+    .num, .big, .metric-value, time { font-variant-numeric: tabular-nums; }
+    h1, h2, h3, p { margin: 0; }
+    .sub { color: var(--muted); font-size: 12.5px; }
+    .stack { display: grid; gap: 16px; min-width: 0; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
+    .stack > .card { margin: 0; }
 
-    /* Auth Gate */
     .auth-box {
-      max-width: 400px; margin: 14vh auto; background: var(--surface); border: 1px solid var(--border);
-      border-radius: 16px; padding: 26px; box-shadow: var(--shadow);
+      width: min(420px, calc(100% - 32px)); margin: clamp(40px, 13vh, 120px) auto;
+      background: var(--surface); border: 1px solid var(--border); border-top: 3px solid var(--primary);
+      border-radius: 16px; padding: 30px; box-shadow: var(--shadow);
     }
-    .auth-box h1 { margin: 0 0 4px; font-size: 20px; }
-    .auth-box input { width: 100%; padding: 10px 12px; margin: 16px 0 12px; }
-    .err-msg { color: var(--err); font-size: 12.5px; margin-top: 8px; }
+    .auth-box h1 { margin: 16px 0 4px; font-size: 24px; }
+    .auth-box form { margin-top: 24px; display: grid; gap: 9px; }
+    .auth-box label { font-size: 13px; font-weight: 650; }
+    .auth-box input { width: 100%; min-height: 42px; }
+    .auth-box button { margin-top: 3px; min-height: 42px; }
+    .err-msg { color: var(--err); margin-top: 12px; font-size: 13px; }
 
-    /* App Shell (PocketBase-style left sidebar + content pane) */
-    .shell { display: flex; min-height: 100vh; }
+    .shell { min-height: 100vh; display: grid; grid-template-columns: 216px minmax(0, 1fr); }
     .sidebar {
-      width: 224px; flex: 0 0 224px; background: var(--surface); border-right: 1px solid var(--border);
-      padding: 18px 12px; display: flex; flex-direction: column; gap: 4px;
-      position: sticky; top: 0; height: 100vh; overflow-y: auto;
+      position: sticky; top: 0; min-width: 0; height: 100vh; height: 100dvh; padding: 24px 14px 14px;
+      background: var(--sidebar); color: var(--sidebar-ink); display: flex; flex-direction: column; overflow-y: auto;
     }
-    .brand { padding: 4px 10px 14px; border-bottom: 1px solid var(--border); margin-bottom: 8px; }
-    .brand-title { font-size: 16px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
-    .brand-dot { width: 9px; height: 9px; border-radius: 999px; background: var(--ok); display: inline-block; }
-    .brand-dot.err { background: var(--err); }
-    .brand-sub { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
+    .brand { display: flex; align-items: center; gap: 11px; padding: 1px 6px 20px; }
+    .brand-mark {
+      width: 38px; height: 38px; flex: 0 0 38px; border-radius: 10px; display: block;
+      background: #faf9f3 url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAMAAADVRocKAAAAwFBMVEX6+PEHBwYXFxUAAAAnJiRYV1S3t7R3d3L+/v3KycZISEU3NzTX1tKoqKTr6uWYl5Ti4dxpaGWHh4P6+vb6+fT7+/b8+/aUonwhIR6bqoJhY1qCgX2ipJmMmnZCQj3g3tnCwb39/fiisodsdlt4g2W//////wD/AAAgHx1gX1xAPz2gn5xeZlA9QTXAv7uAf30fIB0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAe5DqrAAAAQHRSTlP+//8A/////wX/////////////MmjTs/////////////9W////BAEB////////////AAAAAAAAAAAAAAAAAAAAylUIcQAABWZJREFUeNrlWtmaqygQBppFQXDJZszay5x1tvd/uilQI2qi5kzzzcXURXditHbqrwLRS0u/vbx8Xa23G/SvaLNdr746Zg2h5n8UvUTrLfoU2q4jy68nAL6+btCn0ebVsewERC+rLfpU2q4aCajhjz6dGgnI8X9FAejVSUCB9L/ZgOBPhAIRsH5BX6JoG0rANoq+gJQ1CkZr8E4UbcIJ2EQRCmmANQGFNMCagFYoKK3QOqyANdqGFbBFm7ACArP/byll348h+ecYSMbh9MfkhySYpIH4G4qVQSkhuAhmAId/sSJYPLwpS3OpJCt+xY9nLGse6rENBcU1EZY8yz8muHG+UbePAydK4CxFIRjIeTpUB0xbpTJKnLeGxEDx2jfJgUw58i5J56Hs4p4nxEozsT7kTMqzlEyk/IBJx3M6VJ7VraYJdY4/E6ciJ1hqBjw8IoSwgb86LxWPHCZwXn/gGHMbCEKS+rpjXipZCSCwg8KFXu4YhW+OFJg+EHBtDS1wCZw18IXF4DwG4eReqphYDLQEo2nW8L8bM9Q4Q9RlQjkxEDxnU5LOpzo865ymJ/jbu/JaY+bEgAA8neJxx6yowxBLPhln91c5QxjEQOpJ/hnB2ks9OqGN8ZyQ1UnE8LQydfZIf3WyLiGz0bqRaSs/+eaM5T/nM/voa1207r8K2iZkV93sgi9uquiFKzLp3arwuZYKWTcy3uiKNFJ/TibCcM17qmqCLQhe5eF+1mW3ENBsqQDhMroTpxaB5XIDILH9m/kS5/5JRgGayiPVu1tiNvsIe8JBdeXJekg4Bz7XJ2EY8ujgfStxOhuBBQbwPPEtvvhYOwMMF7ogAqC18r8w38HVbDtxHembjG6iJParXOEJyOdCPMrkGh36kE0w91PnBvrQTx3mGi4xujQC3BSXpF8ciTAt2lznYEOPHE6GyQ2B6l1JALDpgceckbl1cCePEzJeeUlq2hqd1TBmmzCL3NLMlhYzrmedVaafwqJZNKCEUoBPqphfxnKclKx5TOeKUsU675u84B0GxnG8pPo+9KFWrh2Clj6+pxhDC8s7e1xjayq9nJK0uja/yicFGK616beiLXnVBrCxuAMLS2Jgm6K4l103ouaeffJJgMr69UF2+t8LwSIcaDT9dmOshQ/nZcNf3ePfdMvLJo9mdjXMLxC66a0fJLqYx5lOVday7NWMWDDGDvwhMM+t4Du6LH0C2WEUQi8LsxABGVpORgtma0RpJwaqF5qwfKLjtB533ne707vCOF3Uh5DO+wk/pscRoBmeHkSRcjsJKSZEiau33X6/Yz0YmkokcnDuTGVZD2Qy9dybiXZcU5Sw3XH/9o7JaX/a7d7OdW86KwHsVmkSg8mYKqmse9VNNW27ZAUpBWII+TgC473C6rTfnXYnusgElIGtdrohuevyDc/hs25XIqbN3kH8F0T3Yw8CoFDRD/ARmLBwvXEG4ze9eoNwk712pE18Wymovv8dwIycK/Hxx/KBnPXnoaRZgGf8w/Tjxd5O+woz0cTlicEiHTYS7DuTwzyB4uhcJACmYRuALeUPKD7ohSz024QalH0OCWSD/PS+FbQJZiggF2LUlsF9O0hTunTh85aK4RZLjksdx8UADWDKpKL6mzDtk5kATNJudUASpbcWJdEWcOofaPd8clRuVq9/64hNpE4HjLZ4ySq3ex+qxLh3Obd7IpW0S45aKqlPZCJV445sG3gjynh7WfqXqzhLMp8ul+yyeD5KNGjPWCUKfvGVSEUFl1le6Av6X1Dw7f3gBxTBj1iCHxIFP+YKf1AX+qgx+GFp8OPe4AfW4Y/cw780EP61h/AvboR/9ST8yzPhXv/5B+sGP9hHmmwiAAAAAElFTkSuQmCC") center/cover no-repeat;
+      box-shadow: 0 2px 10px #0000002e, inset 0 0 0 1px #ffffff26;
+    }
+    .auth-box .brand-mark {
+      width: 48px; height: 48px; border-radius: 13px;
+      box-shadow: 0 4px 14px #18352c1a, inset 0 0 0 1px var(--border);
+    }
+    .brand-title { font-size: 16px; line-height: 1.25; font-weight: 700; }
+    .brand-sub { color: var(--sidebar-muted); font-size: 11px; margin-top: 2px; letter-spacing: .02em; }
+    .nav-group { display: grid; gap: 3px; margin-bottom: 16px; }
+    .nav-heading { font-size: 11px; color: var(--sidebar-muted); padding: 0 10px 5px; font-weight: 650; }
     .nav-btn {
-      width: 100%; justify-content: space-between; border: none; background: transparent;
-      padding: 9px 11px; border-radius: 10px; font-size: 13.5px; color: var(--muted);
+      display: flex; justify-content: space-between; width: 100%; min-height: 39px; border: 0;
+      background: transparent; color: var(--sidebar-ink); padding: 7px 11px; white-space: nowrap; text-align: left;
     }
-    .nav-btn:hover { background: var(--surface-2); color: var(--ink); }
-    .nav-btn.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-    .nav-badge {
-      font-size: 11px; padding: 1px 7px; border-radius: 999px;
-      background: var(--bg); color: var(--muted); font-weight: 600;
+    .nav-btn:hover, .nav-btn[aria-current="page"] { background: var(--sidebar-active); }
+    .nav-btn[aria-current="page"] { box-shadow: inset 3px 0 #b5e6bc; font-weight: 700; }
+    .nav-btn:focus-visible, .sidebar-foot button:focus-visible { outline-color: #b5e6bc; }
+    .nav-badge { font-size: 11px; padding: 0 6px; color: var(--sidebar-muted); font-variant-numeric: tabular-nums; }
+    .sidebar-mascot {
+      margin-top: auto; padding: 8px 0 12px; display: flex; flex-direction: column; align-items: center; gap: 4px;
+      --mascot-tone: #9fd2b1; user-select: none;
     }
-    .nav-btn.active .nav-badge { background: var(--surface); color: var(--accent); }
-    .sidebar-foot { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
-    .sidebar-foot button { width: 100%; justify-content: center; }
+    .sidebar-mascot[data-tone="warn"] { --mascot-tone: #f2c77e; }
+    .sidebar-mascot[data-tone="err"] { --mascot-tone: #f3a29b; }
+    .sidebar-mascot[data-tone="muted"] { --mascot-tone: #aac1b5; }
+    .sidebar-mascot svg { display: block; width: 100%; max-width: 186px; height: auto; overflow: visible; }
+    .mascot-caption {
+      display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
+      background: #ffffff0d; border: 1px solid #ffffff14; color: var(--sidebar-muted); font-size: 11px; line-height: 1.3;
+    }
+    .mascot-dot {
+      width: 6px; height: 6px; border-radius: 50%; background: var(--mascot-tone);
+      box-shadow: 0 0 8px var(--mascot-tone); animation: mascot-pulse 2.6s ease-in-out infinite;
+    }
+    @keyframes mascot-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.86); } }
+    .sidebar-foot { border-top: 1px solid #fff2; padding-top: 12px; display: flex; gap: 6px; }
+    .sidebar-foot button { background: transparent; color: var(--sidebar-muted); border-color: #fff3; flex: 1; white-space: nowrap; }
+    .sidebar-foot button:hover { color: var(--sidebar-ink); background: var(--sidebar-active); }
 
-    .main { flex: 1; min-width: 0; padding: 20px 24px 48px; max-width: 1280px; }
-    .topbar {
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-      gap: 10px; margin-bottom: 16px;
+    .main { min-width: 0; width: 100%; max-width: 1550px; margin-inline: auto; padding: 25px clamp(18px, 2.3vw, 36px) 40px; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; }
+    .topbar h1 { font-size: clamp(23px, 2vw, 30px); letter-spacing: -.025em; line-height: 1.18; }
+    .page-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+    .env-tag { border: 1px solid var(--border); border-radius: 6px; color: var(--muted); padding: 2px 7px; font-size: 12px; }
+    .freshness { margin-top: 5px; display: flex; flex-wrap: wrap; gap: 2px 7px; color: var(--muted); font-size: 12px; }
+    .refresh-status { margin-bottom: 12px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; color: var(--warn); background: var(--warn-bg); }
+    .ops-status {
+      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px;
+      border: 1px solid var(--border); border-inline-start: 4px solid var(--ok); background: var(--surface);
+      padding: 11px 14px; border-radius: var(--radius);
     }
-    .topbar h1 { margin: 0; font-size: 19px; display: flex; align-items: center; gap: 8px; }
-    .sub { font-size: 12px; color: var(--muted); }
-    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .ops-status[data-tone="warn"] { border-inline-start-color: var(--warn); }
+    .ops-status[data-tone="err"] { border-inline-start-color: var(--err); }
+    .ops-status[data-tone="muted"] { border-inline-start-color: var(--border); }
+    .status-copy { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 9px; }
+    .status-copy strong { font-size: 15px; }
+    .status-probes { display: flex; flex-wrap: wrap; gap: 5px; }
 
-    .notice {
-      background: var(--accent-soft); color: var(--accent); border-radius: 10px;
-      padding: 8px 13px; font-size: 12px; margin-bottom: 16px;
-      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px;
-    }
-
-    /* Cards & Grids */
-    .grid-4 { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin-bottom: 16px; }
-    .grid-2 { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); margin-bottom: 16px; }
-    .card {
-      background: var(--surface); border: 1px solid var(--border); border-radius: 13px;
-      padding: 15px 16px; margin-bottom: 14px;
-    }
-    .grid-4 .card, .grid-2 .card { margin-bottom: 0; }
-    .card.clickable { cursor: pointer; transition: border-color .15s, transform .12s; }
-    .card.clickable:hover { border-color: var(--accent); transform: translateY(-1px); }
-    .card-hd {
-      display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      margin-bottom: 10px; flex-wrap: wrap;
-    }
-    .card-hd h2 {
-      margin: 0; font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.04em;
-      color: var(--muted); font-weight: 600;
-    }
-    .big { font-size: 27px; font-weight: 700; line-height: 1.15; }
-    .meta { font-size: 12px; color: var(--muted); margin-top: 6px; }
-    .drill-hint { font-size: 11.5px; color: var(--accent); font-weight: 500; }
-
+    .grid-4, .grid-2 { display: grid; align-items: start; gap: 14px; margin-bottom: 16px; }
+    .grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    .card { min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 15px 17px; margin-bottom: 14px; }
+    .grid-4 .card, .grid-2 .card, .metric-grid .card { margin: 0; }
+    .metric-grid .card { height: 100%; display: flex; align-items: flex-start; flex-direction: column; gap: 5px; }
+    .metric-grid button { margin-top: auto; }
+    .card-hd { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; margin-bottom: 10px; flex-wrap: wrap; }
+    .card-hd h2 { font-size: 15px; font-weight: 690; }
+    .metric-label { font-size: 12.5px; color: var(--muted); font-weight: 650; }
+    .metric-value, .big { font-size: clamp(19px, 1.7vw, 25px); line-height: 1.22; font-weight: 740; overflow-wrap: anywhere; }
+    .metric-value[data-tone="warn"] { color: var(--warn); }
+    .metric-value[data-tone="err"] { color: var(--err); }
+    .metric-grid .sub { overflow-wrap: anywhere; }
+    .meta { font-size: 12.5px; color: var(--muted); margin: 4px 0 7px; }
     .pill {
-      display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600;
-      padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent);
-      white-space: nowrap;
+      display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; line-height: 1.3;
+      padding: 4px 7px; font-weight: 650; border-radius: 6px; white-space: nowrap;
+      background: var(--surface-2); color: var(--muted);
     }
-    .pill.ok { color: var(--ok); }
-    .pill.warn { color: var(--warn); background: rgba(184,108,17,.14); }
-    .pill.err { color: var(--err); background: rgba(194,59,53,.14); }
-    .pill.muted { color: var(--muted); background: var(--bg); }
-
-    .kv { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px dashed var(--border); font-size: 13px; gap: 10px; }
-    .kv:last-child { border-bottom: none; }
-    .kv span:first-child { color: var(--muted); }
-    .kv strong { text-align: right; word-break: break-all; }
-
+    .pill.ok { color: var(--ok); background: var(--ok-bg); }
+    .pill.warn { color: var(--warn); background: var(--warn-bg); }
+    .pill.err { color: var(--err); background: var(--err-bg); }
+    .pill.muted { color: var(--muted); background: var(--surface-2); }
+    .issues { padding-bottom: 7px; }
+    .issues .card-hd { margin-bottom: 3px; }
+    .issue-list { list-style: none; padding: 0; margin: 0; }
+    .issue-row {
+      min-width: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content;
+      gap: 9px; align-items: center; padding: 8px 0; border-top: 1px solid var(--border);
+    }
+    .issue-row:first-child { border-top: 0; }
+    .issue-copy { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 9px; min-width: 0; }
+    .issue-copy strong { font-size: 13.5px; font-weight: 690; }
+    .issue-copy .sub { overflow-wrap: anywhere; }
+    .issue-empty { padding: 11px 0 10px; color: var(--muted); }
+    .kv { display: grid; grid-template-columns: minmax(105px, .75fr) minmax(0, 1.25fr); gap: 6px 12px; padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+    .kv:last-child { border-bottom: 0; }
+    .kv > span:first-child { color: var(--muted); }
+    .kv strong { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
     .gauge-row { margin-bottom: 10px; }
-    .gauge-hd { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 4px; }
-    .bar-bg { height: 7px; background: var(--border); border-radius: 999px; overflow: hidden; }
-    .bar-fill { height: 100%; background: var(--accent); border-radius: 999px; transition: width .3s; }
+    .gauge-hd { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 7px; font-size: 13px; margin-bottom: 4px; }
+    .bar-bg { height: 6px; background: var(--surface-2); border-radius: 5px; overflow: hidden; }
+    .bar-fill { height: 100%; background: var(--ok); border-radius: 5px; }
     .bar-fill.warn { background: var(--warn); }
     .bar-fill.err { background: var(--err); }
 
-    /* Interactive SVG Axis Chart (Umami / Beszel style) */
-    .chart-wrap { position: relative; width: 100%; }
-    .chart-svg { width: 100%; height: 240px; display: block; overflow: visible; }
-    .chart-tooltip {
-      position: absolute; pointer-events: none; background: var(--surface);
-      border: 1px solid var(--border); border-radius: 10px; padding: 8px 11px;
-      box-shadow: var(--shadow); font-size: 12px; min-width: 150px; z-index: 10;
-      transition: left .06s linear;
-    }
-    .chart-tooltip .tt-date { font-weight: 700; margin-bottom: 5px; border-bottom: 1px solid var(--border); padding-bottom: 3px; }
-    .chart-tooltip .tt-row { display: flex; justify-content: space-between; gap: 14px; padding: 1px 0; }
+    .chart-wrap { position: relative; width: 100%; min-width: 0; }
+    .chart-svg { display: block; width: 100%; height: 208px; }
+    .chart-tooltip { position: absolute; pointer-events: none; max-width: 95%; min-width: 128px; background: var(--surface); border: 1px solid var(--border); border-radius: 9px; padding: 7px 9px; box-shadow: var(--shadow); font-size: 12px; z-index: 10; }
+    .tt-date { font-weight: 700; margin-bottom: 4px; padding-bottom: 2px; border-bottom: 1px solid var(--border); }
+    .tt-row { display: flex; justify-content: space-between; gap: 10px; padding: 1px 0; }
     .series-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-    .chip {
-      font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border);
-      background: var(--surface-2); cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
-      user-select: none;
-    }
-    .chip.off { opacity: 0.4; }
-    .chip i { width: 8px; height: 8px; border-radius: 999px; display: inline-block; }
+    .chip { font-size: 12px; min-height: 31px; padding: 4px 8px; border-radius: 6px; }
+    .chip[aria-pressed="false"] { color: var(--muted); background: var(--surface-2); text-decoration: line-through; }
+    .chip i { width: 8px; height: 8px; border-radius: 50%; }
 
-    /* Data Tables (PocketBase style) */
     .table-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
-    .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 11px; }
-    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    .table-wrap { overflow-x: auto; max-width: 100%; border: 1px solid var(--border); border-radius: 9px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
     th, td { padding: 9px 11px; text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap; }
-    th { background: var(--surface-2); color: var(--muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.03em; }
-    tbody tr:last-child td { border-bottom: none; }
+    th { background: var(--surface-2); color: var(--muted); font-weight: 650; font-size: 12px; }
+    tbody tr:last-child td { border-bottom: 0; }
     tbody tr.row-click { cursor: pointer; }
-    tbody tr.row-click:hover { background: var(--surface-2); }
-    td.wrap-cell { white-space: normal; max-width: 320px; word-break: break-word; }
-    .num { text-align: right; font-variant-numeric: tabular-nums; }
-    .empty-row { text-align: center; color: var(--muted); padding: 26px !important; }
-    .pager { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; font-size: 12px; color: var(--muted); }
+    tbody tr.row-click:hover, tbody tr.row-click:focus { background: var(--surface-2); }
+    td.wrap-cell { white-space: normal; max-width: 320px; overflow-wrap: anywhere; }
+    .num { text-align: right; }
+    .empty-row { text-align: center; color: var(--muted); padding: 20px !important; }
+    .pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; font-size: 12px; color: var(--muted); }
+    .table-tabs { display: flex; flex-wrap: wrap; gap: 5px; }
 
-    /* Slide-over Drawer */
-    .drawer-mask {
-      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); z-index: 40;
-      display: flex; justify-content: flex-end;
-    }
-    .drawer {
-      width: min(520px, 95vw); height: 100%; background: var(--surface);
-      border-left: 1px solid var(--border); padding: 20px; overflow-y: auto;
-      box-shadow: var(--shadow);
-    }
+    .action-options { display: flex; flex-wrap: wrap; gap: 7px 13px; margin: 10px 0 12px; }
+    label.check-lbl { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+    .worker-report { margin-top: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-2); }
+    .worker-metric-list { display: flex; gap: 5px; flex-wrap: wrap; margin: 4px 0 10px; }
+    .worker-report h3 { font-size: 14px; margin: 0 0 5px; }
+    .worker-report summary { color: var(--accent); font-size: 12px; cursor: pointer; }
+    dialog.drawer { inset: 0 0 0 auto; margin: 0; width: min(540px, 100%); max-height: none; height: 100%; background: var(--surface); border-left: 1px solid var(--border); border-radius: 0; padding: 18px; overflow-y: auto; box-shadow: var(--shadow); }
     .drawer-hd { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 14px; border-bottom: 1px solid var(--border); padding-bottom: 12px; }
-    .drawer-hd h3 { margin: 0; font-size: 16px; }
-    pre.log {
-      margin: 8px 0 0; padding: 10px; border-radius: 10px; background: var(--bg);
-      font-size: 11.5px; overflow: auto; max-height: 280px; border: 1px solid var(--border);
-      white-space: pre-wrap; word-break: break-word;
-    }
-    label.check-lbl { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+    .drawer-hd h2 { font-size: 17px; margin: 0; }
+    pre.log { margin: 6px 0 0; padding: 10px; border-radius: 7px; background: var(--surface-2); font-size: 12px; overflow: auto; max-height: 270px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    dialog { color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 22px; width: min(440px, calc(100% - 32px)); box-shadow: var(--shadow); }
+    dialog::backdrop { background: #14282077; }
+    dialog h2 { font-size: 19px; margin-bottom: 6px; }
+    dialog p { margin-bottom: 14px; }
+    dialog .toolbar { justify-content: flex-end; }
+    .page-foot { margin-top: 24px; border-top: 1px solid var(--border); padding: 10px 0 0; font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 5px 12px; }
 
-    @media (max-width: 820px) {
-      .shell { flex-direction: column; }
-      .sidebar {
-        width: 100%; flex: none; height: auto; position: static; flex-direction: row;
-        flex-wrap: wrap; align-items: center; padding: 10px; border-right: none; border-bottom: 1px solid var(--border);
-      }
-      .brand { border-bottom: none; margin: 0 8px 0 0; padding: 4px; }
-      .brand-sub { display: none; }
-      .nav-btn { width: auto; padding: 6px 10px; font-size: 12.5px; }
-      .sidebar-foot { flex-direction: row; margin: 0 0 0 auto; padding: 0; border: none; }
-      .sidebar-foot button { width: auto; }
-      .main { padding: 14px 12px 40px; }
+    @media (max-width: 1100px) {
+      .metric-grid, .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
+    @media (max-height: 670px) and (min-width: 801px) {
+      .sidebar-mascot { display: none; }
+      .sidebar-foot { margin-top: auto; }
+    }
+    @media (max-width: 800px) {
+      .shell { display: block; }
+      .sidebar { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 3px 7px; height: auto; padding: 10px 12px 5px; z-index: 15; }
+      .brand { padding: 0; gap: 8px; }
+      .brand-mark { width: 32px; height: 32px; flex-basis: 32px; border-radius: 9px; }
+      .brand-sub, .nav-heading, .sidebar-mascot { display: none; }
+      .sidebar-foot { margin: 0; padding: 0; border: 0; }
+      .sidebar-foot button { padding-inline: 8px; }
+      .nav-scroll { grid-column: 1 / -1; grid-row: 2; display: flex; min-width: 0; overflow-x: auto; scrollbar-width: thin; gap: 4px; padding: 1px 0 3px; }
+      .nav-group { display: flex; flex: 0 0 auto; gap: 3px; margin: 0; }
+      .nav-btn { width: auto; padding: 6px 8px; min-height: 36px; }
+      .nav-btn[aria-current="page"] { box-shadow: inset 0 -2px #b5e6bc; }
+      .main { padding: 17px 12px 28px; }
+      .grid-2 { grid-template-columns: minmax(0, 1fr); }
+      [data-scroll-anchor] { scroll-margin-top: 112px; }
+    }
+    @media (max-width: 460px) {
+      .stack { gap: 11px; }
+      .topbar { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 5px 8px; margin-bottom: 12px; }
+      .topbar > div { display: contents; }
+      .topbar .freshness { grid-column: 1 / -1; grid-row: 2; margin-top: 0; }
+      #btn-refresh { grid-column: 2; grid-row: 1; min-height: 32px; padding-block: 4px; }
+      .card { padding: 12px; }
+      .metric-grid { gap: 8px; }
+      .issue-row { gap: 5px; }
+      .issue-copy { display: block; }
+      .issue-copy .sub { display: block; }
+      .issue-row .text-button { font-size: 12px; }
+      .kv { grid-template-columns: minmax(88px, .85fr) minmax(0, 1.15fr); gap: 4px 8px; }
+    }
+    @media (prefers-reduced-motion: reduce) { *, .mascot-dot { transition: none !important; animation: none !important; } }
   </style>
 </head>
 <body>
-  <div id="auth-view" class="auth-box">
-    <h1>知间 · 运维监控后台</h1>
-    <div class="sub">PocketBase 风格钻取表 · Beszel 风格资源仪 · 管理员专用</div>
+  <main id="auth-view" class="auth-box">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <h1>知间运维台</h1>
+    <p class="sub">管理员登录</p>
     <form id="auth-form">
-      <input id="secret-input" type="password" placeholder="输入管理员口令（ADMIN_DASHBOARD_SECRET）" autocomplete="current-password" required />
-      <button type="submit" class="primary" style="width:100%;justify-content:center;padding:9px">进入后台</button>
+      <label for="secret-input">管理员口令</label>
+      <input id="secret-input" type="password" autocomplete="current-password" required />
+      <button id="auth-submit" type="submit" class="primary">进入运维台</button>
     </form>
-    <div id="auth-err" class="err-msg hidden"></div>
-  </div>
+    <p id="auth-err" class="err-msg hidden" role="alert"></p>
+  </main>
 
   <div id="app-shell" class="shell hidden">
     <aside class="sidebar">
       <div class="brand">
-        <div class="brand-title"><span id="health-dot" class="brand-dot"></span> 知间 Ops</div>
-        <div class="brand-sub">zhijianapp.online</div>
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div>
+          <div class="brand-title">知间运维台</div>
+          <div class="brand-sub">Between Us · Ops</div>
+        </div>
       </div>
-      <button class="nav-btn active" data-tab="overview"><span>概览与趋势</span></button>
-      <button class="nav-btn" data-tab="users"><span>注册用户</span><span class="nav-badge" id="badge-users">-</span></button>
-      <button class="nav-btn" data-tab="spaces"><span>关系空间</span><span class="nav-badge" id="badge-spaces">-</span></button>
-      <button class="nav-btn" data-tab="vectors"><span>记忆与向量</span><span class="nav-badge" id="badge-vectors">-</span></button>
-      <button class="nav-btn" data-tab="jobs"><span>任务与巡检</span><span class="nav-badge" id="badge-jobs">-</span></button>
-      <button class="nav-btn" data-tab="system"><span>数据库与备份</span></button>
+      <nav class="nav-scroll" aria-label="后台导航">
+        <div class="nav-group">
+          <div class="nav-heading">服务运维</div>
+          <button class="nav-btn" data-tab="overview" aria-current="page">运行总览</button>
+          <button class="nav-btn" data-tab="jobs">任务与巡检<span class="nav-badge" id="badge-jobs"></span></button>
+          <button class="nav-btn" data-tab="system">基础设施</button>
+        </div>
+        <div class="nav-group">
+          <div class="nav-heading">业务数据</div>
+          <button class="nav-btn" data-tab="business">业务趋势</button>
+          <button class="nav-btn" data-tab="users">用户</button>
+          <button class="nav-btn" data-tab="spaces">空间</button>
+          <button class="nav-btn" data-tab="vectors">记忆与向量</button>
+        </div>
+      </nav>
+      <div class="sidebar-mascot" id="sidebar-mascot" data-tone="muted" aria-hidden="true">
+        <svg viewBox="0 0 188 128" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <radialGradient id="mascot-glow" cx="50%" cy="56%" r="48%">
+              <stop offset="0%" stop-color="#b5e6bc" stop-opacity="0.14"/>
+              <stop offset="100%" stop-color="#b5e6bc" stop-opacity="0"/>
+            </radialGradient>
+          </defs>
+          <!-- Soft night-watch moonlight glow -->
+          <ellipse cx="98" cy="70" rx="84" ry="52" fill="url(#mascot-glow)"/>
+
+          <!-- Subtle night stars & botanical dots -->
+          <path d="M35 30 L36.6 34.4 L41 36 L36.6 37.6 L35 42 L33.4 37.6 L29 36 L33.4 34.4 Z" fill="#f2c77e" opacity="0.78"/>
+          <circle cx="51" cy="24" r="1.8" fill="#b5e6bc" opacity="0.5"/>
+          <circle cx="163" cy="26" r="2.1" fill="#f2c77e" opacity="0.45"/>
+          <circle cx="171" cy="40" r="1.4" fill="#b5e6bc" opacity="0.4"/>
+
+          <!-- Mini ops heartbeat monitor on left of desk -->
+          <g>
+            <rect x="13" y="72" width="42" height="30" rx="6.5" fill="#11261e" stroke="#dfece2" stroke-width="2.2"/>
+            <rect x="17" y="76" width="34" height="22" rx="3.5" fill="#163127"/>
+            <path d="M20 88.5 L26 88.5 L29 81.5 L33 93.5 L36.5 85 L39.5 88.5 L48 88.5" stroke="var(--mascot-tone)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="46.5" cy="79.5" r="2" fill="var(--mascot-tone)"/>
+            <path d="M28 102 L26 111 M40 102 L42 111" stroke="#dfece2" stroke-width="2.2" stroke-linecap="round"/>
+          </g>
+
+          <!-- Tiny botanical sprout mug on right of desk -->
+          <g transform="translate(4, 0)">
+            <path d="M161 96 C161 90.5, 156.5 86, 152 87 C152 91.5, 156 95, 161 96 Z" fill="#92b383" stroke="#dfece2" stroke-width="1.8" stroke-linejoin="round"/>
+            <path d="M162 95 C163 89, 168.5 85, 172.5 87 C172.5 91.5, 167.5 95, 162 95 Z" fill="#a7c696" stroke="#dfece2" stroke-width="1.8" stroke-linejoin="round"/>
+            <path d="M153.5 97 L169.5 97 L167.5 111 L155.5 111 Z" fill="#163127" stroke="#dfece2" stroke-width="2.1" stroke-linejoin="round"/>
+          </g>
+
+          <!-- Ear motion ticks matching official Mango mark -->
+          <g stroke="#eef5ee" stroke-width="2.4" stroke-linecap="round" opacity="0.88">
+            <line x1="60" y1="40" x2="66" y2="45"/>
+            <line x1="56" y1="50" x2="63" y2="52"/>
+            <line x1="150" y1="43" x2="156" y2="39"/>
+            <line x1="154" y1="52" x2="161" y2="50"/>
+          </g>
+
+          <!-- Mango (狗猫): pointed left cat ear, floppy right dog ear, tilted nose, green neckerchief -->
+          <g stroke="#eff6ef" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+            <!-- Head & pointed left cat ear -->
+            <path d="M73 53 C73 39, 76 26, 81 24 C86 23, 93 34, 97 41 C105 39, 115 39, 122 41 C128 33, 138 35, 144 45 C148 52, 149 62, 145 71 C146 84, 141 99, 127 104 C113 108, 95 108, 82 103 C68 98, 65 82, 68 67 C69 61, 71 56, 73 53 Z" fill="var(--sidebar)"/>
+            <!-- Inner pointed cat ear triangle -->
+            <path d="M81 33 L88 43 L79 45 Z" fill="#eff6ef" stroke="none"/>
+            <!-- Floppy right dog ear (draped cleanly over right cheek) -->
+            <path d="M122 41 C128 31, 140 34, 147 46 C153 56, 155 68, 148 73 C142 77, 135 71, 132 61 L128 49" fill="var(--sidebar)"/>
+            <!-- Eyes & signature tilted oval nose -->
+            <ellipse cx="92.5" cy="69" rx="3" ry="4.7" fill="#eff6ef" stroke="none" transform="rotate(-5 92.5 69)"/>
+            <ellipse cx="117.5" cy="66.5" rx="3" ry="4.7" fill="#eff6ef" stroke="none" transform="rotate(-5 117.5 66.5)"/>
+            <ellipse cx="105" cy="79.5" rx="8.6" ry="5.3" fill="#eff6ef" stroke="none" transform="rotate(-22 105 79.5)"/>
+            <!-- Cheek whiskers -->
+            <g stroke-width="2.2">
+              <line x1="76" y1="78.5" x2="82" y2="78"/>
+              <line x1="77" y1="84.5" x2="82.5" y2="83"/>
+              <line x1="126" y1="73" x2="132" y2="71.5"/>
+              <line x1="127" y1="78.5" x2="132.5" y2="79.5"/>
+            </g>
+            <!-- Iconic sage-green neckerchief (two leaf ribbons) -->
+            <path d="M127 94 C136 89, 147 95, 146 104 C140 106, 132 103, 127 99 Z" fill="#8bb07c" stroke-width="2.6"/>
+            <path d="M122 95 C130 94, 136 102, 132 110 C125 111, 120 105, 120 99 Z" fill="#9bc08b" stroke-width="2.6"/>
+          </g>
+
+          <!-- Cozy desk ledge -->
+          <line x1="8" y1="111" x2="180" y2="111" stroke="#eff6ef" stroke-width="2.8" stroke-linecap="round"/>
+          <line x1="36" y1="120" x2="152" y2="120" stroke="#aac1b5" stroke-width="1.5" stroke-linecap="round" opacity="0.24"/>
+
+          <!-- Two plump paws resting over the desk ledge -->
+          <g stroke="#eff6ef" stroke-width="3.2">
+            <ellipse cx="90" cy="107.5" rx="11.5" ry="7.4" fill="var(--sidebar)"/>
+            <ellipse cx="116" cy="107.5" rx="11.5" ry="7.4" fill="var(--sidebar)"/>
+          </g>
+        </svg>
+        <div class="mascot-caption"><span class="mascot-dot"></span><span id="mascot-label">Mango 巡检中</span></div>
+      </div>
       <div class="sidebar-foot">
-        <button id="btn-theme">切换明暗</button>
-        <button id="btn-logout">锁屏退出</button>
+        <button id="btn-theme" type="button" aria-pressed="false">深色</button>
+        <button id="btn-logout" type="button">锁屏</button>
       </div>
     </aside>
 
-    <main class="main">
-      <div class="topbar">
+    <main class="main" id="main-content">
+      <header class="topbar">
         <div>
-          <h1 id="page-title">概览与趋势</h1>
-          <div class="sub" id="updated-at">正在加载…</div>
+          <div class="page-title-row">
+            <h1 id="page-title" tabindex="-1">运行总览</h1>
+            <span class="env-tag" id="environment-label">环境待确认</span>
+          </div>
+          <div class="freshness" id="updated-at" role="status">等待第一次读取</div>
         </div>
-        <div class="toolbar">
-          <button id="btn-refresh" class="primary">刷新当前页</button>
-          <button id="btn-balance">刷新 DeepSeek 余额</button>
+        <button id="btn-refresh" type="button">刷新数据</button>
+      </header>
+      <p id="refresh-feedback" class="refresh-status hidden" role="status"></p>
+      <p id="detail-feedback" class="refresh-status hidden" role="status"></p>
+
+      <section id="tab-overview" class="stack" aria-label="运行总览">
+        <div class="ops-status" id="service-status" data-tone="muted" role="status">
+          <div class="status-copy"><strong id="status-label">正在检查服务</strong><span class="sub" id="status-detail"></span></div>
+          <div class="status-probes" id="status-probes"></div>
         </div>
-      </div>
 
-      <div class="notice">
-        <span id="privacy-notice">默认零原文监控：业务列表仅展示元数据、统计数与向量维度。</span>
-        <span id="uptime-label"></span>
-      </div>
+        <section class="card issues" aria-labelledby="issues-heading">
+          <div class="card-hd"><h2 id="issues-heading">需要关注</h2><span class="sub" id="issue-count"></span></div>
+          <ul class="issue-list" id="issue-list"><li class="issue-empty">正在读取运行状态…</li></ul>
+          <button type="button" id="issue-toggle" class="text-button hidden" aria-controls="issue-list" aria-expanded="false">展开全部</button>
+        </section>
 
-      <!-- TAB 1: OVERVIEW -->
-      <section id="tab-overview">
-        <div class="grid-4" id="kpi-cards"></div>
+        <div id="overview-metrics" class="metric-grid" aria-label="关键运行指标"></div>
 
-        <div class="card">
+        <section class="card" aria-labelledby="resource-heading">
           <div class="card-hd">
-            <h2>业务活跃趋势（北京时间 · 含纵轴刻度）</h2>
-            <div class="toolbar">
-              <button class="range-btn active-seg" data-days="7">近 7 天</button>
-              <button class="range-btn" data-days="14">近 14 天</button>
-              <button class="range-btn" data-days="30">近 30 天</button>
+            <h2 id="resource-heading">资源水位</h2>
+            <button type="button" class="text-button" data-destination="system" data-scroll="infra-detail">查看基础设施</button>
+          </div>
+          <div id="resource-gauges"></div>
+        </section>
+      </section>
+
+      <section id="tab-business" class="hidden" aria-label="业务趋势">
+        <div class="grid-4" id="kpi-cards"></div>
+        <section class="card" id="activity-trend" data-scroll-anchor aria-labelledby="trend-heading">
+          <div class="card-hd">
+            <h2 id="trend-heading">业务活动 · 北京时间</h2>
+            <div class="toolbar" aria-label="趋势时间范围">
+              <button type="button" class="range-btn active-seg" data-days="7" aria-pressed="true">7 天</button>
+              <button type="button" class="range-btn" data-days="14" aria-pressed="false">14 天</button>
+              <button type="button" class="range-btn" data-days="30" aria-pressed="false">30 天</button>
             </div>
           </div>
           <div class="chart-wrap" id="trend-wrap">
-            <svg id="trend-svg" class="chart-svg"></svg>
+            <svg id="trend-svg" class="chart-svg" role="img" aria-label="业务活动按日趋势"></svg>
             <div id="trend-tooltip" class="chart-tooltip hidden"></div>
           </div>
+          <p id="trend-empty" class="sub hidden"></p>
           <div class="series-chips" id="series-chips"></div>
-        </div>
-
-        <div class="grid-2">
-          <div class="card">
-            <div class="card-hd">
-              <h2>服务器与数据库水位</h2>
-              <span id="backup-pill" class="pill">检查中</span>
-            </div>
-            <div id="infra-gauges"></div>
-            <div id="infra-kv"></div>
-          </div>
-          <div class="card">
-            <div class="card-hd">
-              <h2>模型提供商与实时余额</h2>
-              <span id="balance-pill" class="pill">检查中</span>
-            </div>
-            <div id="provider-kv"></div>
-          </div>
-        </div>
-
-        <div class="grid-2">
-          <div class="card">
-            <div class="card-hd"><h2>业务功能明细统计</h2></div>
-            <div id="biz-detail-kv"></div>
-          </div>
-          <div class="card">
-            <div class="card-hd">
-              <h2>后台自治调度配置与队列摘要</h2>
-              <button onclick="switchTab('jobs')">查看队列明细 →</button>
-            </div>
-            <div id="worker-summary-kv"></div>
-          </div>
-        </div>
+        </section>
+        <section class="card">
+          <div class="card-hd"><h2>使用情况</h2></div>
+          <div id="biz-detail-kv"></div>
+        </section>
       </section>
 
       <!-- TAB 2: USERS -->
@@ -485,134 +642,178 @@
         </div>
       </section>
 
-      <!-- TAB 5: JOBS & WORKERS -->
-      <section id="tab-jobs" class="hidden">
-        <div class="card">
-          <div class="card-hd"><h2>手动后台巡检控制台</h2></div>
-          <div class="toolbar" style="margin-bottom:10px">
-            <label class="check-lbl"><input type="checkbox" class="wk-task" value="memory" checked /> memory（记忆+向量同步）</label>
-            <label class="check-lbl"><input type="checkbox" class="wk-task" value="recap" checked /> recap（周期回顾）</label>
-            <label class="check-lbl"><input type="checkbox" class="wk-task" value="advice" checked /> advice（关系建议）</label>
-            <label class="check-lbl"><input type="checkbox" class="wk-task" value="mango_care" checked /> mango_care（Mango 关怀）</label>
-            <label class="check-lbl"><input type="checkbox" id="wk-dry" checked /> Dry Run（仅模拟）</label>
-            <button id="btn-run-workers" class="primary">执行所选任务</button>
-          </div>
-          <pre id="worker-output" class="log hidden"></pre>
-        </div>
+      <section id="tab-jobs" class="hidden stack" aria-label="任务与巡检">
+        <section class="card" id="queue-detail" data-scroll-anchor>
+          <div class="card-hd"><h2>调度与积压</h2></div>
+          <div id="worker-summary-kv"></div>
+        </section>
 
-        <div class="card">
-          <div class="card-hd"><h2>周期回顾任务队列 (review_jobs · 最近 50 条)</h2></div>
-          <div class="table-wrap">
+        <section class="card">
+          <div class="card-hd">
+            <div><h2>周期回顾队列</h2><p class="sub" id="job-view-summary"></p></div>
+            <div class="table-tabs" aria-label="队列筛选">
+              <button type="button" data-job-view="attention" aria-pressed="true" class="active-seg">待处理与失败</button>
+              <button type="button" data-job-view="recent" aria-pressed="false">最近任务</button>
+            </div>
+          </div>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="周期回顾任务">
             <table>
-              <thead>
-                <tr><th>用户</th><th>类型</th><th>状态</th><th class="num">重试</th><th>周期范围</th><th>错误码</th><th>创建时间</th></tr>
-              </thead>
+              <thead><tr><th>用户</th><th>类型</th><th>状态</th><th class="num">重试</th><th>周期</th><th>错误码</th><th>创建时间</th></tr></thead>
               <tbody id="review-jobs-tbody"></tbody>
             </table>
           </div>
-        </div>
+        </section>
 
         <div class="grid-2">
-          <div class="card">
-            <div class="card-hd"><h2>关系建议队列 (advice_jobs)</h2></div>
-            <div class="table-wrap">
+          <section class="card">
+            <div class="card-hd"><h2>关系建议</h2></div>
+            <div class="table-wrap" tabindex="0" role="region" aria-label="关系建议任务">
               <table>
                 <thead><tr><th>目标用户</th><th>状态</th><th>创建时间</th></tr></thead>
                 <tbody id="advice-jobs-tbody"></tbody>
               </table>
             </div>
-          </div>
-          <div class="card">
-            <div class="card-hd"><h2>注销冷静期队列 (deletion_requests)</h2></div>
-            <div class="table-wrap">
+          </section>
+          <section class="card">
+            <div class="card-hd"><h2>记忆提炼批次</h2></div>
+            <div class="table-wrap" tabindex="0" role="region" aria-label="记忆提炼批次">
               <table>
-                <thead><tr><th>用户邮箱</th><th>申请时间</th><th>计划清理时间</th></tr></thead>
-                <tbody id="deletion-tbody"></tbody>
+                <thead><tr><th>批次 ID</th><th>状态</th><th>创建时间</th></tr></thead>
+                <tbody id="memory-jobs-tbody"></tbody>
               </table>
             </div>
-          </div>
+          </section>
         </div>
+
+        <section class="card">
+          <div class="card-hd"><h2>注销冷静期</h2></div>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="注销冷静期队列">
+            <table>
+              <thead><tr><th>用户邮箱</th><th>申请时间</th><th>计划清理时间</th></tr></thead>
+              <tbody id="deletion-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="card" id="worker-controls" data-scroll-anchor>
+          <div class="card-hd"><h2>手动巡检</h2></div>
+          <p class="sub">预览会读取队列与配置。执行按现有调度规则处理所选任务。</p>
+          <div class="action-options" role="group" aria-label="巡检任务">
+            <label class="check-lbl"><input type="checkbox" class="wk-task" value="memory" checked /> 记忆与向量</label>
+            <label class="check-lbl"><input type="checkbox" class="wk-task" value="recap" checked /> 周期回顾</label>
+            <label class="check-lbl"><input type="checkbox" class="wk-task" value="advice" checked /> 关系建议</label>
+            <label class="check-lbl"><input type="checkbox" class="wk-task" value="mango_care" checked /> Mango 关怀</label>
+          </div>
+          <div class="toolbar">
+            <button type="button" id="btn-preview-workers" class="primary">预览影响</button>
+            <button type="button" id="btn-run-workers">执行任务</button>
+          </div>
+          <div id="worker-output" class="worker-report hidden" role="status"></div>
+        </section>
       </section>
 
-      <!-- TAB 6: DATABASE & BACKUPS -->
-      <section id="tab-system" class="hidden">
-        <div class="card">
-          <div class="card-hd"><h2>数据库自动备份文件清单 (/backups)</h2></div>
-          <div class="table-wrap">
+      <section id="tab-system" class="hidden stack" aria-label="基础设施">
+        <div class="grid-2">
+          <section class="card" id="infra-detail" data-scroll-anchor>
+            <div class="card-hd"><h2>服务器与数据库</h2></div>
+            <div id="infra-gauges"></div>
+            <div id="infra-kv"></div>
+          </section>
+          <section class="card" id="model-detail" data-scroll-anchor>
+            <div class="card-hd"><h2>模型与额度</h2><button type="button" id="btn-balance" class="text-button">刷新余额</button></div>
+            <div id="provider-kv"></div>
+          </section>
+        </div>
+
+        <section class="card" id="backup-detail" data-scroll-anchor>
+          <div class="card-hd"><h2>备份与恢复</h2></div>
+          <div id="backup-kv"></div>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="备份文件">
             <table>
-              <thead><tr><th>文件名</th><th class="num">体积</th><th>备份时间 (CST)</th><th class="num">距今 (小时)</th><th>状态</th></tr></thead>
+              <thead><tr><th>文件名</th><th class="num">体积</th><th>生成时间</th><th class="num">距今</th><th>生成状态</th></tr></thead>
               <tbody id="backups-tbody"></tbody>
             </table>
           </div>
-        </div>
+        </section>
 
-        <div class="card">
-          <div class="card-hd"><h2>PostgreSQL 核心表体积与行数 Top 25</h2></div>
-          <div class="table-wrap">
+        <section class="card">
+          <div class="card-hd"><h2>PostgreSQL 表占用</h2><span class="sub">占用最大的 25 张表</span></div>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="PostgreSQL 表占用">
             <table>
-              <thead>
-                <tr><th>Schema.Table</th><th class="num">估计活行数</th><th class="num">死元组</th><th class="num">总占用 (KB)</th><th>最近 Autovacuum</th></tr>
-              </thead>
+              <thead><tr><th>表名</th><th class="num">估计活行数</th><th class="num">死元组</th><th class="num">总占用</th><th>最近自动清理</th></tr></thead>
               <tbody id="tables-tbody"></tbody>
             </table>
           </div>
-        </div>
+        </section>
       </section>
+
+      <footer class="page-foot">
+        <span id="privacy-notice">默认使用聚合指标与元数据</span>
+        <span id="uptime-label"></span>
+      </footer>
     </main>
   </div>
 
-  <!-- Slide-over Detail Drawer -->
-  <div id="drawer-mask" class="drawer-mask hidden">
-    <div class="drawer">
-      <div class="drawer-hd">
-        <div>
-          <h3 id="drawer-title">详情</h3>
-          <div class="sub" id="drawer-sub"></div>
-        </div>
-        <button id="drawer-close">关闭</button>
+  <dialog id="worker-confirm" aria-labelledby="worker-confirm-title">
+    <form method="dialog">
+      <h2 id="worker-confirm-title">执行所选任务？</h2>
+      <p id="worker-confirm-copy"></p>
+      <div class="toolbar">
+        <button value="cancel" autofocus>取消</button>
+        <button value="execute" class="danger">确认执行</button>
       </div>
-      <div id="drawer-body"></div>
+    </form>
+  </dialog>
+
+  <dialog id="detail-drawer" class="drawer" aria-labelledby="drawer-title">
+    <div class="drawer-hd">
+      <div><h2 id="drawer-title">详情</h2><div class="sub" id="drawer-sub"></div></div>
+      <button type="button" id="drawer-close">关闭</button>
     </div>
-  </div>
+    <div id="drawer-body"></div>
+  </dialog>
 
   <script>
     const SECRET_KEY = "zhijian_admin_secret";
     const THEME_KEY = "zhijian_admin_theme";
+    const POLL_MS = 60_000;
     const $ = (id) => document.getElementById(id);
-
+    const number = new Intl.NumberFormat("zh-CN");
+    const timeCst = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
     const state = {
-      tab: "overview",
-      days: 7,
-      overview: null,
+      tab: "overview", days: 7, overview: null, ready: null,
+      overviewIssue: false, readinessIssue: false, snapshotSequence: 0, issuesExpanded: false,
+      connectedSecret: null, detailSequence: 0,
       seriesVisible: { messages: true, notes: true, items: true, cards: true, signups: true },
       users: { q: "", offset: 0, limit: 30, data: null },
       spaces: { kind: "all", offset: 0, limit: 30, data: null },
       vecSub: "vectors",
       vectors: { collection: "", userId: "", offset: 0, limit: 30, data: null },
       memories: { scopeType: "", confirmationState: "", userId: "", offset: 0, limit: 30, data: null },
-      jobs: null,
+      jobView: "attention", jobsSequence: 0, workerBusy: false,
     };
-
     const SERIES_META = [
       { key: "messages", label: "助手消息", color: "var(--c-msg)" },
       { key: "notes", label: "情绪海", color: "var(--c-note)" },
-      { key: "items", label: "备忘/待办", color: "var(--c-item)" },
+      { key: "items", label: "备忘 / 待办", color: "var(--c-item)" },
       { key: "cards", label: "心意卡", color: "var(--c-card)" },
       { key: "signups", label: "新注册", color: "var(--c-user)" },
     ];
-
     const TAB_TITLES = {
-      overview: "概览与趋势",
-      users: "注册用户明细",
-      spaces: "关系空间明细",
-      vectors: "记忆与向量索引",
-      jobs: "后台任务与巡检",
-      system: "数据库表空间与备份",
+      overview: "运行总览", jobs: "任务与巡检", system: "基础设施",
+      business: "业务趋势", users: "用户", spaces: "空间", vectors: "记忆与向量",
     };
+    const PROBES = { supabase_auth: "Supabase Auth", postgrest: "PostgREST", pgvector: "pgvector" };
+    const QUEUES = { reviews: "回顾", adviceSources: "建议来源", memoryEvents: "记忆事件" };
+    const TASKS = { memory: "记忆与向量", recap: "周期回顾", advice: "关系建议", mango_care: "Mango 关怀" };
+    const STALE_BACKUP_HOURS = 30;
 
     function applyTheme(t) {
       document.documentElement.dataset.theme = t;
       localStorage.setItem(THEME_KEY, t);
+      $("btn-theme").setAttribute("aria-pressed", String(t === "dark"));
+      $("btn-theme").textContent = t === "dark" ? "浅色" : "深色";
+      $("btn-theme").setAttribute("aria-label", t === "dark" ? "切换到浅色主题" : "切换到深色主题");
     }
     applyTheme(localStorage.getItem(THEME_KEY) || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
     $("btn-theme").onclick = () => applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
@@ -621,199 +822,372 @@
     function esc(s) {
       return String(s ?? "—").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
     }
+    function count(value) { return Number.isFinite(value) ? number.format(value) : "—"; }
+    function qty(value, unit) { return Number.isFinite(value) ? `${count(value)} ${unit}` : "—"; }
     function kvHtml(rows) {
       return rows.map(([k, v]) => `<div class="kv"><span>${esc(k)}</span><strong>${v}</strong></div>`).join("");
     }
-    function fmtUptime(sec) {
-      const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
-      return d > 0 ? `${d}天 ${h}小时` : (h > 0 ? `${h}小时 ${m}分` : `${m}分钟`);
-    }
-    function statusPill(st) {
-      const s = String(st || "unknown");
-      const cls = ["done", "confirmed", "active", "available", "AGREED"].includes(s)
-        ? "ok" : (["failed", "exhausted", "rejected"].includes(s) ? "err" : (["pending", "running", "skipped"].includes(s) ? "warn" : "muted"));
-      return `<span class="pill ${cls}">${esc(s)}</span>`;
+    function pill(label, tone = "muted") { return `<span class="pill ${tone}">${esc(label)}</span>`; }
+    function statusPill(status) {
+      const labels = { done: "已完成", confirmed: "已确认", active: "活跃", available: "可用", AGREED: "已达成", failed: "失败", exhausted: "余额不足", rejected: "已拒绝", pending: "待处理", running: "执行中", skipped: "已跳过", cancelled: "已取消", invalid: "已失效" };
+      const tone = ["done", "confirmed", "active", "available", "AGREED"].includes(status) ? "ok"
+        : ["failed", "exhausted", "rejected"].includes(status) ? "err"
+          : ["pending", "running"].includes(status) ? "warn" : "muted";
+      return pill(labels[status] ?? status ?? "待确认", tone);
     }
     function shortId(id) { return id ? `${id.slice(0, 8)}…` : "—"; }
+    function shortTime(stamp) { return stamp ? String(stamp).replace(/ CST$/, "").slice(0, 16) : "—"; }
+    function minutesSince(stamp, reference) {
+      const parse = (s) => Date.parse(String(s).replace(" ", "T").replace(/ CST$/, "+08:00"));
+      const delta = (parse(reference) - parse(stamp)) / 60_000;
+      return Number.isFinite(delta) ? Math.max(0, Math.floor(delta)) : null;
+    }
+    function duration(minutes) {
+      if (!Number.isFinite(minutes)) return "—";
+      if (minutes < 60) return `${minutes} 分钟`;
+      if (minutes < 1440) return `${Math.floor(minutes / 60)} 小时${minutes % 60 ? ` ${minutes % 60} 分` : ""}`;
+      return `${Math.floor(minutes / 1440)} 天${Math.floor(minutes / 60) % 24 ? ` ${Math.floor(minutes / 60) % 24} 小时` : ""}`;
+    }
+    function textButton(label, tab, anchor = "") {
+      return `<button type="button" class="text-button" data-destination="${tab}"${anchor ? ` data-scroll="${anchor}"` : ""}>${esc(label)}</button>`;
+    }
+    function message(id, text) {
+      const el = $(id);
+      el.textContent = text;
+      el.classList.toggle("hidden", !text);
+    }
 
-    function showAuth(msg) {
+    function lock(msg = "") {
+      sessionStorage.removeItem(SECRET_KEY);
+      state.connectedSecret = null;
+      state.overview = null;
+      state.ready = null;
+      state.snapshotSequence++;
+      for (const key of ["users", "spaces", "vectors", "memories"]) state[key].data = null;
+      if ($("detail-drawer").open) $("detail-drawer").close();
+      if ($("worker-confirm").open) $("worker-confirm").close("cancel");
+      $("toggle-preview").checked = false;
+      $("drawer-body").replaceChildren();
+      $("worker-output").replaceChildren();
+      $("worker-output").classList.add("hidden");
+      for (const id of ["users-tbody", "spaces-tbody", "vec-tbody", "mem-tbody", "review-jobs-tbody", "advice-jobs-tbody", "memory-jobs-tbody", "deletion-tbody"]) $(id)?.replaceChildren();
       $("app-shell").classList.add("hidden");
       $("auth-view").classList.remove("hidden");
-      if (msg) { $("auth-err").textContent = msg; $("auth-err").classList.remove("hidden"); }
-      else { $("auth-err").classList.add("hidden"); }
-    }
-    function showApp() {
-      $("auth-view").classList.add("hidden");
-      $("app-shell").classList.remove("hidden");
+      message("auth-err", msg);
+      $("auth-submit").textContent = "进入运维台";
+      $("secret-input").focus();
     }
 
     async function apiFetch(url, opts = {}) {
       const secret = getSecret();
-      if (!secret) { showAuth(); throw new Error("NO_SECRET"); }
-      const headers = Object.assign({ "X-Admin-Secret": secret }, opts.headers || {});
-      const res = await fetch(url, Object.assign({}, opts, { headers }));
+      if (!secret) throw new Error("NO_SECRET");
+      const headers = { "X-Admin-Secret": secret, ...opts.headers };
+      const res = await fetch(url, { ...opts, headers, cache: "no-store", signal: AbortSignal.timeout(15_000) });
+      if (secret !== getSecret()) throw new Error("NO_SECRET");
       if (res.status === 401 || res.status === 403) {
-        sessionStorage.removeItem(SECRET_KEY);
-        showAuth("管理员口令无效或已失效，请重新输入。");
+        lock("管理员口令无效，请重新输入。");
         throw new Error("UNAUTHORIZED");
       }
-      if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.json();
+    }
+    async function fetchReadiness() {
+      const response = await fetch("/ready", { cache: "no-store", signal: AbortSignal.timeout(5_000) });
+      const data = await response.json();
+      if (![200, 503].includes(response.status) || !data.checks || !["ready", "not_ready"].includes(data.status)) {
+        throw new Error("READY_UNAVAILABLE");
+      }
+      return { ...data, observedAt: Date.now() };
     }
 
     function openDrawer(title, sub, html) {
-      $("drawer-title").textContent = title;
+      $("drawer-title").textContent = title || "详情";
       $("drawer-sub").textContent = sub || "";
       $("drawer-body").innerHTML = html;
-      $("drawer-mask").classList.remove("hidden");
+      $("detail-drawer").showModal();
     }
-    function closeDrawer() { $("drawer-mask").classList.add("hidden"); }
+    function closeDrawer() { if ($("detail-drawer").open) $("detail-drawer").close(); }
     $("drawer-close").onclick = closeDrawer;
-    $("drawer-mask").onclick = (e) => { if (e.target === $("drawer-mask")) closeDrawer(); };
 
-    // ---------- TAB SWITCHING ----------
-    window.switchTab = async function(tab) {
+    function selectTab(tab) {
+      if (!Object.hasOwn(TAB_TITLES, tab)) return;
       state.tab = tab;
-      $("page-title").textContent = TAB_TITLES[tab] || tab;
-      document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-      ["overview", "users", "spaces", "vectors", "jobs", "system"].forEach((t) => {
-        $("tab-" + t).classList.toggle("hidden", t !== tab);
+      $("page-title").textContent = TAB_TITLES[tab];
+      document.querySelectorAll(".nav-btn").forEach((button) => {
+        if (button.dataset.tab === tab) button.setAttribute("aria-current", "page");
+        else button.removeAttribute("aria-current");
       });
-      await refreshActiveTab(false);
+      Object.keys(TAB_TITLES).forEach((key) => $("tab-" + key).classList.toggle("hidden", key !== tab));
+      message("detail-feedback", "");
+    }
+    window.switchTab = async function(tab, anchor = "") {
+      selectTab(tab);
+      $("page-title").focus({ preventScroll: true });
+      if (anchor) $(anchor)?.scrollIntoView({ block: "start" });
+      else window.scrollTo(0, 0);
+      if (tab === "business") renderBusiness(state.overview?.database);
+      await refreshDetails();
     };
-    document.querySelectorAll(".nav-btn").forEach((b) => { b.onclick = () => switchTab(b.dataset.tab); });
+    document.querySelectorAll(".nav-btn").forEach((button) => {
+      button.onclick = () => { void switchTab(button.dataset.tab); };
+    });
+    $("main-content").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-destination]");
+      if (button) void switchTab(button.dataset.destination, button.dataset.scroll);
+    });
 
-    async function refreshActiveTab(forceBalance = false) {
+    async function verifyDetail(load, tab = state.tab) {
+      const sequence = ++state.detailSequence;
       try {
-        if (state.tab === "overview" || state.tab === "system" || !state.overview) {
-          await loadOverview(forceBalance);
+        const loaded = await load();
+        if (sequence === state.detailSequence && state.tab === tab) message("detail-feedback", loaded === false ? "数据库暂不可用。若表中有数据，则为上次成功读取的结果。" : "");
+      } catch (error) {
+        if (sequence === state.detailSequence && state.tab === tab && !["NO_SECRET", "UNAUTHORIZED"].includes(error.message)) {
+          message("detail-feedback", "明细刷新失败。若表中有数据，则为上次成功读取的结果。");
         }
-        if (state.tab === "users") await loadUsers();
-        else if (state.tab === "spaces") await loadSpaces();
-        else if (state.tab === "vectors") {
-          if (state.vecSub === "vectors") await loadVectors();
-          else await loadMemories();
-        }
-        else if (state.tab === "jobs") await loadJobs();
-      } catch (e) {
-        if (e.message !== "UNAUTHORIZED" && e.message !== "NO_SECRET") console.error(e);
       }
     }
-
-    // ---------- OVERVIEW + AXIS SVG CHART ----------
-    async function loadOverview(forceBalance = false) {
-      const data = await apiFetch(`/v1/admin/overview?days=${state.days}&refreshBalance=${forceBalance}`);
-      state.overview = data;
-      showApp();
-      renderOverview(data);
-      renderSystemTab(data);
+    async function fetchList(query, url) {
+      const sequence = (query.sequence || 0) + 1;
+      query.sequence = sequence;
+      const data = await apiFetch(url);
+      return sequence === query.sequence ? data : null;
+    }
+    function refreshDetails() {
+      const loaders = { users: loadUsers, spaces: loadSpaces, jobs: loadJobs,
+        vectors: state.vecSub === "vectors" ? loadVectors : loadMemories };
+      const load = loaders[state.tab];
+      if (load && getSecret()) return verifyDetail(load);
+    }
+    async function refreshActiveTab(forceBalance = false) {
+      if ($("btn-refresh").disabled) return;
+      await Promise.all([loadOverview(forceBalance), refreshDetails()]);
     }
 
-    function renderOverview(data) {
-      const sys = data.system || {}, db = data.database || {}, prov = data.providers || {}, sched = data.scheduler || {};
-      const ok = db.connected === true;
-      $("health-dot").className = "brand-dot" + (ok ? "" : " err");
-      $("updated-at").textContent = `最近刷新：${sys.serverTimeCst || "—"} · 60 秒自动刷新`;
-      $("uptime-label").textContent = `服务已连续运行 ${fmtUptime(sys.uptimeSeconds || 0)}`;
-      $("privacy-notice").textContent = data.privacyNotice || "";
+    async function loadOverview(forceBalance = false) {
+      const sequence = ++state.snapshotSequence;
+      const secret = getSecret();
+      if (!secret) return;
+      $("btn-refresh").disabled = true;
+      $("btn-balance").disabled = true;
+      const [snapshot, probes] = await Promise.allSettled([
+        apiFetch(`/v1/admin/overview?days=${state.days}&refreshBalance=${forceBalance}`), fetchReadiness(),
+      ]);
+      if (sequence !== state.snapshotSequence || secret !== getSecret()) return;
+      $("btn-refresh").disabled = false;
+      $("btn-balance").disabled = false;
+      state.overviewIssue = snapshot.status === "rejected";
+      state.readinessIssue = probes.status === "rejected";
+      if (snapshot.status === "fulfilled") {
+        state.overview = snapshot.value;
+        if (state.connectedSecret !== secret) {
+          state.connectedSecret = secret;
+          selectTab("overview");
+          $("auth-view").classList.add("hidden");
+          $("app-shell").classList.remove("hidden");
+        }
+      } else if (state.connectedSecret !== secret) {
+        message("auth-err", "看板暂时无法加载，请稍后重试。");
+        $("auth-submit").textContent = "重试登录";
+        return;
+      }
+      if (probes.status === "fulfilled") state.ready = probes.value;
+      renderDashboard();
+    }
+
+    function flags(data, db) {
+      const alerts = [];
+      const put = (tone, title, detail, tab, anchor = "") => alerts.push({ tone, title, detail, tab, anchor });
+      if (state.overviewIssue) put("warn", "看板数据已过期", "显示上次成功读取的快照。", "overview");
+      if (state.readinessIssue) put("err", "服务探针未响应", "无法确认当前服务状态。", "system", "infra-detail");
+      else for (const [key, label] of Object.entries(PROBES)) {
+        const status = state.ready?.checks[key];
+        if (status && !["ok", "disabled"].includes(status)) {
+          put("err", `${label} 未就绪`, probeLabel(status), "system", "infra-detail");
+        }
+      }
+      if (db.connected === false && !state.overviewIssue && !alerts.some((row) => row.title.startsWith("PostgREST"))) {
+        put("err", "数据库统计不可用", "统计连接读取失败。", "system", "infra-detail");
+      }
+      if (!state.overviewIssue) {
+        const sys = data.system || {};
+        for (const [label, resource] of [["磁盘", sys.disk], ["内存", sys.memory]]) {
+          if (resource?.usedPercent >= 85) put("err", `${label}使用率偏高`, `已用 ${count(resource.usedPercent)}%`, "system", "infra-detail");
+        }
+        const backup = sys.backups;
+        if (backup?.latest?.stale) put("warn", "本地备份已超时", `上次生成于 ${count(backup.latest.ageHours)} 小时前。`, "system", "backup-detail");
+        else if (backup && !backup.latest) put("warn", "未找到本地备份", backup.available ? "备份目录没有归档。" : "备份目录不可用。", "system", "backup-detail");
+        const calls = data.modelCalls || {};
+        if (elevatedModelFailures(calls)) {
+          put("warn", "模型调用失败率偏高", `近 ${calls.windowMinutes} 分钟失败 ${count(calls.failed)} / ${count(calls.calls)} 次。`, "system", "model-detail");
+        }
+        const balance = data.providers?.llm?.balance;
+        if (balance?.status === "exhausted") put("err", "DeepSeek 余额不足", "请检查当前账户额度。", "system", "model-detail");
+        const scheduler = data.scheduler;
+        if (scheduler?.enabled) {
+          const cadence = Math.max(5, scheduler.heartbeatMinutes || 60);
+          const heartbeat = minutesSince(scheduler.lastSuccessCst, sys.serverTimeCst);
+          const overdue = heartbeat === null ? sys.uptimeSeconds >= cadence * 120 : heartbeat >= cadence * 2;
+          if (overdue) put("warn", "调度心跳超时", heartbeat === null ? "启动后尚无成功心跳。" : `距上次成功已 ${duration(heartbeat)}。`, "jobs", "queue-detail");
+          for (const [key, label] of Object.entries(QUEUES)) {
+            const waiting = db.queues?.waiting?.[key];
+            const age = minutesSince(waiting?.oldestCst, sys.serverTimeCst);
+            if (waiting?.count > 0 && age !== null && age >= cadence * 2) {
+              put("warn", `${label}积压`, `${count(waiting.count)} 项待处理，最早已等待 ${duration(age)}。`, "jobs", "queue-detail");
+            }
+          }
+        }
+      }
+      return alerts.sort((a, b) => Number(b.tone === "err") - Number(a.tone === "err"));
+    }
+
+    function probeLabel(status) {
+      return ({ ok: "正常", disabled: "未启用", timeout: "超时", not_configured: "未配置", unavailable: "不可用" })[status]
+        || (status?.startsWith("error:") ? "探测异常" : "待确认");
+    }
+    function elevatedModelFailures(calls) {
+      return calls.calls >= 10 && calls.failed >= 3 && calls.failureRate >= .1;
+    }
+    function renderDashboard() {
+      const data = state.overview || {};
+      const sys = data.system || {};
+      const db = data.database || {};
+      const alerts = flags(data, db);
+      const confirmed = !state.overviewIssue && !state.readinessIssue && state.ready?.status === "ready";
+      const tone = alerts.some((item) => item.tone === "err") ? "err" : alerts.length ? "warn" : confirmed ? "ok" : "muted";
+      $("environment-label").textContent = data.environment || "环境待确认";
+      $("updated-at").textContent = sys.serverTimeCst ? `最近成功 ${shortTime(sys.serverTimeCst)} · 北京时间 · 每分钟刷新` : "等待第一次成功读取";
+      const freshnessMessage = state.overviewIssue ? "本次刷新失败。页面显示上次成功读取的数据。"
+        : db.connected === false ? "数据库统计不可用。相关指标和明细暂无法读取。" : "";
+      message("refresh-feedback", freshnessMessage);
+      $("service-status").dataset.tone = tone;
+      $("sidebar-mascot").dataset.tone = tone;
+      $("mascot-label").textContent = ({ ok: "Mango 值班中", warn: "Mango 提醒 · 需关注", err: "Mango 警报 · 请排查", muted: "Mango 巡检中" })[tone];
+      $("status-label").textContent = ({ ok: "服务就绪", warn: "运行需关注", err: "运行存在异常", muted: "状态待确认" })[tone];
+      $("status-detail").textContent = state.readinessIssue ? "探针读取失败" : state.ready ? `探针 · ${timeCst.format(state.ready.observedAt)}` : "等待探针";
+      $("status-probes").innerHTML = Object.entries(PROBES).map(([key, label]) => {
+        const status = !state.readinessIssue ? state.ready?.checks[key] : null;
+        return pill(`${label} · ${probeLabel(status)}`, status === "ok" ? "ok" : !status || status === "disabled" ? "muted" : "err");
+      }).join("");
+      renderIssues(alerts, confirmed);
+      renderMetrics(data, db);
+      renderInfrastructure(data, db);
+      renderQueueSummary(data, db);
+      if (state.tab === "business") renderBusiness(db);
+      renderSystemTab(data);
+      $("privacy-notice").textContent = data.allowContentPreview ? "已启用授权内容预览" : "正文预览已关闭";
       $("preview-toggle-wrap").classList.toggle("hidden", !data.allowContentPreview);
       if (!data.allowContentPreview) $("toggle-preview").checked = false;
+      $("uptime-label").textContent = Number.isFinite(sys.uptimeSeconds) ? `Agent 已运行 ${duration(Math.floor(sys.uptimeSeconds / 60))}` : "";
+    }
 
-      const u = db.users || {}, sp = db.spaces || {}, act = db.activity || {}, mem = db.memory || {}, q = db.queues || {};
-      $("badge-users").textContent = u.total ?? "-";
-      $("badge-spaces").textContent = sp.total ?? "-";
-      $("badge-vectors").textContent = mem.vectorsTotal ?? "-";
-      const jobTotal = Object.values(q.reviewJobs || {}).reduce((a, b) => a + b, 0);
-      $("badge-jobs").textContent = jobTotal;
+    function renderIssues(alerts, confirmed) {
+      const compactLimit = 4;
+      const visible = state.issuesExpanded ? alerts : alerts.slice(0, compactLimit);
+      $("issue-count").textContent = alerts.length ? `${alerts.length} 项` : "";
+      $("issue-list").innerHTML = alerts.length ? visible.map(({ tone, title, detail, tab, anchor }) => `
+        <li class="issue-row">
+          ${pill(tone === "err" ? "异常" : "关注", tone)}
+          <div class="issue-copy"><strong>${esc(title)}</strong><span class="sub">${esc(detail)}</span></div>
+          ${tab === "overview" ? "" : textButton(tab === "jobs" ? "查看队列" : "查看详情", tab, anchor)}
+        </li>`).join("") : `<li class="issue-empty">${confirmed ? "当前没有需要处理的异常。" : "正在确认服务状态。"}</li>`;
+      const toggle = $("issue-toggle");
+      toggle.classList.toggle("hidden", alerts.length <= compactLimit);
+      toggle.textContent = state.issuesExpanded ? "收起" : `查看其余 ${alerts.length - compactLimit} 项`;
+      toggle.setAttribute("aria-expanded", String(state.issuesExpanded));
+      toggle.onclick = () => { state.issuesExpanded = !state.issuesExpanded; renderIssues(alerts, confirmed); };
+    }
 
-      // Clickable KPI cards
-      const kpis = [
-        { tab: "users", title: "注册用户", val: u.total ?? "—", meta: `已验证 ${u.confirmed ?? 0} · 近7日 +${u.new7d ?? 0} · 待注销 ${u.pendingDeletions ?? 0}` },
-        { tab: "spaces", title: "关系空间", val: sp.total ?? "—", meta: `双人 ${sp.twoPerson ?? 0} · Mango 陪伴 ${sp.companion ?? 0}` },
-        { tab: "vectors", title: "记忆与 pgvector 向量", val: `${mem.vectorsTotal ?? 0} 向量`, meta: `有效记忆 ${mem.activeTotal ?? 0}（个人 ${mem.personal ?? 0} / 共享 ${mem.shared ?? 0}）` },
-        { tab: "jobs", title: "私人助手消息", val: act.messagesTotal ?? "—", meta: `近24h +${act.messages24h ?? 0} · 近7日 +${act.messages7d ?? 0} · ${act.threadsTotal ?? 0} 会话` },
+    function summarizeQueues(db) {
+      const waiting = db.queues?.waiting;
+      const values = Object.keys(QUEUES).map((key) => waiting?.[key]?.count);
+      return values.every(Number.isFinite) ? values.reduce((sum, value) => sum + value, 0) : null;
+    }
+    function renderMetrics(data, db) {
+      const calls = data.modelCalls || {};
+      const backup = data.system?.backups?.latest;
+      const drill = data.system?.backups?.lastRestore;
+      const total = summarizeQueues(db);
+      const checks = state.readinessIssue ? [] : Object.values(state.ready?.checks || {});
+      const active = checks.filter((value) => value !== "disabled");
+      const ok = active.filter((value) => value === "ok").length;
+      $("badge-jobs").textContent = total > 0 && !state.overviewIssue ? count(total) : "";
+      const heartbeat = data.scheduler?.lastSuccessCst;
+      const metrics = [
+        { label: "服务依赖", value: active.length ? `${ok} / ${active.length}` : "待确认", hint: active.length ? "依赖探测通过" : "等待探针结果", tone: active.length && ok !== active.length ? "err" : "", action: "查看资源", tab: "system", anchor: "infra-detail" },
+        { label: "模型失败率", value: Number.isFinite(calls.failureRate) && calls.calls ? `${(calls.failureRate * 100).toFixed(1)}%` : "暂无样本", hint: calls.calls ? `失败 ${count(calls.failed)} / ${count(calls.calls)} 次 · 近 ${calls.windowMinutes} 分钟` : "按近一小时样本计算", tone: elevatedModelFailures(calls) ? "warn" : "", action: "查看模型", tab: "system", anchor: "model-detail" },
+        { label: "后台任务", value: qty(total, "项待处理"), hint: heartbeat ? `心跳 ${shortTime(heartbeat)}` : (data.scheduler?.enabled === false ? "调度已关闭" : "暂无成功心跳"), action: "查看队列", tab: "jobs", anchor: "queue-detail" },
+        { label: "本地备份", value: backup ? `${count(backup.ageHours)} 小时前` : data.system?.backups ? "无归档" : "待确认", hint: drill ? `恢复通过 ${shortTime(drill.checkedAtCst)}` : "暂无恢复演练记录", tone: backup?.stale ? "warn" : "", action: "查看备份", tab: "system", anchor: "backup-detail" },
       ];
-      $("kpi-cards").innerHTML = kpis.map((c) => `
-        <div class="card clickable" onclick="switchTab('${c.tab}')">
-          <div class="card-hd"><h2>${esc(c.title)}</h2><span class="drill-hint">查看明细 →</span></div>
-          <div class="big">${esc(c.val)}</div>
-          <div class="meta">${esc(c.meta)}</div>
-        </div>
-      `).join("");
+      $("overview-metrics").innerHTML = metrics.map((metric) => `<article class="card">
+        <div class="metric-label">${esc(metric.label)}</div><div class="metric-value" data-tone="${metric.tone || ""}">${esc(metric.value)}</div>
+        <p class="sub">${esc(metric.hint)}</p>${textButton(metric.action, metric.tab, metric.anchor)}
+      </article>`).join("");
+    }
 
-      // Multi-series SVG chart with Y-axis ticks & interactive tooltip
-      renderTrendChart(db.trend7d || []);
-
-      // System gauges
-      const m = sys.memory, d = sys.disk, bk = sys.backups || {}, bLatest = bk.latest;
-      $("backup-pill").textContent = bLatest ? (bLatest.stale ? `备份已过 ${bLatest.ageHours}h` : `备份正常 (${bLatest.ageHours}h 前)`) : "未检测到备份";
-      $("backup-pill").className = "pill " + (bLatest ? (bLatest.stale ? "warn" : "ok") : "warn");
-
-      const gauge = (label, pct, sub) => {
-        const cls = pct >= 85 ? "err" : (pct >= 70 ? "warn" : "");
-        return `<div class="gauge-row"><div class="gauge-hd"><span>${esc(label)}</span><strong>${esc(sub)}</strong></div><div class="bar-bg"><div class="bar-fill ${cls}" style="width:${Math.min(100, pct)}%"></div></div></div>`;
+    function renderInfrastructure(data, db) {
+      const sys = data.system || {}, model = data.providers?.llm || {}, emb = data.providers?.embedding || {};
+      const mem = sys.memory, disk = sys.disk, balance = model.balance;
+      const gauge = (label, resource, usage) => {
+        if (!Number.isFinite(resource?.usedPercent)) return "";
+        const pct = Math.min(100, Math.max(0, resource.usedPercent));
+        const tone = pct >= 85 ? "err" : pct >= 70 ? "warn" : "";
+        return `<div class="gauge-row"><div class="gauge-hd"><span>${label}</span><strong>${esc(usage)} · ${count(pct)}%</strong></div><div class="bar-bg" aria-hidden="true"><div class="bar-fill ${tone}" style="width:${pct}%"></div></div></div>`;
       };
-      let gauges = "";
-      if (m) gauges += gauge("宿主机内存", m.usedPercent, `${m.usedMb} / ${m.totalMb} MiB (${m.usedPercent}%)`);
-      if (d) gauges += gauge("系统盘 (/)", d.usedPercent, `${d.usedGb} / ${d.totalGb} GB (${d.usedPercent}%)`);
+      const gauges = gauge("系统盘", disk, `${count(disk?.usedGb)} / ${count(disk?.totalGb)} GB`) +
+        gauge("内存", mem, `${count(mem?.usedMb)} / ${count(mem?.totalMb)} MiB`) || '<p class="sub">暂无资源数据</p>';
+      $("resource-gauges").innerHTML = gauges;
       $("infra-gauges").innerHTML = gauges;
       $("infra-kv").innerHTML = kvHtml([
-        ["CPU 负载 (1 / 5 / 15m)", sys.loadAvg ? sys.loadAvg.join(" / ") : "—"],
-        ["Swap 交换分区", m ? `${m.swapUsedMb} / ${m.swapTotalMb} MiB` : "—"],
-        ["PostgreSQL 库体积与连接", db.db ? `${db.db.sizeMb} MB · 活跃 ${db.db.activeConnections} / 总连接 ${db.db.totalConnections}` : esc(db.error || "未连接")],
-        ["最近自动备份", bLatest ? `${esc(bLatest.createdAtCst)} (${bLatest.sizeKb} KB · 共 ${bk.count} 份)` : "暂无"],
+        ["CPU 负载 · 1 / 5 / 15 分钟", esc(sys.loadAvg?.join(" / "))],
+        ["交换分区", mem ? `${count(mem.swapUsedMb)} / ${count(mem.swapTotalMb)} MiB` : "—"],
+        ["PostgreSQL 库体积", db.connected ? qty(db.db?.sizeMb, "MB") : "—"],
+        ["PostgreSQL 活跃 / 总连接", db.connected && db.db ? `${count(db.db.activeConnections)} / ${count(db.db.totalConnections)}` : "—"],
       ]);
-
-      // Provider balance
-      const llm = prov.llm || {}, bal = llm.balance || {}, emb = prov.embedding || {};
-      let balText = "未配置";
-      if (bal.status === "available" && (bal.balances || []).length) {
-        balText = bal.balances.map((b) => `${b.currency} ${b.total}（赠送 ${b.granted} / 充值 ${b.toppedUp}）`).join(" ; ");
-        $("balance-pill").textContent = "DeepSeek 可用";
-        $("balance-pill").className = "pill ok";
-      } else if (bal.status === "exhausted") {
-        balText = "余额不足"; $("balance-pill").textContent = "余额不足"; $("balance-pill").className = "pill err";
-      } else if (bal.error) {
-        balText = `查询失败 (${bal.error})`; $("balance-pill").textContent = "查询失败"; $("balance-pill").className = "pill warn";
-      }
-      const calls = data.modelCalls || {};
+      const available = balance?.balances?.map((item) => `${item.currency} ${item.total}`).join(" · ");
+      const balanceText = balance?.status === "available" ? available || "有额度，暂无金额明细"
+        : ({ exhausted: "余额不足", error: "余额查询失败", unconfigured: "未配置余额查询" })[balance?.status] || "待确认";
+      const modelCalls = data.modelCalls || {};
       $("provider-kv").innerHTML = kvHtml([
-        ["对话模型", `${esc(llm.provider)} / ${esc(llm.model)}`],
-        ["模型调用失败率", calls.calls ? `${(calls.failureRate * 100).toFixed(2)}%（${calls.failed}/${calls.calls}，近 ${calls.windowMinutes} 分钟）` : "暂无样本"],
-        ["DeepSeek 实时余额", esc(balText)],
-        ["余额缓存时间", esc(prov.cachedAtCst || "—")],
-        ["向量模型", `${esc(emb.provider)} / ${esc(emb.model)} (${emb.dim || 0} 维)`],
-        ["向量额度说明", esc(emb.note || "—")],
+        ["对话模型", esc(model.model || "待确认")],
+        ["模型调用失败率", Number.isFinite(modelCalls.failureRate) && modelCalls.calls ? `${(modelCalls.failureRate * 100).toFixed(1)}%（${count(modelCalls.failed)} / ${count(modelCalls.calls)} 次）` : "暂无样本"],
+        ["DeepSeek 余额", esc(balanceText)],
+        ["余额查询时间", esc(data.providers?.cachedAtCst?.replace(/ CST$/, ""))],
+        ["向量模型", emb.model ? `${esc(emb.model)} · ${qty(emb.dim, "维")}` : "待确认"],
       ]);
+    }
 
-      // Business detail breakdown
-      $("biz-detail-kv").innerHTML = kvHtml([
-        ["情绪海记录", `${act.notesTotal ?? 0} 条（近 7 日 +${act.notes7d ?? 0}）`],
-        ["个人待办 / 随记", `未完成 ${act.todosOpen ?? 0} · 已完成 ${act.todosDone ?? 0} · 随记 ${act.memosTotal ?? 0}`],
-        ["心意卡", `${act.cardsTotal ?? 0} 张（近 7 日 +${act.cards7d ?? 0}）`],
-        ["一起决定（协商）", `共 ${act.negotiationsTotal ?? 0} · 进行中 ${act.negotiationsActive ?? 0} · 已达成 ${act.negotiationsAgreed ?? 0}`],
-        ["周期来信回顾", `${act.reviewsTotal ?? 0} 封（近 7 日 +${act.reviews7d ?? 0}）`],
-        ["关系建议 & Playbook", `建议 ${act.adviceTotal ?? 0}（采纳 ${act.adviceAccepted ?? 0}）· 规则 ${mem.playbooksTotal ?? 0}`],
-      ]);
-
-      // Worker summary
-      const ws = q.workerState || {};
-      const fmtMap = (o) => Object.entries(o || {}).map(([k, v]) => `${k}:${v}`).join(" · ") || "无记录";
-      const waiting = (name) => {
-        const row = q.waiting?.[name];
-        if (!row) return "暂无数据";
-        return row.count ? `${row.count} 项 · 最早 ${esc(row.oldestCst)}` : "0 项";
-      };
+    function renderQueueSummary(data, db) {
+      const scheduler = data.scheduler, waiting = db.queues?.waiting;
       $("worker-summary-kv").innerHTML = kvHtml([
-        ["调度心跳", sched.enabled ? `${esc(sched.lastSuccessCst || "尚无成功记录")} · 每 ${sched.heartbeatMinutes} 分钟` : "已关闭"],
-        ["记忆提炼门禁", `每 ${sched.memoryIntervalHours}h · ≥${sched.memoryMinItems} 条 · ${sched.memoryOffpeakOnly ? "北京时间 00:30-08:30" : "全天"}`],
-        ["待处理回顾", waiting("reviews")],
-        ["待处理建议来源", waiting("adviceSources")],
-        ["待处理记忆事件", waiting("memoryEvents")],
-        ["Mango 关怀门禁", `北京 ${(sched.mangoWindowsCst || []).map((h) => h + ":00").join(" / ")} · ${sched.mangoCooldownHours}h 冷却`],
-        ["review_jobs 状态分布", esc(fmtMap(q.reviewJobs))],
-        ["最近记忆提炼 / Mango 评估", `${esc(ws.latestConsolidationCst || "暂无")} / ${esc(ws.latestMangoEvalCst || "暂无")}`],
+        ["最近成功心跳", scheduler?.enabled === false ? "调度已关闭" : esc(scheduler?.lastSuccessCst ? shortTime(scheduler.lastSuccessCst) : "暂无记录")],
+        ...Object.entries(QUEUES).map(([key, label]) => {
+          const row = waiting?.[key];
+          const elapsed = minutesSince(row?.oldestCst, data.system?.serverTimeCst);
+          return [`待处理${label}`, row ? `${qty(row.count, "项")}${row.count > 0 && elapsed !== null ? ` · 最早等待 ${duration(elapsed)}` : ""}` : "—"];
+        }),
       ]);
+    }
+
+    function renderBusiness(db) {
+      const u = db?.users, spaces = db?.spaces, mem = db?.memory, activity = db?.activity;
+      const cards = [
+        { label: "注册用户", value: count(u?.total), detail: `近 7 日新增 ${count(u?.new7d)}`, tab: "users", anchor: "" },
+        { label: "关系空间", value: count(spaces?.total), detail: `双人 ${count(spaces?.twoPerson)} · 陪伴 ${count(spaces?.companion)}`, tab: "spaces", anchor: "" },
+        { label: "向量索引", value: count(mem?.vectorsTotal), detail: `有效记忆 ${count(mem?.activeTotal)}`, tab: "vectors", anchor: "" },
+        { label: "私人助手消息", value: count(activity?.messagesTotal), detail: `近 24 小时 ${count(activity?.messages24h)} · ${count(activity?.threadsTotal)} 个会话`, tab: "business", anchor: "activity-trend" },
+      ];
+      $("kpi-cards").innerHTML = cards.map((card) => `<article class="card">
+        <p class="metric-label">${card.label}</p><div class="big">${esc(card.value)}</div><p class="meta">${esc(card.detail)}</p>
+        ${textButton(card.anchor ? "查看趋势" : "查看详情", card.tab, card.anchor)}
+      </article>`).join("");
+      $("biz-detail-kv").innerHTML = kvHtml([
+        ["情绪海", qty(activity?.notesTotal, "条")], ["待办 / 随记", `${count(activity?.todosOpen)} 未完成 · ${count(activity?.todosDone)} 已完成 · ${count(activity?.memosTotal)} 随记`],
+        ["心意卡", qty(activity?.cardsTotal, "张")], ["正式协商", qty(activity?.negotiationsAgreed, "项已达成")],
+        ["周期回顾", qty(activity?.reviewsTotal, "封")], ["关系建议", qty(activity?.adviceTotal, "条")],
+      ]);
+      renderTrendChart(db?.trend7d || []);
+      if (db?.connected === false) message("trend-empty", "数据库统计不可用，暂时无法显示趋势。");
     }
 
     function renderTrendChart(rows) {
@@ -823,27 +1197,32 @@
 
       // Series toggle chips
       $("series-chips").innerHTML = SERIES_META.map((s) => `
-        <span class="chip ${state.seriesVisible[s.key] ? "" : "off"}" data-skey="${s.key}">
+        <button type="button" class="chip" aria-pressed="${state.seriesVisible[s.key]}" data-skey="${s.key}">
           <i style="background:${s.color}"></i>${esc(s.label)}
-        </span>
+        </button>
       `).join("");
       $("series-chips").querySelectorAll(".chip").forEach((el) => {
         el.onclick = () => {
           const k = el.dataset.skey;
           state.seriesVisible[k] = !state.seriesVisible[k];
           renderTrendChart(rows);
+          $("series-chips").querySelector(`[data-skey="${k}"]`)?.focus();
         };
       });
 
-      if (!rows.length) { svg.innerHTML = ""; return; }
+      const activeSeries = SERIES_META.filter((s) => state.seriesVisible[s.key]);
+      const empty = !rows.length || !activeSeries.length;
+      svg.classList.toggle("hidden", empty);
+      message("trend-empty", !rows.length ? "暂无活动数据。" : !activeSeries.length ? "请选择需要查看的指标。" : "");
+      tip.classList.add("hidden");
+      if (empty) { svg.innerHTML = ""; return; }
 
-      const W = Math.max(560, wrap.clientWidth || 720);
-      const H = 240;
-      const pad = { top: 18, right: 18, bottom: 32, left: 44 };
+      const W = Math.max(220, wrap.clientWidth || 720);
+      const H = 208;
+      const pad = { top: 15, right: 17, bottom: 25, left: W < 400 ? 33 : 42 };
       const plotW = W - pad.left - pad.right;
       const plotH = H - pad.top - pad.bottom;
 
-      const activeSeries = SERIES_META.filter((s) => state.seriesVisible[s.key]);
       const rawMax = Math.max(1, ...rows.flatMap((r) => activeSeries.map((s) => Number(r[s.key] || 0))));
       // Compute clean integer Y-axis ticks (4-5 intervals)
       const niceStep = (() => {
@@ -855,7 +1234,7 @@
         const norm = rough / mag;
         return (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10) * mag;
       })();
-      const yMax = Math.max(niceStep * 4, Math.ceil(rawMax / niceStep) * niceStep);
+      const yMax = Math.max(niceStep * 2, Math.ceil(rawMax / niceStep) * niceStep);
       const yTicks = [];
       for (let v = 0; v <= yMax; v += niceStep) yTicks.push(v);
 
@@ -873,9 +1252,10 @@
       out += `<line x1="${pad.left}" y1="${pad.top}" x2="${pad.left}" y2="${pad.top + plotH}" stroke="var(--border)" />`;
 
       // X-axis labels (thin out when 30 days)
-      const xStep = rows.length > 16 ? 3 : (rows.length > 9 ? 2 : 1);
+      const maxLabels = Math.max(3, Math.floor(plotW / 48));
+      const xStep = Math.max(1, Math.ceil((rows.length - 1) / (maxLabels - 1)));
       rows.forEach((r, i) => {
-        if (i % xStep === 0 || i === rows.length - 1) {
+        if (i === rows.length - 1 || (i % xStep === 0 && rows.length - 1 - i >= xStep)) {
           out += `<text x="${xPos(i)}" y="${H - 10}" text-anchor="middle" fill="var(--muted)" font-size="11">${esc(r.label)}</text>`;
         }
       });
@@ -895,7 +1275,9 @@
       const bandW = rows.length > 1 ? plotW / (rows.length - 1) : plotW;
       rows.forEach((r, i) => {
         const x = xPos(i) - bandW / 2;
-        out += `<rect class="hover-band" data-idx="${i}" x="${Math.max(pad.left, x)}" y="${pad.top}" width="${bandW}" height="${plotH}" fill="transparent" style="cursor:crosshair" />`;
+        const left = Math.max(pad.left, x);
+        const width = Math.min(W - pad.right, x + bandW) - left;
+        out += `<rect class="hover-band" data-idx="${i}" x="${left}" y="${pad.top}" width="${width}" height="${plotH}" fill="transparent" style="cursor:crosshair" />`;
       });
 
       svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
@@ -903,7 +1285,7 @@
 
       const crosshair = svg.querySelector("#chart-crosshair");
       svg.querySelectorAll(".hover-band").forEach((band) => {
-        band.addEventListener("mouseenter", () => {
+        const showPoint = () => {
           const i = Number(band.dataset.idx);
           const r = rows[i];
           const cx = xPos(i);
@@ -917,7 +1299,9 @@
           const tipW = tip.offsetWidth || 160;
           tip.style.left = (relLeft + tipW + 18 > wrap.clientWidth ? Math.max(8, relLeft - tipW - 12) : relLeft + 12) + "px";
           tip.style.top = "14px";
-        });
+        };
+        band.addEventListener("pointerenter", showPoint);
+        band.addEventListener("click", showPoint);
       });
       svg.onmouseleave = () => {
         crosshair.setAttribute("opacity", "0");
@@ -928,7 +1312,10 @@
     document.querySelectorAll(".range-btn").forEach((btn) => {
       btn.onclick = async () => {
         state.days = Number(btn.dataset.days);
-        document.querySelectorAll(".range-btn").forEach((b) => b.classList.toggle("active-seg", b === btn));
+        document.querySelectorAll(".range-btn").forEach((b) => {
+          b.classList.toggle("active-seg", b === btn);
+          b.setAttribute("aria-pressed", String(b === btn));
+        });
         await loadOverview(false);
       };
     });
@@ -936,7 +1323,8 @@
     // ---------- USERS TAB ----------
     async function loadUsers() {
       const { q, limit, offset } = state.users;
-      const data = await apiFetch(`/v1/admin/users?q=${encodeURIComponent(q)}&limit=${limit}&offset=${offset}`);
+      const data = await fetchList(state.users, `/v1/admin/users?q=${encodeURIComponent(q)}&limit=${limit}&offset=${offset}`);
+      if (!data || data.connected === false) return data ? false : undefined;
       state.users.data = data;
       $("users-summary").textContent = `共 ${data.total} 位注册用户 · 点击任意行查看详情`;
       const tbody = $("users-tbody");
@@ -944,7 +1332,7 @@
         tbody.innerHTML = `<tr><td colspan="9" class="empty-row">没有匹配的用户</td></tr>`;
       } else {
         tbody.innerHTML = data.items.map((u, idx) => `
-          <tr class="row-click" data-uidx="${idx}">
+          <tr class="row-click" tabindex="0" data-uidx="${idx}">
             <td>
               <strong>${esc(u.email || "无邮箱")}</strong>
               <div class="sub">${esc(u.nickname)} · <span class="mono">${shortId(u.id)}</span></div>
@@ -966,7 +1354,7 @@
           tr.onclick = () => showUserDrawer(data.items[Number(tr.dataset.uidx)]);
         });
       }
-      renderPager("users-pager", data.total, limit, offset, (nextOff) => { state.users.offset = nextOff; loadUsers(); });
+      renderPager("users-pager", data.total, limit, offset, (nextOff) => { state.users.offset = nextOff; void verifyDetail(loadUsers, "users"); });
     }
 
     function showUserDrawer(u) {
@@ -1016,14 +1404,15 @@
       switchTab("vectors");
     };
 
-    $("btn-user-search").onclick = () => { state.users.q = $("user-search").value; state.users.offset = 0; loadUsers(); };
+    $("btn-user-search").onclick = () => { state.users.q = $("user-search").value; state.users.offset = 0; void verifyDetail(loadUsers, "users"); };
     $("user-search").onkeydown = (e) => { if (e.key === "Enter") $("btn-user-search").click(); };
-    $("btn-user-clear").onclick = () => { $("user-search").value = ""; state.users.q = ""; state.users.offset = 0; loadUsers(); };
+    $("btn-user-clear").onclick = () => { $("user-search").value = ""; state.users.q = ""; state.users.offset = 0; void verifyDetail(loadUsers, "users"); };
 
     // ---------- SPACES TAB ----------
     async function loadSpaces() {
       const { kind, limit, offset } = state.spaces;
-      const data = await apiFetch(`/v1/admin/spaces?kind=${kind}&limit=${limit}&offset=${offset}`);
+      const data = await fetchList(state.spaces, `/v1/admin/spaces?kind=${kind}&limit=${limit}&offset=${offset}`);
+      if (!data || data.connected === false) return data ? false : undefined;
       state.spaces.data = data;
       $("spaces-summary").textContent = `共 ${data.total} 个空间`;
       const tbody = $("spaces-tbody");
@@ -1049,13 +1438,13 @@
           `;
         }).join("");
       }
-      renderPager("spaces-pager", data.total, limit, offset, (nextOff) => { state.spaces.offset = nextOff; loadSpaces(); });
+      renderPager("spaces-pager", data.total, limit, offset, (nextOff) => { state.spaces.offset = nextOff; void verifyDetail(loadSpaces, "spaces"); });
     }
     document.querySelectorAll(".space-kind-btn").forEach((b) => {
       b.onclick = () => {
         state.spaces.kind = b.dataset.kind; state.spaces.offset = 0;
         document.querySelectorAll(".space-kind-btn").forEach((x) => x.classList.toggle("active-seg", x === b));
-        loadSpaces();
+        void verifyDetail(loadSpaces, "spaces");
       };
     });
 
@@ -1066,19 +1455,19 @@
       $("sub-vec-view").classList.toggle("hidden", state.vecSub !== "vectors");
       $("sub-mem-view").classList.toggle("hidden", state.vecSub !== "memories");
     }
-    $("sub-vec-btn").onclick = () => { state.vecSub = "vectors"; syncVecSubButtons(); loadVectors(); };
-    $("sub-mem-btn").onclick = () => { state.vecSub = "memories"; syncVecSubButtons(); loadMemories(); };
+    $("sub-vec-btn").onclick = () => { state.vecSub = "vectors"; syncVecSubButtons(); void verifyDetail(loadVectors, "vectors"); };
+    $("sub-mem-btn").onclick = () => { state.vecSub = "memories"; syncVecSubButtons(); void verifyDetail(loadMemories, "vectors"); };
     $("toggle-preview").onchange = () => {
-      if (state.vecSub === "vectors") loadVectors();
-      else loadMemories();
+      void refreshDetails();
     };
 
     async function loadVectors() {
       const { collection, userId, limit, offset } = state.vectors;
       const preview = $("toggle-preview").checked;
-      const data = await apiFetch(
+      const data = await fetchList(state.vectors,
         `/v1/admin/vectors?collection=${encodeURIComponent(collection)}&userId=${encodeURIComponent(userId)}&includePreview=${preview}&limit=${limit}&offset=${offset}`
       );
+      if (!data || data.connected === false) return data ? false : undefined;
       state.vectors.data = data;
 
       // Populate collection filter dropdown
@@ -1097,7 +1486,7 @@
           const metaKeys = Object.keys(v.metadata || {}).slice(0, 4).map((k) => `<span class="pill muted">${esc(k)}</span>`).join(" ");
           const desc = v.contentPreview ? `<div>${esc(v.contentPreview)}</div>` : (metaKeys || '<span class="sub">（已隐藏原文）</span>');
           return `
-            <tr class="row-click" data-vidx="${idx}">
+            <tr class="row-click" tabindex="0" data-vidx="${idx}">
               <td><span class="mono">${esc(v.collectionName)}</span></td>
               <td><strong>${esc(v.userName || v.userEmail || shortId(v.userId))}</strong><div class="sub">${esc(v.userEmail || v.userId)}</div></td>
               <td><div class="mono">${esc(v.scopeId)}</div><div class="sub mono">${shortId(v.docId)}</div></td>
@@ -1132,26 +1521,27 @@
           };
         });
       }
-      renderPager("vec-pager", data.total, limit, offset, (nextOff) => { state.vectors.offset = nextOff; loadVectors(); });
+      renderPager("vec-pager", data.total, limit, offset, (nextOff) => { state.vectors.offset = nextOff; void verifyDetail(loadVectors, "vectors"); });
     }
     $("btn-vec-filter").onclick = () => {
       state.vectors.collection = $("vec-coll-filter").value;
       state.vectors.userId = $("vec-user-filter").value.trim();
       state.vectors.offset = 0;
-      loadVectors();
+      void verifyDetail(loadVectors, "vectors");
     };
     $("btn-vec-reset").onclick = () => {
       $("vec-coll-filter").value = ""; $("vec-user-filter").value = "";
       state.vectors.collection = ""; state.vectors.userId = ""; state.vectors.offset = 0;
-      loadVectors();
+      void verifyDetail(loadVectors, "vectors");
     };
 
     async function loadMemories() {
       const { scopeType, confirmationState, userId, limit, offset } = state.memories;
       const preview = $("toggle-preview").checked;
-      const data = await apiFetch(
+      const data = await fetchList(state.memories,
         `/v1/admin/memories?scopeType=${encodeURIComponent(scopeType)}&confirmationState=${encodeURIComponent(confirmationState)}&userId=${encodeURIComponent(userId)}&includePreview=${preview}&limit=${limit}&offset=${offset}`
       );
+      if (!data || data.connected === false) return data ? false : undefined;
       state.memories.data = data;
 
       $("mem-breakdown").innerHTML = (data.breakdown || []).map((b) =>
@@ -1164,7 +1554,7 @@
         tbody.innerHTML = `<tr><td colspan="7" class="empty-row">当前条件下暂无记忆记录</td></tr>`;
       } else {
         tbody.innerHTML = data.items.map((m, idx) => `
-          <tr class="row-click" data-midx="${idx}">
+          <tr class="row-click" tabindex="0" data-midx="${idx}">
             <td><strong>${esc(m.scopeType)}</strong> / ${esc(m.memoryType)}<div class="sub mono">${shortId(m.id)} · v${m.version}</div></td>
             <td>${statusPill(m.confirmationState)} ${statusPill(m.lifecycleState)}</td>
             <td><strong>${esc(m.ownerName || m.ownerEmail || shortId(m.ownerId))}</strong><div class="sub">${esc(m.ownerEmail || "")}</div></td>
@@ -1195,102 +1585,152 @@
           };
         });
       }
-      renderPager("mem-pager", data.total, limit, offset, (nextOff) => { state.memories.offset = nextOff; loadMemories(); });
+      renderPager("mem-pager", data.total, limit, offset, (nextOff) => { state.memories.offset = nextOff; void verifyDetail(loadMemories, "vectors"); });
     }
     $("btn-mem-filter").onclick = () => {
       state.memories.scopeType = $("mem-scope-filter").value;
       state.memories.confirmationState = $("mem-confirm-filter").value;
       state.memories.userId = $("mem-user-filter").value.trim();
       state.memories.offset = 0;
-      loadMemories();
+      void verifyDetail(loadMemories, "vectors");
     };
     $("btn-mem-reset").onclick = () => {
       $("mem-scope-filter").value = ""; $("mem-confirm-filter").value = ""; $("mem-user-filter").value = "";
       state.memories.scopeType = ""; state.memories.confirmationState = ""; state.memories.userId = ""; state.memories.offset = 0;
-      loadMemories();
+      void verifyDetail(loadMemories, "vectors");
     };
 
     // ---------- JOBS TAB ----------
     async function loadJobs() {
-      const data = await apiFetch("/v1/admin/jobs?limit=50");
-      state.jobs = data;
-      const rTbody = $("review-jobs-tbody");
-      rTbody.innerHTML = data.reviewJobs.length
-        ? data.reviewJobs.map((j) => `
-            <tr>
-              <td>${esc(j.ownerEmail || "—")}</td>
-              <td><span class="pill muted">${esc(j.scope)}</span></td>
-              <td>${statusPill(j.status)}</td>
-              <td class="num">${j.attempts}</td>
-              <td class="sub">${esc((j.periodStartCst || "").slice(0, 10))} ~ ${esc((j.periodEndCst || "").slice(0, 10))}</td>
-              <td>${j.errorCode ? `<span class="pill err">${esc(j.errorCode)}</span>` : "—"}</td>
-              <td>${esc(j.createdAtCst)}</td>
-            </tr>
-          `).join("")
-        : `<tr><td colspan="7" class="empty-row">暂无回顾任务</td></tr>`;
-
-      const aTbody = $("advice-jobs-tbody");
-      aTbody.innerHTML = data.adviceJobs.length
-        ? data.adviceJobs.map((j) => `<tr><td>${esc(j.targetEmail || shortId(j.relationshipId))}</td><td>${statusPill(j.status)}</td><td>${esc(j.createdAtCst)}</td></tr>`).join("")
-        : `<tr><td colspan="3" class="empty-row">暂无建议队列任务</td></tr>`;
-
-      const dTbody = $("deletion-tbody");
-      dTbody.innerHTML = data.deletionRequests.length
-        ? data.deletionRequests.map((d) => `<tr><td>${esc(d.email || shortId(d.userId))}</td><td>${esc(d.requestedAtCst)}</td><td>${esc(d.scheduledAtCst)}</td></tr>`).join("")
-        : `<tr><td colspan="3" class="empty-row">当前没有处于注销冷静期的账号</td></tr>`;
+      const view = state.jobView;
+      const sequence = ++state.jobsSequence;
+      const data = await apiFetch(`/v1/admin/jobs?limit=50&view=${view}`);
+      if (sequence !== state.jobsSequence || view !== state.jobView) return;
+      if (data.connected === false) return false;
+      $("job-view-summary").textContent = view === "attention"
+        ? "已到期的待处理任务、超时执行及近 7 天创建的失败任务 · 每类最多 50 条"
+        : "按创建时间查看最新任务 · 每类最多 50 条";
+      const empty = (columns, title) => `<tr><td colspan="${columns}" class="empty-row">${title}</td></tr>`;
+      $("review-jobs-tbody").innerHTML = data.reviewJobs.map((j) => `
+        <tr>
+          <td>${esc(j.ownerEmail || "—")}</td>
+          <td>${esc(({ memo: "生活回顾", emotion: "情绪回顾" })[j.scope] || j.scope)}</td>
+          <td>${statusPill(j.status)}</td>
+          <td class="num">${count(j.attempts)}</td>
+          <td class="sub">${esc((j.periodStartCst || "").slice(0, 10))} 至 ${esc((j.periodEndCst || "").slice(0, 10))}</td>
+          <td>${j.errorCode ? pill(j.errorCode, "err") : "—"}</td>
+          <td>${esc(shortTime(j.createdAtCst))}</td>
+        </tr>`).join("") || empty(7, view === "attention" ? "暂无需要关注的回顾任务" : "暂无回顾任务");
+      $("advice-jobs-tbody").innerHTML = data.adviceJobs.map((j) => `
+        <tr><td>${esc(j.targetEmail || shortId(j.relationshipId))}</td><td>${statusPill(j.status)}</td><td>${esc(shortTime(j.createdAtCst))}</td></tr>`).join("") || empty(3, "暂无匹配的建议任务");
+      $("memory-jobs-tbody").innerHTML = (data.memoryBatches || []).map((j) => `
+        <tr><td class="mono">${esc(shortId(j.id))}</td><td>${statusPill(j.status)}</td><td>${esc(shortTime(j.createdAtCst))}</td></tr>`).join("") || empty(3, "暂无匹配的记忆批次");
+      $("deletion-tbody").innerHTML = data.deletionRequests.map((d) => `
+        <tr><td>${esc(d.email || shortId(d.userId))}</td><td>${esc(shortTime(d.requestedAtCst))}</td><td>${esc(shortTime(d.scheduledAtCst))}</td></tr>`).join("") || empty(3, "暂无处于冷静期的账号");
     }
+    document.querySelectorAll("[data-job-view]").forEach((button) => {
+      button.onclick = () => {
+        if (state.jobView === button.dataset.jobView) return;
+        state.jobView = button.dataset.jobView;
+        document.querySelectorAll("[data-job-view]").forEach((item) => {
+          item.setAttribute("aria-pressed", String(item === button));
+          item.classList.toggle("active-seg", item === button);
+        });
+        $("job-view-summary").textContent = "正在读取队列…";
+        for (const id of ["review-jobs-tbody", "advice-jobs-tbody", "memory-jobs-tbody"]) $(id).replaceChildren();
+        void verifyDetail(loadJobs, "jobs");
+      };
+    });
 
-    $("btn-run-workers").onclick = async () => {
-      const tasks = Array.from(document.querySelectorAll(".wk-task:checked")).map((c) => c.value);
-      if (!tasks.length) return alert("请至少勾选一个后台任务");
-      const dryRun = $("wk-dry").checked;
-      if (!dryRun && !confirm(`确认执行真实巡检（${tasks.join(", ")}）？将遵守冷却与谷价门禁。`)) return;
-      const btn = $("btn-run-workers");
-      btn.disabled = true;
+    const selectedTasks = () => [...document.querySelectorAll(".wk-task:checked")].map((input) => input.value);
+    function workerMessage(text) {
       $("worker-output").classList.remove("hidden");
-      $("worker-output").textContent = "正在执行…";
+      $("worker-output").textContent = text;
+    }
+    const RESULT_LABELS = {
+      deletions_due: "已到期注销", deletions_done: "已清理账号", shared_jobs_done: "已处理共享记忆", vector_synced: "已同步向量",
+      cross_source_users: "候选用户", candidates_created: "新增候选", pending_jobs: "待处理", eligible_users: "符合条件",
+      done: "已完成", published: "已发布", evaluated: "已评估", sent: "已发送", skipped: "已跳过", failed: "失败",
+    };
+    const SKIP_LABELS = {
+      llm_unconfigured: "模型未配置", outside_beijing_offpeak_window: "当前不在记忆提炼时段", outside_care_window: "当前不在关怀评估时段",
+    };
+    function renderWorkerResult(data, tasks, dryRun) {
+      $("worker-output").innerHTML = `<h3>${dryRun ? "预览完成 · 未执行任务" : "执行结果"}</h3>${tasks.map((task) => {
+        const result = data.results?.[task] || {};
+        const fields = dryRun
+          ? ["deletions_due", "cross_source_users", "pending_jobs", "eligible_users"]
+          : ["deletions_done", "shared_jobs_done", "vector_synced", "candidates_created", "done", "published", "evaluated", "sent", "skipped", "failed"];
+        const chips = fields.filter((key) => Number.isFinite(result[key])).map((key) => pill(`${RESULT_LABELS[key]} ${count(result[key])}`, key === "failed" && result[key] > 0 ? "err" : "muted"));
+        const reason = result.skipped_reason || result.consolidation_skipped_reason;
+        if (reason) chips.push(pill(SKIP_LABELS[reason] || "有步骤未运行", "warn"));
+        if (result.errors?.length) chips.push(pill(`异常 ${count(result.errors.length)}`, "err"));
+        return `<div class="sub">${esc(TASKS[task])}</div><div class="worker-metric-list">${chips.join("") || pill("暂无可展示的计数")}</div>`;
+      }).join("")}`;
+    }
+    async function runWorkers(tasks, dryRun) {
+      if (state.workerBusy || !getSecret()) return;
+      if (!tasks.length) { workerMessage("请至少选择一项任务。"); return; }
+      state.workerBusy = true;
+      $("btn-preview-workers").disabled = true;
+      $("btn-run-workers").disabled = true;
+      workerMessage(dryRun ? "正在读取预计影响…" : "正在执行所选任务…");
       try {
-        const res = await apiFetch("/v1/admin/workers/run", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
+        const data = await apiFetch("/v1/admin/workers/run", {
+          method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ tasks, dryRun, force: false }),
         });
-        $("worker-output").textContent = JSON.stringify(res, null, 2);
-        await loadJobs();
-      } catch (e) {
-        $("worker-output").textContent = "执行失败: " + e.message;
+        renderWorkerResult(data, tasks, dryRun);
+      } catch (error) {
+        if (!["NO_SECRET", "UNAUTHORIZED"].includes(error.message)) {
+          workerMessage(dryRun ? "预览失败，请稍后重试。" : "执行结果未确认。请先刷新队列核对状态。");
+        }
       } finally {
-        btn.disabled = false;
+        state.workerBusy = false;
+        $("btn-preview-workers").disabled = false;
+        $("btn-run-workers").disabled = false;
       }
+      if (!dryRun) void refreshActiveTab();
+    }
+    let tasksToRun = [];
+    $("btn-preview-workers").onclick = () => { void runWorkers(selectedTasks(), true); };
+    $("btn-run-workers").onclick = () => {
+      tasksToRun = selectedTasks();
+      if (!tasksToRun.length) { workerMessage("请至少选择一项任务。"); return; }
+      const names = tasksToRun.map((task) => TASKS[task]).join("、");
+      const deletion = tasksToRun.includes("memory") ? "记忆与向量还会处理已到期的账号注销。" : "";
+      $("worker-confirm-copy").textContent = `将立即触发${names}，并按现有调度规则处理。${deletion}`;
+      $("worker-confirm").returnValue = "cancel";
+      $("worker-confirm").showModal();
     };
+    $("worker-confirm").addEventListener("close", () => {
+      if ($("worker-confirm").returnValue === "execute") void runWorkers(tasksToRun, false);
+    });
 
-    // ---------- SYSTEM & BACKUPS TAB ----------
     function renderSystemTab(data) {
-      const files = (data.system?.backups?.files) || [];
-      $("backups-tbody").innerHTML = files.length
-        ? files.map((f) => `
-            <tr>
-              <td class="mono">${esc(f.filename)}</td>
-              <td class="num">${f.sizeKb} KB</td>
-              <td>${esc(f.createdAtCst)}</td>
-              <td class="num">${f.ageHours}h</td>
-              <td>${f.stale ? '<span class="pill warn">较旧</span>' : '<span class="pill ok">最新有效</span>'}</td>
-            </tr>
-          `).join("")
-        : `<tr><td colspan="5" class="empty-row">未检测到备份文件</td></tr>`;
-
-      const tables = (data.database?.tables) || [];
-      $("tables-tbody").innerHTML = tables.length
-        ? tables.map((t) => `
-            <tr>
-              <td class="mono">${esc(t.schema)}.${esc(t.name)}</td>
-              <td class="num">${t.liveRows}</td>
-              <td class="num">${t.deadRows}</td>
-              <td class="num"><strong>${t.sizeKb} KB</strong></td>
-              <td class="sub">${esc(t.lastAutovacuumCst || "—")}</td>
-            </tr>
-          `).join("")
-        : `<tr><td colspan="5" class="empty-row">暂无表空间数据</td></tr>`;
+      const backup = data.system?.backups;
+      const latest = backup?.latest, drill = backup?.lastRestore;
+      $("backup-kv").innerHTML = kvHtml([
+        ["最近本地归档", latest ? esc(shortTime(latest.createdAtCst)) : "暂无归档"],
+        ["生成状态", latest ? pill(latest.stale ? `距今超过 ${STALE_BACKUP_HOURS} 小时` : `距今 ${count(latest.ageHours)} 小时`, latest.stale ? "warn" : "ok") : pill(backup?.available ? "目录为空" : "目录不可用", "muted")],
+        ["最近恢复演练", drill ? esc(shortTime(drill.checkedAtCst)) : "暂无记录"],
+        ["通过演练的归档", esc(drill?.archive)],
+      ]);
+      const files = backup?.files || [];
+      $("backups-tbody").innerHTML = files.map((file, index) => `
+        <tr>
+          <td class="mono">${esc(file.filename)}</td><td class="num">${qty(file.sizeKb, "KB")}</td>
+          <td>${esc(shortTime(file.createdAtCst))}</td><td class="num">${qty(file.ageHours, "小时")}</td>
+          <td>${index === 0 ? pill(file.stale ? "最新 · 已超时" : "最新", file.stale ? "warn" : "ok") : pill("历史归档")}</td>
+        </tr>`).join("") || '<tr><td colspan="5" class="empty-row">未读取到本地归档</td></tr>';
+      const db = data.database || {};
+      const tables = db.tables || [];
+      $("tables-tbody").innerHTML = tables.map((t) => `
+        <tr>
+          <td class="mono">${esc(t.schema)}.${esc(t.name)}</td><td class="num">${count(t.liveRows)}</td>
+          <td class="num">${count(t.deadRows)}</td><td class="num">${qty(t.sizeKb, "KB")}</td>
+          <td>${esc(shortTime(t.lastAutovacuumCst))}</td>
+        </tr>`).join("") || `<tr><td colspan="5" class="empty-row">${db.connected === false ? "数据库统计不可用" : "暂无表占用数据"}</td></tr>`;
     }
 
     // ---------- SHARED PAGER ----------
@@ -1316,20 +1756,29 @@
       if (!val) return;
       sessionStorage.setItem(SECRET_KEY, val);
       $("secret-input").value = "";
-      await refreshActiveTab(false);
+      message("auth-err", "");
+      $("auth-submit").disabled = true;
+      $("auth-submit").textContent = "正在连接…";
+      await loadOverview();
+      $("auth-submit").disabled = false;
+      if ($("auth-submit").textContent === "正在连接…") $("auth-submit").textContent = "进入运维台";
     };
-    $("btn-refresh").onclick = () => refreshActiveTab(false);
-    $("btn-balance").onclick = () => loadOverview(true);
-    $("btn-logout").onclick = () => { sessionStorage.removeItem(SECRET_KEY); showAuth(); };
-
-    window.addEventListener("resize", () => {
-      if (state.tab === "overview" && state.overview?.database?.trend7d) {
-        renderTrendChart(state.overview.database.trend7d);
+    $("btn-refresh").onclick = () => { void refreshActiveTab(); };
+    $("btn-balance").onclick = () => { void loadOverview(true); };
+    $("btn-logout").onclick = () => lock();
+    $("main-content").addEventListener("keydown", (event) => {
+      if (event.target.matches("tr.row-click") && ["Enter", " "].includes(event.key)) {
+        event.preventDefault();
+        event.target.click();
       }
     });
 
-    if (getSecret()) refreshActiveTab(false);
-    setInterval(() => { if (getSecret() && !$("app-shell").classList.contains("hidden")) refreshActiveTab(false); }, 60000);
+    window.addEventListener("resize", () => {
+      if (state.tab === "business") renderTrendChart(state.overview?.database?.trend7d || []);
+    });
+
+    if (getSecret()) void loadOverview();
+    setInterval(() => { if (!document.hidden && state.connectedSecret) void refreshActiveTab(); }, POLL_MS);
   </script>
 </body>
 </html>

@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     # Built-in ops monitoring dashboard (/admin, /v1/admin/*)
     admin_dashboard_secret: str = ""
     admin_allow_content_preview: bool = False
+    admin_environment_label: str = "本地环境"
     backup_dir: str = "/backups"
 
     # Consolidation runs every three days, by default during the local overnight window.

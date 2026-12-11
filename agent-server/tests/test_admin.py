@@ -57,6 +57,7 @@ def test_admin_overview_enforces_secret():
         )
         assert ok.status_code == 200
         body = ok.json()
+        assert body["environment"] == "本地环境"
         assert "零原文" in body["privacyNotice"]
         assert body["system"]["uptimeSeconds"] >= 0
         assert body["database"]["connected"] is False
@@ -102,6 +103,32 @@ def test_admin_drilldown_endpoints_require_secret_and_handle_no_db():
             ok = client.get(path, headers={"X-Admin-Secret": "secret-drill"})
             assert ok.status_code == 200
             assert ok.json()["connected"] is False
+
+
+def test_admin_job_view_passes_attention_filter(monkeypatch):
+    list_jobs = AsyncMock(return_value={"connected": True})
+    monkeypatch.setattr(AdminMonitorService, "list_jobs", list_jobs)
+    with _make_client() as client:
+        headers = {"X-Admin-Secret": "test-admin-secret-123"}
+        assert client.get("/v1/admin/jobs?view=attention", headers=headers).status_code == 200
+        assert client.get("/v1/admin/jobs?view=recent", headers=headers).status_code == 200
+        assert client.get("/v1/admin/jobs?view=other", headers=headers).status_code == 422
+    assert [call.kwargs["attention_only"] for call in list_jobs.await_args_list] == [True, False]
+
+
+def test_restore_record_is_independent_of_the_latest_backup(tmp_path: Path):
+    (tmp_path / "zhijian-pg-latest.dump").write_bytes(b"latest")
+    record = tmp_path / "restore-drill.latest"
+    assert _inspect_backups(str(tmp_path))["lastRestore"] is None
+    record.write_text("2026-12-10T03:30:00Z\nzhijian-pg-verified.dump\n", encoding="utf-8")
+    info = _inspect_backups(str(tmp_path))
+    assert info["latest"]["filename"] == "zhijian-pg-latest.dump"
+    assert info["lastRestore"] == {
+        "checkedAtCst": "2026-12-10 11:30 CST",
+        "archive": "zhijian-pg-verified.dump",
+    }
+    record.write_text("2026-12-10T03:30:00Z\n../outside.dump\n", encoding="utf-8")
+    assert _inspect_backups(str(tmp_path))["lastRestore"] is None
 
 
 def test_inspect_backups_picks_latest_gz_file(tmp_path: Path):

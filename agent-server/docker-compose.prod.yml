@@ -7,6 +7,8 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+    environment:
+      ADMIN_ENVIRONMENT_LABEL: ${ADMIN_ENVIRONMENT_LABEL:-香港生产}
     expose:
       - "8000"
     ports:

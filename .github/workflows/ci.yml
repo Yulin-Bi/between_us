@@ -24,6 +24,7 @@ jobs:
       - run: npm test -- --maxWorkers=2 --testTimeout=15000
       - run: npm run build -- --manifest
       - run: npx playwright install --with-deps chromium
+      - run: npx playwright test --config tests/playwright.admin.config.ts --workers=2
       - run: npm run test:e2e -- --workers=2
       - run: npx playwright test --config tests/playwright.p2.config.ts --workers=2
 

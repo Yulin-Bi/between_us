@@ -960,10 +960,12 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
 
     @app.get("/v1/admin/jobs")
-    async def admin_jobs(request: Request, limit: int = 50) -> JSONResponse:
+    async def admin_jobs(
+        request: Request, limit: int = 50, view: Literal["attention", "recent"] = "recent"
+    ) -> JSONResponse:
         rt: AppRuntime = request.app.state.runtime
         _verify_admin_secret(request, rt)
-        data = await rt.admin_monitor.list_jobs(limit=limit)
+        data = await rt.admin_monitor.list_jobs(limit=limit, attention_only=view == "attention")
         return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
 
     @app.post("/v1/admin/workers/run")

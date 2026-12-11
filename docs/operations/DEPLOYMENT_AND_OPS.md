@@ -101,6 +101,8 @@ ssh zhijian-hk "bash ~/zhijian/supabase-selfhost/scripts/backup-db.sh"
 bash infra/supabase-selfhost/scripts/restore-drill.sh /secure/zhijian-pg-example.dump
 ```
 
+为演练设置 `RESTORE_REPORT_DIR` 时，脚本校验成功后会在该目录生成 `restore-drill.latest`。将这份记录放进 Agent 的 `/backups` 挂载目录，看板会分别显示最近本地归档和通过演练的归档。记录只包含时间和归档文件名。
+
 ---
 
 ## 6. 日常发版与运维命令
@@ -165,7 +167,9 @@ ssh zhijian-hk "cd ~/zhijian/agent-server && docker compose -f docker-compose.pr
 
 - 看板地址：`https://api.zhijianapp.online/admin`（零额外容器，直接由 `agent-server` 提供）。
 - 鉴权方式：校验请求头 `X-Admin-Secret` 与服务器 `~/zhijian/agent-server/.env` 中的 `ADMIN_DASHBOARD_SECRET`。
-- 监控内容：宿主机内存/Swap/磁盘/负载、PostgreSQL 库体积与连接数、`/backups` 最近自动备份状态（兼容 `.dump` 与历史 `.sql.gz`）、DeepSeek 实时余额（5 分钟缓存）、近 7 日业务趋势与聚合计数（**零用户隐私原文**）、待处理队列积压与最早等待时间（`queues.waiting`）、调度最近成功心跳（`scheduler.lastSuccessCst`）、进程内近 1 小时模型调用失败率（`modelCalls`，最多 10,000 条样本、容器重启清零、不留存任何输入输出）、以及安全的干跑/手动巡检按钮。
+- 运行总览每分钟分别读取 `/ready` 和监控快照。刷新失败时显示上一次成功时间，统计连接不可用时将相关数据标为待确认。生产 Compose 默认显示「香港生产」，可通过 `ADMIN_ENVIRONMENT_LABEL` 配置。
+- 资源使用率达到 85%、备份超过 30 小时或调度心跳和队列等待达到两个调度间隔时进入关注清单。模型失败率在近一小时至少记录 10 次调用、至少失败 3 次且失败率达到 10% 时提示。DeepSeek 余额单独显示，数据通常缓存 5 分钟。
+- 任务页默认显示待处理和失败任务。预览只读取数据，实际执行单独确认。记忆与向量任务也会处理已到期的账号注销。用户、空间、记忆及业务趋势可在业务数据区查看。
 
 ### 6.4 线上健康与 CDN 验收
 

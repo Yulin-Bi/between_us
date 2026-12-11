@@ -9,10 +9,16 @@ fi
 
 archive="$1"
 image="${RESTORE_IMAGE:-supabase/postgres:15.8.1.060}"
+report_dir="${RESTORE_REPORT_DIR:-}"
+report_tmp=''
 container="$(docker run -d --rm --network none \
   -e POSTGRES_PASSWORD=isolated-restore-drill \
   "$image" -c cron.database_name=restore_drill)"
-trap 'docker rm -f "$container" >/dev/null' EXIT
+cleanup() {
+  docker rm -f "$container" >/dev/null
+  if [[ -n "$report_tmp" ]]; then rm -f -- "$report_tmp"; fi
+}
+trap cleanup EXIT
 
 for ((attempt = 1; attempt <= 60; attempt++)); do
   if docker exec "$container" pg_isready -h 127.0.0.1 -U postgres >/dev/null; then break; fi
@@ -58,4 +64,10 @@ do $$ begin
   end if;
 end $$;
 SQL
+if [[ -n "$report_dir" ]]; then
+  report_tmp="$(mktemp "$report_dir/.restore-drill.XXXXXX")"
+  printf '%s\n%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(basename -- "$archive")" > "$report_tmp"
+  chmod 644 "$report_tmp"
+  mv -- "$report_tmp" "$report_dir/restore-drill.latest"
+fi
 echo 'Restore verified (Auth, ACL/RLS, Realtime publication and pgvector index).'
