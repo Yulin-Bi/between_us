@@ -1,3 +1,4 @@
+// Historical daily-outbox protocol through 077; post-078 retirement invariants are in memory-outbox-retirement.test.ts.
 import { PGlite } from "@electric-sql/pglite";
 import { readFileSync, readdirSync } from "node:fs";
 import { beforeAll, afterAll, it, expect } from "vitest";
@@ -210,7 +211,9 @@ beforeAll(async () => {
   await db.exec(
     `create role anon;create role authenticated;create role service_role bypassrls;create schema auth;create table auth.users(id uuid primary key,raw_user_meta_data jsonb default '{}');create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;grant usage on schema auth to authenticated;grant execute on function auth.uid() to authenticated;`,
   );
-  for (const f of readdirSync("supabase/migrations").sort())
+  for (const f of readdirSync("supabase/migrations")
+    .sort()
+    .filter((f) => f < "202612110078_retire_legacy_daily_memory_outbox.sql"))
     await db.exec(readFileSync("supabase/migrations/" + f, "utf8"));
 }, 30000);
 afterAll(async () => {

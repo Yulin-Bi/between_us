@@ -376,7 +376,17 @@ class AdminMonitorService:
                     from private.advice_source_events where processed_at is null and retry_at <= now()
                     union all
                     select 'memoryEvents', count(*), min(created_at)
-                    from private.memory_outbox where status = 'pending' and retry_at <= now()
+                    from private.memory_outbox
+                    where status = 'pending'
+                      and retry_at <= now()
+                      and (
+                        event_type = 'purge'
+                        or (
+                          event_type = 'upsert'
+                          and authorization_snapshot->>'scope_type' = 'shared'
+                          and p3_kind = 'extract'
+                        )
+                      )
                 """))).mappings().all()
                 worker_state_row = (
                     await conn.execute(
