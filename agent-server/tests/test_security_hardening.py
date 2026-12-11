@@ -186,3 +186,222 @@ def test_admin_secret_is_decoupled_from_worker_secret_and_preview_gated():
     )
     assert s.effective_admin_secret == ""
     assert s.admin_allow_content_preview is False
+
+
+@pytest.mark.asyncio
+async def test_consolidation_preserves_watermark_on_stale_context_and_advances_on_valid_zero():
+    """Audit P1-2: STALE_CONTEXT must keep original watermark; valid dedup (0 inserted) advances watermark."""
+    settings = Settings(
+        _env_file=None,
+        llm_api_key="test-key",
+        enable_background_workers=False,
+        memory_vector_backend="memory",
+        supabase_url="https://example.supabase.co",
+        supabase_publishable_key="anon",
+        supabase_service_role_key="svc",
+    )
+    rt = AppRuntime(settings)
+    uid_stale = str(uuid4())
+    uid_valid = str(uuid4())
+    watermark_calls: list[str] = []
+
+    async def fake_rpc_admin(fn: str, params: dict):
+        if fn == "list_confirmed_memories_for_vectors":
+            return []
+        if fn == "list_cross_source_candidates":
+            return [
+                {
+                    "user_id": uid_stale,
+                    "source_watermark": "2026-12-11T08:00:00Z",
+                    "memos": [],
+                    "emotions": [{"id": str(uuid4()), "content": "情绪A"}],
+                    "chat_messages": [],
+                    "source_refs": [{"table": "private_notes", "id": str(uuid4()), "revision": 1}],
+                    "existing_memories": [{"id": str(uuid4()), "version": 2, "content": "旧记忆"}],
+                    "existing_memory_refs": [{"id": str(uuid4()), "version": 2}],
+                },
+                {
+                    "user_id": uid_valid,
+                    "source_watermark": "2026-12-11T08:05:00Z",
+                    "memos": [],
+                    "emotions": [{"id": str(uuid4()), "content": "情绪B"}],
+                    "chat_messages": [],
+                    "source_refs": [{"table": "private_notes", "id": str(uuid4()), "revision": 1}],
+                    "existing_memories": [],
+                    "existing_memory_refs": [],
+                },
+            ]
+        if fn == "upsert_cross_source_memory_candidates":
+            if params["p_owner"] == uid_stale:
+                raise SupabaseRpcError("STALE_CONTEXT", "STALE_CONTEXT", 400)
+            return 0  # All candidates valid but deduplicated -> normal 0
+        if fn == "mark_cross_source_consolidated":
+            watermark_calls.append(params["p_owner"])
+            return None
+        return []
+
+    rt.supabase.rpc_as_admin = AsyncMock(side_effect=fake_rpc_admin)
+    rt.consolidation_service.consolidate = AsyncMock(  # type: ignore[method-assign]
+        return_value=SimpleNamespace(checker_ran=True, accepted_candidates=[], candidates=[])
+    )
+    res = await rt.worker_orchestrator.run_memory_cycle(force_consolidate=True)
+    assert res["consolidation_stale"] == 1
+    assert uid_stale not in watermark_calls
+    assert uid_valid in watermark_calls
+
+
+@pytest.mark.asyncio
+async def test_vector_sync_scopes_fingerprints_and_drops_revoked_memories_after_embedding():
+    """Audit P1-5: Foreground sync scans only target doc_ids and never writes back memories revoked mid-embedding."""
+    from app.memory.dual_domain import DualDomainMemoryService
+    from app.memory.pgvector_adapter import InMemoryBaseVectorStore
+
+    settings = Settings(_env_file=None, memory_vector_backend="memory")
+    svc = DualDomainMemoryService(settings)
+    store = InMemoryBaseVectorStore()
+    await store.create_collection(svc._SEMANTIC_COLLECTION, {"dim": 3})
+    # Pre-seed another user's vector to ensure foreground sync never scans or touches it
+    other_uid = str(uuid4())
+    await store.add_docs(
+        svc._SEMANTIC_COLLECTION,
+        [{"id": "ledger:other-mem", "scope_id": f"personal:{other_uid}", "user_id": other_uid, "content": "他人记忆", "embedding": [1.0, 0.0, 0.0]}],
+    )
+
+    recorded_fp_calls: list[dict] = []
+    orig_fp = store.list_doc_fingerprints
+
+    async def spy_fp(col: str, *, prefix: str = "", doc_ids=None):
+        recorded_fp_calls.append({"prefix": prefix, "doc_ids": doc_ids})
+        return await orig_fp(col, prefix=prefix, doc_ids=doc_ids)
+
+    store.list_doc_fingerprints = spy_fp  # type: ignore[method-assign]
+    svc._vector_store = store
+
+    uid = str(uuid4())
+    mem_keep = str(uuid4())
+    mem_revoked = str(uuid4())
+
+    class FakeEmbedder:
+        async def embed_documents(self, texts: list[str]) -> list[list[float]]:
+            return [[0.5, 0.5, 0.0] for _ in texts]
+
+    svc._embedder = FakeEmbedder()  # type: ignore[assignment]
+
+    async def revalidate(items: list[dict]) -> set[str]:
+        # Simulate mem_revoked being archived/revoked while embed_documents was in flight
+        return {mem_keep}
+
+    stats = await svc.sync_ledger_vectors(
+        [
+            {"id": mem_keep, "version": 1, "scope_type": "personal", "owner_id": uid, "content": "保留的记忆"},
+            {"id": mem_revoked, "version": 1, "scope_type": "personal", "owner_id": uid, "content": "中途撤权的记忆"},
+        ],
+        prune_missing=False,
+        revalidate_fn=revalidate,
+    )
+    assert recorded_fp_calls == [{"prefix": "", "doc_ids": sorted([f"ledger:{mem_keep}", f"ledger:{mem_revoked}"])}]
+    assert stats["synced"] == 1
+    assert stats["stale_dropped"] == 1
+    stored_ids = set(await store.list_doc_ids(svc._SEMANTIC_COLLECTION))
+    assert f"ledger:{mem_keep}" in stored_ids
+    assert f"ledger:{mem_revoked}" not in stored_ids
+    assert "ledger:other-mem" in stored_ids
+
+
+def test_advice_feedback_enforces_ownership_and_deduplicates_retries():
+    """Audit P1-6: /v1/advice/feedback requires adviceId, binds to DB feedback, and deduplicates retries."""
+    settings = Settings(
+        _env_file=None,
+        enable_background_workers=False,
+        memory_vector_backend="memory",
+        supabase_url="https://example.supabase.co",
+        supabase_publishable_key="anon",
+        supabase_service_role_key="svc",
+    )
+    rt = AppRuntime(settings)
+    uid = str(uuid4())
+    rid = str(uuid4())
+    adv_id = str(uuid4())
+
+    rt.supabase.verify_jwt = AsyncMock(
+        return_value=AuthUser(user_id=uid, access_token="fake-jwt", email="u@test.com")
+    )
+    rt.advice_engine.record_feedback = AsyncMock(  # type: ignore[method-assign]
+        return_value={"ok": True, "vote": "helpful", "updated_rules": 1}
+    )
+    rt.advice_engine.get_playbook_async = AsyncMock(return_value=[])  # type: ignore[method-assign]
+
+    claim_calls = 0
+
+    async def fake_rpc_user(_token: str, fn: str, params: dict):
+        nonlocal claim_calls
+        if fn == "verify_relationship_membership":
+            return True
+        if fn == "claim_advice_feedback_evolution":
+            claim_calls += 1
+            if claim_calls == 1:
+                return {
+                    "claimed": True,
+                    "duplicate": False,
+                    "vote": "helpful",
+                    "reason": "",
+                    "applied_rule_ids": ["r1"],
+                    "suggestion_text": "DB权威建议正文",
+                }
+            return {
+                "claimed": False,
+                "duplicate": True,
+                "vote": "helpful",
+                "reason": "",
+                "applied_rule_ids": ["r1"],
+                "suggestion_text": "DB权威建议正文",
+            }
+        return None
+
+    rt.supabase.rpc_as_user = AsyncMock(side_effect=fake_rpc_user)
+
+    with TestClient(create_app(runtime_override=rt)) as client:
+        # Missing adviceId rejected with 400
+        bad = client.post(
+            "/v1/advice/feedback",
+            headers={"Authorization": "Bearer jwt"},
+            json={"relationshipId": rid, "vote": "helpful"},
+        )
+        assert bad.status_code == 400
+
+        # First valid request evolves ACE using DB-authoritative fields
+        r1 = client.post(
+            "/v1/advice/feedback",
+            headers={"Authorization": "Bearer jwt"},
+            json={"relationshipId": rid, "adviceId": adv_id, "vote": "not_helpful", "suggestionText": "伪造正文"},
+        )
+        assert r1.status_code == 200
+        assert rt.advice_engine.record_feedback.await_count == 1
+        assert rt.advice_engine.record_feedback.call_args.kwargs["vote"] == "helpful"
+        assert rt.advice_engine.record_feedback.call_args.kwargs["suggestion_text"] == "DB权威建议正文"
+
+        # Retry deduplicated -> record_feedback NOT called again
+        r2 = client.post(
+            "/v1/advice/feedback",
+            headers={"Authorization": "Bearer jwt"},
+            json={"relationshipId": rid, "adviceId": adv_id, "vote": "helpful"},
+        )
+        assert r2.status_code == 200
+        assert r2.json()["deduplicated"] is True
+        assert rt.advice_engine.record_feedback.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_review_runtime_ready_tracks_llm_configuration():
+    """Audit P2: review_runtime.ready is only set true when LLM is configured."""
+    s_no_llm = Settings(_env_file=None, llm_api_key="", enable_background_workers=False, memory_vector_backend="memory")
+    rt1 = AppRuntime(s_no_llm)
+    rt1.supabase.rpc_as_admin = AsyncMock(return_value=None)
+    await rt1.worker_orchestrator._mark_review_runtime_ready()
+    rt1.supabase.rpc_as_admin.assert_awaited_once_with("set_review_runtime_ready", {"p_ready": False})
+
+    s_with_llm = Settings(_env_file=None, llm_api_key="sk-live", enable_background_workers=False, memory_vector_backend="memory")
+    rt2 = AppRuntime(s_with_llm)
+    rt2.supabase.rpc_as_admin = AsyncMock(return_value=None)
+    await rt2.worker_orchestrator._mark_review_runtime_ready()
+    rt2.supabase.rpc_as_admin.assert_awaited_once_with("set_review_runtime_ready", {"p_ready": True})

@@ -33,6 +33,7 @@ from app.memory.dual_domain import DualDomainMemoryService
 from app.workers.background import (
     BackgroundWorkerOrchestrator,
     fetch_all_confirmed_memories_for_vectors,
+    make_memory_version_revalidator,
 )
 
 logger = logging.getLogger(__name__)
@@ -79,6 +80,7 @@ class AdviceGenerateRequest(BaseModel):
 
 class AdviceFeedbackRequest(BaseModel):
     relationshipId: UUID
+    adviceId: UUID | None = None
     vote: FeedbackVote
     appliedRuleIds: list[str] = Field(default_factory=list)
     suggestionText: str = ""
@@ -684,10 +686,12 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             max_pages=5,
         )
         # Migration 073 trigger already prunes revoked/archived vectors in 0ms;
-        # foreground sync only embeds this user's active confirmed memories.
+        # foreground sync only inspects this user's active doc fingerprints and rechecks
+        # ledger versions right before writing to prevent resurrecting revoked memories.
         sync_res = await rt.memory.sync_ledger_vectors(
             active_mems,
             prune_missing=False,
+            revalidate_fn=make_memory_version_revalidator(rt.supabase),
         )
         return {"ok": True, "vectorBackend": rt.memory.vector_backend, **sync_res}
 
@@ -723,12 +727,65 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         token = extract_bearer_token(request)
         await rt.supabase.verify_jwt(token)
         await _require_relationship_member(rt, token, body.relationshipId)
+
+        vote = body.vote
+        applied_rule_ids = body.appliedRuleIds
+        suggestion_text = body.suggestionText
+        reason = body.reason
+
+        if rt.settings.supabase_configured:
+            if body.adviceId is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail={"code": "ADVICE_ID_REQUIRED", "message": "缺少对应的建议编号"},
+                )
+            try:
+                claim = await rt.supabase.rpc_as_user(
+                    token,
+                    "claim_advice_feedback_evolution",
+                    {
+                        "p_advice": str(body.adviceId),
+                        "p_relationship": str(body.relationshipId),
+                    },
+                )
+            except SupabaseRpcError as exc:
+                if exc.code == "FEEDBACK_NOT_FOUND":
+                    raise HTTPException(
+                        status_code=404,
+                        detail={"code": "FEEDBACK_NOT_FOUND", "message": "未找到你对该建议的正式反馈记录"},
+                    ) from exc
+                raise HTTPException(
+                    status_code=403,
+                    detail={"code": "FORBIDDEN", "message": "无权对该建议触发策略演进"},
+                ) from exc
+
+            if not isinstance(claim, dict):
+                raise HTTPException(
+                    status_code=403,
+                    detail={"code": "FORBIDDEN", "message": "无法确认建议反馈归属"},
+                )
+            if not claim.get("claimed"):
+                return {
+                    "ok": True,
+                    "deduplicated": True,
+                    "vote": claim.get("vote", vote),
+                    "updated_rules": 0,
+                    "new_rules": 0,
+                    "playbook": await rt.advice_engine.get_playbook_async(str(body.relationshipId)),
+                }
+            # Bind ACE evolution strictly to the DB-authoritative feedback & advice row
+            vote = claim.get("vote") or vote
+            db_rules = claim.get("applied_rule_ids")
+            applied_rule_ids = [str(r) for r in db_rules] if isinstance(db_rules, list) else []
+            suggestion_text = str(claim.get("suggestion_text") or "")
+            reason = str(claim.get("reason") or "")
+
         return await rt.advice_engine.record_feedback(
             relationship_id=str(body.relationshipId),
-            vote=body.vote,
-            applied_rule_ids=body.appliedRuleIds,
-            suggestion_text=body.suggestionText,
-            reason=body.reason,
+            vote=vote,
+            applied_rule_ids=applied_rule_ids,
+            suggestion_text=suggestion_text,
+            reason=reason,
         )
 
     @app.get("/v1/advice/playbook/{relationship_id}")

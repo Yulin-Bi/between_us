@@ -156,11 +156,18 @@ class InMemoryBaseVectorStore(BaseVectorStore):
         return [doc_id for doc_id in bucket.keys() if doc_id.startswith(prefix)]
 
     async def list_doc_fingerprints(
-        self, collection_name: str, *, prefix: str = ""
+        self,
+        collection_name: str,
+        *,
+        prefix: str = "",
+        doc_ids: Optional[List[str]] = None,
     ) -> Dict[str, str]:
         bucket = self._docs.get(collection_name, {})
+        allowed_ids = set(doc_ids) if doc_ids is not None else None
         result: dict[str, str] = {}
         for doc_id, doc in bucket.items():
+            if allowed_ids is not None and doc_id not in allowed_ids:
+                continue
             if prefix and not doc_id.startswith(prefix):
                 continue
             meta = doc.get("metadata") if isinstance(doc.get("metadata"), dict) else {}
@@ -435,10 +442,27 @@ class PGVectorBaseVectorStore(BaseVectorStore):
             return [str(r[0]) for r in rows]
 
     async def list_doc_fingerprints(
-        self, collection_name: str, *, prefix: str = ""
+        self,
+        collection_name: str,
+        *,
+        prefix: str = "",
+        doc_ids: Optional[List[str]] = None,
     ) -> Dict[str, str]:
+        if doc_ids is not None and len(doc_ids) == 0:
+            return {}
         async with self._engine.connect() as conn:
-            if prefix:
+            if doc_ids is not None:
+                rows = (
+                    await conn.execute(
+                        text(
+                            "select doc_id, scope_id, user_id, content, metadata->>'content_hash' "
+                            "from private.openjiuwen_memory_vectors "
+                            "where collection_name = :col and doc_id = any(:doc_ids)"
+                        ),
+                        {"col": collection_name, "doc_ids": list(doc_ids)},
+                    )
+                ).fetchall()
+            elif prefix:
                 rows = (
                     await conn.execute(
                         text(

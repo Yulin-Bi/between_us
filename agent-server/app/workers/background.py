@@ -45,6 +45,23 @@ def is_beijing_mango_window(allowed_hours: set[int], now: datetime | None = None
     return current.hour in allowed_hours
 
 
+def make_memory_version_revalidator(supabase: Any):
+    """Build a post-embedding, pre-write ledger verifier against `verify_confirmed_memory_versions`."""
+
+    async def _revalidate(items: list[dict[str, Any]]) -> set[str]:
+        if not items:
+            return set()
+        res = await supabase.rpc_as_admin(
+            "verify_confirmed_memory_versions",
+            {"p_items": items},
+        )
+        if isinstance(res, list):
+            return {str(mid) for mid in res if mid}
+        return set()
+
+    return _revalidate
+
+
 async def fetch_all_confirmed_memories_for_vectors(
     supabase: Any,
     *,
@@ -296,10 +313,12 @@ class BackgroundWorkerOrchestrator:
             sync_res = await self._memory.sync_ledger_vectors(
                 active_mems,
                 prune_missing=complete,
+                revalidate_fn=make_memory_version_revalidator(self._supabase),
             )
             stats["vector_synced"] = sync_res.get("synced", 0)
             stats["vector_unchanged"] = sync_res.get("unchanged", 0)
             stats["vector_pruned"] = sync_res.get("pruned", 0)
+            stats["vector_stale_dropped"] = sync_res.get("stale_dropped", 0)
         except Exception as exc:
             logger.warning("pgvector ledger sync failed: %s", exc)
             stats["errors"].append(f"vector_sync:{type(exc).__name__}")
@@ -353,18 +372,28 @@ class BackgroundWorkerOrchestrator:
                                 if res.checker_ran
                                 else (res.accepted_candidates or res.candidates)
                             )
-                            if fresh:
-                                created = await self._supabase.rpc_as_admin(
-                                    "upsert_cross_source_memory_candidates",
-                                    {
-                                        "p_owner": uid,
-                                        "p_candidates": fresh,
-                                        "p_source_refs": user_bundle.get("source_refs") or [],
-                                    },
-                                )
-                                if isinstance(created, int):
-                                    stats["candidates_created"] += created
-                            # Always advance watermark so consumed sources never enter the next run
+                            existing_memory_refs = user_bundle.get("existing_memory_refs")
+                            if existing_memory_refs is None:
+                                existing_memory_refs = [
+                                    {"id": m["id"], "version": m["version"]}
+                                    for m in (user_bundle.get("existing_memories") or [])
+                                    if isinstance(m, dict) and m.get("id") and m.get("version") is not None
+                                ]
+                            # Always validate the full source + existing-memory snapshot atomically
+                            # (even when `fresh` is empty). If the DB raises STALE_CONTEXT, keep the
+                            # original watermark untouched so remaining valid sources are not skipped.
+                            created = await self._supabase.rpc_as_admin(
+                                "upsert_cross_source_memory_candidates",
+                                {
+                                    "p_owner": uid,
+                                    "p_candidates": fresh or [],
+                                    "p_source_refs": user_bundle.get("source_refs") or [],
+                                    "p_existing_memory_refs": existing_memory_refs,
+                                },
+                            )
+                            if isinstance(created, int):
+                                stats["candidates_created"] += created
+                            # Snapshot stayed valid -> safe to advance watermark
                             await self._supabase.rpc_as_admin(
                                 "mark_cross_source_consolidated",
                                 {
@@ -373,8 +402,16 @@ class BackgroundWorkerOrchestrator:
                                 },
                             )
                         except Exception as exc:
-                            logger.warning("Cross-source consolidation failed for %s: %s", uid[:8], exc)
-                            stats["errors"].append(f"consolidate:{type(exc).__name__}")
+                            err_text = str(exc)
+                            if "STALE_CONTEXT" in err_text or getattr(exc, "code", "") == "STALE_CONTEXT":
+                                logger.info(
+                                    "Cross-source consolidation skipped (STALE_CONTEXT) for %s; watermark preserved",
+                                    uid[:8],
+                                )
+                                stats["consolidation_stale"] = stats.get("consolidation_stale", 0) + 1
+                            else:
+                                logger.warning("Cross-source consolidation failed for %s: %s", uid[:8], exc)
+                                stats["errors"].append(f"consolidate:{type(exc).__name__}")
             except Exception as exc:
                 logger.warning("list_cross_source_candidates failed: %s", exc)
                 stats["errors"].append(f"candidates:{type(exc).__name__}")
@@ -704,6 +741,7 @@ class BackgroundWorkerOrchestrator:
                         "p_user": uid,
                         "p_kind": decision.kind,
                         "p_content": decision.content,
+                        "p_source_refs": cand.get("source_refs") or [],
                     },
                 )
                 await self._supabase.rpc_as_admin(
@@ -753,9 +791,12 @@ class BackgroundWorkerOrchestrator:
             return results
 
     async def _mark_review_runtime_ready(self) -> None:
-        """Self-heal public.review_runtime.ready so fresh deployments can enable Auto Review."""
+        """Sync public.review_runtime.ready with actual LLM availability so UI cannot enable unrunnable reviews."""
         try:
-            await self._supabase.rpc_as_admin("set_review_runtime_ready", {"p_ready": True})
+            await self._supabase.rpc_as_admin(
+                "set_review_runtime_ready",
+                {"p_ready": bool(self._settings.llm_configured)},
+            )
         except Exception as exc:
             logger.debug("set_review_runtime_ready skipped: %s", exc)
 

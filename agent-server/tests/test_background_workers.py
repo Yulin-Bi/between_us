@@ -184,7 +184,7 @@ async def test_sync_ledger_vectors_is_strictly_incremental_and_prunes_revoked() 
             {"id": "b", "scope_type": "personal", "owner_id": "u1", "content": "周末想去公园散步"},
         ]
     )
-    assert first == {"synced": 2, "unchanged": 0, "pruned": 0, "skipped": 0}
+    assert first == {"synced": 2, "unchanged": 0, "pruned": 0, "stale_dropped": 0, "skipped": 0}
     assert len(embedder.doc_calls) == 1
 
     # Re-syncing identical items must NOT call embed_documents again
@@ -194,14 +194,14 @@ async def test_sync_ledger_vectors_is_strictly_incremental_and_prunes_revoked() 
             {"id": "b", "scope_type": "personal", "owner_id": "u1", "content": "周末想去公园散步"},
         ]
     )
-    assert repeat == {"synced": 0, "unchanged": 2, "pruned": 0, "skipped": 0}
+    assert repeat == {"synced": 0, "unchanged": 2, "pruned": 0, "stale_dropped": 0, "skipped": 0}
     assert len(embedder.doc_calls) == 1
 
     # Forget memory "b" while "a" is unchanged -> prune "ledger:b" with ZERO re-embedding
     pruned = await mem.sync_ledger_vectors(
         [{"id": "a", "scope_type": "personal", "owner_id": "u1", "content": "睡前喜欢看纸质书"}]
     )
-    assert pruned == {"synced": 0, "unchanged": 1, "pruned": 1, "skipped": 0}
+    assert pruned == {"synced": 0, "unchanged": 1, "pruned": 1, "stale_dropped": 0, "skipped": 0}
     assert len(embedder.doc_calls) == 1
     remaining = await mem._vector_store.list_doc_ids(mem._SEMANTIC_COLLECTION, prefix="ledger:")
     assert remaining == ["ledger:a"]
@@ -210,7 +210,7 @@ async def test_sync_ledger_vectors_is_strictly_incremental_and_prunes_revoked() 
     modified = await mem.sync_ledger_vectors(
         [{"id": "a", "scope_type": "personal", "owner_id": "u1", "content": "睡前喜欢看散文集并泡脚"}]
     )
-    assert modified == {"synced": 1, "unchanged": 0, "pruned": 0, "skipped": 0}
+    assert modified == {"synced": 1, "unchanged": 0, "pruned": 0, "stale_dropped": 0, "skipped": 0}
     assert len(embedder.doc_calls) == 2
     assert embedder.doc_calls[-1] == ["睡前喜欢看散文集并泡脚"]
 

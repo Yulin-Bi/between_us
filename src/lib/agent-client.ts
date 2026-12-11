@@ -112,6 +112,7 @@ async function postAgentJson<T>(
 
 export function submitAdviceEvolutionFeedback(payload: {
   relationshipId: string;
+  adviceId: string;
   vote: "helpful" | "not_helpful" | "not_now";
   appliedRuleIds?: string[];
   suggestionText?: string;

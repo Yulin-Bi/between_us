@@ -201,6 +201,7 @@ function FeedbackEditor({
         try {
           const evo = await submitAdviceEvolutionFeedback({
             relationshipId,
+            adviceId,
             vote: feedback,
             appliedRuleIds: appliedRuleIds ?? [],
             suggestionText: suggestionText ?? "",
