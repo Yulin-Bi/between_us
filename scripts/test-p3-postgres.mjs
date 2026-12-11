@@ -238,6 +238,33 @@ try {
   );
   for (const file of readdirSync("supabase/migrations").sort())
     await sql(readFileSync("supabase/migrations/" + file, "utf8"));
+  await test("archive waits for a vector write and prunes its committed row", async () => {
+    const f = await fixture();
+    await source(f, "synthetic evidence for a concurrent vector write");
+    const batch = (await scalar("select public.list_cross_source_candidates(72,15,1,1,6)"))
+      .find((item) => item.user_id === f.owner);
+    const json = (value) => `${lit(JSON.stringify(value))}::jsonb`;
+    const title = "synthetic memory for vector locking";
+    await sql(`select public.finish_cross_source_memory_batch(${lit(f.owner)},${json([{ content: title }])},${json(batch.source_refs)},${json(batch.existing_memory_refs)},${json(batch.checkpoint)})`);
+    const id = await scalar(`select to_jsonb(id) from private.memory_units where owner_id=${lit(f.owner)} and content=${lit(title)}`);
+    await sql(user(f.owner, `select public.manage_memory(${lit(id)},'confirm')`));
+    const version = await scalar(`select to_jsonb(version) from private.memory_units where id=${lit(id)}`);
+    await sql("create table private.openjiuwen_memory_vectors (doc_id text primary key)");
+    const verify = `select public.verify_confirmed_memory_versions(${json([{ id, version }])})`;
+    const writer = await held(verify);
+    const archive = sql(user(f.owner, `select public.manage_memory(${lit(id)},'archive')`), "vector-waiting-archive");
+    try {
+      await locked("vector-waiting-archive");
+      writer.child.stdin.end(`insert into private.openjiuwen_memory_vectors values(${lit(`ledger:${id}`)});commit;`);
+      assert.match(await writer.done, new RegExp(id));
+      await archive;
+      assert.equal(await scalar("select to_jsonb(count(*)::int) from private.openjiuwen_memory_vectors"), 0);
+      assert.deepEqual(await scalar(verify), []);
+    } finally {
+      if (!writer.child.stdin.writableEnded) await release(writer);
+      await archive.catch(() => {});
+    }
+  });
   await test("daily concurrent claims cannot split one scope's active batch", async () => {
     const f = await dailyPrepared();
     assert.deepEqual(await Promise.all([dailyClaim(), dailyClaim()]), [

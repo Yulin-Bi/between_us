@@ -20,7 +20,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Awaitable, Callable, Literal
 
 from pydantic import BaseModel, Field
 
@@ -204,7 +204,7 @@ class SelfEvolvingAdviceEngine:
         except Exception:
             return False
 
-    async def _load_rules_async(self, relationship_id: str) -> list[ACEMemory]:
+    async def _load_rules_async(self, relationship_id: str, *, strict: bool = False) -> list[ACEMemory]:
         ws = self.workspace_id(relationship_id)
         if (
             self._supabase is not None
@@ -215,24 +215,14 @@ class SelfEvolvingAdviceEngine:
                 raw_rows = await self._supabase.rpc_as_admin(
                     "get_ace_playbook", {"p_relationship": str(relationship_id)}
                 )
-                if isinstance(raw_rows, list) and raw_rows:
-                    parsed: list[ACEMemory] = []
-                    for entry in raw_rows:
-                        if not isinstance(entry, dict):
-                            continue
-                        try:
-                            parsed.append(
-                                ACEMemory.model_validate({"workspace_id": ws, **entry})
-                            )
-                        except Exception:
-                            continue
-                    if parsed:
-                        return parsed
-                # First time for this relationship in Postgres: seed defaults and persist
-                seeded = self._store._seed_defaults(ws)
-                await self._save_rules_async(relationship_id, seeded)
-                return seeded
+                if not isinstance(raw_rows, list):
+                    raise ValueError("Invalid ACE playbook from PostgreSQL")
+                if not raw_rows:
+                    return self._store._seed_defaults(ws)
+                return [ACEMemory.model_validate({"workspace_id": ws, **entry}) for entry in raw_rows]
             except Exception as exc:
+                if strict:
+                    raise
                 logger.warning("Postgres ACE playbook load fallback to JSONFileConnector: %s", exc)
         return self._store.load(ws)
 
@@ -373,10 +363,11 @@ class SelfEvolvingAdviceEngine:
         applied_rule_ids: list[str] | None = None,
         suggestion_text: str = "",
         reason: str = "",
+        commit: Callable[[list[ACEMemory]], Awaitable[None]] | None = None,
     ) -> dict[str, Any]:
         """Ingest user feedback and evolve the relationship's ACEMemory playbook."""
         ws = self.workspace_id(relationship_id)
-        rules = await self._load_rules_async(relationship_id)
+        rules = await self._load_rules_async(relationship_id, strict=commit is not None)
         now = datetime.now(timezone.utc)
         target_ids = set(applied_rule_ids or [])
 
@@ -427,7 +418,10 @@ class SelfEvolvingAdviceEngine:
         # Cap playbook size cleanly by keeping top 20 rules
         if len(rules) > 20:
             rules = self._store.rank_rules(rules, limit=20)
-        await self._save_rules_async(relationship_id, rules)
+        if commit is None:
+            await self._save_rules_async(relationship_id, rules)
+        else:
+            await commit(rules)
 
         return {
             "workspace_id": ws,

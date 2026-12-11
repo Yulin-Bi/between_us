@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
@@ -129,7 +130,7 @@ async def test_dry_run_is_strictly_read_only_across_all_workers():
         "claim_advice_job",
         "execute_account_deletion",
         "send_mango_care_card",
-        "upsert_cross_source_memory_candidates",
+        "finish_cross_source_memory_batch",
     }
     assert forbidden.isdisjoint(set(called_rpcs))
     rt.memory.sync_ledger_vectors.assert_not_awaited()
@@ -212,7 +213,7 @@ async def test_consolidation_preserves_watermark_on_stale_context_and_advances_o
             return [
                 {
                     "user_id": uid_stale,
-                    "source_watermark": "2026-12-11T08:00:00Z",
+                    "checkpoint": {"has_more": False},
                     "memos": [],
                     "emotions": [{"id": str(uuid4()), "content": "情绪A"}],
                     "chat_messages": [],
@@ -222,7 +223,7 @@ async def test_consolidation_preserves_watermark_on_stale_context_and_advances_o
                 },
                 {
                     "user_id": uid_valid,
-                    "source_watermark": "2026-12-11T08:05:00Z",
+                    "checkpoint": {"has_more": False},
                     "memos": [],
                     "emotions": [{"id": str(uuid4()), "content": "情绪B"}],
                     "chat_messages": [],
@@ -231,16 +232,15 @@ async def test_consolidation_preserves_watermark_on_stale_context_and_advances_o
                     "existing_memory_refs": [],
                 },
             ]
-        if fn == "upsert_cross_source_memory_candidates":
+        if fn == "finish_cross_source_memory_batch":
             if params["p_owner"] == uid_stale:
                 raise SupabaseRpcError("STALE_CONTEXT", "STALE_CONTEXT", 400)
-            return 0  # All candidates valid but deduplicated -> normal 0
-        if fn == "mark_cross_source_consolidated":
             watermark_calls.append(params["p_owner"])
-            return None
+            return 0  # All candidates valid but deduplicated -> normal 0
         return []
 
     rt.supabase.rpc_as_admin = AsyncMock(side_effect=fake_rpc_admin)
+    rt.supabase.select_as_admin = AsyncMock(return_value=[])
     rt.consolidation_service.consolidate = AsyncMock(  # type: ignore[method-assign]
         return_value=SimpleNamespace(checker_ran=True, accepted_candidates=[], candidates=[])
     )
@@ -308,8 +308,8 @@ async def test_vector_sync_scopes_fingerprints_and_drops_revoked_memories_after_
     assert "ledger:other-mem" in stored_ids
 
 
-def test_advice_feedback_enforces_ownership_and_deduplicates_retries():
-    """Audit P1-6: /v1/advice/feedback requires adviceId, binds to DB feedback, and deduplicates retries."""
+@pytest.mark.parametrize("failure_at", ["model", "store"])
+def test_advice_feedback_retries_failed_leases_and_deduplicates_success(failure_at):
     settings = Settings(
         _env_file=None,
         enable_background_workers=False,
@@ -326,23 +326,31 @@ def test_advice_feedback_enforces_ownership_and_deduplicates_retries():
     rt.supabase.verify_jwt = AsyncMock(
         return_value=AuthUser(user_id=uid, access_token="fake-jwt", email="u@test.com")
     )
-    rt.advice_engine.record_feedback = AsyncMock(  # type: ignore[method-assign]
-        return_value={"ok": True, "vote": "helpful", "updated_rules": 1}
-    )
-    rt.advice_engine.get_playbook_async = AsyncMock(return_value=[])  # type: ignore[method-assign]
+    state = "pending"
+    first_failure = True
+    lease = str(uuid4())
 
-    claim_calls = 0
+    async def fake_feedback(**kwargs):
+        nonlocal first_failure
+        if failure_at == "model" and first_failure:
+            first_failure = False
+            raise RuntimeError("temporary model failure")
+        await kwargs["commit"]([])
+        return {"ok": True, "vote": "helpful", "updated_rules": 1}
+
+    rt.advice_engine.record_feedback = AsyncMock(side_effect=fake_feedback)  # type: ignore[method-assign]
 
     async def fake_rpc_user(_token: str, fn: str, params: dict):
-        nonlocal claim_calls
+        nonlocal state
         if fn == "verify_relationship_membership":
             return True
         if fn == "claim_advice_feedback_evolution":
-            claim_calls += 1
-            if claim_calls == 1:
+            if state == "pending":
+                state = "running"
                 return {
                     "claimed": True,
                     "duplicate": False,
+                    "token": lease,
                     "vote": "helpful",
                     "reason": "",
                     "applied_rule_ids": ["r1"],
@@ -350,7 +358,7 @@ def test_advice_feedback_enforces_ownership_and_deduplicates_retries():
                 }
             return {
                 "claimed": False,
-                "duplicate": True,
+                "duplicate": state == "completed",
                 "vote": "helpful",
                 "reason": "",
                 "applied_rule_ids": ["r1"],
@@ -360,7 +368,19 @@ def test_advice_feedback_enforces_ownership_and_deduplicates_retries():
 
     rt.supabase.rpc_as_user = AsyncMock(side_effect=fake_rpc_user)
 
-    with TestClient(create_app(runtime_override=rt)) as client:
+    async def fake_rpc_admin(fn, params):
+        nonlocal state, first_failure
+        assert params["p_token"] == lease
+        if fn == "finish_advice_feedback_evolution":
+            if failure_at == "store" and first_failure:
+                first_failure = False
+                raise RuntimeError("temporary database write failure")
+            state = "completed"
+        elif fn == "release_advice_feedback_evolution":
+            state = "pending"
+
+    rt.supabase.rpc_as_admin = AsyncMock(side_effect=fake_rpc_admin)
+    with TestClient(create_app(runtime_override=rt), raise_server_exceptions=False) as client:
         # Missing adviceId rejected with 400
         bad = client.post(
             "/v1/advice/feedback",
@@ -369,14 +389,13 @@ def test_advice_feedback_enforces_ownership_and_deduplicates_retries():
         )
         assert bad.status_code == 400
 
-        # First valid request evolves ACE using DB-authoritative fields
-        r1 = client.post(
-            "/v1/advice/feedback",
-            headers={"Authorization": "Bearer jwt"},
-            json={"relationshipId": rid, "adviceId": adv_id, "vote": "not_helpful", "suggestionText": "伪造正文"},
-        )
-        assert r1.status_code == 200
-        assert rt.advice_engine.record_feedback.await_count == 1
+        payload = {"relationshipId": rid, "adviceId": adv_id, "vote": "not_helpful", "suggestionText": "本地正文"}
+        headers = {"Authorization": "Bearer jwt"}
+        assert client.post("/v1/advice/feedback", headers=headers, json=payload).status_code == 500
+        assert state == "pending"
+        assert client.post("/v1/advice/feedback", headers=headers, json=payload).status_code == 200
+        assert state == "completed"
+        assert rt.advice_engine.record_feedback.await_count == 2
         assert rt.advice_engine.record_feedback.call_args.kwargs["vote"] == "helpful"
         assert rt.advice_engine.record_feedback.call_args.kwargs["suggestion_text"] == "DB权威建议正文"
 
@@ -388,20 +407,63 @@ def test_advice_feedback_enforces_ownership_and_deduplicates_retries():
         )
         assert r2.status_code == 200
         assert r2.json()["deduplicated"] is True
-        assert rt.advice_engine.record_feedback.await_count == 1
+        assert rt.advice_engine.record_feedback.await_count == 2
 
 
 @pytest.mark.asyncio
-async def test_review_runtime_ready_tracks_llm_configuration():
-    """Audit P2: review_runtime.ready is only set true when LLM is configured."""
-    s_no_llm = Settings(_env_file=None, llm_api_key="", enable_background_workers=False, memory_vector_backend="memory")
-    rt1 = AppRuntime(s_no_llm)
-    rt1.supabase.rpc_as_admin = AsyncMock(return_value=None)
-    await rt1.worker_orchestrator._mark_review_runtime_ready()
-    rt1.supabase.rpc_as_admin.assert_awaited_once_with("set_review_runtime_ready", {"p_ready": False})
+async def test_pgvector_reconciliation_checks_and_writes_in_one_transaction():
+    from app.memory.pgvector_adapter import PGVectorBaseVectorStore
 
-    s_with_llm = Settings(_env_file=None, llm_api_key="sk-live", enable_background_workers=False, memory_vector_backend="memory")
-    rt2 = AppRuntime(s_with_llm)
-    rt2.supabase.rpc_as_admin = AsyncMock(return_value=None)
-    await rt2.worker_orchestrator._mark_review_runtime_ready()
-    rt2.supabase.rpc_as_admin.assert_awaited_once_with("set_review_runtime_ready", {"p_ready": True})
+    current, outdated, unseen, revoked, unversioned = (str(uuid4()) for _ in range(5))
+    events = []
+
+    async def scalar(statement, params):
+        assert "verify_confirmed_memory_versions" in str(statement)
+        events.append(("verify", json.loads(params["items"])))
+        return json.dumps([current, unseen])
+
+    async def execute(statement, params):
+        if str(statement).startswith("delete"):
+            events.append(("delete", params["ids"]))
+        else:
+            events.append(("upsert", [row["doc_id"] for row in params]))
+        return SimpleNamespace(rowcount=1)
+
+    @asynccontextmanager
+    async def begin():
+        events.append(("begin", None))
+        yield SimpleNamespace(scalar=scalar, execute=execute)
+        events.append(("commit", None))
+
+    store = PGVectorBaseVectorStore(Mock(begin=Mock(side_effect=begin)))
+    docs = [
+        {"id": f"ledger:{mid}", "embedding": [1.0], "content": "synthetic", "metadata": {"ledger_version": version}}
+        for mid, version in [(current, 2), (outdated, 1), (unversioned, None)]
+    ]
+    assert await store.reconcile_ledger_docs("test", docs, [f"ledger:{unseen}", f"ledger:{revoked}"]) == (1, 1, 2)
+    assert events == [
+        ("begin", None),
+        ("verify", [{"id": current, "version": 2}, {"id": outdated, "version": 1},
+                    {"id": unseen, "version": None}, {"id": revoked, "version": None}]),
+        ("delete", [f"ledger:{revoked}"]),
+        ("upsert", [f"ledger:{current}"]),
+        ("commit", None),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("enabled", "api_key", "ready"), [(False, "fixture", False), (True, "", False), (True, "fixture", True)])
+async def test_review_runtime_ready_tracks_worker_and_llm_configuration(enabled, api_key, ready):
+    settings = Settings(
+        _env_file=None, llm_api_key=api_key, enable_background_workers=enabled,
+        memory_vector_backend="memory", supabase_url="https://example.invalid",
+        supabase_publishable_key="anon", supabase_service_role_key="svc",
+    )
+    rt = AppRuntime(settings)
+    rt.supabase.rpc_as_admin = AsyncMock(return_value=None)
+    if enabled:
+        await rt.worker_orchestrator._mark_review_runtime_ready()
+    else:
+        await rt.worker_orchestrator.start_scheduler()
+        assert rt.worker_orchestrator._scheduler_task is None
+    rt.supabase.rpc_as_admin.assert_awaited_once_with("set_review_runtime_ready", {"p_ready": ready})

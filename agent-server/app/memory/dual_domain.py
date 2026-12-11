@@ -208,14 +208,14 @@ class DualDomainMemoryService:
         Only newly added or content-changed memories trigger an Embedding API call; unchanged
         vectors are skipped cleanly. Set `prune_missing=False` when syncing a per-user slice so
         only the slice's fingerprints are fetched and vectors outside the slice are untouched.
-        When `revalidate_fn` is provided, every embedded entry is re-checked against the live
-        ledger version right before writing to prevent resurrecting memories revoked mid-flight.
+        The PostgreSQL store checks the ledger versions and writes under the same lock.
+        The in-memory fallback can use `revalidate_fn` before updating its transient cache.
         """
         if not self._vector_store or not self._embedder:
             return {"synced": 0, "unchanged": 0, "pruned": 0, "stale_dropped": 0, "skipped": len(active_memories)}
         await self._ensure_semantic_collection()
 
-        valid_entries: list[tuple[str, str, int | None, str, str, str, str, str, str]] = []
+        valid_entries: list[tuple[str, int | None, str, str, str, str, str, str]] = []
         for item in active_memories:
             mem_id = str(item.get("id") or "").strip()
             content = str(item.get("content") or "").strip()
@@ -236,7 +236,7 @@ class DualDomainMemoryService:
             mem_type = str(item.get("memory_type") or "semantic")
             updated_at = str(item.get("updated_at") or datetime.now(timezone.utc).isoformat())
             fingerprint = compute_vector_doc_fingerprint(scope_id, owner_id, content)
-            valid_entries.append((doc_id, mem_id, version, scope_id, owner_id, content, mem_type, updated_at, fingerprint))
+            valid_entries.append((doc_id, version, scope_id, owner_id, content, mem_type, updated_at, fingerprint))
 
         active_doc_ids = {entry[0] for entry in valid_entries}
         if prune_missing:
@@ -260,43 +260,20 @@ class DualDomainMemoryService:
             )
             stale_ids = []
 
-        if stale_ids:
-            await self._vector_store.delete_docs_by_ids(self._SEMANTIC_COLLECTION, stale_ids)
-
         # Strictly incremental: only embed docs that are new or whose (scope_id, user_id, content) changed
         entries_to_embed = [
-            entry for entry in valid_entries if existing_fingerprints.get(entry[0]) != entry[8]
+            entry for entry in valid_entries if existing_fingerprints.get(entry[0]) != entry[-1]
         ]
         unchanged = len(valid_entries) - len(entries_to_embed)
 
-        synced = 0
-        stale_dropped = 0
+        docs: list[dict[str, Any]] = []
         if entries_to_embed:
-            texts = [entry[5] for entry in entries_to_embed]
+            texts = [entry[4] for entry in entries_to_embed]
             vectors = await self._embedder.embed_documents(texts)
-
-            # Post-embedding, pre-write version recheck: drop any memory archived/revoked/edited
-            # while the Embedding API call was in flight so stale vectors are never written back.
-            still_valid_ids: set[str] | None = None
-            if revalidate_fn is not None:
-                check_items = [
-                    {"id": entry[1], "version": entry[2]}
-                    for entry in entries_to_embed
-                    if entry[2] is not None
-                ]
-                if check_items:
-                    still_valid_ids = set(await revalidate_fn(check_items))
-
-            docs: list[dict[str, Any]] = []
-            dropped_doc_ids: list[str] = []
-            for (doc_id, mem_id, version, scope_id, owner_id, content, mem_type, updated_at, fingerprint), vec in zip(
+            for (doc_id, version, scope_id, owner_id, content, mem_type, updated_at, fingerprint), vec in zip(
                 entries_to_embed, vectors
             ):
                 if not vec:
-                    continue
-                if still_valid_ids is not None and version is not None and mem_id not in still_valid_ids:
-                    stale_dropped += 1
-                    dropped_doc_ids.append(doc_id)
                     continue
                 docs.append(
                     {
@@ -308,13 +285,31 @@ class DualDomainMemoryService:
                         "metadata": {
                             "memory_type": mem_type,
                             "updated_at": updated_at,
+                            "ledger_version": version,
                             "content_hash": fingerprint,
                             "source": "supabase_ledger",
                         },
                     }
                 )
-            if dropped_doc_ids:
-                await self._vector_store.delete_docs_by_ids(self._SEMANTIC_COLLECTION, dropped_doc_ids)
+        synced = pruned = stale_dropped = 0
+        if isinstance(self._vector_store, PGVectorBaseVectorStore):
+            if docs or stale_ids:
+                synced, pruned, stale_dropped = await self._vector_store.reconcile_ledger_docs(
+                    self._SEMANTIC_COLLECTION, docs, stale_ids
+                )
+        else:
+            if stale_ids:
+                await self._vector_store.delete_docs_by_ids(self._SEMANTIC_COLLECTION, stale_ids)
+                pruned = len(stale_ids)
+            if docs and revalidate_fn is not None:
+                checks = [
+                    {"id": doc["id"].removeprefix("ledger:"), "version": doc["metadata"]["ledger_version"]}
+                    for doc in docs if doc["metadata"]["ledger_version"] is not None
+                ]
+                allowed = await revalidate_fn(checks) if checks else set()
+                safe_docs = [doc for doc in docs if doc["id"].removeprefix("ledger:") in allowed]
+                stale_dropped = len(docs) - len(safe_docs)
+                docs = safe_docs
             if docs:
                 await self._vector_store.add_docs(self._SEMANTIC_COLLECTION, docs)
                 synced = len(docs)
@@ -322,7 +317,7 @@ class DualDomainMemoryService:
         return {
             "synced": synced,
             "unchanged": unchanged,
-            "pruned": len(stale_ids),
+            "pruned": pruned,
             "stale_dropped": stale_dropped,
             "skipped": 0,
         }
@@ -474,10 +469,9 @@ class DualDomainMemoryService:
                 )
             )
 
-        # Build strict read-time authorization whitelist from Supabase's live ledger so archived,
-        # forgotten, or source-deleted memories can NEVER leak from pgvector before sync completes.
-        authorized_ledger_ids: set[str] = {
-            str(row.get("id") or "").strip()
+        # A vector can rank only the current authorized text for its ledger ID.
+        authorized_ledger_text: dict[str, str] = {
+            str(row.get("id") or "").strip(): str(row.get("content") or row.get("answer") or "").strip()
             for row in confirmed_memories
             if str(row.get("id") or "").strip()
         }
@@ -493,7 +487,7 @@ class DualDomainMemoryService:
         meaningful_query = "".join(query.split())
         if (
             len(meaningful_query) >= 4
-            and (authorized_ledger_ids or authorized_texts)
+            and authorized_texts
             and self._vector_store
             and self._embedder
             and self._settings.embedding_configured
@@ -522,10 +516,8 @@ class DualDomainMemoryService:
                             content = str(fields.get("content") or fields.get("text") or "").strip()
                             if not content:
                                 continue
-                            # Enforce 0ms revocation: ledger:* vectors must match live confirmed_memories IDs.
                             if doc_id.startswith("ledger:"):
-                                ledger_id = doc_id[len("ledger:") :]
-                                if ledger_id not in authorized_ledger_ids:
+                                if authorized_ledger_text.get(doc_id.removeprefix("ledger:")) != content:
                                     continue
                             elif content.lower() not in authorized_texts:
                                 continue

@@ -262,6 +262,11 @@ class PGVectorBaseVectorStore(BaseVectorStore):
     ) -> None:
         if not docs:
             return
+        rows = self._doc_rows(collection_name, docs)
+        async with self._engine.begin() as conn:
+            await conn.execute(self._upsert_docs, rows)
+
+    def _doc_rows(self, collection_name: str, docs: List[Dict[str, Any]]) -> list[dict[str, Any]]:
         rows_payload: list[dict[str, Any]] = []
         for doc in docs:
             doc_id = str(doc.get("id") or uuid.uuid4())
@@ -289,8 +294,10 @@ class PGVectorBaseVectorStore(BaseVectorStore):
                     "meta": json.dumps(meta, ensure_ascii=False, default=str),
                 }
             )
-        upsert_sql = text(
-            """
+        return rows_payload
+
+    _upsert_docs = text(
+        """
             insert into private.openjiuwen_memory_vectors
               (collection_name, doc_id, scope_id, user_id, content, embedding, metadata, updated_at)
             values
@@ -302,10 +309,50 @@ class PGVectorBaseVectorStore(BaseVectorStore):
               embedding = excluded.embedding,
               metadata = excluded.metadata,
               updated_at = now()
-            """
-        )
+        """
+    )
+
+    async def reconcile_ledger_docs(
+        self,
+        collection_name: str,
+        docs: list[dict[str, Any]],
+        prune_ids: list[str],
+    ) -> tuple[int, int, int]:
+        """Apply ledger changes while holding the same transaction lock as memory edits."""
+        pending = {doc["id"]: doc["metadata"]["ledger_version"] for doc in docs}
+        rows = self._doc_rows(collection_name, [doc for doc in docs if pending[doc["id"]] is not None])
+        checks = [
+            {"id": doc_id.removeprefix("ledger:"), "version": version}
+            for doc_id, version in pending.items() if version is not None
+        ] + [
+            {"id": doc_id.removeprefix("ledger:"), "version": None}
+            for doc_id in prune_ids if doc_id.startswith("ledger:")
+        ]
         async with self._engine.begin() as conn:
-            await conn.execute(upsert_sql, rows_payload)
+            # This RPC takes the AI state advisory lock for the current transaction.
+            # Its results and every write below use this same connection and transaction.
+            allowed = await conn.scalar(
+                text("select public.verify_confirmed_memory_versions(cast(:items as jsonb))"),
+                {"items": json.dumps(checks)},
+            )
+            if isinstance(allowed, str):
+                allowed = json.loads(allowed)
+            if not isinstance(allowed, list):
+                raise ValueError("Invalid confirmed memory IDs returned by PostgreSQL")
+            allowed_doc_ids = {f"ledger:{mid}" for mid in allowed}
+            safe_rows = [row for row in rows if row["doc_id"] in allowed_doc_ids]
+            stale = [doc_id for doc_id in prune_ids if doc_id not in allowed_doc_ids]
+            if stale:
+                result = await conn.execute(
+                    text("delete from private.openjiuwen_memory_vectors where collection_name = :col and doc_id = any(:ids)"),
+                    {"col": collection_name, "ids": stale},
+                )
+                pruned = result.rowcount
+            else:
+                pruned = 0
+            if safe_rows:
+                await conn.execute(self._upsert_docs, safe_rows)
+        return len(safe_rows), pruned, len(docs) - len(safe_rows)
 
     async def search(
         self,

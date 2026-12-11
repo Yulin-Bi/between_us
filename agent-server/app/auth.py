@@ -271,6 +271,7 @@ class SupabaseBridge:
                 ("NO_RECORDS", 409, "还没有可分析的记录，先写下一条吧。"),
                 ("REQUEST_MISMATCH", 409, "请求内容已变化，请重新发送"),
                 ("STALE_CONTEXT", 409, "状态已变化，请刷新后重试"),
+                ("FEEDBACK_NOT_FOUND", 404, "未找到你对该建议的正式反馈记录"),
                 ("NOT_FOUND", 404, "记录不存在或已被删除"),
             ):
                 if known in detail_msg:

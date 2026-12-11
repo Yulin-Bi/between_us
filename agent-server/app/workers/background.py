@@ -372,35 +372,20 @@ class BackgroundWorkerOrchestrator:
                                 if res.checker_ran
                                 else (res.accepted_candidates or res.candidates)
                             )
-                            existing_memory_refs = user_bundle.get("existing_memory_refs")
-                            if existing_memory_refs is None:
-                                existing_memory_refs = [
-                                    {"id": m["id"], "version": m["version"]}
-                                    for m in (user_bundle.get("existing_memories") or [])
-                                    if isinstance(m, dict) and m.get("id") and m.get("version") is not None
-                                ]
-                            # Always validate the full source + existing-memory snapshot atomically
-                            # (even when `fresh` is empty). If the DB raises STALE_CONTEXT, keep the
-                            # original watermark untouched so remaining valid sources are not skipped.
+                            # The database checks the input and advances the cursor in one commit,
+                            # including when a valid batch produces no new candidates.
                             created = await self._supabase.rpc_as_admin(
-                                "upsert_cross_source_memory_candidates",
+                                "finish_cross_source_memory_batch",
                                 {
                                     "p_owner": uid,
                                     "p_candidates": fresh or [],
-                                    "p_source_refs": user_bundle.get("source_refs") or [],
-                                    "p_existing_memory_refs": existing_memory_refs,
+                                    "p_source_refs": user_bundle["source_refs"],
+                                    "p_existing_memory_refs": user_bundle["existing_memory_refs"],
+                                    "p_checkpoint": user_bundle["checkpoint"],
                                 },
                             )
                             if isinstance(created, int):
                                 stats["candidates_created"] += created
-                            # Snapshot stayed valid -> safe to advance watermark
-                            await self._supabase.rpc_as_admin(
-                                "mark_cross_source_consolidated",
-                                {
-                                    "p_owner": uid,
-                                    "p_source_watermark": user_bundle.get("source_watermark"),
-                                },
-                            )
                         except Exception as exc:
                             err_text = str(exc)
                             if "STALE_CONTEXT" in err_text or getattr(exc, "code", "") == "STALE_CONTEXT":
@@ -714,25 +699,12 @@ class BackgroundWorkerOrchestrator:
                 )
                 if not decision.should_send:
                     stats["skipped"] += 1
-                    if not dry_run:
-                        await self._supabase.rpc_as_admin(
-                            "mark_mango_care_evaluated",
-                            {
-                                "p_owner": uid,
-                                "p_source_watermark": cand.get("source_watermark"),
-                            },
-                        )
-                    continue
-                if dry_run:
-                    stats["would_send"] += 1
-                    stats["cards"].append(
+                    await self._supabase.rpc_as_admin(
+                        "mark_mango_care_evaluated",
                         {
-                            "user_id": uid[:8],
-                            "kind": decision.kind,
-                            "content": decision.content,
-                            "reason": decision.reason,
-                            "dry_run": True,
-                        }
+                            "p_owner": uid,
+                            "p_source_watermark": cand.get("source_watermark"),
+                        },
                     )
                     continue
                 card_id = await self._supabase.rpc_as_admin(
@@ -742,13 +714,10 @@ class BackgroundWorkerOrchestrator:
                         "p_kind": decision.kind,
                         "p_content": decision.content,
                         "p_source_refs": cand.get("source_refs") or [],
-                    },
-                )
-                await self._supabase.rpc_as_admin(
-                    "mark_mango_care_evaluated",
-                    {
-                        "p_owner": uid,
-                        "p_source_watermark": cand.get("source_watermark"),
+                        "p_relationship": cand["relationship_id"],
+                        "p_source_watermark": cand["source_watermark"],
+                        "p_cooldown_hours": effective_cooldown,
+                        "p_eval_cooldown_hours": effective_eval_cooldown,
                     },
                 )
                 # Do not log generated user-facing care text into server logs
@@ -795,13 +764,16 @@ class BackgroundWorkerOrchestrator:
         try:
             await self._supabase.rpc_as_admin(
                 "set_review_runtime_ready",
-                {"p_ready": bool(self._settings.llm_configured)},
+                {"p_ready": self._settings.enable_background_workers and self._settings.llm_configured},
             )
         except Exception as exc:
             logger.debug("set_review_runtime_ready skipped: %s", exc)
 
-    def start_scheduler(self) -> None:
-        if not self._settings.enable_background_workers or not self._settings.supabase_configured:
+    async def start_scheduler(self) -> None:
+        if not self._settings.supabase_configured:
+            return
+        if not self._settings.enable_background_workers:
+            await self._mark_review_runtime_ready()
             return
         if self._scheduler_task is not None and not self._scheduler_task.done():
             return
@@ -810,7 +782,6 @@ class BackgroundWorkerOrchestrator:
             interval = max(5, int(self._settings.worker_interval_minutes)) * 60
             # Brief warm-up delay so startup never blocks /health
             await asyncio.sleep(15)
-            await self._mark_review_runtime_ready()
             while True:
                 try:
                     await self._mark_review_runtime_ready()

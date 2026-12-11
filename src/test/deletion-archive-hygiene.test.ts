@@ -23,6 +23,32 @@ async function createUser() {
   return id;
 }
 
+type MemoryBatch = {
+  user_id: string;
+  memos: { id: string }[];
+  emotions: { id: string }[];
+  chat_messages: unknown[];
+  source_refs: { table: string; id: string; revision: number }[];
+  existing_memory_refs: { id: string; version: number }[];
+  checkpoint: { has_more: boolean };
+};
+
+async function memoryBatch(uid: string, minItems = 3) {
+  const { rows } = await db.query<{ res: MemoryBatch[] }>(
+    "select public.list_cross_source_candidates(72,15,$1,20,6) as res", [minItems],
+  );
+  return rows[0].res.find((batch) => batch.user_id === uid);
+}
+
+async function finishMemoryBatch(batch: MemoryBatch, candidates: { content: string }[] = []) {
+  const { rows } = await db.query<{ count: number }>(
+    "select public.finish_cross_source_memory_batch($1,$2::jsonb,$3::jsonb,$4::jsonb,$5::jsonb) as count",
+    [batch.user_id, JSON.stringify(candidates), JSON.stringify(batch.source_refs),
+      JSON.stringify(batch.existing_memory_refs), JSON.stringify(batch.checkpoint)],
+  );
+  return rows[0].count;
+}
+
 beforeAll(async () => {
   db = new PGlite();
   await db.exec(`
@@ -199,17 +225,7 @@ describe("073 deletion, archive restore, and pgvector hygiene", () => {
     }
 
     await root();
-    const cands = await db.query<{
-      res: {
-        user_id: string;
-        memos: unknown[];
-        emotions: { id: string }[];
-        chat_messages: unknown[];
-        source_refs: { table: string; id: string; revision: number }[];
-      }[];
-    }>("select public.list_cross_source_candidates(72, 15, 3, 20, 6) as res");
-
-    const mine = cands.rows[0].res.find((u) => u.user_id === uid);
+    const mine = await memoryBatch(uid);
     expect(mine).toBeDefined();
     expect(mine!.memos).toHaveLength(0); // personal_items unauthorized -> MUST NOT appear!
     expect(mine!.emotions).toHaveLength(3);
@@ -222,28 +238,13 @@ describe("073 deletion, archive restore, and pgvector hygiene", () => {
     await db.query("delete from public.private_notes where id = $1", [deletedNoteId]);
 
     await root();
-    await expect(
-      db.query(
-        `select public.upsert_cross_source_memory_candidates($1, '[{"content":"喜欢用写日记的方式梳理每天的情绪","memory_type":"habit_pattern"}]'::jsonb, $2::jsonb, '[]'::jsonb) as cnt`,
-        [uid, JSON.stringify(mine!.source_refs)],
-      ),
-    ).rejects.toThrow("STALE_CONTEXT");
-
-    // Empty source_refs (legacy fallback removed) MUST also raise STALE_CONTEXT!
-    await expect(
-      db.query(
-        `select public.upsert_cross_source_memory_candidates($1, '[{"content":"喜欢用写日记的方式梳理每天的情绪","memory_type":"habit_pattern"}]'::jsonb, '[]'::jsonb, '[]'::jsonb) as cnt`,
-        [uid],
-      ),
-    ).rejects.toThrow("STALE_CONTEXT");
-
-    // Upsert with only the 2 still-valid refs succeeds and records BOTH in private.memory_sources
-    const validRefs = mine!.source_refs.filter((r) => r.id !== deletedNoteId);
-    const insertedValid = await db.query<{ cnt: number }>(
-      `select public.upsert_cross_source_memory_candidates($1, '[{"content":"喜欢用写日记的方式梳理每天的情绪","memory_type":"habit_pattern"}]'::jsonb, $2::jsonb, '[]'::jsonb) as cnt`,
-      [uid, JSON.stringify(validRefs)],
-    );
-    expect(insertedValid.rows[0].cnt).toBe(1);
+    await expect(finishMemoryBatch(mine!)).rejects.toThrow("STALE_CONTEXT");
+    await expect(finishMemoryBatch({ ...mine!, source_refs: [] })).rejects.toThrow("STALE_CONTEXT");
+    const remaining = await memoryBatch(uid, 1);
+    expect(remaining!.checkpoint).toEqual(mine!.checkpoint);
+    expect(remaining!.emotions).toHaveLength(2);
+    const first = { content: "喜欢用写日记的方式梳理每天的情绪" };
+    expect(await finishMemoryBatch(remaining!, [first])).toBe(1);
     const linkedSources = await db.query<{ cnt: number }>(
       `select count(*)::int as cnt from private.memory_sources ms
        join private.memory_units mu on mu.id = ms.memory_id
@@ -252,22 +253,71 @@ describe("073 deletion, archive restore, and pgvector hygiene", () => {
     );
     expect(linkedSources.rows[0].cnt).toBe(2);
 
-    // 075 P1-1: If an existing memory in the snapshot changes version (e.g. confirmed/archived), upsert MUST raise STALE_CONTEXT!
-    const memRow = await db.query<{ id: string; version: number }>(
-      `select id, version from private.memory_units where owner_id = $1 and content = '喜欢用写日记的方式梳理每天的情绪'`,
+    const memRow = await db.query<{ id: string }>(
+      `select id from private.memory_units where owner_id = $1 and content = '喜欢用写日记的方式梳理每天的情绪'`,
       [uid],
     );
     const memId = memRow.rows[0].id;
-    const oldVer = Number(memRow.rows[0].version);
+    await asUser(uid);
+    await db.query(
+      "insert into public.private_notes(relationship_id,mood,content) values($1,'平静','后续的情绪记录提供了额外来源，用来检查派生画像的依赖。')",
+      [rid],
+    );
+    await root();
+    await db.query("update private.user_worker_state set last_memory_consolidated_at=now()-interval '4 days' where user_id=$1", [uid]);
+    const beforeConfirm = (await memoryBatch(uid, 1))!;
+    expect(beforeConfirm.existing_memory_refs.map((ref) => ref.id)).toContain(memId);
     await asUser(uid);
     await db.query("select public.manage_memory($1, 'confirm')", [memId]);
     await root();
-    await expect(
-      db.query(
-        `select public.upsert_cross_source_memory_candidates($1, '[]'::jsonb, $2::jsonb, $3::jsonb)`,
-        [uid, JSON.stringify(validRefs), JSON.stringify([{ id: memId, version: oldVer }])],
-      ),
-    ).rejects.toThrow("STALE_CONTEXT");
+    await expect(finishMemoryBatch(beforeConfirm)).rejects.toThrow("STALE_CONTEXT");
+
+    const child = { content: "记录完情绪后再安排当天想做的事" };
+    expect(await finishMemoryBatch((await memoryBatch(uid, 1))!, [child])).toBe(1);
+    const descendant = async () => (await db.query<{ valid: boolean }>(
+      "select private.memory_unit_valid(id) as valid from private.memory_units where owner_id=$1 and content=$2",
+      [uid, child.content],
+    )).rows[0]?.valid;
+    expect(await descendant()).toBe(true);
+
+    const confirmed = (await db.query<{ version: number }>("select version from private.memory_units where id=$1", [memId])).rows[0];
+    const verifyVector = async (version: number | null) => (await db.query<{ ids: string[] }>(
+      "select public.verify_confirmed_memory_versions($1::jsonb) as ids",
+      [JSON.stringify([{ id: memId, version }])],
+    )).rows[0].ids;
+    await db.exec("begin");
+    try {
+      expect(await verifyVector(confirmed.version)).toEqual([memId]);
+      expect(await verifyVector(null)).toEqual([memId]);
+      const lock = await db.query<{ held: boolean }>(
+        "select exists(select 1 from pg_locks where locktype='advisory' and classid=1429627981 and pid=pg_backend_pid() and granted) as held",
+      );
+      expect(lock.rows[0].held).toBe(true);
+    } finally {
+      await db.exec("rollback");
+    }
+    await asUser(uid);
+    await db.query("select public.manage_memory($1, 'archive')", [memId]);
+    await root();
+    expect(await descendant()).not.toBe(true);
+    expect(await verifyVector(confirmed.version)).toEqual([]);
+  });
+
+  it("drains eligible records that share a timestamp and rejects an already consumed batch", async () => {
+    const uid = await createUser();
+    await db.query(`insert into public.personal_items(kind, content)
+      select 'memo', '用来验证同一时间戳下十六条记录顺序处理的备忘 ' || i from generate_series(1,16) i`);
+    await root();
+    const first = (await memoryBatch(uid))!;
+    expect(first.source_refs).toHaveLength(15);
+    expect(first.checkpoint.has_more).toBe(true);
+    expect(await finishMemoryBatch(first)).toBe(0);
+    const tail = (await memoryBatch(uid))!;
+    expect(tail.source_refs).toHaveLength(1);
+    expect(first.source_refs.map(ref => ref.id)).not.toContain(tail.source_refs[0].id);
+    await expect(finishMemoryBatch(first)).rejects.toThrow("STALE_CONTEXT");
+    expect(await finishMemoryBatch(tail)).toBe(0);
+    expect(await memoryBatch(uid, 1)).toBeUndefined();
   });
 
   it("075 P1-3/4/5/6: Mango message cooldown vs invitation gate, send-time auth check, vector version verify, and feedback claim dedup", async () => {
@@ -291,28 +341,26 @@ describe("073 deletion, archive restore, and pgvector hygiene", () => {
        values(gen_random_uuid(), $1, '00000000-0000-4000-8000-0000000000a1', $2, '四天前的普通心里话', 'message', 'sent', now() - interval '96 hours')`,
       [mangoRid, uid],
     );
-    const mangoCands = await db.query<{
-      res: { user_id: string; source_refs: { table: string; id: string; revision: number }[] }[];
-    }>("select public.list_mango_care_candidates(72, 24, 10) as res");
-    const myMango = mangoCands.rows[0].res.find((c) => c.user_id === uid);
+    const mangoCandidate = async () => (await db.query<{
+      res: { user_id: string; source_watermark: string; source_refs: unknown[] }[];
+    }>("select public.list_mango_care_candidates(72, 24, 10) as res")).rows[0].res.find((c) => c.user_id === uid)!;
+    const myMango = await mangoCandidate();
     expect(myMango).toBeDefined();
-    expect(myMango!.source_refs.length).toBeGreaterThanOrEqual(1);
+    expect(myMango.source_refs.length).toBeGreaterThanOrEqual(1);
+    const send = async (candidate: Awaited<ReturnType<typeof mangoCandidate>>, kind = "message") =>
+      (await db.query<{ cid: string }>(
+        "select public.send_mango_care_card($1,$2,'辛苦啦',$3::jsonb,$4,$5) as cid",
+        [uid, kind, JSON.stringify(candidate.source_refs), mangoRid, candidate.source_watermark],
+      )).rows[0].cid;
 
     // P1-4: send_mango_care_card rejects empty refs and rejects after mid-flight source revocation
-    await expect(
-      db.query("select public.send_mango_care_card($1, 'message', '辛苦啦', '[]'::jsonb)", [uid]),
-    ).rejects.toThrow("STALE_CONTEXT");
+    await expect(send({ ...myMango, source_refs: [] })).rejects.toThrow("STALE_CONTEXT");
 
     // Disable source_memory mid-flight -> send_mango_care_card MUST reject with STALE_CONTEXT
     await asUser(uid);
     await db.query("select public.set_memory_consent('source_memory', false, null, '{}'::text[], null)");
     await root();
-    await expect(
-      db.query("select public.send_mango_care_card($1, 'message', '辛苦啦', $2::jsonb)", [
-        uid,
-        JSON.stringify(myMango!.source_refs),
-      ]),
-    ).rejects.toThrow("STALE_CONTEXT");
+    await expect(send(myMango)).rejects.toThrow("STALE_CONTEXT");
 
     // Re-enable source_memory with backdated since_at and send an invitation -> now unanswered invitation blocks future care!
     await asUser(uid);
@@ -320,16 +368,28 @@ describe("073 deletion, archive restore, and pgvector hygiene", () => {
       "select public.set_memory_consent('source_memory', true, null, array['private_notes','personal_items'], now() - interval '1 hour')",
     );
     await root();
-    const sentInv = await db.query<{ cid: string }>(
-      "select public.send_mango_care_card($1, 'invitation', '要不要一起散步五分钟？', $2::jsonb) as cid",
-      [uid, JSON.stringify(myMango!.source_refs)],
+    await expect(send(myMango)).rejects.toThrow("STALE_CONTEXT");
+    const validMango = await mangoCandidate();
+    const sentMessage = await send(validMango);
+    expect(await send(validMango)).toBe(sentMessage);
+    const newerWatermark = new Date(Date.parse(validMango.source_watermark) + 1000).toISOString();
+    await expect(send({ ...validMango, source_watermark: newerWatermark })).rejects.toThrow("STALE_CONTEXT");
+    const cardsInCooldown = await db.query<{ n: number }>(
+      "select count(*)::int n from public.relationship_wish_cards where relationship_id=$1 and created_at>now()-interval '72 hours'", [mangoRid],
     );
-    expect(sentInv.rows[0].cid).toBeTruthy();
+    expect(cardsInCooldown.rows[0].n).toBe(1);
+    await db.query("update public.relationship_wish_cards set created_at=now()-interval '96 hours' where id=$1", [sentMessage]);
+    await db.query(`update private.user_worker_state set last_mango_evaluated_at=now()-interval '4 days' where user_id=$1`, [uid]);
+    await asUser(uid);
+    await db.query("insert into public.private_notes(relationship_id,mood,content) values($1,'tired','一条新的关怀候选数据')", [mangoRid]);
+    await root();
+    const sentInv = await send(await mangoCandidate(), "invitation");
     // Backdate invitation > 72h: because it's still an unanswered 'invitation', user stays blocked
     await db.query(
       "update public.relationship_wish_cards set created_at = now() - interval '96 hours' where id = $1",
-      [sentInv.rows[0].cid],
+      [sentInv],
     );
+    await db.query(`update private.user_worker_state set last_mango_evaluated_at=now()-interval '4 days', last_mango_source_at=null where user_id=$1`, [uid]);
     const blockedByInv = await db.query<{ res: { user_id: string }[] }>(
       "select public.list_mango_care_candidates(72, 24, 10) as res",
     );
@@ -374,23 +434,31 @@ describe("073 deletion, archive restore, and pgvector hygiene", () => {
       db.query("select public.claim_advice_feedback_evolution($1, $2)", [advId, spRid]),
     ).rejects.toThrow("FEEDBACK_NOT_FOUND");
 
-    // Recipient submits official feedback -> first claim succeeds, retry deduplicates
+    // A running attempt is distinct from a completed one, and a released attempt can be retried.
     await db.query("select public.submit_advice_feedback($1, 'helpful', null)", [advId]);
-    const claim1 = await db.query<{ res: { claimed: boolean; duplicate: boolean; vote: string; applied_rule_ids: string[] } }>(
+    const claim = async () => (await db.query<{ res: { claimed: boolean; duplicate: boolean; token: string; vote: string; applied_rule_ids: string[] } }>(
       "select public.claim_advice_feedback_evolution($1, $2) as res",
       [advId, spRid],
-    );
-    expect(claim1.rows[0].res.claimed).toBe(true);
-    expect(claim1.rows[0].res.duplicate).toBe(false);
-    expect(claim1.rows[0].res.vote).toBe("helpful");
-    expect(claim1.rows[0].res.applied_rule_ids).toEqual(["rule-1"]);
-
-    const claim2 = await db.query<{ res: { claimed: boolean; duplicate: boolean } }>(
-      "select public.claim_advice_feedback_evolution($1, $2) as res",
-      [advId, spRid],
-    );
-    expect(claim2.rows[0].res.claimed).toBe(false);
-    expect(claim2.rows[0].res.duplicate).toBe(true);
+    )).rows[0].res;
+    const claim1 = await claim();
+    expect(claim1).toMatchObject({ claimed: true, duplicate: false, vote: "helpful", applied_rule_ids: ["rule-1"] });
+    expect(await claim()).toMatchObject({ claimed: false, duplicate: false });
+    await root();
+    await db.query("select public.release_advice_feedback_evolution($1,$2,$3)", [advId, partner, claim1.token]);
+    await asUser(partner);
+    const claim2 = await claim();
+    expect(claim2.claimed).toBe(true);
+    expect(claim2.token).not.toBe(claim1.token);
+    await root();
+    const save = (token: string) => db.query("select public.finish_advice_feedback_evolution($1,$2,$3,$4::jsonb)",
+      [advId, partner, token, JSON.stringify([{ id: "rule-1", section: "action_strategy", content: "A synthetic rule", helpful: 1 }])]);
+    await expect(save(claim1.token)).rejects.toThrow("STALE_CONTEXT");
+    await save(claim2.token);
+    await save(claim2.token);
+    const playbook = await db.query<{ rules: { helpful: number }[] }>("select public.get_ace_playbook($1) as rules", [spRid]);
+    expect(playbook.rows[0].rules[0].helpful).toBe(1);
+    await asUser(partner);
+    expect(await claim()).toMatchObject({ claimed: false, duplicate: true });
   });
 
   it("074 P0-04 & P1-10: blocks direct deletion_requests tampering, prevents withdrawal race, and sets review_runtime ready", async () => {

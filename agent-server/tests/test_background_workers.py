@@ -67,6 +67,7 @@ class FakeWorkerSupabase:
             return [
                 {
                     "id": "m-1",
+                    "version": 1,
                     "scope_type": "personal",
                     "owner_id": "u-1",
                     "relationship_id": None,
@@ -76,6 +77,7 @@ class FakeWorkerSupabase:
                 },
                 {
                     "id": "m-2",
+                    "version": 1,
                     "scope_type": "shared",
                     "owner_id": "u-1",
                     "relationship_id": "r-1",
@@ -84,21 +86,23 @@ class FakeWorkerSupabase:
                     "updated_at": "2026-12-07T00:00:00Z",
                 },
             ]
+        if fn_name == "verify_confirmed_memory_versions":
+            return [item["id"] for item in params["p_items"]]
         if fn_name == "list_cross_source_candidates":
             return [
                 {
                     "user_id": "u-1",
-                    "source_watermark": "2026-12-09T09:00:00Z",
+                    "checkpoint": {"has_more": False},
+                    "source_refs": [{"id": "p-1", "table": "personal_items", "revision": 1}],
+                    "existing_memory_refs": [],
                     "memos": [{"id": "p-1", "kind": "todo", "content": "优化 APP 细节"}],
                     "emotions": [{"id": "n-1", "mood": "tired", "content": "这周一直很忙"}],
                     "chat_messages": [{"role": "user", "content": "最近晚上老想早点休息"}],
                     "existing_memories": [],
                 }
             ]
-        if fn_name == "upsert_cross_source_memory_candidates":
+        if fn_name == "finish_cross_source_memory_batch":
             return len(params.get("p_candidates") or [])
-        if fn_name == "mark_cross_source_consolidated":
-            return None
         if fn_name == "claim_review_job":
             if self._review_claimed:
                 return None
@@ -372,10 +376,11 @@ async def test_background_orchestrator_and_internal_admin_endpoint() -> None:
             assert data["recap"]["done"] == 1
             assert data["advice"]["published"] == 1
             assert data["mango_care"]["sent"] == 1
-            assert any(fn == "upsert_cross_source_memory_candidates" for fn, _ in fake_sb.calls)
-            assert any(fn == "mark_cross_source_consolidated" for fn, _ in fake_sb.calls)
-            assert any(fn == "send_mango_care_card" for fn, _ in fake_sb.calls)
-            assert any(fn == "mark_mango_care_evaluated" for fn, _ in fake_sb.calls)
+            assert any(fn == "finish_cross_source_memory_batch" for fn, _ in fake_sb.calls)
+            delivery = next(p for fn, p in fake_sb.calls if fn == "send_mango_care_card")
+            assert delivery["p_relationship"] == "r-mango"
+            assert delivery["p_cooldown_hours"] == 72
+            assert not any(fn == "mark_mango_care_evaluated" for fn, _ in fake_sb.calls)
             assert any(fn == "publish_evolved_relationship_advice" for fn, _ in fake_sb.calls)
 
             # Verify cross-domain recap enrichment (both memos + emotions + multi-period history)

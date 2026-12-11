@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.admin import AdminMonitorService
 
-from app.agents.advice_engine import FeedbackVote, SelfEvolvingAdviceEngine
+from app.agents.advice_engine import ACEMemory, FeedbackVote, SelfEvolvingAdviceEngine
 from app.agents.mango_care import MangoCareEngine
 from app.agents.neutral_mediator import NeutralMediatorEngine
 from app.agents.personal_assistant import PersonalAssistantEngine
@@ -245,7 +245,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         except Exception as exc:
             logger.warning("Memory init degraded gracefully: %s", exc)
         if runtime_override is None:
-            rt.worker_orchestrator.start_scheduler()
+            await rt.worker_orchestrator.start_scheduler()
         yield
         if runtime_override is None:
             await rt.worker_orchestrator.stop_scheduler()
@@ -725,68 +725,62 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
     async def advice_feedback(body: AdviceFeedbackRequest, request: Request) -> dict[str, Any]:
         rt: AppRuntime = request.app.state.runtime
         token = extract_bearer_token(request)
-        await rt.supabase.verify_jwt(token)
+        user = await rt.supabase.verify_jwt(token)
         await _require_relationship_member(rt, token, body.relationshipId)
+        relationship_id = str(body.relationshipId)
+        if not rt.settings.supabase_configured:
+            return await rt.advice_engine.record_feedback(
+                relationship_id=relationship_id,
+                vote=body.vote,
+                applied_rule_ids=body.appliedRuleIds,
+                suggestion_text=body.suggestionText,
+                reason=body.reason,
+            )
+        if body.adviceId is None:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "ADVICE_ID_REQUIRED", "message": "缺少对应的建议编号"},
+            )
 
-        vote = body.vote
-        applied_rule_ids = body.appliedRuleIds
-        suggestion_text = body.suggestionText
-        reason = body.reason
-
-        if rt.settings.supabase_configured:
-            if body.adviceId is None:
-                raise HTTPException(
-                    status_code=400,
-                    detail={"code": "ADVICE_ID_REQUIRED", "message": "缺少对应的建议编号"},
-                )
-            try:
-                claim = await rt.supabase.rpc_as_user(
-                    token,
-                    "claim_advice_feedback_evolution",
-                    {
-                        "p_advice": str(body.adviceId),
-                        "p_relationship": str(body.relationshipId),
-                    },
-                )
-            except SupabaseRpcError as exc:
-                if exc.code == "FEEDBACK_NOT_FOUND":
-                    raise HTTPException(
-                        status_code=404,
-                        detail={"code": "FEEDBACK_NOT_FOUND", "message": "未找到你对该建议的正式反馈记录"},
-                    ) from exc
-                raise HTTPException(
-                    status_code=403,
-                    detail={"code": "FORBIDDEN", "message": "无权对该建议触发策略演进"},
-                ) from exc
-
-            if not isinstance(claim, dict):
-                raise HTTPException(
-                    status_code=403,
-                    detail={"code": "FORBIDDEN", "message": "无法确认建议反馈归属"},
-                )
-            if not claim.get("claimed"):
-                return {
-                    "ok": True,
-                    "deduplicated": True,
-                    "vote": claim.get("vote", vote),
-                    "updated_rules": 0,
-                    "new_rules": 0,
-                    "playbook": await rt.advice_engine.get_playbook_async(str(body.relationshipId)),
-                }
-            # Bind ACE evolution strictly to the DB-authoritative feedback & advice row
-            vote = claim.get("vote") or vote
-            db_rules = claim.get("applied_rule_ids")
-            applied_rule_ids = [str(r) for r in db_rules] if isinstance(db_rules, list) else []
-            suggestion_text = str(claim.get("suggestion_text") or "")
-            reason = str(claim.get("reason") or "")
-
-        return await rt.advice_engine.record_feedback(
-            relationship_id=str(body.relationshipId),
-            vote=vote,
-            applied_rule_ids=applied_rule_ids,
-            suggestion_text=suggestion_text,
-            reason=reason,
+        advice_id = str(body.adviceId)
+        claim = await rt.supabase.rpc_as_user(
+            token,
+            "claim_advice_feedback_evolution",
+            {"p_advice": advice_id, "p_relationship": relationship_id},
         )
+        if not isinstance(claim, dict):
+            raise HTTPException(status_code=502, detail="无法读取建议反馈状态。")
+        if claim.get("duplicate") is True:
+            return {"ok": True, "deduplicated": True, "vote": claim["vote"], "distilled_rule": None}
+        if claim.get("claimed") is not True:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "FEEDBACK_IN_PROGRESS", "message": "建议反馈正在处理中，请稍后重试。"},
+            )
+
+        lease = {"p_advice": advice_id, "p_user": user.user_id, "p_token": claim["token"]}
+
+        async def commit(rules: list[ACEMemory]) -> None:
+            await rt.supabase.rpc_as_admin(
+                "finish_advice_feedback_evolution",
+                {**lease, "p_rules": [rule.model_dump(mode="json") for rule in rules]},
+            )
+
+        try:
+            return await rt.advice_engine.record_feedback(
+                relationship_id=relationship_id,
+                vote=claim["vote"],
+                applied_rule_ids=claim["applied_rule_ids"],
+                suggestion_text=claim["suggestion_text"],
+                reason=claim["reason"],
+                commit=commit,
+            )
+        except (Exception, asyncio.CancelledError):
+            try:
+                await rt.supabase.rpc_as_admin("release_advice_feedback_evolution", lease)
+            except Exception:
+                logger.warning("Could not release advice feedback lease; it will expire")
+            raise
 
     @app.get("/v1/advice/playbook/{relationship_id}")
     async def advice_playbook(relationship_id: UUID, request: Request) -> dict[str, Any]:

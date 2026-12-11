@@ -117,6 +117,14 @@ async def test_recall_blocks_revoked_or_archived_vectors_immediately() -> None:
     assert any("江边慢跑" in t for t in texts)
     assert not any("遗忘的敏感记忆" in t for t in texts)
 
+    corrected = "现在喜欢晚上看书放松心情"
+    recalled = await svc.recall_for_chat(
+        query="晚上怎么放松心情比较好",
+        user_id="u1",
+        confirmed_memories=[{"id": "mem-active", "kind": "inferred", "content": corrected}],
+    )
+    assert [entry.content for entry in recalled] == [corrected]
+
 
 @pytest.mark.asyncio
 async def test_fetch_all_confirmed_memories_paginates_without_truncation() -> None:
