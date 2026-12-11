@@ -5,9 +5,11 @@ export default defineConfig({
   use: { baseURL: "http://127.0.0.1:5174", headless: true },
   webServer: {
     cwd: fileURLToPath(new URL("..", import.meta.url)),
-    command: "npm run dev:demo -- --port 5174 --strictPort",
+    command:
+      "npm exec vite build -- --config demo/vite.config.ts --outDir ../.tmp-build/e2e-demo-web --emptyOutDir && npm exec vite preview -- --config demo/vite.config.ts --host 127.0.0.1 --port 5174 --strictPort --outDir ../.tmp-build/e2e-demo-web",
     url: "http://127.0.0.1:5174",
     reuseExistingServer: false,
+    timeout: 120_000,
   },
   projects: [
     { name: "mobile", use: { viewport: { width: 390, height: 844 } } },

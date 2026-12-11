@@ -40,6 +40,7 @@ test("全局导航固定，备忘按筛选新增，资料持久化", async ({ pa
   await page.getByRole("button", { name: "头像 3", exact: true }).click();
   const avatarSource = await page.getByRole("button", { name: "头像 3", exact: true }).locator("img").getAttribute("src");
   await page.getByRole("button", { name: "保存资料" }).click();
+  await expect(page.getByRole("status")).toContainText("资料已保存");
   await page.reload();
   await expect(page.getByRole("heading", { name: "林间的小猫" })).toBeVisible();
   await expect(page.locator(".cartoon-avatar img")).toHaveAttribute("src", avatarSource!);
