@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from openjiuwen.core.foundation.llm import UserMessage
@@ -129,6 +130,16 @@ class DualDomainMemoryService:
     @property
     def ltm_ready(self) -> bool:
         return self._initialized and self._ltm is not None
+
+    async def check_pgvector_ready(self) -> bool:
+        if not self.ltm_ready or self._pg_engine is None:
+            return False
+        async with self._pg_engine.connect() as conn:
+            await conn.execute(text("select 1 from private.openjiuwen_vector_collections limit 1"))
+            await conn.execute(text("select 1 from private.openjiuwen_memory_vectors limit 1"))
+            return bool(await conn.scalar(text(
+                "select exists (select 1 from pg_extension where extname = 'vector')"
+            )))
 
     @staticmethod
     def personal_scope(user_id: str) -> str:

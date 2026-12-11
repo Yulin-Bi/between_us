@@ -17,14 +17,31 @@ from app.config import Settings
 
 logger = logging.getLogger(__name__)
 
-_TRANSIENT_HTTP_ERRORS = (
+_BEFORE_SEND_ERRORS = (
     httpx.ConnectError,
     httpx.ConnectTimeout,
-    httpx.ReadError,
-    httpx.WriteError,
-    httpx.RemoteProtocolError,
     httpx.PoolTimeout,
 )
+_RETRYABLE_TRANSPORT_ERRORS = (
+    *_BEFORE_SEND_ERRORS,
+    httpx.ReadError,
+    httpx.ReadTimeout,
+    httpx.WriteError,
+    httpx.WriteTimeout,
+    httpx.RemoteProtocolError,
+    httpx.CloseError,
+)
+_TRANSIENT_STATUS_CODES = {408, 502, 503, 504}
+_HTTP_ATTEMPTS = 3
+# These RPCs perform read-only SQL even though PostgREST receives them as POST.
+_READ_ONLY_RPCS = {
+    "get_ace_playbook",
+    "get_my_ace_playbook",
+    "list_confirmed_memories_for_vectors",
+    "list_cross_source_candidates",
+    "list_mango_care_candidates",
+    "verify_relationship_membership",
+}
 _JWT_CACHE_TTL_SEC = 60.0
 
 
@@ -60,38 +77,39 @@ class SupabaseBridge:
             limits=httpx.Limits(max_keepalive_connections=6, keepalive_expiry=10.0),
         )
 
-    async def _reset_client(self) -> None:
-        if not self._owns_http:
-            return
-        old = self._http
-        self._http = self._build_client()
-        try:
-            await old.aclose()
-        except Exception:
-            pass
-
-    async def _request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
-        last_exc: Exception | None = None
-        for attempt in range(3):
+    async def _request(
+        self, method: str, url: str, *, read_only_rpc: bool = False, **kwargs: Any
+    ) -> httpx.Response:
+        replay_safe = method in {"GET", "HEAD"} or read_only_rpc
+        for attempt in range(1, _HTTP_ATTEMPTS + 1):
+            cause: httpx.TransportError | None = None
             try:
-                return await self._http.request(method, url, **kwargs)
-            except _TRANSIENT_HTTP_ERRORS as exc:
-                last_exc = exc
-                logger.warning(
-                    "Supabase HTTP transient error (%s %s, attempt %d/3): %s",
-                    method,
-                    url,
-                    attempt + 1,
-                    type(exc).__name__,
-                )
-                await self._reset_client()
-                if attempt < 2:
-                    await asyncio.sleep(0.25 * (attempt + 1))
-        raise SupabaseRpcError(
-            "UPSTREAM_NETWORK_ERROR",
-            "连接 Supabase 网络波动，请稍后重试。",
-            status_code=502,
-        ) from last_exc
+                response = await self._http.request(method, url, **kwargs)
+            except _RETRYABLE_TRANSPORT_ERRORS as exc:
+                cause = exc
+                retry_allowed = replay_safe or isinstance(exc, _BEFORE_SEND_ERRORS)
+                failure = type(exc).__name__
+            else:
+                if response.status_code not in _TRANSIENT_STATUS_CODES:
+                    return response
+                retry_allowed = replay_safe
+                failure = f"HTTP {response.status_code}"
+
+            logger.warning(
+                "Supabase request failed (%s, attempt %d/%d, replay allowed=%s): %s",
+                method, attempt, _HTTP_ATTEMPTS, retry_allowed, failure,
+            )
+            if not retry_allowed:
+                raise SupabaseRpcError(
+                    "UPSTREAM_WRITE_UNCERTAIN", "请求结果待确认，请刷新后核对。", status_code=502,
+                ) from cause
+            if attempt == _HTTP_ATTEMPTS:
+                raise SupabaseRpcError(
+                    "UPSTREAM_NETWORK_ERROR", "连接 Supabase 网络波动，请稍后重试。", status_code=502,
+                ) from cause
+            await asyncio.sleep(0.25 * attempt)
+
+        raise AssertionError("HTTP attempts must be positive")
 
     async def close(self) -> None:
         if self._owns_http:
@@ -104,6 +122,23 @@ class SupabaseBridge:
                 "agent-server 尚未配置 SUPABASE_URL / KEY。",
                 status_code=503,
             )
+
+    async def check_auth_ready(self) -> bool:
+        response = await self._http.get(
+            f"{self._base}/auth/v1/health",
+            headers={"apikey": self._settings.supabase_publishable_key},
+        )
+        return response.is_success
+
+    async def check_postgrest_ready(self) -> bool:
+        key = self._settings.supabase_service_role_key
+        # Check the same authenticated table read the deletion worker relies on.
+        response = await self._http.head(
+            f"{self._base}/rest/v1/deletion_requests",
+            params={"select": "user_id", "limit": "1"},
+            headers={"apikey": key, "Authorization": f"Bearer {key}"},
+        )
+        return response.is_success
 
     async def verify_jwt(self, access_token: str) -> AuthUser:
         """Verify user's Supabase JWT via GoTrue /auth/v1/user (with 60s short-lived cache)."""
@@ -122,6 +157,8 @@ class SupabaseBridge:
                 "Authorization": f"Bearer {access_token}",
             },
         )
+        if resp.status_code >= 500:
+            raise SupabaseRpcError("UPSTREAM_NETWORK_ERROR", "认证服务暂时不可用，请稍后重试。", 502)
         if resp.status_code != 200:
             self._jwt_cache.pop(cache_key, None)
             raise HTTPException(status_code=401, detail={"code": "UNAUTHORIZED", "message": "登录已过期，请重新登录。"})
@@ -243,6 +280,7 @@ class SupabaseBridge:
         resp = await self._request(
             "POST",
             f"{self._base}/rest/v1/rpc/{fn_name}",
+            read_only_rpc=fn_name in _READ_ONLY_RPCS,
             json=params,
             headers={
                 "apikey": apikey,

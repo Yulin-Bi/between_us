@@ -772,10 +772,11 @@ class BackgroundWorkerOrchestrator:
     async def start_scheduler(self) -> None:
         if not self._settings.supabase_configured:
             return
-        if not self._settings.enable_background_workers:
-            await self._mark_review_runtime_ready()
-            return
         if self._scheduler_task is not None and not self._scheduler_task.done():
+            return
+        if not self._settings.enable_background_workers:
+            # Publish the disabled state without gating process startup on Supabase.
+            self._scheduler_task = asyncio.create_task(self._mark_review_runtime_ready())
             return
 
         async def _loop() -> None:

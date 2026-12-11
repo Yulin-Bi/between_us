@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import uuid
@@ -8,6 +9,7 @@ from httpx import ASGITransport, AsyncClient
 
 from app.agents.neutral_mediator import MediationOutput
 from app.agents.personal_assistant import PersonalChatResult
+from app import readiness
 from app.auth import AuthUser, SupabaseBridge, SupabaseRpcError
 from app.config import Settings
 from app.main import AppRuntime, create_app
@@ -258,6 +260,133 @@ async def test_supabase_bridge_retries_transient_connect_error_and_caches_jwt() 
         assert attempts["n"] == 2
     finally:
         await client.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("rpc", "failure", "attempts"),
+    [
+        ("begin_chat_request", httpx.ConnectTimeout, 2),
+        ("begin_chat_request", httpx.ReadTimeout, 1),
+        ("begin_chat_request", httpx.WriteError, 1),
+        ("begin_chat_request", 503, 1),
+        ("get_my_ace_playbook", httpx.ReadTimeout, 2),
+        ("get_my_ace_playbook", 504, 2),
+    ],
+)
+async def test_supabase_replays_rpc_only_when_safe(rpc, failure, attempts) -> None:
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        assert request.method == "POST"
+        if calls == 1:
+            if isinstance(failure, int):
+                return httpx.Response(failure)
+            raise failure("simulated upstream failure", request=request)
+        return httpx.Response(200, json={"ok": True})
+
+    settings = Settings(
+        supabase_url="http://supabase.test", supabase_publishable_key="public", supabase_service_role_key="private",
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        bridge = SupabaseBridge(settings, http=client)
+        if attempts == 1:
+            with pytest.raises(SupabaseRpcError) as error:
+                await bridge.rpc_as_user("token", rpc, {})
+            assert (error.value.code, error.value.status_code) == ("UPSTREAM_WRITE_UNCERTAIN", 502)
+        else:
+            assert await bridge.rpc_as_user("token", rpc, {}) == {"ok": True}
+        assert calls == attempts
+
+
+@pytest.mark.asyncio
+async def test_auth_gateway_failure_does_not_report_expired_login() -> None:
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        assert request.url.path == "/auth/v1/user"
+        return httpx.Response(503)
+
+    settings = Settings(
+        supabase_url="http://supabase.test", supabase_publishable_key="public", supabase_service_role_key="private",
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        bridge = SupabaseBridge(settings, http=client)
+        with pytest.raises(SupabaseRpcError) as error:
+            await bridge.verify_jwt("token")
+        assert (error.value.code, error.value.status_code) == ("UPSTREAM_NETWORK_ERROR", 502)
+        assert calls == 3
+
+
+@pytest.mark.asyncio
+async def test_ready_probes_dependencies_without_affecting_liveness(monkeypatch) -> None:
+    rest_available = True
+    calls = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, request.url.path))
+        if request.url.path == "/auth/v1/health":
+            return httpx.Response(200)
+        assert request.headers["Authorization"] == "Bearer private"
+        if not rest_available:
+            await asyncio.sleep(1)
+        return httpx.Response(200)
+
+    monkeypatch.setattr(readiness, "_PROBE_TIMEOUT_SECONDS", 0.05)
+    settings = Settings(
+        supabase_url="http://supabase.test", supabase_publishable_key="public", supabase_service_role_key="private",
+        memory_vector_backend="memory",
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as upstream:
+        runtime = AppRuntime(settings, supabase=SupabaseBridge(settings, http=upstream))
+        app = create_app(runtime_override=runtime)
+        async with app.router.lifespan_context(app), AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            assert (await client.get("/health")).status_code == 200
+            assert calls == []
+            ready_response, concurrent = await asyncio.gather(client.get("/ready"), client.get("/ready"))
+            assert ready_response.status_code == concurrent.status_code == 200
+            assert ready_response.headers["Cache-Control"] == "no-store"
+            assert ready_response.json()["checks"] == {
+                "supabase_auth": "ok", "postgrest": "ok", "pgvector": "disabled",
+            }
+            assert sorted(calls) == [("GET", "/auth/v1/health"), ("HEAD", "/rest/v1/deletion_requests")]
+
+            rest_available = False
+            runtime.readiness = readiness.Readiness(settings, runtime.supabase, runtime.memory)
+            degraded = await client.get("/ready")
+            assert degraded.status_code == 503
+            assert degraded.json()["checks"]["postgrest"] == "timeout"
+            assert (await client.get("/health")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_ready_fails_when_configured_pgvector_is_unavailable(monkeypatch) -> None:
+    async def unavailable() -> bool:
+        return False
+
+    settings = Settings(
+        supabase_url="http://supabase.test", supabase_publishable_key="public", supabase_service_role_key="private",
+        memory_vector_backend="pgvector", database_url="postgresql+asyncpg://localhost/test",
+        embedding_api_key="test", embedding_api_base="http://model.test", embedding_model="test",
+        llm_api_key="test", llm_api_base="http://model.test", llm_model="test",
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200))) as upstream:
+        runtime = AppRuntime(settings, supabase=SupabaseBridge(settings, http=upstream))
+        monkeypatch.setattr(runtime.memory, "check_pgvector_ready", unavailable)
+        app = create_app(runtime_override=runtime)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            app.state.runtime = runtime
+            response = await client.get("/ready")
+            assert response.status_code == 503
+            assert response.json()["checks"] == {
+                "supabase_auth": "ok", "postgrest": "ok", "pgvector": "unavailable",
+            }
 
 
 @pytest.mark.asyncio

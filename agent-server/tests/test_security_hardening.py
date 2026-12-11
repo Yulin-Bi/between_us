@@ -465,5 +465,7 @@ async def test_review_runtime_ready_tracks_worker_and_llm_configuration(enabled,
         await rt.worker_orchestrator._mark_review_runtime_ready()
     else:
         await rt.worker_orchestrator.start_scheduler()
-        assert rt.worker_orchestrator._scheduler_task is None
+        rt.supabase.rpc_as_admin.assert_not_awaited()
+        assert rt.worker_orchestrator._scheduler_task is not None
+        await rt.worker_orchestrator._scheduler_task
     rt.supabase.rpc_as_admin.assert_awaited_once_with("set_review_runtime_ready", {"p_ready": ready})

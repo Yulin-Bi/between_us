@@ -30,6 +30,7 @@ from app.auth import SupabaseBridge, SupabaseRpcError, extract_bearer_token
 from app.config import Settings, get_settings
 from app.memory.consolidation import MemoryConsolidationService
 from app.memory.dual_domain import DualDomainMemoryService
+from app.readiness import Readiness
 from app.workers.background import (
     BackgroundWorkerOrchestrator,
     fetch_all_confirmed_memories_for_vectors,
@@ -205,6 +206,7 @@ class AppRuntime:
         self.settings = settings
         self.supabase = supabase or SupabaseBridge(settings)
         self.memory = memory or DualDomainMemoryService(settings)
+        self.readiness = Readiness(settings, self.supabase, self.memory)
         self.personal_engine = personal_engine or PersonalAssistantEngine(
             settings, self.supabase, self.memory
         )
@@ -306,6 +308,17 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 "background_workers": rt.settings.enable_background_workers,
             },
         }
+
+    @app.get("/ready")
+    async def ready(request: Request) -> JSONResponse:
+        rt: AppRuntime = request.app.state.runtime
+        checks = await rt.readiness.check()
+        is_ready = all(status in {"ok", "disabled"} for status in checks.values())
+        return JSONResponse(
+            status_code=200 if is_ready else 503,
+            content={"status": "ready" if is_ready else "not_ready", "checks": checks},
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.post("/v1/personal-agent")
     async def personal_agent(body: PersonalChatRequest, request: Request) -> StreamingResponse:

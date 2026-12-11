@@ -4,7 +4,7 @@
 }
 
 {$WEB_DOMAIN} {
-    root * /srv/web
+    root * /srv/web/.current
     encode zstd gzip
 
     header {
@@ -13,32 +13,28 @@
         -Server
     }
 
-    # 静态构建产物（js/css/woff2）：缺失时直接 404，避免回落到 index.html 被缓存为 immutable
-    handle /assets/* {
-        @hashed path_regexp \.(js|css|woff2)$
-        header @hashed Cache-Control "public, max-age=31536000, immutable"
-
-        @images path /assets/dogcat/* /assets/brand/*
-        header @images Cache-Control "public, max-age=600"
-
-        file_server
-    }
-
-    handle /icons/* {
-        header Cache-Control "public, max-age=600"
-        file_server
-    }
-
-    handle {
-        @static file
-        handle @static {
-            @html path /index.html
-            header @html Cache-Control "no-cache"
+    # Vite hashes are retained across releases for clients with older entry points.
+    @hashed path_regexp ^/assets/[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$
+    route {
+        handle @hashed {
+            root * /srv/web/.immutable
+            @existing file
+            @missing not file
+            header @existing Cache-Control "public, max-age=31536000, immutable"
+            header @missing Cache-Control "no-store"
+            file_server
+        }
+        handle /assets/* {
+            header Cache-Control "public, max-age=600"
+            file_server
+        }
+        handle /icons/* {
+            header Cache-Control "public, max-age=600"
             file_server
         }
         handle {
             header Cache-Control "no-cache"
-            rewrite * /index.html
+            try_files {path} /index.html
             file_server
         }
     }

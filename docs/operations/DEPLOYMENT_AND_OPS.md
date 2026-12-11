@@ -19,7 +19,7 @@
 
 ```text
 /home/ubuntu/zhijian/
-├── web/                  # 正式前端静态构建产物（绑定挂载到 zhijian-caddy:/srv/web）
+├── web/                  # Caddy 固定挂载点，包含 .current、.releases/、.immutable/
 ├── agent-server/         # openJiuwen 后端源码、Dockerfile、docker-compose.yml、Caddyfile、.env
 └── supabase-selfhost/    # 精简 5 容器自建 Supabase、.env、volumes/、scripts/backup-db.sh、backups/
 ```
@@ -60,7 +60,7 @@
 
 ### Caddy 缓存与路由策略（[agent-server/Caddyfile](../../agent-server/Caddyfile)）
 
-- `/assets/*`：缺失哈希文件直接返回 `404`（不回落 `index.html`）；`.js / .css / .woff2` 带 `public, max-age=31536000, immutable`（Cloudflare 自动 `HIT`）；贴图与图标 `public, max-age=600`。
+- `/assets/*`：Vite 哈希资源从跨版本目录读取，成功响应带 `public, max-age=31536000, immutable`。缺失的哈希文件返回 `404` 和 `no-store`。非哈希资源与图标从当前版本读取，缓存 600 秒。
 - 其余 SPA 路由（`/`、`/settings/*`、`/spaces/*` 等）：重写至 `/index.html` 且返回 `Cache-Control: no-cache`（Cloudflare `DYNAMIC`），发新版不会卡旧入口。
 - `api.zhijianapp.online` 与 `db.zhijianapp.online`：开启 `flush_interval -1` 保证 SSE 与 WebSocket 零缓冲透传。
 
@@ -97,27 +97,44 @@ ssh zhijian-hk "bash ~/zhijian/supabase-selfhost/scripts/backup-db.sh"
 
 ## 6. 日常发版与运维命令
 
-### 6.1 前端发版（零停机，不影响后端）
+### 6.1 前端版本切换与回滚
 
-> **重要**：`~/zhijian/web` 是 Docker bind-mount 挂载目录，**必须原地替换目录内文件**，切勿 `mv` 替换整个 `~/zhijian/web` 目录本身（否则 Caddy 容器仍指向旧 inode，需要 `docker restart zhijian-caddy`）。
+`~/zhijian/web` 是 Caddy 的固定挂载点。发布脚本先校验上传的版本和 Vite manifest，再原子替换 `.current` 链接。所有版本的 Vite 哈希资源保存在 `.immutable/assets/`，旧标签页和回滚都能继续加载。脚本保留历史版本和哈希文件，发版时可用 `du -sh ~/zhijian/web/{.releases,.immutable}` 查看占用。
 
-在 Windows PowerShell（项目根目录）执行：
+**首次迁移现有站点**。从项目根目录执行以下命令。`legacy` 是现有站点的回滚版本号。**务必先执行 `bootstrap legacy` 生成 `.current` 软链和 `.immutable/assets/`，确认成功后再上传和热重载 Caddyfile**（若跳过初始化直接重载 Caddy，会因 `/srv/web/.current` 尚未创建导致全站 404）。
+
+```powershell
+scp scripts/publish-web.py zhijian-hk:~/zhijian/publish-web.py
+if ($LASTEXITCODE -ne 0) { throw '发布脚本上传失败' }
+ssh zhijian-hk 'python3 ~/zhijian/publish-web.py bootstrap legacy'
+if ($LASTEXITCODE -ne 0) { throw '现有版本初始化失败' }
+scp agent-server/Caddyfile zhijian-hk:~/zhijian/agent-server/Caddyfile
+if ($LASTEXITCODE -ne 0) { throw 'Caddy 配置上传失败' }
+ssh zhijian-hk 'docker exec zhijian-caddy caddy validate --config /etc/caddy/Caddyfile && docker exec zhijian-caddy caddy reload --config /etc/caddy/Caddyfile'
+```
+
+> 说明：`bootstrap` 会保留 `~/zhijian/web` 根目录原有的旧 `index.html`/`assets/` 作为兜底，新 Caddyfile 生效后所有流量只读取 `.current` 与 `.immutable`；待连续稳定发版后再按需清理旧散落文件即可。
+
+**日常发布**。在已审核的提交上构建。发布编号含 Git 提交号，同一提交重发时调整 `r1` 后缀。
 
 ```powershell
 New-Item -ItemType Directory -Force "$PWD\.tmp-build\esbuild-tmp" | Out-Null
 $env:TEMP = "$PWD\.tmp-build\esbuild-tmp"; $env:TMP = $env:TEMP
-npm run build
-tar -C dist -czf .tmp-build/web-dist.tgz .
-scp .tmp-build/web-dist.tgz zhijian-hk:/tmp/web-dist.tgz
-ssh zhijian-hk "find ~/zhijian/web -mindepth 1 -delete && tar -xzf /tmp/web-dist.tgz -C ~/zhijian/web && rm -f /tmp/web-dist.tgz"
-Remove-Item -Force .tmp-build/web-dist.tgz
+$release = "$(git rev-parse --short=12 HEAD)-r1"
+npm run build -- --manifest
+if ($LASTEXITCODE -ne 0) { throw 'Web 构建失败' }
+$staging = (ssh zhijian-hk 'mktemp -d ~/zhijian/.web-incoming.XXXXXXXX').Trim()
+if ($LASTEXITCODE -ne 0 -or $staging -notmatch '^/[\w./-]+/\.web-incoming\.[A-Za-z0-9]+$') { throw '未能创建上传目录' }
+scp -r dist "zhijian-hk:${staging}/"
+if ($LASTEXITCODE -ne 0) { throw '构建产物上传失败' }
+ssh zhijian-hk "python3 ~/zhijian/publish-web.py publish '$release' '$staging/dist' && rm -rf -- '$staging'"
 ```
 
-如修改了 `agent-server/Caddyfile`，同步并热重载 Caddy：
+平时切换版本无需热重载 Caddy。发布后持续刷新首页，检查旧标签页的懒加载，并用以下命令回滚到指定版本，再检查入口与静态资源。`legacy` 可替换为历史发布编号。
 
 ```powershell
-scp agent-server/Caddyfile zhijian-hk:~/zhijian/agent-server/Caddyfile
-ssh zhijian-hk "docker exec zhijian-caddy caddy validate --config /etc/caddy/Caddyfile && docker exec zhijian-caddy caddy reload --config /etc/caddy/Caddyfile"
+ssh zhijian-hk 'readlink ~/zhijian/web/.current'
+ssh zhijian-hk 'python3 ~/zhijian/publish-web.py rollback legacy'
 ```
 
 ### 6.2 `agent-server` 后端发版
@@ -126,8 +143,11 @@ ssh zhijian-hk "docker exec zhijian-caddy caddy validate --config /etc/caddy/Cad
 
 ```powershell
 scp -r agent-server/app zhijian-hk:~/zhijian/agent-server/
+scp agent-server/Dockerfile agent-server/pyproject.toml agent-server/docker-compose.prod.yml zhijian-hk:~/zhijian/agent-server/
 ssh zhijian-hk "cd ~/zhijian/agent-server && docker compose -f docker-compose.prod.yml up -d --build agent-server"
 ```
+
+发版记录使用同一 Git 提交号关联 Web 发布编号、Agent 实际运行的镜像 ID 和数据库已执行的迁移版本。可用 `ssh zhijian-hk "docker inspect --format '{{.Image}}' zhijian-agent-server"` 查看运行镜像。数据库变更记录本次已应用的 [迁移文件](../../supabase/migrations)。
 
 ### 6.3 内置零原文运维看板（`/admin`）
 
@@ -137,11 +157,20 @@ ssh zhijian-hk "cd ~/zhijian/agent-server && docker compose -f docker-compose.pr
 
 ### 6.4 线上健康与 CDN 验收
 
+- `/health` 反映 Agent 进程存活，同时返回配置摘要。
+- `/ready` 同时探测 Supabase Auth、PostgREST 的实际表读取，以及使用 `MEMORY_VECTOR_BACKEND=pgvector` 时的向量库。依赖不可用返回 `503` 和分项状态，单项超时 2 秒，进程内复用检查结果 5 秒。模型和 Embedding 配置可在 `/health` 查看。
+- 生产 Compose 用 `/ready` 标记 Agent 容器健康。Caddy 随容器启动，可继续提供前端和邮件模板。
+- **排障注意**：
+  - 若 `agent-server` 启动瞬间因 PostgreSQL 短暂抖动导致 `DualDomainMemoryService.initialize()` 失败，`/ready` 的 `pgvector` 会保持 `unavailable`（容器标记 `unhealthy`）而非静默放行，确认数据库恢复后执行 `docker compose -f docker-compose.prod.yml restart agent-server` 即可恢复。
+  - 后端 Supabase HTTP 桥接层采用 **fail-closed 重试策略**：仅对 `GET/HEAD` 与显式只读白名单 RPC 允许发送后重试；对带副作用的写 RPC，仅在建立连接前失败（`ConnectError`/`ConnectTimeout`/`PoolTimeout`）时重试，发送后若遇超时或 `502/503/504` 不重放，直接返回 `502 UPSTREAM_WRITE_UNCERTAIN` 避免重复写入。
+  - 若涉及数据库 RPC 签名变更，务必先预构建新镜像（`docker compose -f docker-compose.prod.yml build agent-server`），再在同一窗口停旧容器、以 `supabase_admin` 执行 SQL 迁移并 `NOTIFY pgrst, 'reload schema'`，最后立即拉起新容器（`up -d --no-build`）。
+
 ```powershell
 # 前端与 CDN 命中检查
 curl.exe -sSI https://zhijianapp.online/ | Select-String -Pattern "HTTP/|server:|cf-cache-status|cache-control"
 # agent-server 健康检查
 curl.exe -sS https://api.zhijianapp.online/health
+curl.exe -si https://api.zhijianapp.online/ready
 # 自建 Supabase Auth 健康检查
 curl.exe -sS https://db.zhijianapp.online/auth/v1/health
 # 服务器容器与资源状态
