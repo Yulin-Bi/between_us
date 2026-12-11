@@ -20,7 +20,7 @@ flowchart TD
   Auth & Rest & RT --> PG[(zhijian-sb-db PostgreSQL 15 + pgvector)]
   Agent -->|Docker 内网直连 <1ms| Kong
   Agent -->|asyncpg + pgvector HNSW| PG
-  Agent --> LLM[DeepSeek Chat + SiliconFlow BGE-M3]
+  Agent --> LLM[DeepSeek Chat + 阿里云百炼 text-embedding-v3]
   Auth -->|SMTP SSL 465| Exmail[腾讯企业邮]
   Auth -->|Docker 内网 :8090| MailTpl[Caddy 邮件模板静态服务]
   Demo[独立 Demo demo/src/] --> Local[浏览器本地存储]
@@ -47,7 +47,7 @@ between_project_tokyo/
 │   ├── app/workers/             # 后台自治调度器（记忆/向量/回顾/建议/关怀/到期注销）
 │   └── Caddyfile                # 生产环境 Caddy 路由与缓存配置
 ├── infra/supabase-selfhost/     # 精简 5 容器自建 Supabase 编排、备份脚本与 6 位 OTP 邮件模板
-├── supabase/migrations/         # 72 条 PostgreSQL 结构、RLS、RPC 迁移链
+├── supabase/migrations/         # PostgreSQL 结构、RLS、RPC 迁移链（现行 70 条，详见目录清单）
 ├── demo/                        # 独立本地演示应用（与正式前端构建期强隔离）
 ├── openjiuwen-assets/           # 开源社区资产包（Expert/Plugin/Skill 与上游 PR 说明）
 ├── scripts/                     # 文档校验、Android 深链配置、数据库测试脚本
@@ -92,7 +92,7 @@ between_project_tokyo/
 | 任务 | 触发粒度与门禁 | 说明 |
 | --- | --- | --- |
 | **跨来源个人记忆提炼** | 默认每 **72 小时（3 天）**一次；仅在**北京时间 00:30–08:30**（DeepSeek 谷价时段）运行；要求至少 **3 条**新动态且累计 **≥60 字** | 已消费动态推进水位，不重复消耗旧内容 |
-| **pgvector 向量同步** | 增量同步确认态记忆、自动清理撤权/遗忘向量 | 仅对新增/变更记录调用 Embedding（`BAAI/bge-m3`，1024 维） |
+| **pgvector 向量同步** | 增量同步确认态记忆、同事务触发器零延迟清理撤权/归档/遗忘向量 | 仅对新增/变更记录调用 Embedding（阿里云百炼 `text-embedding-v3`，1024 维） |
 | **周期生活/情绪回顾** | 最近生活每 **7 天**、情绪回顾每 **5 天**（北京时间 08:00 排期）；周期内无新增/更新记录直接 `skipped` | 两类回顾独立授权，互不触发 |
 | **关系建议生成** | 由关系建议任务队列触发，经 `ACEMemory` 偏好演化 + `PrivacyFirewallRail` 零原文泄露审计后发布 | 绝不把一方私人原文直接透传给对方 |
 | **Mango 主动关怀** | 不按小时轮询；仅在北京时间 **11:00 / 20:00** 温和窗口评估，**24h 评估冷却 + 72h 卡片冷却** + 高信号 SQL 门禁 | 避免过度打扰与无效模型调用 |

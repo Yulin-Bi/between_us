@@ -21,7 +21,7 @@
 VITE_SUPABASE_URL=https://db.zhijianapp.online
 VITE_SUPABASE_PUBLISHABLE_KEY=<你的 anon/publishable key>
 VITE_AGENT_SERVER_URL=https://api.zhijianapp.online
-VITE_WEB_APP_URL=https://zhijianapp.online
+VITE_PUBLIC_WEB_URL=https://zhijianapp.online
 ```
 
 ## 一键重新出包（Windows PowerShell）

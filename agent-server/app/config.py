@@ -52,6 +52,7 @@ class Settings(BaseSettings):
 
     # Built-in ops monitoring dashboard (/admin, /v1/admin/*)
     admin_dashboard_secret: str = ""
+    admin_allow_content_preview: bool = False
     backup_dir: str = "/backups"
 
     # Cross-source memory consolidation: default every 3 days (72h) during Beijing off-peak
@@ -85,7 +86,8 @@ class Settings(BaseSettings):
 
     @property
     def effective_admin_secret(self) -> str:
-        return self.admin_dashboard_secret.strip() or self.worker_admin_secret.strip()
+        # Strictly decoupled from WORKER_ADMIN_SECRET / SUPABASE_SERVICE_ROLE_KEY
+        return self.admin_dashboard_secret.strip()
 
     @property
     def cors_origin_list(self) -> list[str]:

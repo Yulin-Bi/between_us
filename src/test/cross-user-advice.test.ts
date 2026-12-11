@@ -637,7 +637,12 @@ it("account deletion clears receiver feedback and new delivery state", async () 
   );
   await as(b);
   await v("select public.submit_advice_feedback($1,'not_now') v", [id]);
+  await v("select public.request_account_deletion() v");
   await root();
+  await db.query(
+    "update public.deletion_requests set scheduled_at=now()-interval '1 day' where user_id=$1",
+    [b],
+  );
   await v("select public.execute_account_deletion($1) v", [b]);
   expect(
     await v(

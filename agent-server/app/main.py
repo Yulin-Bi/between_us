@@ -373,6 +373,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
 
                 result = None
                 streamed_any = False
+                is_buffered = mode == "buffered"
                 stream_fn = getattr(rt.personal_engine, "stream_turn", None)
                 if callable(stream_fn):
                     async for ev in stream_fn(
@@ -388,11 +389,15 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                         if ev_type == "status" and ev.get("text"):
                             yield _sse_frame({"type": "status", "text": ev["text"]})
                         elif ev_type == "reset":
-                            streamed_any = False
-                            yield _sse_frame({"type": "reset"})
+                            if not is_buffered:
+                                streamed_any = False
+                                yield _sse_frame({"type": "reset"})
                         elif ev_type == "delta" and ev.get("text"):
-                            streamed_any = True
-                            yield _sse_frame({"type": "delta", "text": ev["text"]})
+                            # In buffered mode (when private memory context is active), hold all
+                            # answer deltas until finish_chat_request validates the snapshot!
+                            if not is_buffered:
+                                streamed_any = True
+                                yield _sse_frame({"type": "delta", "text": ev["text"]})
                         elif ev_type == "result":
                             result = ev["result"]
                 else:
@@ -615,16 +620,50 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         )
         return JSONResponse(content=data)
 
+    async def _require_relationship_member(
+        rt: AppRuntime, token: str, relationship_id: UUID
+    ) -> None:
+        if not rt.settings.supabase_configured:
+            return
+        is_member = await rt.supabase.rpc_as_user(
+            token,
+            "verify_relationship_membership",
+            {"p_relationship": str(relationship_id)},
+        )
+        if is_member is not True:
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "FORBIDDEN", "message": "你不是该关系空间的活跃成员。"},
+            )
+
     @app.post("/v1/memory/recall")
     async def memory_recall(body: MemoryRecallRequest, request: Request) -> dict[str, Any]:
         rt: AppRuntime = request.app.state.runtime
         token = extract_bearer_token(request)
         user = await rt.supabase.verify_jwt(token)
+        await _require_relationship_member(rt, token, body.relationshipId)
+        # Never trust browser-supplied confirmedMemories when Supabase is configured;
+        # always load the user's live authorized ledger from DB.
+        if rt.settings.supabase_configured:
+            authorized_ledger, _ = await fetch_all_confirmed_memories_for_vectors(
+                rt.supabase,
+                user_id=user.user_id,
+                page_size=200,
+                max_pages=2,
+            )
+            confirmed = [
+                row
+                for row in authorized_ledger
+                if row.get("scope_type") != "shared"
+                or str(row.get("relationship_id") or "") == str(body.relationshipId)
+            ]
+        else:
+            confirmed = body.confirmedMemories
         items = await rt.memory.recall_for_chat(
             query=body.query,
             user_id=user.user_id,
             relationship_id=str(body.relationshipId),
-            confirmed_memories=body.confirmedMemories,
+            confirmed_memories=confirmed,
             top_k=body.topK,
         )
         return {
@@ -634,14 +673,21 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
 
     @app.post("/v1/memory/sync")
     async def memory_sync(request: Request) -> dict[str, Any]:
-        """Keep pgvector strictly 1:1 with confirmed memories right after UI confirm/forget actions."""
+        """Per-user incremental vector sync right after UI confirm/archive/forget actions."""
         rt: AppRuntime = request.app.state.runtime
         token = extract_bearer_token(request)
-        await rt.supabase.verify_jwt(token)
-        active_mems, complete = await fetch_all_confirmed_memories_for_vectors(rt.supabase)
+        user = await rt.supabase.verify_jwt(token)
+        active_mems, _ = await fetch_all_confirmed_memories_for_vectors(
+            rt.supabase,
+            user_id=user.user_id,
+            page_size=200,
+            max_pages=5,
+        )
+        # Migration 073 trigger already prunes revoked/archived vectors in 0ms;
+        # foreground sync only embeds this user's active confirmed memories.
         sync_res = await rt.memory.sync_ledger_vectors(
             active_mems,
-            prune_missing=complete,
+            prune_missing=False,
         )
         return {"ok": True, "vectorBackend": rt.memory.vector_backend, **sync_res}
 
@@ -650,6 +696,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         rt: AppRuntime = request.app.state.runtime
         token = extract_bearer_token(request)
         await rt.supabase.verify_jwt(token)
+        await _require_relationship_member(rt, token, body.relationshipId)
         try:
             res = await rt.advice_engine.generate_advice(
                 relationship_id=str(body.relationshipId),
@@ -675,6 +722,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         rt: AppRuntime = request.app.state.runtime
         token = extract_bearer_token(request)
         await rt.supabase.verify_jwt(token)
+        await _require_relationship_member(rt, token, body.relationshipId)
         return await rt.advice_engine.record_feedback(
             relationship_id=str(body.relationshipId),
             vote=body.vote,
@@ -810,10 +858,11 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
     ) -> JSONResponse:
         rt: AppRuntime = request.app.state.runtime
         _verify_admin_secret(request, rt)
+        allow_preview = bool(includePreview and rt.settings.admin_allow_content_preview)
         data = await rt.admin_monitor.list_vectors(
             collection=collection,
             user_id=userId,
-            include_preview=includePreview,
+            include_preview=allow_preview,
             limit=limit,
             offset=offset,
         )
@@ -831,11 +880,12 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
     ) -> JSONResponse:
         rt: AppRuntime = request.app.state.runtime
         _verify_admin_secret(request, rt)
+        allow_preview = bool(includePreview and rt.settings.admin_allow_content_preview)
         data = await rt.admin_monitor.list_memories(
             scope_type=scopeType,
             confirmation_state=confirmationState,
             user_id=userId,
-            include_preview=includePreview,
+            include_preview=allow_preview,
             limit=limit,
             offset=offset,
         )

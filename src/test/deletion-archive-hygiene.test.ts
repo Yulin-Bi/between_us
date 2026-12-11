@@ -173,4 +173,105 @@ describe("073 deletion, archive restore, and pgvector hygiene", () => {
     );
     expect(Array.isArray(page.rows[0].res)).toBe(true);
   });
+
+  it("074 P0-01: cross-source consolidation strictly obeys per-source consent and verifies source_refs on write", async () => {
+    const uid = await createUser();
+    // Create a space so the user can insert private_notes
+    const created = await db.query<{ res: { id: string } }>(
+      `select public.relationship_action('create', '{"name":"consent-test","type":"friend"}'::jsonb) as res`,
+    );
+    const rid = created.rows[0].res.id;
+
+    // Enable ONLY private_notes for source_memory (personal_items NOT enabled!)
+    await db.query(
+      "select public.set_memory_consent('source_memory', true, null, array['private_notes'], now() - interval '1 hour')",
+    );
+
+    // Insert 1 unauthorized memo + 3 authorized emotion notes
+    await db.query(
+      "insert into public.personal_items(kind, content) values('memo', '未授权的私人备忘不应该进入跨源画像提炼内容很长很长')",
+    );
+    for (let i = 0; i < 3; i++) {
+      await db.query(
+        "insert into public.private_notes(relationship_id, mood, content) values($1, '平静', $2)",
+        [rid, `这是第 ${i + 1} 条已明确授权的情绪记录，用来验证跨来源记忆提炼的严格授权过滤。`],
+      );
+    }
+
+    await root();
+    const cands = await db.query<{
+      res: {
+        user_id: string;
+        memos: unknown[];
+        emotions: { id: string }[];
+        chat_messages: unknown[];
+        source_refs: { table: string; id: string; revision: number }[];
+      }[];
+    }>("select public.list_cross_source_candidates(72, 15, 3, 20, 6) as res");
+
+    const mine = cands.rows[0].res.find((u) => u.user_id === uid);
+    expect(mine).toBeDefined();
+    expect(mine!.memos).toHaveLength(0); // personal_items unauthorized -> MUST NOT appear!
+    expect(mine!.emotions).toHaveLength(3);
+    expect(mine!.chat_messages).toHaveLength(0);
+    expect(mine!.source_refs).toHaveLength(3);
+
+    // Delete one of the 3 source notes mid-flight -> upsert with stale source_refs MUST return 0!
+    const deletedNoteId = mine!.emotions[0].id;
+    await asUser(uid);
+    await db.query("delete from public.private_notes where id = $1", [deletedNoteId]);
+
+    await root();
+    const insertedStale = await db.query<{ cnt: number }>(
+      `select public.upsert_cross_source_memory_candidates($1, '[{"content":"喜欢用写日记的方式梳理每天的情绪","memory_type":"habit_pattern"}]'::jsonb, $2::jsonb) as cnt`,
+      [uid, JSON.stringify(mine!.source_refs)],
+    );
+    expect(insertedStale.rows[0].cnt).toBe(0);
+
+    // Upsert with only the 2 still-valid refs succeeds and records BOTH in private.memory_sources
+    const validRefs = mine!.source_refs.filter((r) => r.id !== deletedNoteId);
+    const insertedValid = await db.query<{ cnt: number }>(
+      `select public.upsert_cross_source_memory_candidates($1, '[{"content":"喜欢用写日记的方式梳理每天的情绪","memory_type":"habit_pattern"}]'::jsonb, $2::jsonb) as cnt`,
+      [uid, JSON.stringify(validRefs)],
+    );
+    expect(insertedValid.rows[0].cnt).toBe(1);
+    const linkedSources = await db.query<{ cnt: number }>(
+      `select count(*)::int as cnt from private.memory_sources ms
+       join private.memory_units mu on mu.id = ms.memory_id
+       where mu.owner_id = $1 and mu.content = '喜欢用写日记的方式梳理每天的情绪'`,
+      [uid],
+    );
+    expect(linkedSources.rows[0].cnt).toBe(2);
+  });
+
+  it("074 P0-04 & P1-10: blocks direct deletion_requests tampering, prevents withdrawal race, and sets review_runtime ready", async () => {
+    const uid = await createUser();
+    await db.query("select public.request_account_deletion()");
+
+    // Client must NOT be able to tamper with scheduled_at directly
+    await expect(
+      db.query("update public.deletion_requests set scheduled_at = now() - interval '1 day'"),
+    ).rejects.toThrow();
+
+    // Not yet due -> execute_account_deletion must reject with DELETION_NOT_DUE
+    await root();
+    await expect(
+      db.query("select public.execute_account_deletion($1)", [uid]),
+    ).rejects.toThrow("DELETION_NOT_DUE");
+
+    // User withdraws -> execute_account_deletion still rejects cleanly
+    await asUser(uid);
+    await db.query("select public.withdraw_account_deletion()");
+    await root();
+    await expect(
+      db.query("select public.execute_account_deletion($1)", [uid]),
+    ).rejects.toThrow("DELETION_NOT_DUE");
+
+    // P1-10: Python scheduler readiness RPC marks review_runtime.ready = true
+    await db.query("select public.set_review_runtime_ready(true)");
+    const readyRow = await db.query<{ ready: boolean }>(
+      "select ready from public.review_runtime where id = true",
+    );
+    expect(readyRow.rows[0].ready).toBe(true);
+  });
 });

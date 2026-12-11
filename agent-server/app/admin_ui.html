@@ -405,7 +405,7 @@
               <button id="sub-vec-btn" class="active-seg">pgvector 向量索引</button>
               <button id="sub-mem-btn">长期记忆账本 (memory_units)</button>
             </div>
-            <label class="check-lbl" title="默认关闭以保护隐私；仅在排查自己测试号记忆时开启">
+            <label id="preview-toggle-wrap" class="check-lbl hidden" title="仅当服务端显式设置 ADMIN_ALLOW_CONTENT_PREVIEW=true 时可用">
               <input type="checkbox" id="toggle-preview" />
               开启开发调试内容摘要（前 160 字）
             </label>
@@ -716,6 +716,8 @@
       $("updated-at").textContent = `最近刷新：${sys.serverTimeCst || "—"} · 60 秒自动刷新`;
       $("uptime-label").textContent = `服务已连续运行 ${fmtUptime(sys.uptimeSeconds || 0)}`;
       $("privacy-notice").textContent = data.privacyNotice || "";
+      $("preview-toggle-wrap").classList.toggle("hidden", !data.allowContentPreview);
+      if (!data.allowContentPreview) $("toggle-preview").checked = false;
 
       const u = db.users || {}, sp = db.spaces || {}, act = db.activity || {}, mem = db.memory || {}, q = db.queues || {};
       $("badge-users").textContent = u.total ?? "-";

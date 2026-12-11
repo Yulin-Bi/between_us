@@ -1118,7 +1118,12 @@ class AdminMonitorService:
         db_metrics = await self.collect_database_metrics(days=days)
         providers = await self.fetch_provider_status(force_refresh=force_refresh_balance)
         return {
-            "privacyNotice": "默认零原文监控：业务列表仅显示元数据、统计数与向量维度；向量/记忆摘要需显式开启「开发调试预览」。",
+            "privacyNotice": (
+                "开发调试预览已启用（ADMIN_ALLOW_CONTENT_PREVIEW=true）"
+                if self._settings.admin_allow_content_preview
+                else "严格零原文监控模式：仅统计聚合计数、任务状态、元数据与向量维度，生产环境已禁止内容预览。"
+            ),
+            "allowContentPreview": self._settings.admin_allow_content_preview,
             "system": system,
             "providers": providers,
             "scheduler": {

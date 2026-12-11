@@ -48,10 +48,11 @@ def is_beijing_mango_window(allowed_hours: set[int], now: datetime | None = None
 async def fetch_all_confirmed_memories_for_vectors(
     supabase: Any,
     *,
+    user_id: str | None = None,
     page_size: int = 500,
     max_pages: int = 20,
 ) -> tuple[list[dict[str, Any]], bool]:
-    """Paginate through ALL confirmed active memories so vector sync never truncates at 200 rows.
+    """Paginate through confirmed active memories (all users or a single user when `user_id` is set).
 
     Returns `(items, complete)` where `complete=False` signals the caller NOT to prune missing IDs.
     """
@@ -59,20 +60,30 @@ async def fetch_all_confirmed_memories_for_vectors(
     seen_ids: set[str] = set()
     offset = 0
     for _ in range(max_pages):
+        params: dict[str, Any] = {"p_limit": page_size, "p_offset": offset}
+        if user_id:
+            params["p_user"] = user_id
         try:
             batch = await supabase.rpc_as_admin(
                 "list_confirmed_memories_for_vectors",
-                {"p_limit": page_size, "p_offset": offset},
+                params,
             )
         except Exception:
             if offset == 0:
-                # Backward-compatible fallback for older DBs before migration 073
+                # Backward-compatible fallback for older DBs before migration 073/074
+                fallback_params: dict[str, Any] = {"p_limit": page_size}
                 batch = await supabase.rpc_as_admin(
                     "list_confirmed_memories_for_vectors",
-                    {"p_limit": page_size},
+                    fallback_params,
                 )
                 if isinstance(batch, list):
-                    return batch, len(batch) < page_size
+                    if user_id:
+                        batch = [
+                            row
+                            for row in batch
+                            if str(row.get("owner_id") or "") == user_id
+                        ]
+                    return batch, (not user_id and len(batch) < page_size)
                 return [], False
             raise
         if not isinstance(batch, list):
@@ -188,6 +199,40 @@ class BackgroundWorkerOrchestrator:
             del_res = await self.run_account_deletion_cycle(dry_run=dry_run, now=now)
             stats["deletions_due"] = del_res["due"]
             stats["deletions_done"] = del_res["deleted"]
+
+        # Strictly read-only dry_run: zero DB mutations, zero job claims, zero LLM/embedding calls!
+        if dry_run:
+            stats["dry_run"] = True
+            if not self._settings.llm_configured:
+                stats["consolidation_skipped_reason"] = "llm_unconfigured"
+            elif (
+                not force_consolidate
+                and self._settings.memory_consolidation_offpeak_only
+                and not is_beijing_offpeak(now)
+            ):
+                stats["consolidation_skipped_reason"] = "outside_beijing_offpeak_window"
+            else:
+                try:
+                    effective_hours = (
+                        consolidate_hours
+                        if consolidate_hours is not None
+                        else self._settings.memory_consolidation_interval_hours
+                    )
+                    candidates = await self._supabase.rpc_as_admin(
+                        "list_cross_source_candidates",
+                        {
+                            "p_hours": effective_hours,
+                            "p_limit": 15,
+                            "p_min_items": self._settings.memory_consolidation_min_items,
+                            "p_min_chars": self._settings.memory_consolidation_min_chars,
+                            "p_max_pending_candidates": self._settings.memory_consolidation_max_pending,
+                        },
+                    )
+                    if isinstance(candidates, list):
+                        stats["cross_source_users"] = len(candidates)
+                except Exception as exc:
+                    stats["errors"].append(f"candidates:{type(exc).__name__}")
+            return stats
 
         # 1) Governance maintenance & purge
         try:
@@ -311,7 +356,11 @@ class BackgroundWorkerOrchestrator:
                             if fresh:
                                 created = await self._supabase.rpc_as_admin(
                                     "upsert_cross_source_memory_candidates",
-                                    {"p_owner": uid, "p_candidates": fresh},
+                                    {
+                                        "p_owner": uid,
+                                        "p_candidates": fresh,
+                                        "p_source_refs": user_bundle.get("source_refs") or [],
+                                    },
                                 )
                                 if isinstance(created, int):
                                     stats["candidates_created"] += created
@@ -332,8 +381,20 @@ class BackgroundWorkerOrchestrator:
 
         return stats
 
-    async def run_recap_cycle(self) -> dict[str, Any]:
+    async def run_recap_cycle(self, *, dry_run: bool = False) -> dict[str, Any]:
         stats: dict[str, Any] = {"done": 0, "skipped": 0, "failed": 0}
+        if dry_run:
+            stats["dry_run"] = True
+            if hasattr(self._supabase, "select_as_admin"):
+                try:
+                    pending = await self._supabase.select_as_admin(
+                        "review_jobs",
+                        {"select": "id", "status": "eq.pending", "limit": "50"},
+                    )
+                    stats["pending_jobs"] = len(pending)
+                except Exception:
+                    stats["pending_jobs"] = None
+            return stats
         if not self._settings.llm_configured:
             return stats
 
@@ -439,8 +500,11 @@ class BackgroundWorkerOrchestrator:
 
         return stats
 
-    async def run_advice_cycle(self) -> dict[str, Any]:
+    async def run_advice_cycle(self, *, dry_run: bool = False) -> dict[str, Any]:
         stats: dict[str, Any] = {"published": 0, "skipped": 0, "failed": 0}
+        if dry_run:
+            stats["dry_run"] = True
+            return stats
         if not self._settings.llm_configured:
             return stats
 
@@ -594,6 +658,12 @@ class BackgroundWorkerOrchestrator:
         if not isinstance(candidates, list):
             return stats
 
+        # Strictly read-only dry_run: report eligible count without calling LLM or leaking card text
+        if dry_run:
+            stats["dry_run"] = True
+            stats["eligible_users"] = len(candidates)
+            return stats
+
         for cand in candidates:
             uid = str(cand.get("user_id") or "")
             if not uid:
@@ -643,13 +713,13 @@ class BackgroundWorkerOrchestrator:
                         "p_source_watermark": cand.get("source_watermark"),
                     },
                 )
+                # Do not log generated user-facing care text into server logs
                 stats["sent"] += 1
                 stats["cards"].append(
                     {
                         "user_id": uid[:8],
                         "card_id": str(card_id),
                         "kind": decision.kind,
-                        "content": decision.content,
                     }
                 )
             except Exception as exc:
@@ -673,14 +743,21 @@ class BackgroundWorkerOrchestrator:
                     force_consolidate=force, dry_run=dry_run
                 )
             if "recap" in selected:
-                results["recap"] = await self.run_recap_cycle()
+                results["recap"] = await self.run_recap_cycle(dry_run=dry_run)
             if "advice" in selected:
-                results["advice"] = await self.run_advice_cycle()
+                results["advice"] = await self.run_advice_cycle(dry_run=dry_run)
             if "mango_care" in selected:
                 results["mango_care"] = await self.run_mango_care_cycle(
                     dry_run=dry_run, force=force
                 )
             return results
+
+    async def _mark_review_runtime_ready(self) -> None:
+        """Self-heal public.review_runtime.ready so fresh deployments can enable Auto Review."""
+        try:
+            await self._supabase.rpc_as_admin("set_review_runtime_ready", {"p_ready": True})
+        except Exception as exc:
+            logger.debug("set_review_runtime_ready skipped: %s", exc)
 
     def start_scheduler(self) -> None:
         if not self._settings.enable_background_workers or not self._settings.supabase_configured:
@@ -692,8 +769,10 @@ class BackgroundWorkerOrchestrator:
             interval = max(5, int(self._settings.worker_interval_minutes)) * 60
             # Brief warm-up delay so startup never blocks /health
             await asyncio.sleep(15)
+            await self._mark_review_runtime_ready()
             while True:
                 try:
+                    await self._mark_review_runtime_ready()
                     summary = await self.run_tasks(["memory", "recap", "advice", "mango_care"])
                     logger.info("Background worker cycle finished: %s", summary)
                 except asyncio.CancelledError:
