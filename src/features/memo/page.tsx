@@ -71,7 +71,9 @@ function useDueTodos() {
         .is("completed_at", null)
         .not("due_at", "is", null)
         .lte("due_at", tomorrow)
-        .gte("due_at", today);
+        .gte("due_at", today)
+        .order("due_at", { ascending: true })
+        .limit(30);
       if (error) throw Error("到期待办读取失败，请重试。");
       return (data ?? []) as {
         id: string;
@@ -87,7 +89,9 @@ export function PersonalHub() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { user } = useApp();
-  const { unreadEchoBottles, markEchoesRead } = usePlaza();
+  const { unreadEchoBottles, markEchoesRead } = usePlaza({
+    includePosts: false,
+  });
 
   const welcomeKey = `zhijian-welcome-suggestion-${user ?? "anonymous"}`;
   const [welcomeVisible, setWelcomeVisible] = useState(() => {

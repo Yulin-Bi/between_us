@@ -9,7 +9,7 @@ const permissionsSchema = z.array(
     enabled: z.boolean(),
     version: z.number(),
     auto_enabled: z.boolean(),
-    cadence_days: z.union([z.literal(5), z.literal(7)]),
+    cadence_days: z.union([z.literal(5), z.literal(7), z.literal(14)]),
     next_run_at: z.string().nullable(),
   }),
 );

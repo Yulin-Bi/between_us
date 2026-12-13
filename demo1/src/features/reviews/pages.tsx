@@ -68,15 +68,6 @@ export function ReviewEntrypoints() {
     </section>
   );
 }
-function formatPeriodRange(startIso: string, endIso: string): string {
-  const s = dayKey(startIso);
-  const e = dayKey(endIso);
-  const sDot = s.replaceAll("-", ".");
-  const eDot = e.replaceAll("-", ".");
-  return s.slice(0, 4) === e.slice(0, 4)
-    ? `${sDot}–${eDot.slice(5)}`
-    : `${sDot}–${eDot}`;
-}
 function ReviewPostcard({ review }: { review: Review }) {
   const isEmotion = review.scope === "emotion";
   return (
@@ -88,7 +79,6 @@ function ReviewPostcard({ review }: { review: Review }) {
       stampKind={isEmotion ? "emotion" : "life"}
       stampId={review.id}
       title={review.title}
-      meta={`${formatPeriodRange(review.period_start, review.period_end)} · ${review.source_count} 条记录`}
       signature="你的狗猫"
       mood="自豪"
       ariaLabel="来自狗猫的回顾来信"
@@ -234,11 +224,6 @@ export function ReviewsPage() {
           >
             重试
           </button>
-        </p>
-      )}
-      {latestJob.data?.status === "skipped" && (
-        <p className="review-status">
-          上个周期没有新记录，知间没有生成重复回顾。
         </p>
       )}
       {latestJob.data?.status === "failed" && (

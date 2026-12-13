@@ -231,4 +231,91 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
     expect(stateAfterReport.activeBottle).toBeNull();
     expect(stateAfterReport.cooldownUntil).toBeNull();
   });
+
+  it("广场分页上限严格为 20 条，支持最新/最热排序与回声海历史分页", async () => {
+    const createdIds: string[] = [];
+    for (let i = 1; i <= 25; i++) {
+      const p = (
+        await asUser<{ r: { id: string } }>(
+          i % 2 === 0 ? B : A,
+          "select public.plaza_create_post($1, false) as r",
+          [`广场分页测试第 ${i} 条`],
+        )
+      ).rows[0].r;
+      createdIds.push(p.id);
+    }
+
+    // Make post #3 the hottest (1 like by A + 1 like by B + 1 comment = 2*2 + 3 = 7)
+    const hotTargetId = createdIds[2];
+    await asUser(A, "select public.plaza_toggle_like($1)", [hotTargetId]);
+    await asUser(B, "select public.plaza_toggle_like($1)", [hotTargetId]);
+    await asUser(B, "select public.plaza_add_comment($1, $2, false)", [
+      hotTargetId,
+      "热度加权测试评论",
+    ]);
+
+    // Passing p_limit = 60 must still clamp to strictly 20 rows
+    const page1 = (
+      await asUser<{ r: Array<{ id: string }> }>(
+        A,
+        "select public.plaza_list_posts(60, false, 'latest', 0) as r",
+      )
+    ).rows[0].r;
+    expect(page1).toHaveLength(20);
+
+    const page2 = (
+      await asUser<{ r: Array<{ id: string }> }>(
+        A,
+        "select public.plaza_list_posts(20, false, 'latest', 20) as r",
+      )
+    ).rows[0].r;
+    expect(page2).toHaveLength(5);
+    const p1Ids = new Set(page1.map((x) => x.id));
+    expect(page2.every((x) => !p1Ids.has(x.id))).toBe(true);
+
+    // Hot sort brings hotTargetId straight to position 0
+    const hotFeed = (
+      await asUser<{ r: Array<{ id: string; likes: number; commentCount?: number }> }>(
+        A,
+        "select public.plaza_list_posts(20, false, 'hot', 0) as r",
+      )
+    ).rows[0].r;
+    expect(hotFeed).toHaveLength(20);
+    expect(hotFeed[0].id).toBe(hotTargetId);
+    expect(hotFeed[0].likes).toBe(2);
+    expect(hotFeed[0].commentCount).toBe(1);
+
+    // Mine filter runs server-side (A posted 13 odd-numbered posts)
+    const mine = (
+      await asUser<{ r: Array<{ id: string; authorId: string }> }>(
+        A,
+        "select public.plaza_list_posts(20, true, 'latest', 0) as r",
+      )
+    ).rows[0].r;
+    expect(mine).toHaveLength(13);
+    expect(mine.every((x) => x.authorId === "me")).toBe(true);
+
+    // Echo Sea history pagination caps drift_get_state at 20 + drift_list_history fetches rest
+    for (let i = 1; i <= 21; i++) {
+      await asUser(A, "select public.drift_throw_bottle($1, $2)", [
+        "平静",
+        `分页漂流瓶 ${i}`,
+      ]);
+    }
+    const seaState = (
+      await asUser<{
+        r: { thrownBottles: Array<{ id: string }>; thrownHasMore: boolean };
+      }>(A, "select public.drift_get_state() as r")
+    ).rows[0].r;
+    expect(seaState.thrownBottles).toHaveLength(20);
+    expect(seaState.thrownHasMore).toBe(true);
+
+    const seaPage2 = (
+      await asUser<{ r: Array<{ id: string }> }>(
+        A,
+        "select public.drift_list_history('thrown', 20, 20) as r",
+      )
+    ).rows[0].r;
+    expect(seaPage2.length).toBeGreaterThanOrEqual(3);
+  });
 });

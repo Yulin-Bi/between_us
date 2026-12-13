@@ -44,7 +44,7 @@ _RECAP_SYSTEM_PROMPT = """你是「知间（between us）」里的个人成长�
 
 【核心要求】
 1. 跨维度关联：当生活节奏（如待办堆积、加班、计划变化）与情绪波动存在真实关联时，温和点出这种联系（无关联时不要硬凑）。
-2. 纵向连续性：对照过往多期回顾，看见用户的微小进步或反复出现的节律，而不是只复述本周流水账。
+2. 纵向连续性：对照过往多期回顾，看见用户的微小进步或反复出现的节律，而不是只复述这段时间的流水账。
 3. 低压力陪伴语气：像朋友写的一张温暖明信片，不说教、不下病理诊断标签、不制造完成度焦虑。
 4. 严禁输出任何 UUID 或系统内部字段名。
 
@@ -248,7 +248,7 @@ class CrossDomainRecapEngine:
         self,
         *,
         scope: str = "combined",
-        period_label: str = "最近一周",
+        period_label: str = "最近两周",
         memos: list[dict[str, Any]] | None = None,
         emotions: list[dict[str, Any]] | None = None,
         previous_reviews: list[dict[str, Any]] | None = None,

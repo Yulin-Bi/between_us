@@ -122,7 +122,7 @@ export function Assistant() {
     selectedThreadId === null
       ? undefined
       : (selectedThreadId ?? threads[0]?.thread_id);
-  const CHAT_PAGE_SIZE = 30;
+  const CHAT_PAGE_SIZE = 20;
   type MessageCursor = Pick<HistoryMessage, "created_at" | "id">;
   type MessagePage = { items: HistoryMessage[]; nextCursor?: MessageCursor };
   const messagesKey = ["chat-messages", user, id, activeThreadId ?? "new"];

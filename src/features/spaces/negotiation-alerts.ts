@@ -31,7 +31,8 @@ export function useNegotiationAlerts(id: string) {
           "GENERATING",
           "PROPOSAL_PENDING",
         ])
-        .order("created_at", { ascending: false });
+        .order("created_at", { ascending: false })
+        .limit(20);
       if (error) return [];
       const active = z
         .array(
@@ -44,33 +45,26 @@ export function useNegotiationAlerts(id: string) {
         )
         .parse(topics);
       if (!active.length) return [];
-      // 查询自己的贡献（是否已提交想法）和投票（是否已表态）。
-      const [contributions, votes] = await Promise.all([
+      const activeIds = active.map((t) => t.id);
+      // 仅针对当前活跃议题查询自己的贡献与提案，避免全表扫描历史记录。
+      const [contributions, proposalsRes] = await Promise.all([
         db
           .from("negotiation_contributions")
           .select("negotiation_id,approved_at,revoked_at")
-          .eq("user_id", user!),
+          .eq("user_id", user!)
+          .in("negotiation_id", activeIds),
         db
-          .from("proposal_votes")
-          .select("proposal_id,user_id,decision")
-          .eq("user_id", user!),
+          .from("proposals")
+          .select("id,negotiation_id,version")
+          .in("negotiation_id", activeIds),
       ]);
       const approvedSet = new Set(
         (contributions.data ?? [])
           .filter((c) => c.approved_at && !c.revoked_at)
           .map((c) => c.negotiation_id),
       );
-      const votedSet = new Set((votes.data ?? []).map((v) => v.proposal_id));
-      // 查当前版本的提案 id，用于判断是否已投票。
-      const { data: proposals } = await db
-        .from("proposals")
-        .select("id,negotiation_id,version")
-        .in(
-          "negotiation_id",
-          active.map((t) => t.id),
-        );
       const currentProposal = new Map(
-        (proposals ?? [])
+        (proposalsRes.data ?? [])
           .filter((p) =>
             active.some(
               (t) =>
@@ -79,6 +73,15 @@ export function useNegotiationAlerts(id: string) {
           )
           .map((p) => [p.negotiation_id, p.id]),
       );
+      const proposalIds = [...currentProposal.values()];
+      const votes = proposalIds.length
+        ? await db
+            .from("proposal_votes")
+            .select("proposal_id,user_id,decision")
+            .eq("user_id", user!)
+            .in("proposal_id", proposalIds)
+        : { data: [] };
+      const votedSet = new Set((votes.data ?? []).map((v) => v.proposal_id));
       return active
         .map((t) => {
           let needsMe = false;

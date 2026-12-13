@@ -48,6 +48,8 @@ export function PlazaPage() {
   } = usePlaza();
 
   const [tab, setTab] = useState<"all" | "mine">("all");
+  const [sort, setSort] = useState<"latest" | "hot">("latest");
+  const [visibleLimit, setVisibleLimit] = useState(20);
   const [activePostId, setActivePostId] = useState<string | null>(null);
   const [menuPostId, setMenuPostId] = useState<string | null>(null);
   const [composeBody, setComposeBody] = useState("");
@@ -77,18 +79,27 @@ export function PlazaPage() {
     [state.posts, state.hiddenPostIds],
   );
 
-  const myPostCount = useMemo(
-    () => activePosts.filter((p) => p.authorId === CURRENT_USER_ID).length,
-    [activePosts],
-  );
-
-  const visiblePosts = useMemo(
-    () =>
+  const filteredPosts = useMemo(() => {
+    const base =
       tab === "mine"
         ? activePosts.filter((p) => p.authorId === CURRENT_USER_ID)
-        : activePosts,
-    [activePosts, tab],
+        : activePosts;
+    if (sort === "hot") {
+      return [...base].sort((a, b) => {
+        const scoreA = a.likes * 2 + a.comments.length * 3;
+        const scoreB = b.likes * 2 + b.comments.length * 3;
+        if (scoreB !== scoreA) return scoreB - scoreA;
+        return b.createdAt - a.createdAt;
+      });
+    }
+    return [...base].sort((a, b) => b.createdAt - a.createdAt);
+  }, [activePosts, tab, sort]);
+
+  const visiblePosts = useMemo(
+    () => filteredPosts.slice(0, visibleLimit),
+    [filteredPosts, visibleLimit],
   );
+  const hasMorePosts = filteredPosts.length > visiblePosts.length;
 
   const activePost: PlazaPost | null = useMemo(
     () => activePosts.find((p) => p.id === activePostId) ?? null,
@@ -308,26 +319,67 @@ export function PlazaPage() {
         </p>
       )}
 
-      {/* 发言筛选 + 右侧圆润加号 */}
+      {/* 发言筛选 + 最新/最热排序 + 右侧圆润加号 */}
       <div className="d1-plaza-toolbar">
-        <div className="segmented" role="tablist" aria-label="广场发言筛选">
+        <div
+          className="segmented d1-plaza-filter"
+          role="tablist"
+          aria-label="广场发言筛选"
+        >
           <button
             type="button"
             role="tab"
             aria-pressed={tab === "all"}
             aria-selected={tab === "all"}
-            onClick={() => setTab("all")}
+            onClick={() => {
+              setTab("all");
+              setVisibleLimit(20);
+            }}
           >
-            全部发言
+            全部
           </button>
           <button
             type="button"
             role="tab"
             aria-pressed={tab === "mine"}
             aria-selected={tab === "mine"}
-            onClick={() => setTab("mine")}
+            onClick={() => {
+              setTab("mine");
+              setVisibleLimit(20);
+            }}
           >
-            我的发言{myPostCount > 0 ? ` ${myPostCount}` : ""}
+            我发的
+          </button>
+        </div>
+
+        <div
+          className="d1-plaza-sort"
+          role="tablist"
+          aria-label="广场发言排序"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-pressed={sort === "latest"}
+            aria-selected={sort === "latest"}
+            onClick={() => {
+              setSort("latest");
+              setVisibleLimit(20);
+            }}
+          >
+            最新
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-pressed={sort === "hot"}
+            aria-selected={sort === "hot"}
+            onClick={() => {
+              setSort("hot");
+              setVisibleLimit(20);
+            }}
+          >
+            最热
           </button>
         </div>
 
@@ -457,6 +509,17 @@ export function PlazaPage() {
               </article>
             );
           })}
+          {hasMorePosts && (
+            <div className="d1-list-load-more">
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setVisibleLimit((n) => n + 20)}
+              >
+                加载更多发言
+              </Button>
+            </div>
+          )}
         </div>
       )}
 

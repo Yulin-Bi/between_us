@@ -113,30 +113,33 @@ it("new accounts receive actual enabled preference/source/review settings with f
       enabled: boolean;
       cadence_days: number;
       offset: number;
+      isodow: string;
       hour: string;
     }>(
-      "select scope,enabled,auto_enabled,cadence_days,(next_run_at at time zone 'Asia/Shanghai')::date-(now() at time zone 'Asia/Shanghai')::date as offset,extract(hour from next_run_at at time zone 'Asia/Shanghai') as hour from public.ai_permissions where owner_id=$1 order by scope",
+      "select scope,enabled,auto_enabled,cadence_days,(next_run_at at time zone 'Asia/Shanghai')::date-(now() at time zone 'Asia/Shanghai')::date as offset,extract(isodow from next_run_at at time zone 'Asia/Shanghai')::int::text as isodow,extract(hour from next_run_at at time zone 'Asia/Shanghai') as hour from public.ai_permissions where owner_id=$1 order by scope",
       [id],
     )
   ).rows;
-  expect(rows).toEqual([
-    {
-      scope: "emotion",
-      enabled: true,
-      auto_enabled: true,
-      cadence_days: 5,
-      offset: 5,
-      hour: "8",
-    },
-    {
-      scope: "memo",
-      enabled: true,
-      auto_enabled: true,
-      cadence_days: 7,
-      offset: 7,
-      hour: "8",
-    },
-  ]);
+  expect(rows).toHaveLength(2);
+  expect(rows[0]).toMatchObject({
+    scope: "emotion",
+    enabled: true,
+    auto_enabled: true,
+    cadence_days: 14,
+    isodow: "7",
+    hour: "8",
+  });
+  expect(rows[1]).toMatchObject({
+    scope: "memo",
+    enabled: true,
+    auto_enabled: true,
+    cadence_days: 14,
+    isodow: "6",
+    hour: "8",
+  });
+  expect(rows[1].offset).toBeGreaterThanOrEqual(8);
+  expect(rows[1].offset).toBeLessThanOrEqual(14);
+  expect(rows[0].offset).toBe(rows[1].offset + 1);
   expect(await v("select ready v from public.review_runtime")).toBe(false);
 });
 it("migration fills missing settings but preserves existing opt-outs and their versions", async () => {

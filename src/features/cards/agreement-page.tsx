@@ -17,7 +17,7 @@ import {
   type AgreementRowItem,
 } from "../../components/agreement-todo-card";
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 20;
 
 const agreementSchema = z.object({
   id: z.uuid(),

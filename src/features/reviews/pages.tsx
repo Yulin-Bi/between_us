@@ -24,16 +24,6 @@ import { dayKey } from "./dates";
 
 const titles = { memo: "最近生活", emotion: "情绪回顾" };
 
-function formatPeriodRange(startIso: string, endIso: string): string {
-  const s = dayKey(startIso);
-  const e = dayKey(endIso);
-  const sDot = s.replaceAll("-", ".");
-  const eDot = e.replaceAll("-", ".");
-  return s.slice(0, 4) === e.slice(0, 4)
-    ? `${sDot}–${eDot.slice(5)}`
-    : `${sDot}–${eDot}`;
-}
-
 function ReviewPostcard({ review }: { review: Review }) {
   const isEmotion = review.scope === "emotion";
   return (
@@ -45,7 +35,6 @@ function ReviewPostcard({ review }: { review: Review }) {
       stampKind={isEmotion ? "emotion" : "life"}
       stampId={review.id}
       title={review.title}
-      meta={`${formatPeriodRange(review.period_start, review.period_end)} · ${review.source_count} 条记录`}
       signature="你的狗猫"
       mood="自豪"
       ariaLabel="来自狗猫的回顾来信"
@@ -191,7 +180,7 @@ export function ReviewsPage() {
       {permission?.auto_enabled ? (
         <p className="review-schedule">
           {permission.next_run_at
-            ? `下一封信预计于 ${dayKey(permission.next_run_at)} 到来（北京时间）`
+            ? `下一封信预计于 ${dayKey(permission.next_run_at)} 到来`
             : "下一封信正在安排中"}
         </p>
       ) : (
@@ -217,11 +206,6 @@ export function ReviewsPage() {
           >
             重试
           </button>
-        </p>
-      )}
-      {latestJob.data?.status === "skipped" && (
-        <p className="review-status">
-          上个周期没有新记录，知间没有生成重复回顾。
         </p>
       )}
       {latestJob.data?.status === "failed" && (
@@ -447,7 +431,7 @@ export function LifeCalendar() {
             <span>{dayEvents.length} 项</span>
           </header>
           <p className="calendar-caption">
-            北京时间 · 待办优先按计划日期，其他按记录日期。
+            待办优先按计划日期，其他按记录日期。
           </p>
           {query.isLoading && <Loading label="正在翻开这个月" />}
           {(query.error || toggleError) && (

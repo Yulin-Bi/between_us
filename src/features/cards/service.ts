@@ -324,7 +324,8 @@ export function useWishReplies(cardId: string) {
         .from("wish_card_replies")
         .select("id,card_id,author_id,content,created_at")
         .eq("card_id", cardId)
-        .order("created_at", { ascending: true });
+        .order("created_at", { ascending: true })
+        .limit(50);
       if (error) throw Error("回复读取失败");
       return replySchema.parse(data);
     },

@@ -27,9 +27,30 @@ import asyncio
 from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 import logging
+import re
 from typing import Any
 
 BEIJING_TZ = timezone(timedelta(hours=8))
+_WS_RE = re.compile(r"\s+")
+
+
+def evaluate_recap_record_gate(
+    records: list[dict[str, Any]],
+    *,
+    min_records: int = 4,
+    min_chars: int = 60,
+) -> tuple[bool, int, int]:
+    """Return `(eligible, valid_count, valid_chars)` for bi-weekly recap letters."""
+    valid_count = 0
+    valid_chars = 0
+    for rec in records:
+        if not isinstance(rec, dict):
+            continue
+        cleaned = _WS_RE.sub("", str(rec.get("content") or ""))
+        if len(cleaned) >= 2:
+            valid_count += 1
+            valid_chars += len(cleaned)
+    return (valid_count >= min_records and valid_chars >= min_chars), valid_count, valid_chars
 
 
 def is_beijing_offpeak(now: datetime | None = None) -> bool:
@@ -433,7 +454,14 @@ class BackgroundWorkerOrchestrator:
                 )
                 records = ctx.get("records") or []
                 scope = str(ctx.get("scope") or "memo")
-                if not records:
+                gate = ctx.get("gate") if isinstance(ctx.get("gate"), dict) else None
+                local_ok, valid_count, _ = evaluate_recap_record_gate(
+                    records,
+                    min_records=self._settings.recap_min_records,
+                    min_chars=self._settings.recap_min_chars,
+                )
+                gate_ok = (gate.get("eligible") is not False) if gate else True
+                if not records or not gate_ok or not local_ok:
                     await self._supabase.rpc_as_admin(
                         "finish_review_job",
                         {
@@ -505,7 +533,7 @@ class BackgroundWorkerOrchestrator:
                         "jid": job_id,
                         "token": token,
                         "result": result_payload,
-                        "item_count": len(records),
+                        "item_count": valid_count or len(records),
                         "rids": ctx.get("relationship_ids") or [],
                     },
                 )

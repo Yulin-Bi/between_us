@@ -120,7 +120,7 @@ export function AdviceFeedback({
         .select("advice_id,feedback,reason,updated_at")
         .eq("user_id", user!)
         .order("updated_at", { ascending: false })
-        .limit(100);
+        .limit(30);
       if (result.error) throw Error("反馈读取失败");
       return z.array(schema).parse(result.data);
     },

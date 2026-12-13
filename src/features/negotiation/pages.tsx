@@ -2,7 +2,11 @@ import { useState, useEffect, useRef, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import { useSpaces } from "../spaces/service";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { z } from "zod";
 import { useApp } from "../../app/provider";
 import { requireClient, invoke } from "../../lib/api";
@@ -32,7 +36,11 @@ const topicSchema = z.object({
     "FAILED",
   ]),
   current_version: z.number(),
+  created_at: z.string(),
 });
+
+const NEGOTIATION_PAGE_SIZE = 20;
+type NegotiationCursor = { created_at: string; id: string } | undefined;
 
 const proposalSchema = z.object({
   id: z.uuid(),
@@ -134,26 +142,49 @@ export function Negotiations({ compose = false }: { compose?: boolean }) {
   const [busy, setBusy] = useState(false);
   const navigateTo = useNavigate();
 
-  const query = useQuery({
+  const query = useInfiniteQuery({
     queryKey: ["negotiation", "list", user, id],
     enabled: !isCompanion,
-    queryFn: async () => {
+    initialPageParam: undefined as NegotiationCursor,
+    queryFn: async ({ pageParam }) => {
       const db = requireClient();
-      const { data, error } = await db
+      let req = db
         .from("negotiations")
-        .select("id,relationship_id,created_by,topic,status,current_version")
+        .select(
+          "id,relationship_id,created_by,topic,status,current_version,created_at",
+        )
         .eq("relationship_id", id)
-        .order("created_at", { ascending: false });
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .limit(NEGOTIATION_PAGE_SIZE + 1);
+      if (pageParam) {
+        req = req.or(
+          `created_at.lt.${pageParam.created_at},and(created_at.eq.${pageParam.created_at},id.lt.${pageParam.id})`,
+        );
+      }
+      const { data, error } = await req;
       if (error) throw error;
-      const topics = z.array(topicSchema).parse(data);
-      if (!topics.length) return { topics, pendingId: null };
+      const parsed = z.array(topicSchema).parse(data);
+      const topics = parsed.slice(0, NEGOTIATION_PAGE_SIZE);
+      const last = topics[topics.length - 1];
+      const next: NegotiationCursor =
+        parsed.length > NEGOTIATION_PAGE_SIZE && last
+          ? { created_at: last.created_at, id: last.id }
+          : undefined;
+      if (!topics.length) {
+        return {
+          topics,
+          pendingId: null,
+          invitedId: null,
+          collectingId: null,
+          next,
+        };
+      }
+      const topicIds = topics.map((t) => t.id);
       const { data: proposals, error: proposalError } = await db
         .from("proposals")
         .select("id,negotiation_id,version")
-        .in(
-          "negotiation_id",
-          topics.map((t) => t.id),
-        );
+        .in("negotiation_id", topicIds);
       if (proposalError) throw Error("建议读取失败");
       const current = new Map(
         z
@@ -197,7 +228,8 @@ export function Negotiations({ compose = false }: { compose?: boolean }) {
       const { data: myContributions, error: contribError } = await db
         .from("negotiation_contributions")
         .select("negotiation_id,approved_at,revoked_at,consent_version")
-        .eq("user_id", user!);
+        .eq("user_id", user!)
+        .in("negotiation_id", topicIds);
       if (contribError) throw Error("贡献状态读取失败");
       const approvedSet = new Set(
         z
@@ -239,8 +271,10 @@ export function Negotiations({ compose = false }: { compose?: boolean }) {
         pendingId: pending?.id ?? null,
         invitedId: invited?.id ?? null,
         collectingId: collecting?.id ?? null,
+        next,
       };
     },
+    getNextPageParam: (page) => page.next,
   });
 
   const members = useQuery({
@@ -256,15 +290,17 @@ export function Negotiations({ compose = false }: { compose?: boolean }) {
     },
   });
   const needsPeer = members.data !== undefined && members.data < 2;
-  const pendingTopic = query.data?.topics.find(
-    (t) => t.id === query.data?.pendingId,
-  );
-  const invitedTopic = query.data?.topics.find(
-    (t) => t.id === query.data?.invitedId,
-  );
-  const collectingTopic = query.data?.topics.find(
-    (t) => t.id === query.data?.collectingId,
-  );
+  const allPages = query.data?.pages ?? [];
+  const allTopics = allPages.flatMap((p) => p.topics);
+  const firstPendingId =
+    allPages.find((p) => p.pendingId)?.pendingId ?? null;
+  const firstInvitedId =
+    allPages.find((p) => p.invitedId)?.invitedId ?? null;
+  const firstCollectingId =
+    allPages.find((p) => p.collectingId)?.collectingId ?? null;
+  const pendingTopic = allTopics.find((t) => t.id === firstPendingId);
+  const invitedTopic = allTopics.find((t) => t.id === firstInvitedId);
+  const collectingTopic = allTopics.find((t) => t.id === firstCollectingId);
   const attention = pendingTopic ?? invitedTopic ?? collectingTopic;
   const attentionSub = pendingTopic
     ? "有一份共同建议等你查看与确认"
@@ -426,33 +462,47 @@ export function Negotiations({ compose = false }: { compose?: boolean }) {
 
           <div className="section-heading">
             <h2>全部商量</h2>
-            <small>{query.data?.topics.length ?? 0} 个议题</small>
+            <small>{allTopics.length} 个议题</small>
           </div>
-          {!query.data?.topics.length ? (
+          {!allTopics.length ? (
             <div className="empty">
               <BrandIllustration name="negotiation" />
               <h3>还没有议题</h3>
               <p>先写下想商量的事，再邀请对方自愿参与。</p>
             </div>
           ) : (
-            <div className="d1-group">
-              {query.data.topics.map((n) => (
-                <Link
-                  className="prototype-feature"
-                  to={"/negotiations/" + n.id}
-                  key={n.id}
-                >
-                  <span className="feature-figure">
-                    <Icon name="discuss" />
-                  </span>
-                  <span>
-                    <strong>{n.topic}</strong>
-                    <small>{states[n.status] ?? n.status}</small>
-                  </span>
-                  <Icon name="next" size={18} />
-                </Link>
-              ))}
-            </div>
+            <>
+              <div className="d1-group">
+                {allTopics.map((n) => (
+                  <Link
+                    className="prototype-feature"
+                    to={"/negotiations/" + n.id}
+                    key={n.id}
+                  >
+                    <span className="feature-figure">
+                      <Icon name="discuss" />
+                    </span>
+                    <span>
+                      <strong>{n.topic}</strong>
+                      <small>{states[n.status] ?? n.status}</small>
+                    </span>
+                    <Icon name="next" size={18} />
+                  </Link>
+                ))}
+              </div>
+              {query.hasNextPage && (
+                <div className="d1-list-load-more">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    disabled={query.isFetchingNextPage}
+                    onClick={() => void query.fetchNextPage()}
+                  >
+                    {query.isFetchingNextPage ? "正在加载…" : "加载更多商量"}
+                  </Button>
+                </div>
+              )}
+            </>
           )}
         </>
       )}

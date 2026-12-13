@@ -63,6 +63,10 @@ class Settings(BaseSettings):
     memory_consolidation_max_pending: int = 6
     memory_consolidation_offpeak_only: bool = True
 
+    # Bi-weekly recap letter gate (2nd-week Sat/Sun): require enough meaningful records
+    recap_min_records: int = 4
+    recap_min_chars: int = 60
+
     # Mango proactive care: no hourly polling — evaluate only in gentle daytime windows (CST)
     # with strict 72h card cooldown, 24h evaluation cooldown, and high-signal SQL gates.
     mango_care_cooldown_hours: int = 72

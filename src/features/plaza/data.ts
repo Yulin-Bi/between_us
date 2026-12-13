@@ -32,6 +32,10 @@ export interface PlazaComment {
   createdAt: number;
 }
 
+export type PlazaTab = "all" | "mine";
+export type PlazaSort = "latest" | "hot";
+export const PLAZA_PAGE_SIZE = 20;
+
 export interface PlazaPost {
   id: string;
   authorId: string;
@@ -42,6 +46,7 @@ export interface PlazaPost {
   createdAt: number;
   likes: number;
   likedByMe: boolean;
+  commentCount?: number;
   comments: PlazaComment[];
 }
 
@@ -84,6 +89,8 @@ export interface DriftSeaState {
   activeBottle: DriftBottle | null;
   pickedHistory: DriftBottle[];
   thrownBottles: ThrownBottle[];
+  pickedHasMore?: boolean;
+  thrownHasMore?: boolean;
   poolCount: number;
   lastPickDate: string | null;
   todayKey: string;

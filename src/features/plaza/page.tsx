@@ -19,6 +19,8 @@ import {
   formatRemainingDuration,
   type BottleMood,
   type PlazaPost,
+  type PlazaSort,
+  type PlazaTab,
 } from "./data";
 import { usePlaza } from "./service";
 
@@ -27,9 +29,15 @@ export function PlazaPage() {
   const profileQuery = useProfile();
   const profile = profileQuery.data ?? fallbackProfile;
 
+  const [tab, setTab] = useState<PlazaTab>("all");
+  const [sort, setSort] = useState<PlazaSort>("latest");
+
   const {
     state,
     postsLoading,
+    hasMorePosts,
+    isFetchingMorePosts,
+    loadMorePosts,
     error,
     refresh,
     busy,
@@ -50,9 +58,8 @@ export function PlazaPage() {
     addComment,
     throwBottle,
     pickBottle,
-  } = usePlaza();
+  } = usePlaza({ tab, sort });
 
-  const [tab, setTab] = useState<"all" | "mine">("all");
   const [activePostId, setActivePostId] = useState<string | null>(null);
   const [menuPostId, setMenuPostId] = useState<string | null>(null);
   const [composeBody, setComposeBody] = useState("");
@@ -77,24 +84,11 @@ export function PlazaPage() {
     }, 3000);
   };
 
-  const activePosts = state.posts;
-
-  const myPostCount = useMemo(
-    () => activePosts.filter((p) => p.authorId === CURRENT_USER_ID).length,
-    [activePosts],
-  );
-
-  const visiblePosts = useMemo(
-    () =>
-      tab === "mine"
-        ? activePosts.filter((p) => p.authorId === CURRENT_USER_ID)
-        : activePosts,
-    [activePosts, tab],
-  );
+  const visiblePosts = state.posts;
 
   const activePost: PlazaPost | null = useMemo(
-    () => activePosts.find((p) => p.id === activePostId) ?? null,
-    [activePosts, activePostId],
+    () => visiblePosts.find((p) => p.id === activePostId) ?? null,
+    [visiblePosts, activePostId],
   );
 
   const bottleState = isCoolingDown
@@ -327,9 +321,13 @@ export function PlazaPage() {
         </p>
       )}
 
-      {/* 发言筛选 + 右侧圆润加号 */}
+      {/* 发言筛选 + 最新/最热排序 + 右侧圆润加号 */}
       <div className="d1-plaza-toolbar">
-        <div className="segmented" role="tablist" aria-label="广场发言筛选">
+        <div
+          className="segmented d1-plaza-filter"
+          role="tablist"
+          aria-label="广场发言筛选"
+        >
           <button
             type="button"
             role="tab"
@@ -337,7 +335,7 @@ export function PlazaPage() {
             aria-selected={tab === "all"}
             onClick={() => setTab("all")}
           >
-            全部发言
+            全部
           </button>
           <button
             type="button"
@@ -346,7 +344,32 @@ export function PlazaPage() {
             aria-selected={tab === "mine"}
             onClick={() => setTab("mine")}
           >
-            我的发言{myPostCount > 0 ? ` ${myPostCount}` : ""}
+            我发的
+          </button>
+        </div>
+
+        <div
+          className="d1-plaza-sort"
+          role="tablist"
+          aria-label="广场发言排序"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-pressed={sort === "latest"}
+            aria-selected={sort === "latest"}
+            onClick={() => setSort("latest")}
+          >
+            最新
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-pressed={sort === "hot"}
+            aria-selected={sort === "hot"}
+            onClick={() => setSort("hot")}
+          >
+            最热
           </button>
         </div>
 
@@ -463,7 +486,9 @@ export function PlazaPage() {
                   >
                     <Icon name="chat" size={16} />
                     <span>
-                      {post.comments.length > 0 ? post.comments.length : "评论"}
+                      {(post.commentCount ?? post.comments.length) > 0
+                        ? (post.commentCount ?? post.comments.length)
+                        : "评论"}
                     </span>
                   </button>
 
@@ -488,6 +513,18 @@ export function PlazaPage() {
               </article>
             );
           })}
+          {hasMorePosts && (
+            <div className="d1-list-load-more">
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={isFetchingMorePosts}
+                onClick={() => void loadMorePosts()}
+              >
+                {isFetchingMorePosts ? "正在加载…" : "加载更多发言"}
+              </Button>
+            </div>
+          )}
         </div>
       )}
 

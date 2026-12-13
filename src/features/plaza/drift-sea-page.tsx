@@ -23,6 +23,8 @@ export function DriftSeaPage() {
   const {
     state,
     driftLoading,
+    loadingMoreDrift,
+    loadMoreDriftHistory,
     error,
     refresh,
     busy,
@@ -42,7 +44,7 @@ export function DriftSeaPage() {
     releaseActiveBottle,
     reportActiveBottle,
     replyActiveBottle,
-  } = usePlaza();
+  } = usePlaza({ includePosts: false });
 
   const [historyTab, setHistoryTab] = useState<"picked" | "thrown">(initialTab);
   const [replyDraft, setReplyDraft] = useState("");
@@ -455,6 +457,18 @@ export function DriftSeaPage() {
                   )}
                 </article>
               ))}
+              {state.pickedHasMore && (
+                <div className="d1-list-load-more">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    disabled={loadingMoreDrift}
+                    onClick={() => void loadMoreDriftHistory("picked")}
+                  >
+                    {loadingMoreDrift ? "正在加载…" : "加载更多记录"}
+                  </Button>
+                </div>
+              )}
             </div>
           )
         ) : state.thrownBottles.length === 0 ? (
@@ -502,6 +516,18 @@ export function DriftSeaPage() {
                 )}
               </article>
             ))}
+            {state.thrownHasMore && (
+              <div className="d1-list-load-more">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={loadingMoreDrift}
+                  onClick={() => void loadMoreDriftHistory("thrown")}
+                >
+                  {loadingMoreDrift ? "正在加载…" : "加载更多记录"}
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </section>

@@ -110,8 +110,8 @@ export function GlobalPermissions() {
       <div className="d1-group">
         {(
           [
-            ["memo", "最近生活", "每周整理待办与随记成一封信"],
-            ["emotion", "情绪回顾", "每周整理情绪海中的记录"],
+            ["memo", "最近生活", "每两周周六整理待办与随记成一封信"],
+            ["emotion", "情绪回顾", "每两周周日整理情绪海中的记录"],
           ] as const
         ).map(([scope, title, description]) => (
           <label className="permission-row" key={scope}>

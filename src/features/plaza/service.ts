@@ -1,10 +1,16 @@
-import { useCallback, useEffect, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+} from "@tanstack/react-query";
 import { z } from "zod";
 import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
 import {
   normalizeBottleMood,
+  PLAZA_PAGE_SIZE,
   RELEASE_WINDOW_MS,
   todayDateKey,
   WARM_SEALS,
@@ -13,6 +19,8 @@ import {
   type DriftSeaState,
   type PlazaComment,
   type PlazaPost,
+  type PlazaSort,
+  type PlazaTab,
   type ThrownBottle,
   type WarmSeal,
 } from "./data";
@@ -39,6 +47,7 @@ const postSchema = z.object({
   createdAt: z.number(),
   likes: z.number(),
   likedByMe: z.boolean(),
+  commentCount: z.number().optional(),
   comments: z.array(commentSchema),
 });
 
@@ -77,6 +86,8 @@ const driftStateSchema = z.object({
   activeBottle: driftBottleSchema.nullable(),
   pickedHistory: z.array(driftBottleSchema),
   thrownBottles: z.array(thrownBottleSchema),
+  pickedHasMore: z.boolean().optional(),
+  thrownHasMore: z.boolean().optional(),
   poolCount: z.number().default(0),
   lastPickDate: z.string().nullable(),
   todayKey: z.string(),
@@ -153,38 +164,58 @@ const EMPTY_DRIFT: DriftSeaState = {
   activeBottle: null,
   pickedHistory: [],
   thrownBottles: [],
+  pickedHasMore: false,
+  thrownHasMore: false,
   poolCount: 0,
   lastPickDate: null,
   todayKey: todayDateKey(),
   cooldownUntil: null,
 };
 
-export function usePlaza() {
+export interface UsePlazaOptions {
+  tab?: PlazaTab;
+  sort?: PlazaSort;
+  includePosts?: boolean;
+}
+
+export function usePlaza(options?: UsePlazaOptions) {
   const { user } = useApp();
   const qc = useQueryClient();
+  const tab: PlazaTab = options?.tab ?? "all";
+  const sort: PlazaSort = options?.sort ?? "latest";
+  const includePosts = options?.includePosts ?? true;
+
   const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
+  const [loadingMoreDrift, setLoadingMoreDrift] = useState(false);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
 
-  const postsKey = ["plaza-posts", user];
-  const driftKey = ["drift-state", user];
+  const postsKey = ["plaza-posts", user, tab, sort] as const;
+  const driftKey = ["drift-state", user] as const;
 
-  const postsQuery = useQuery({
+  const postsQuery = useInfiniteQuery({
     queryKey: postsKey,
-    enabled: !!user,
+    enabled: !!user && includePosts,
     staleTime: 30_000,
-    queryFn: async (): Promise<PlazaPost[]> => {
+    initialPageParam: 0,
+    queryFn: async ({ pageParam }): Promise<PlazaPost[]> => {
       const { data, error } = await requireClient().rpc("plaza_list_posts", {
-        p_limit: 60,
-        p_only_mine: false,
+        p_limit: PLAZA_PAGE_SIZE,
+        p_only_mine: tab === "mine",
+        p_sort: sort,
+        p_offset: pageParam,
       });
       if (error) throw Error(friendlyPlazaError(error, "广场发言读取失败。"));
       return z.array(postSchema).parse(data ?? []);
     },
+    getNextPageParam: (lastPage, allPages) =>
+      lastPage.length === PLAZA_PAGE_SIZE
+        ? allPages.length * PLAZA_PAGE_SIZE
+        : undefined,
   });
 
   const driftQuery = useQuery({
@@ -199,6 +230,8 @@ export function usePlaza() {
         activeBottle: parsed.activeBottle ? toBottle(parsed.activeBottle) : null,
         pickedHistory: parsed.pickedHistory.map(toBottle),
         thrownBottles: parsed.thrownBottles.map(toThrown),
+        pickedHasMore: parsed.pickedHasMore ?? false,
+        thrownHasMore: parsed.thrownHasMore ?? false,
         poolCount: parsed.poolCount,
         lastPickDate: parsed.lastPickDate,
         todayKey: parsed.todayKey,
@@ -207,7 +240,18 @@ export function usePlaza() {
     },
   });
 
-  const posts = postsQuery.data ?? [];
+  const posts = useMemo(() => {
+    const flat = postsQuery.data?.pages.flat() ?? [];
+    const seen = new Set<string>();
+    const deduped: PlazaPost[] = [];
+    for (const p of flat) {
+      if (seen.has(p.id)) continue;
+      seen.add(p.id);
+      deduped.push(p);
+    }
+    return deduped;
+  }, [postsQuery.data]);
+
   const drift = driftQuery.data ?? EMPTY_DRIFT;
 
   const isCoolingDown =
@@ -243,6 +287,22 @@ export function usePlaza() {
     }
   }, [now, drift.activeBottle?.deadlineAt, qc, user]);
 
+  const updateAllPostPages = useCallback(
+    (updater: (list: PlazaPost[]) => PlazaPost[]) => {
+      qc.setQueriesData<InfiniteData<PlazaPost[]>>(
+        { queryKey: ["plaza-posts", user] },
+        (old) =>
+          old
+            ? {
+                ...old,
+                pages: old.pages.map((page) => updater(page)),
+              }
+            : old,
+      );
+    },
+    [qc, user],
+  );
+
   const createPost = useCallback(
     async (input: {
       body: string;
@@ -263,10 +323,23 @@ export function usePlaza() {
           };
         }
         const created = postSchema.parse(data);
-        qc.setQueryData<PlazaPost[]>(["plaza-posts", user], (prev) => [
-          created,
-          ...(prev ?? []),
-        ]);
+        // Optimistically prepend into latest tabs (both "all" and "mine"), then refresh hot in background
+        for (const t of ["all", "mine"] as const) {
+          qc.setQueryData<InfiniteData<PlazaPost[]>>(
+            ["plaza-posts", user, t, "latest"],
+            (old) => {
+              if (!old || old.pages.length === 0) return old;
+              return {
+                ...old,
+                pages: [
+                  [created, ...old.pages[0].filter((p) => p.id !== created.id)],
+                  ...old.pages.slice(1),
+                ],
+              };
+            },
+          );
+        }
+        void qc.invalidateQueries({ queryKey: ["plaza-posts", user] });
         return { ok: true };
       } catch (err) {
         return {
@@ -282,16 +355,16 @@ export function usePlaza() {
 
   const deletePost = useCallback(
     async (postId: string): Promise<{ ok: boolean; error?: string }> => {
-      const prev = qc.getQueryData<PlazaPost[]>(["plaza-posts", user]);
-      qc.setQueryData<PlazaPost[]>(["plaza-posts", user], (list) =>
-        (list ?? []).filter((p) => p.id !== postId),
-      );
+      const prev = qc.getQueriesData<InfiniteData<PlazaPost[]>>({
+        queryKey: ["plaza-posts", user],
+      });
+      updateAllPostPages((list) => list.filter((p) => p.id !== postId));
       try {
         const { error } = await requireClient().rpc("plaza_delete_post", {
           p_post_id: postId,
         });
         if (error) {
-          qc.setQueryData(["plaza-posts", user], prev);
+          for (const [k, v] of prev) qc.setQueryData(k, v);
           return {
             ok: false,
             error: friendlyPlazaError(error, "删除失败，请稍后重试。"),
@@ -299,28 +372,28 @@ export function usePlaza() {
         }
         return { ok: true };
       } catch (err) {
-        qc.setQueryData(["plaza-posts", user], prev);
+        for (const [k, v] of prev) qc.setQueryData(k, v);
         return {
           ok: false,
           error: friendlyPlazaError(err, "删除失败，请稍后重试。"),
         };
       }
     },
-    [qc, user],
+    [qc, updateAllPostPages, user],
   );
 
   const hidePost = useCallback(
     async (postId: string): Promise<{ ok: boolean; error?: string }> => {
-      const prev = qc.getQueryData<PlazaPost[]>(["plaza-posts", user]);
-      qc.setQueryData<PlazaPost[]>(["plaza-posts", user], (list) =>
-        (list ?? []).filter((p) => p.id !== postId),
-      );
+      const prev = qc.getQueriesData<InfiniteData<PlazaPost[]>>({
+        queryKey: ["plaza-posts", user],
+      });
+      updateAllPostPages((list) => list.filter((p) => p.id !== postId));
       try {
         const { error } = await requireClient().rpc("plaza_hide_post", {
           p_post_id: postId,
         });
         if (error) {
-          qc.setQueryData(["plaza-posts", user], prev);
+          for (const [k, v] of prev) qc.setQueryData(k, v);
           return {
             ok: false,
             error: friendlyPlazaError(error, "操作失败，请稍后重试。"),
@@ -328,22 +401,24 @@ export function usePlaza() {
         }
         return { ok: true };
       } catch (err) {
-        qc.setQueryData(["plaza-posts", user], prev);
+        for (const [k, v] of prev) qc.setQueryData(k, v);
         return {
           ok: false,
           error: friendlyPlazaError(err, "操作失败，请稍后重试。"),
         };
       }
     },
-    [qc, user],
+    [qc, updateAllPostPages, user],
   );
 
   const toggleLike = useCallback(
     async (postId: string): Promise<void> => {
-      const prev = qc.getQueryData<PlazaPost[]>(["plaza-posts", user]);
+      const prev = qc.getQueriesData<InfiniteData<PlazaPost[]>>({
+        queryKey: ["plaza-posts", user],
+      });
       // 乐观更新点赞反馈
-      qc.setQueryData<PlazaPost[]>(["plaza-posts", user], (list) =>
-        (list ?? []).map((p) => {
+      updateAllPostPages((list) =>
+        list.map((p) => {
           if (p.id !== postId) return p;
           const nextLiked = !p.likedByMe;
           return {
@@ -357,15 +432,15 @@ export function usePlaza() {
         p_post_id: postId,
       });
       if (error) {
-        qc.setQueryData(["plaza-posts", user], prev);
+        for (const [k, v] of prev) qc.setQueryData(k, v);
         return;
       }
       const res = z
         .object({ likedByMe: z.boolean(), likes: z.number() })
         .safeParse(data);
       if (res.success) {
-        qc.setQueryData<PlazaPost[]>(["plaza-posts", user], (prev) =>
-          (prev ?? []).map((p) =>
+        updateAllPostPages((list) =>
+          list.map((p) =>
             p.id === postId
               ? { ...p, likedByMe: res.data.likedByMe, likes: res.data.likes }
               : p,
@@ -373,7 +448,7 @@ export function usePlaza() {
         );
       }
     },
-    [qc, user],
+    [qc, updateAllPostPages, user],
   );
 
   const addComment = useCallback(
@@ -397,9 +472,15 @@ export function usePlaza() {
           };
         }
         const created: PlazaComment = commentSchema.parse(data);
-        qc.setQueryData<PlazaPost[]>(["plaza-posts", user], (prev) =>
-          (prev ?? []).map((p) =>
-            p.id === postId ? { ...p, comments: [...p.comments, created] } : p,
+        updateAllPostPages((list) =>
+          list.map((p) =>
+            p.id === postId
+              ? {
+                  ...p,
+                  commentCount: (p.commentCount ?? p.comments.length) + 1,
+                  comments: [...p.comments, created],
+                }
+              : p,
           ),
         );
         return { ok: true };
@@ -412,7 +493,63 @@ export function usePlaza() {
         setBusy(false);
       }
     },
-    [qc, user],
+    [updateAllPostPages],
+  );
+
+  const loadMoreDriftHistory = useCallback(
+    async (kind: "picked" | "thrown") => {
+      if (loadingMoreDrift) return;
+      const cur = qc.getQueryData<DriftSeaState>(["drift-state", user]);
+      if (!cur) return;
+      const offset =
+        kind === "picked"
+          ? cur.pickedHistory.length
+          : cur.thrownBottles.length;
+      setLoadingMoreDrift(true);
+      try {
+        const { data, error } = await requireClient().rpc(
+          "drift_list_history",
+          {
+            p_kind: kind,
+            p_limit: PLAZA_PAGE_SIZE,
+            p_offset: offset,
+          },
+        );
+        if (error) return;
+        if (kind === "picked") {
+          const rows = z.array(driftBottleSchema).parse(data ?? []).map(toBottle);
+          qc.setQueryData<DriftSeaState>(["drift-state", user], (prev) => {
+            if (!prev) return prev;
+            const seen = new Set(prev.pickedHistory.map((b) => b.id));
+            return {
+              ...prev,
+              pickedHistory: [
+                ...prev.pickedHistory,
+                ...rows.filter((b) => !seen.has(b.id)),
+              ],
+              pickedHasMore: rows.length === PLAZA_PAGE_SIZE,
+            };
+          });
+        } else {
+          const rows = z.array(thrownBottleSchema).parse(data ?? []).map(toThrown);
+          qc.setQueryData<DriftSeaState>(["drift-state", user], (prev) => {
+            if (!prev) return prev;
+            const seen = new Set(prev.thrownBottles.map((b) => b.id));
+            return {
+              ...prev,
+              thrownBottles: [
+                ...prev.thrownBottles,
+                ...rows.filter((b) => !seen.has(b.id)),
+              ],
+              thrownHasMore: rows.length === PLAZA_PAGE_SIZE,
+            };
+          });
+        }
+      } finally {
+        setLoadingMoreDrift(false);
+      }
+    },
+    [loadingMoreDrift, qc, user],
   );
 
   const markEchoesRead = useCallback(async () => {
@@ -607,16 +744,23 @@ export function usePlaza() {
       activeBottle: drift.activeBottle,
       pickedHistory: drift.pickedHistory,
       thrownBottles: drift.thrownBottles,
+      pickedHasMore: drift.pickedHasMore ?? false,
+      thrownHasMore: drift.thrownHasMore ?? false,
       poolCount: drift.poolCount,
       lastPickDate: drift.lastPickDate,
       cooldownUntil: drift.cooldownUntil,
     },
-    loading: postsQuery.isLoading || driftQuery.isLoading,
+    loading: (includePosts && postsQuery.isLoading) || driftQuery.isLoading,
     postsLoading: postsQuery.isLoading,
+    hasMorePosts: postsQuery.hasNextPage,
+    isFetchingMorePosts: postsQuery.isFetchingNextPage,
+    loadMorePosts: postsQuery.fetchNextPage,
+    loadingMoreDrift,
+    loadMoreDriftHistory,
     driftLoading: driftQuery.isLoading,
-    error: postsQuery.error ?? driftQuery.error,
+    error: (includePosts ? postsQuery.error : null) ?? driftQuery.error,
     refresh: () => {
-      void postsQuery.refetch();
+      if (includePosts) void postsQuery.refetch();
       void driftQuery.refetch();
     },
     busy,

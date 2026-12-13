@@ -32,7 +32,10 @@ it('legacy long records survive migration and status updates; new text cannot by
  await as(C,'delete from public.personal_items');
 });
 it('preserves an existing schedule and its completed letters while adding new defaults',async()=>{
- expect((await as(C,"select cadence_days,enabled,auto_enabled,version,(next_run_at at time zone 'Asia/Shanghai')::date-(now() at time zone 'Asia/Shanghai')::date as offset from public.ai_permissions where scope='emotion'")).rows).toEqual([{cadence_days:5,enabled:true,auto_enabled:true,version:1,offset:5}]);
+ const row=(await as(C,"select cadence_days,enabled,auto_enabled,version,extract(isodow from next_run_at at time zone 'Asia/Shanghai')::int as isodow,(next_run_at at time zone 'Asia/Shanghai')::date-(now() at time zone 'Asia/Shanghai')::date as offset from public.ai_permissions where scope='emotion'")).rows[0] as {cadence_days:number;enabled:boolean;auto_enabled:boolean;version:number;isodow:number;offset:number};
+ expect(row).toMatchObject({cadence_days:14,enabled:true,auto_enabled:true,version:1,isodow:7});
+ expect(row.offset).toBeGreaterThanOrEqual(9);
+ expect(row.offset).toBeLessThanOrEqual(15);
  expect((await as(C,'select status from public.review_jobs order by period_end')).rows).toEqual([{status:'done'},{status:'cancelled'}]);
  expect((await as(C,'select title from public.personal_reviews')).rows).toEqual([{title:'saved'}]);
  await admin('delete from public.review_jobs where owner_id=$1',[C]);
@@ -44,17 +47,22 @@ it('调度器未就绪时不能启用，客户端不能篡改状态',async()=>{
  await expect(as(B,'update public.review_runtime set ready=true')).rejects.toThrow();
  await admin('update public.review_runtime set ready=true');
 });
-it('手动授权不升级为自动；固定7/5天且重复开启不推迟北京时间8点排期',async()=>{
+it('手动授权不升级为自动；固定双周周六/周日8点排期且重复开启不推迟',async()=>{
  await admin("insert into public.ai_permissions(owner_id,scope,enabled) values($1,'memo',true)",[A]);await due();expect(await claim()).toBeNull();
  await expect(as(A,"select public.configure_review('memo',true,2)")).rejects.toThrow();
- for(const [scope,days] of [['memo',7],['emotion',5]] as const){
+ const offsets: Record<string, number> = {};
+ for(const [scope,expectedDow] of [['memo',6],['emotion',7]] as const){
   await as(A,`select public.configure_review('${scope}',true)`);
-  const p=(await as(A,`select cadence_days,auto_enabled,extract(hour from next_run_at at time zone 'Asia/Shanghai') as hour,(next_run_at at time zone 'Asia/Shanghai')::date-(now() at time zone 'Asia/Shanghai')::date as offset from public.ai_permissions where scope='${scope}'`)).rows[0];
-  expect(p).toMatchObject({cadence_days:days,auto_enabled:true,offset:days,hour:'8'});
+  const p=(await as(A,`select cadence_days,auto_enabled,extract(hour from next_run_at at time zone 'Asia/Shanghai') as hour,extract(isodow from next_run_at at time zone 'Asia/Shanghai')::int as isodow,(next_run_at at time zone 'Asia/Shanghai')::date-(now() at time zone 'Asia/Shanghai')::date as offset from public.ai_permissions where scope='${scope}'`)).rows[0] as {cadence_days:number;auto_enabled:boolean;hour:string;isodow:number;offset:number};
+  expect(p).toMatchObject({cadence_days:14,auto_enabled:true,hour:'8',isodow:expectedDow});
+  offsets[scope]=p.offset;
   const before=(await as(A,`select version,next_run_at from public.ai_permissions where scope='${scope}'`)).rows;
   await as(A,`select public.configure_review('${scope}',true)`);
   expect((await as(A,`select version,next_run_at from public.ai_permissions where scope='${scope}'`)).rows).toEqual(before);
  }
+ expect(offsets.memo).toBeGreaterThanOrEqual(8);
+ expect(offsets.memo).toBeLessThanOrEqual(14);
+ expect(offsets.emotion).toBe(offsets.memo+1);
  await expect(admin("update public.ai_permissions set cadence_days=3 where owner_id=$1",[A])).rejects.toThrow();
 
  await expect(as(B,"update public.ai_permissions set auto_enabled=true")).rejects.toThrow();await expect(as(A,'select public.claim_review_job()')).rejects.toThrow();
@@ -123,4 +131,33 @@ it('full cycle includes more than 20 records and prior result; foreign or inacce
  expect((await get()).previous_review).toBeNull();
  await admin('select public.finish_review_job($1,$2,$3,25,$4)',[j.id,j.token,answer,[]]);
  expect((await as(A,"select source_count from public.personal_reviews where job_id='"+j.id+"'")).rows).toEqual([{source_count:25}]);
+});
+
+it('有效记录门禁：少于 4 条有效记录或不足 60 字时 gate.eligible 为 false 且不消耗 AI 额度',async()=>{
+ await as(A,"select public.configure_review('memo',true)");
+ await admin('delete from public.review_jobs');
+ await admin('delete from public.personal_items where owner_id=$1',[A]);
+ await admin('delete from private.ai_usage where user_id=$1',[A]);
+ await due('memo');
+ const j=(await claim())!;
+ expect(j).not.toBeNull();
+ // 3 short records + 2 single-char noise items -> below threshold (4 valid records & 60 non-ws chars)
+ await admin("insert into public.personal_items(owner_id,kind,content,updated_at) select $1,'memo',v,period_end-interval '1 hour' from public.review_jobs, unnest(array['买牛奶','早点睡','去散步','好','嗯']) v where id=$2",[A,j.id]);
+ const low=(await admin<{data:{records:unknown[];gate:{min_records:number;min_chars:number;valid_records:number;valid_chars:number;eligible:boolean}}}>('select public.review_job_context($1,$2) data',[j.id,j.token])).rows[0].data;
+ expect(low.records).toHaveLength(5);
+ expect(low.gate).toMatchObject({min_records:4,min_chars:60,valid_records:3,eligible:false});
+ expect((await admin('select * from private.ai_usage where user_id=$1',[A])).rows).toHaveLength(0);
+
+ // Add 2 richer records so total valid records >= 4 and valid chars >= 60
+ await admin("insert into public.personal_items(owner_id,kind,content,updated_at) select $1,'memo',v,period_end-interval '30 minutes' from public.review_jobs, unnest(array['这周把项目收尾了，周五晚上和朋友去吃了热腾腾的牛肉火锅，感觉整个人轻松不少','周六上午去公园慢跑了五公里，阳光特别好，回来顺手买了一束小雏菊放在桌边']) v where id=$2",[A,j.id]);
+ const ok=(await admin<{data:{gate:{valid_records:number;valid_chars:number;eligible:boolean}}}>('select public.review_job_context($1,$2) data',[j.id,j.token])).rows[0].data;
+ expect(ok.gate.valid_records).toBe(5);
+ expect(ok.gate.valid_chars).toBeGreaterThanOrEqual(60);
+ expect(ok.gate.eligible).toBe(true);
+ expect((await admin<{calls:number}>('select calls from private.ai_usage where user_id=$1',[A])).rows[0].calls).toBe(1);
+
+ // Claiming also keeps next_run_at pinned to Saturday 08:00 CST
+ const nextSched=(await as(A,"select extract(isodow from next_run_at at time zone 'Asia/Shanghai')::int as isodow,extract(hour from next_run_at at time zone 'Asia/Shanghai')::int as hour from public.ai_permissions where scope='memo'")).rows[0];
+ expect(nextSched).toEqual({isodow:6,hour:8});
+ await admin('select public.finish_review_job($1,$2,$3,5,$4)',[j.id,j.token,answer,[]]);
 });

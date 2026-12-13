@@ -112,8 +112,20 @@ class FakeWorkerSupabase:
             return {
                 "scope": "memo",
                 "period_start": "2026-12-01T00:00:00Z",
-                "period_end": "2026-12-07T00:00:00Z",
-                "records": [{"content": "早睡看书"}],
+                "period_end": "2026-12-15T00:00:00Z",
+                "records": [
+                    {"content": "这几天坚持十点半前合上电脑，睡前看半小时纸质书"},
+                    {"content": "周三下班顺路去公园快走了三公里，吹晚风舒服很多"},
+                    {"content": "把积压的两件小事终于都清完了，桌面也顺手整理干净"},
+                    {"content": "周末早上自己做了溏心蛋和热美式，慢慢吃完再出门"},
+                ],
+                "gate": {
+                    "min_records": 4,
+                    "min_chars": 60,
+                    "valid_records": 4,
+                    "valid_chars": 95,
+                    "eligible": True,
+                },
                 "previous_review": None,
                 "relationship_ids": [],
                 "confirmed_memories": [],
@@ -386,7 +398,7 @@ async def test_background_orchestrator_and_internal_admin_endpoint() -> None:
             # Verify cross-domain recap enrichment (both memos + emotions + multi-period history)
             assert len(recap_calls) == 1
             assert recap_calls[0]["scope"] == "combined"
-            assert len(recap_calls[0]["memos"]) == 1
+            assert len(recap_calls[0]["memos"]) == 4
             assert len(recap_calls[0]["emotions"]) == 1
             assert len(recap_calls[0]["previous_reviews"]) == 2
 
@@ -445,3 +457,54 @@ async def test_account_deletion_cycle_executes_idempotently() -> None:
     assert sb.anonymized == ["99999999-0000-0000-0000-000000000001"]
     rpc_names = [fn for fn, _ in sb.calls]
     assert rpc_names == ["execute_account_deletion", "complete_account_deletion"]
+
+
+@pytest.mark.asyncio
+async def test_recap_cycle_skips_when_below_biweekly_record_gate() -> None:
+    class SparseRecapSupabase(FakeWorkerSupabase):
+        async def rpc_as_admin(self, fn_name: str, params: dict[str, Any]):
+            if fn_name == "review_job_context":
+                self.calls.append((fn_name, params))
+                return {
+                    "scope": "memo",
+                    "period_start": "2026-12-01T00:00:00Z",
+                    "period_end": "2026-12-15T00:00:00Z",
+                    "records": [{"content": "买牛奶"}, {"content": "去散步"}],
+                    "gate": {
+                        "min_records": 4,
+                        "min_chars": 60,
+                        "valid_records": 2,
+                        "valid_chars": 6,
+                        "eligible": False,
+                    },
+                    "previous_review": None,
+                    "relationship_ids": [],
+                    "confirmed_memories": [],
+                }
+            return await super().rpc_as_admin(fn_name, params)
+
+    called = False
+
+    class GuardRecap:
+        async def generate_recap(self, **kwargs):
+            nonlocal called
+            called = True
+            raise AssertionError("Should not invoke LLM below record gate")
+
+    settings = Settings(llm_api_key="fake-llm")
+    sb = SparseRecapSupabase()
+    orch = BackgroundWorkerOrchestrator(
+        settings,
+        sb,  # type: ignore[arg-type]
+        DualDomainMemoryService(settings),
+        None,  # type: ignore[arg-type]
+        GuardRecap(),  # type: ignore[arg-type]
+        None,  # type: ignore[arg-type]
+        None,  # type: ignore[arg-type]
+    )
+    stats = await orch.run_recap_cycle()
+    assert stats == {"done": 0, "skipped": 1, "failed": 0}
+    assert called is False
+    finish_call = next(p for fn, p in sb.calls if fn == "finish_review_job")
+    assert finish_call["result"] is None
+    assert finish_call["item_count"] == 0
