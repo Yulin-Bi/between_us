@@ -3,7 +3,7 @@ import { renderToString } from "react-dom/server";
 import { beforeEach, expect, test, vi } from "vitest";
 const state = vi.hoisted(() => ({ load: vi.fn(), save: vi.fn() }));
 vi.mock("../lib/client", () => ({ supabase: null }));
-vi.mock("../../demo/src/features/demo/service", () => ({
+vi.mock("../../demo1/src/features/demo/service", () => ({
   loadDemo: state.load,
   saveDemo: state.save,
 }));
@@ -14,7 +14,7 @@ import { Provider, useApp } from "../app/provider";
 import {
   Provider as DemoProvider,
   useApp as useDemoApp,
-} from "../../demo/src/app/provider";
+} from "../../demo1/src/app/provider";
 beforeEach(() => {
   vi.clearAllMocks();
 });

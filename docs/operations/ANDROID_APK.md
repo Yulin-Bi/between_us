@@ -8,7 +8,7 @@
 | --- | --- |
 | 配置文件 | [capacitor.config.ts](../../capacitor.config.ts) |
 | Release / Debug 包名 | `com.zhijian.between.tokyo` / `com.zhijian.between.tokyo.debug` |
-| Web 资源目录 | `dist/`（仅包含正式前端，严禁打包 `demo/`） |
+| Web 资源目录 | `dist/`（仅包含正式前端，严禁打包 `demo1/`） |
 | 输出产物 | `apk/zhijian-zhijianapp-online-debug.apk`（Gradle 原始路径：`android/app/build/outputs/apk/debug/app-debug.apk`） |
 | 最低版本 / 目标版本 | `minSdk 24`（Android 7.0+） / `targetSdk 36` |
 | 原生构建输入 | [签名与版本配置](../../android/app/build.gradle)、[Gradle Wrapper](../../android/gradle/wrapper/gradle-wrapper.properties)、[Manifest](../../android/app/src/main/AndroidManifest.xml) 和原生资源随源码提交 |

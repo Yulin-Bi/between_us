@@ -5,7 +5,7 @@
 - **线上正式地址**：`https://zhijianapp.online`（Cloudflare CDN 加速）
 - **后端架构**：香港轻量服务器完全自建部署 — Python 3.12 + `openjiuwen==0.1.22` 智能体后端（`api.zhijianapp.online`）+ 精简 5 容器自建 Supabase / PostgreSQL 15 + `pgvector`（`db.zhijianapp.online`）+ Caddy 自动 HTTPS。
 - **客户端**：React 19 + TypeScript + Vite 7（代码拆包与路由懒加载）+ Capacitor 8 Android APK。
-- **独立演示**：`demo/` 是完全隔离的本地演示应用，不连接正式后端。
+- **独立演示**：`demo1/` 是完全隔离的本地交互原型，不连接正式后端。
 
 完整架构见 [项目架构](docs/architecture/README.md)，服务器/域名/CDN/发版配置见 [生产部署与运维手册](docs/operations/DEPLOYMENT_AND_OPS.md)，文档总览见 [文档导航](docs/README.md)。
 
@@ -37,17 +37,17 @@ npm run dev          # 正式应用，读取根目录环境文件
 | [agent-server](agent-server/README.md) | Python / openJiuwen 智能体引擎、业务 API 与后台自治调度器 |
 | [infra/supabase-selfhost](infra/supabase-selfhost/README.md) | 2C4G 精简自建 Supabase Docker 编排、备份脚本与 6 位 OTP 邮件模板 |
 | [supabase/migrations](supabase/migrations) | 数据库结构、RLS、受检 RPC 迁移链（72 条） |
-| [demo](demo/README.md) | 独立演示入口、业务数据、页面和样式 |
+| [demo1](demo1/README.md) | 独立交互原型入口、业务数据、页面和样式 |
 | [openjiuwen-assets](openjiuwen-assets/README.md) | openJiuwen 社区资产包（Expert / Plugin / Skill）与上游 PR 说明 |
 | [docs](docs/README.md) | 现行架构、部署运维与 Android 打包文档 |
 
-正式开发修改 `src/`，演示开发修改 `demo/src/`。构建期与单测强制保证正式包不引入 Demo，Demo 不引入正式源码或 Supabase SDK。
+正式开发修改 `src/`，原型展示修改 `demo1/src/`。构建期与单测强制保证正式包不引入 Demo，Demo 不引入正式源码或 Supabase SDK。
 
 ## 构建与验证
 
 ```sh
 npm run build       # 正式前端构建：dist/
-npm run build:demo  # 演示前端构建：demo/dist/
+npm run build:demo  # 原型前端构建：demo1/dist/
 npm run check       # typecheck + lint + check:docs + vitest + 生产构建
 npm run check:docs  # Markdown 本地文件链接检查
 npm run test:e2e    # 独立 Demo 浏览器交互测试

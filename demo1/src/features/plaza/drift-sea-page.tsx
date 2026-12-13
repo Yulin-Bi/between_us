@@ -1,0 +1,682 @@
+import { useEffect, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { Icon } from "../../components/ui/icons";
+import { Button } from "../../components/ui/button";
+import { CrayonDriftSeaScene } from "../../components/brand/crayon-fx";
+import { MoodSticker } from "../../components/brand/dogcat";
+import {
+  BOTTLE_MOODS,
+  formatRelativeTime,
+  formatRemainingDuration,
+  normalizeBottleMood,
+  WARM_SEALS,
+  type BottleMood,
+  type WarmSeal,
+} from "./data";
+import { usePlaza } from "./service";
+
+export function DriftSeaPage() {
+  const [params, setParams] = useSearchParams();
+  const initialTab = params.get("tab") === "thrown" ? "thrown" : "picked";
+
+  const {
+    state,
+    now,
+    isCoolingDown,
+    cooldownRemainingMs,
+    hasPendingReply,
+    pendingRemainingMs,
+    canReleaseActive,
+    pickedToday,
+    canPickToday,
+    canThrow,
+    unreadEchoBottles,
+    markEchoesRead,
+    throwBottle,
+    pickBottle,
+    releaseActiveBottle,
+    reportActiveBottle,
+    replyActiveBottle,
+    simulateExpirePenalty,
+    simulateIncomingEcho,
+    resetDriftDemo,
+  } = usePlaza();
+
+  const [historyTab, setHistoryTab] = useState<"picked" | "thrown">(initialTab);
+  const [replyDraft, setReplyDraft] = useState("");
+  const [replySeal, setReplySeal] = useState<WarmSeal | undefined>(undefined);
+  const [toast, setToast] = useState("");
+  const [throwMood, setThrowMood] = useState<BottleMood>("平静");
+  const [throwBody, setThrowBody] = useState("");
+  const [fishing, setFishing] = useState(false);
+
+  const throwDialog = useRef<HTMLDialogElement>(null);
+  const rulesDialog = useRef<HTMLDialogElement>(null);
+  const reportDialog = useRef<HTMLDialogElement>(null);
+  const replyCardRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (historyTab === "thrown" && unreadEchoBottles.length > 0) {
+      markEchoesRead();
+    }
+  }, [historyTab, unreadEchoBottles.length, markEchoesRead]);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => {
+      setToast((cur) => (cur === msg ? "" : cur));
+    }, 3200);
+  };
+
+  const bottleState = isCoolingDown
+    ? "cooldown"
+    : hasPendingReply
+      ? "pending"
+      : "idle";
+
+  const statusText = isCoolingDown
+    ? `冷静期 · 剩 ${formatRemainingDuration(cooldownRemainingMs)}`
+    : hasPendingReply
+      ? `待回应 · 剩 ${formatRemainingDuration(pendingRemainingMs)}`
+      : canPickToday
+        ? "今日可捞 1 次"
+        : "今日已捞 · 明天再来";
+
+  const handlePick = () => {
+    if (hasPendingReply) {
+      replyCardRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    if (!canPickToday) {
+      if (isCoolingDown) {
+        showToast(
+          `冷静期还剩 ${formatRemainingDuration(cooldownRemainingMs)}，期间暂停捞瓶。`,
+        );
+      } else {
+        showToast("今天的捞瓶机会已用完，明天再来海边看看吧。");
+      }
+      return;
+    }
+    setFishing(true);
+    window.setTimeout(() => {
+      const res = pickBottle();
+      setFishing(false);
+      if (res.ok) {
+        setReplySeal(undefined);
+        setReplyDraft("");
+        showToast("捞到了一只漂流瓶，请在 24 小时内送出回音。");
+        window.setTimeout(() => {
+          replyCardRef.current?.scrollIntoView({
+            behavior: "smooth",
+            block: "center",
+          });
+        }, 80);
+      } else if (res.error) {
+        showToast(res.error);
+      }
+    }, 340);
+  };
+
+  const handleReplySubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = replyActiveBottle({ body: replyDraft, seal: replySeal });
+    if (res.ok) {
+      setReplyDraft("");
+      setReplySeal(undefined);
+      showToast("你的匿名回音已装回瓶中，顺着海浪漂走啦。");
+    } else if (res.error) {
+      showToast(res.error);
+    }
+  };
+
+  const handleRelease = () => {
+    const res = releaseActiveBottle();
+    if (res.ok) {
+      setReplyDraft("");
+      setReplySeal(undefined);
+      showToast("已将这只瓶子轻轻放回海里，不会触发冷静期。");
+    } else if (res.error) {
+      showToast(res.error);
+    }
+  };
+
+  const handleThrowSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = throwBottle({ mood: throwMood, body: throwBody });
+    if (res.ok) {
+      setThrowBody("");
+      setThrowMood("平静");
+      throwDialog.current?.close();
+      setHistoryTab("thrown");
+      showToast("匿名漂流瓶已轻轻扔进回声海。");
+    } else if (res.error) {
+      showToast(res.error);
+    }
+  };
+
+  return (
+    <div className="d1-drift-page">
+      <div className="d1-mem-header d1-drift-header">
+        <div className="d1-drift-header-top">
+          <Link className="back" to="/plaza">
+            <Icon name="back" size={17} /> 广场
+          </Link>
+          <button
+            type="button"
+            className="d1-drift-rules-trigger"
+            onClick={() => rulesDialog.current?.showModal()}
+          >
+            <Icon name="info" size={14} />
+            <span>海边约定</span>
+          </button>
+        </div>
+        <h1>回声海</h1>
+      </div>
+
+      {/* 活态蜡笔回声海主舞台 */}
+      <section className={`d1-drift-stage is-${bottleState}`}>
+        <CrayonDriftSeaScene tall bottleState={bottleState} />
+
+        <div className="d1-drift-stage-top">
+          <div className="d1-drift-stage-title">
+            <strong>海面此刻有浪</strong>
+            <span>把不便开口的情绪匿名装进瓶里</span>
+          </div>
+          <span
+            className={`d1-drift-status-pill is-${bottleState}${!canPickToday && !hasPendingReply && !isCoolingDown ? " is-done" : ""}`}
+          >
+            {isCoolingDown && <Icon name="hourglass" size={13} />}
+            {hasPendingReply && <Icon name="clock" size={13} />}
+            {statusText}
+          </span>
+        </div>
+
+        <div className="d1-drift-stage-actions">
+          <button
+            type="button"
+            className={`d1-drift-sea-btn is-primary${fishing ? " is-fishing" : ""}`}
+            disabled={isCoolingDown || (!canPickToday && !hasPendingReply) || fishing}
+            onClick={handlePick}
+          >
+            <Icon name="waves" size={16} />
+            <span>
+              {fishing
+                ? "正在捞起…"
+                : hasPendingReply
+                  ? "回应这只瓶子"
+                  : isCoolingDown
+                    ? "暂停捞瓶"
+                    : pickedToday
+                      ? "今日已捞过"
+                      : "捞一只瓶子"}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className="d1-drift-sea-btn"
+            disabled={!canThrow}
+            onClick={() => throwDialog.current?.showModal()}
+          >
+            <Icon name="anonymous" size={16} />
+            <span>{canThrow ? "匿名扔瓶子" : "暂停扔瓶"}</span>
+          </button>
+        </div>
+      </section>
+
+      {toast && (
+        <p className="d1-drift-toast" role="status">
+          {toast}
+        </p>
+      )}
+
+      {/* 3 天冷静期提示卡 */}
+      {isCoolingDown && (
+        <section className="d1-drift-cooldown-card" role="status">
+          <div className="d1-drift-cooldown-head">
+            <span className="d1-drift-cooldown-icon">
+              <Icon name="hourglass" size={18} />
+            </span>
+            <div>
+              <strong>海边冷静期进行中</strong>
+              <p>
+                上一只漂流瓶未在 24 小时内给出回应，未来{" "}
+                <b>{formatRemainingDuration(cooldownRemainingMs)}</b>{" "}
+                内暂停捞瓶与扔瓶。
+              </p>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* 当前已捞起、等待 24h 内回应的匿名漂流瓶 */}
+      {hasPendingReply && state.activeBottle && (
+        <section ref={replyCardRef} className="d1-drift-active-card">
+          <div className="d1-drift-active-head">
+            <span className="d1-drift-anon-badge">
+              <Icon name="anonymous" size={13} />
+              {state.activeBottle.alias}
+            </span>
+            <div className="d1-drift-active-head-right">
+              <span className="d1-drift-countdown">
+                <Icon name="clock" size={13} />
+                剩 {formatRemainingDuration(pendingRemainingMs)}
+              </span>
+              <button
+                type="button"
+                className="d1-plaza-more-btn"
+                aria-label="更多操作"
+                onClick={() => reportDialog.current?.showModal()}
+              >
+                <Icon name="more" size={18} weight="bold" />
+              </button>
+            </div>
+          </div>
+
+          <div className="d1-drift-bottle-main">
+            <div className="d1-drift-bottle-copy">
+              <p className="d1-drift-bottle-body">{state.activeBottle.body}</p>
+              <time className="d1-drift-bottle-time">
+                {formatRelativeTime(state.activeBottle.createdAt, now)}投海
+              </time>
+            </div>
+            <span className="d1-drift-mood-stamp" aria-hidden="true">
+              <MoodSticker
+                mood={normalizeBottleMood(state.activeBottle.mood)}
+                decorative
+              />
+            </span>
+          </div>
+
+          {/* 暖心轻回应贴印（可选，配合短句更有温度） */}
+          <div className="d1-drift-seal-row" role="group" aria-label="附带一份暖心贴印">
+            {WARM_SEALS.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                className={`d1-drift-seal-chip${replySeal === s.id ? " is-active" : ""}`}
+                aria-pressed={replySeal === s.id}
+                onClick={() =>
+                  setReplySeal((cur) => (cur === s.id ? undefined : s.id))
+                }
+              >
+                <Icon
+                  name={s.id === "送片星光" ? "agent" : s.id === "抱抱你" ? "hug" : "wave"}
+                  size={14}
+                />
+                <span>{s.label}</span>
+              </button>
+            ))}
+          </div>
+
+          <form className="d1-drift-reply-form" onSubmit={handleReplySubmit}>
+            <textarea
+              rows={3}
+              maxLength={240}
+              value={replyDraft}
+              onChange={(e) => setReplyDraft(e.target.value)}
+              placeholder="写一句真诚、温和的匿名回音，送回海里…"
+              aria-label="回应漂流瓶"
+            />
+            <div className="d1-drift-reply-foot">
+              {canReleaseActive ? (
+                <button
+                  type="button"
+                  className="d1-drift-release-btn"
+                  onClick={handleRelease}
+                >
+                  轻轻放回海里
+                </button>
+              ) : (
+                <span>{replyDraft.length}/240 · 匿名发送</span>
+              )}
+              <Button
+                type="submit"
+                className="d1-drift-reply-send"
+                disabled={!replyDraft.trim() && !replySeal}
+              >
+                送出回音
+              </Button>
+            </div>
+          </form>
+        </section>
+      )}
+
+      {/* 漂流记录：我捞到的 / 我扔出的 */}
+      <section className="d1-drift-history">
+        <div className="d1-drift-history-head">
+          <div className="segmented" role="tablist" aria-label="漂流记录筛选">
+            <button
+              type="button"
+              role="tab"
+              aria-pressed={historyTab === "picked"}
+              aria-selected={historyTab === "picked"}
+              onClick={() => {
+                setHistoryTab("picked");
+                setParams({}, { replace: true });
+              }}
+            >
+              我捞到的 ({state.pickedHistory.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-pressed={historyTab === "thrown"}
+              aria-selected={historyTab === "thrown"}
+              onClick={() => {
+                setHistoryTab("thrown");
+                setParams({ tab: "thrown" }, { replace: true });
+              }}
+            >
+              我扔出的 ({state.thrownBottles.length})
+              {unreadEchoBottles.length > 0 && (
+                <i className="d1-drift-tab-dot" aria-label="有新回音" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {historyTab === "picked" ? (
+          state.pickedHistory.length === 0 ? (
+            <p className="d1-plaza-empty">
+              还没有捞过漂流瓶，今天可以先捞一只听听远方的心声。
+            </p>
+          ) : (
+            <div className="d1-drift-log-list">
+              {state.pickedHistory.map((b) => (
+                <article
+                  key={b.id}
+                  className={`d1-drift-log-card is-${b.status}`}
+                >
+                  <div className="d1-drift-log-meta">
+                    <time>{formatRelativeTime(b.createdAt, now)}投海</time>
+                    <span className={`d1-drift-log-tag is-${b.status}`}>
+                      {b.status === "replied" ? "已回应" : "超时未回"}
+                    </span>
+                  </div>
+                  <div className="d1-drift-log-main">
+                    <p className="d1-drift-log-body">{b.body}</p>
+                    <span className="d1-drift-mood-stamp is-sm" aria-hidden="true">
+                      <MoodSticker mood={normalizeBottleMood(b.mood)} decorative />
+                    </span>
+                  </div>
+                  {(b.replyBody || b.replySeal) && (
+                    <div className="d1-drift-log-echo">
+                      <div className="d1-drift-echo-head">
+                        <span>我的匿名回音</span>
+                        {b.replySeal && (
+                          <em className="d1-drift-echo-seal">{b.replySeal}</em>
+                        )}
+                      </div>
+                      {b.replyBody && <p>{b.replyBody}</p>}
+                    </div>
+                  )}
+                </article>
+              ))}
+            </div>
+          )
+        ) : state.thrownBottles.length === 0 ? (
+          <p className="d1-plaza-empty">
+            你还没有向回声海扔过漂流瓶，随时可以匿名写下此刻的感受。
+          </p>
+        ) : (
+          <div className="d1-drift-log-list">
+            {state.thrownBottles.map((b) => (
+              <article key={b.id} className="d1-drift-log-card">
+                <div className="d1-drift-log-meta">
+                  <time>{formatRelativeTime(b.createdAt, now)}扔出</time>
+                  <span className="d1-drift-log-tag">
+                    {b.echoReply ? "已收回音" : "漂流中"}
+                  </span>
+                </div>
+                <div className="d1-drift-log-main">
+                  <p className="d1-drift-log-body">{b.body}</p>
+                  <span className="d1-drift-mood-stamp is-sm" aria-hidden="true">
+                    <MoodSticker mood={normalizeBottleMood(b.mood)} decorative />
+                  </span>
+                </div>
+                {b.echoReply ? (
+                  <div className="d1-drift-log-echo">
+                    <div className="d1-drift-echo-head">
+                      <span>{b.echoReply.alias}的回音</span>
+                      {b.echoReply.seal && (
+                        <em className="d1-drift-echo-seal">
+                          {b.echoReply.seal}
+                        </em>
+                      )}
+                    </div>
+                    <p>{b.echoReply.body}</p>
+                  </div>
+                ) : (
+                  <p className="d1-drift-floating-hint">
+                    正在回声海里漂流，等待有缘人捞起…
+                  </p>
+                )}
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* 原型演示控制条 */}
+      <div className="d1-drift-demo-bar">
+        <span>原型规则体验</span>
+        <div>
+          <button
+            type="button"
+            onClick={() => {
+              simulateIncomingEcho();
+              showToast("已模拟收到陌生旅人的匿名回音，广场与个人备忘同步提醒。");
+            }}
+          >
+            模拟收到回音
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              simulateExpirePenalty();
+              showToast("已模拟超过 24 小时未回应，进入 3 天冷静期。");
+            }}
+          >
+            模拟超时冷静
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              resetDriftDemo();
+              showToast("已重置今日捞瓶次数与冷静期。");
+            }}
+          >
+            重置
+          </button>
+        </div>
+      </div>
+
+      {/* 海边约定弹窗（替代页面上的密排规则文字） */}
+      <dialog
+        ref={rulesDialog}
+        className="native-sheet d1-cal-sheet d1-plaza-sheet"
+        aria-labelledby="sea-rules-title"
+      >
+        <div className="d1-grabber" />
+        <div className="d1-plaza-sheet-form">
+          <div className="d1-plaza-sheet-head">
+            <h2 id="sea-rules-title" className="d1-editorial-title">
+              海边约定
+            </h2>
+            <Button
+              type="button"
+              variant="ghost"
+              className="icon-button"
+              aria-label="关闭"
+              onClick={() => rulesDialog.current?.close()}
+            >
+              <Icon name="close" size={18} />
+            </Button>
+          </div>
+
+          <div className="d1-drift-rule-cards">
+            <div className="d1-drift-rule-item">
+              <span className="d1-drift-rule-icon">
+                <Icon name="anonymous" size={18} />
+              </span>
+              <div>
+                <strong>全程匿名漂流</strong>
+                <p>扔瓶与回音都不会展示你的昵称和头像，只留下此刻的心情。</p>
+              </div>
+            </div>
+
+            <div className="d1-drift-rule-item">
+              <span className="d1-drift-rule-icon">
+                <Icon name="waves" size={18} />
+              </span>
+              <div>
+                <strong>每天一次海上相遇</strong>
+                <p>每天可以捞起 1 只未知漂流瓶；若 5 分钟内不知如何接话，可轻轻放回海里不计惩罚。</p>
+              </div>
+            </div>
+
+            <div className="d1-drift-rule-item">
+              <span className="d1-drift-rule-icon">
+                <Icon name="clock" size={18} />
+              </span>
+              <div>
+                <strong>24 小时回音约定</strong>
+                <p>收下瓶子后请在 24 小时内给出回应；若超时未回，未来 3 天内将暂停捞瓶与扔瓶。</p>
+              </div>
+            </div>
+          </div>
+
+          <Button
+            type="button"
+            className="d1-plaza-submit-btn"
+            onClick={() => rulesDialog.current?.close()}
+          >
+            知道了
+          </Button>
+        </div>
+      </dialog>
+
+      {/* 漂流瓶安全举报弹窗 */}
+      <dialog
+        ref={reportDialog}
+        className="native-sheet d1-cal-sheet d1-plaza-sheet"
+        aria-labelledby="bottle-report-title"
+      >
+        <div className="d1-grabber" />
+        <div className="d1-plaza-sheet-form">
+          <div className="d1-plaza-sheet-head">
+            <h2 id="bottle-report-title" className="d1-editorial-title">
+              保护海边的安静
+            </h2>
+            <Button
+              type="button"
+              variant="ghost"
+              className="icon-button"
+              aria-label="关闭"
+              onClick={() => reportDialog.current?.close()}
+            >
+              <Icon name="close" size={18} />
+            </Button>
+          </div>
+          <p className="d1-plaza-report-desc">
+            如果这只漂流瓶包含冒犯、广告或令你不适的内容，你可以直接举报并移出，不会触发冷静期。
+          </p>
+          <div className="d1-plaza-report-actions">
+            <button
+              type="button"
+              className="d1-plaza-report-btn is-danger"
+              onClick={() => {
+                reportActiveBottle();
+                reportDialog.current?.close();
+                showToast("已举报并移出该漂流瓶，感谢你守护回声海的安静。");
+              }}
+            >
+              <Icon name="flag" size={16} />
+              <span>举报并移出这只瓶子</span>
+            </button>
+            <Button
+              type="button"
+              variant="outline"
+              className="d1-plaza-submit-btn"
+              onClick={() => reportDialog.current?.close()}
+            >
+              取消
+            </Button>
+          </div>
+        </div>
+      </dialog>
+
+      {/* 匿名扔漂流瓶弹窗 */}
+      <dialog
+        ref={throwDialog}
+        className="native-sheet d1-cal-sheet d1-plaza-sheet"
+        aria-labelledby="throw-bottle-title"
+      >
+        <div className="d1-grabber" />
+        <form className="d1-plaza-sheet-form" onSubmit={handleThrowSubmit}>
+          <div className="d1-plaza-sheet-head">
+            <h2 id="throw-bottle-title" className="d1-editorial-title">
+              匿名扔一只漂流瓶
+            </h2>
+            <Button
+              type="button"
+              variant="ghost"
+              className="icon-button"
+              aria-label="关闭"
+              onClick={() => throwDialog.current?.close()}
+            >
+              <Icon name="close" size={18} />
+            </Button>
+          </div>
+
+          <div
+            className="d1-bottle-mood-strip"
+            role="radiogroup"
+            aria-label="选择此刻心情表情"
+          >
+            {BOTTLE_MOODS.map((m) => (
+              <button
+                key={m}
+                type="button"
+                className={`d1-bottle-mood-btn${throwMood === m ? " is-active" : ""}`}
+                aria-label={m}
+                aria-pressed={throwMood === m}
+                onClick={() => setThrowMood(m)}
+              >
+                <MoodSticker mood={m} decorative />
+                <span>{m}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="d1-plaza-paper-box">
+            <textarea
+              rows={4}
+              maxLength={280}
+              required
+              value={throwBody}
+              onChange={(e) => setThrowBody(e.target.value)}
+              placeholder="匿名写下此刻想安放的情绪，海浪会把它带给远方的陌生人…"
+              aria-label="漂流瓶内容"
+            />
+            <div className="d1-plaza-paper-foot">
+              <span className="d1-plaza-anon-note">
+                <Icon name="anonymous" size={14} /> 全程匿名，不展示昵称与头像
+              </span>
+              <span className="d1-plaza-char-count">{throwBody.length}/280</span>
+            </div>
+          </div>
+
+          <Button
+            type="submit"
+            className="d1-plaza-submit-btn"
+            disabled={!throwBody.trim() || !canThrow}
+          >
+            封口扔进海里
+          </Button>
+        </form>
+      </dialog>
+    </div>
+  );
+}

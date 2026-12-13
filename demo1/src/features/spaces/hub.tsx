@@ -1,0 +1,287 @@
+import { useState, useRef } from "react";
+import { Link, useParams } from "react-router-dom";
+import { Icon } from "../../components/ui/icons";
+import { BrandIllustration } from "../../components/brand/assets";
+import { AgreementTodoCard } from "../../components/agreement-todo-card";
+import { useSpaces } from "./service";
+import { kinds, type Space } from "../../lib/domain";
+import { Button } from "../../components/ui/button";
+import { Loading } from "../../components/ui/loading";
+import { FeatureRow } from "../../components/prototype";
+import { RelationshipCover, spacePeer } from "./relationship-cover";
+import {
+  CrayonSeaScene,
+  CrayonSunMoonScene,
+  CrayonCloudStarScene,
+  CrayonWindLeafScene,
+} from "../../components/brand/crayon-fx";
+import { useApp } from "../../app/provider";
+import { useCards } from "../cards/service";
+import { useDemoAgreements } from "../cards/agreements-store";
+
+export function Spaces() {
+  const { spaces, loading, error, create, refresh } = useSpaces();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [name, setName] = useState("");
+  const [type, setType] = useState<Space["type"]>("friend");
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState("");
+
+  return (
+    <div className="spaces-page">
+      <h1>关系空间</h1>
+      <p className="d1-poetic-sub">记录属于我们的一切。</p>
+
+      {loading && <Loading label="正在加载你的空间" />}
+      {error && (
+        <div role="alert" className="empty">
+          <p>暂时无法读取空间。</p>
+          <Button onClick={() => void refresh()}>重新加载</Button>
+        </div>
+      )}
+
+      <div className="space-collection" data-lg-role="focus">
+        {spaces.map((space) => (
+          <RelationshipCover
+            key={space.id}
+            space={space}
+            variant={spaces.length === 1 ? "featured" : "compact"}
+          />
+        ))}
+      </div>
+
+      {!loading && !error && !spaces.length && (
+        <section className="first-space theme-sage">
+          <BrandIllustration name="empty-space" />
+          <h2>为一段关系留个位置</h2>
+          <p>创建空间后，可以先写记录，再邀请对方。</p>
+        </section>
+      )}
+
+      {!loading && !error && (
+        <button
+          type="button"
+          className="d1-create-space-tile"
+          onClick={() => dialog.current?.showModal()}
+        >
+          <span className="d1-create-space-plus" aria-hidden="true">
+            <Icon name="plus" size={20} weight="bold" />
+          </span>
+          <span>
+            <strong>建立新的关系空间</strong>
+            <small>为重要的人留一个位置</small>
+          </span>
+        </button>
+      )}
+
+      <dialog
+        ref={dialog}
+        className="native-sheet d1-cal-sheet"
+        aria-labelledby="new-space-title"
+      >
+        <div className="d1-grabber" />
+        <form
+          className="form"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setBusy(true);
+            try {
+              await create({ name, type });
+              setName("");
+              setFailure("");
+              dialog.current?.close();
+            } catch (e) {
+              setFailure(e instanceof Error ? e.message : "创建失败");
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          <div className="row">
+            <h2 id="new-space-title" className="d1-editorial-title">
+              新的关系空间
+            </h2>
+            <Button
+              type="button"
+              variant="ghost"
+              className="icon-button"
+              aria-label="关闭"
+              onClick={() => dialog.current?.close()}
+            >
+              <Icon name="close" />
+            </Button>
+          </div>
+          <label>
+            空间名称
+            <input
+              autoFocus
+              required
+              maxLength={40}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="给这个空间起个名字"
+            />
+          </label>
+          <label>
+            你们的关系
+            <select
+              value={type}
+              onChange={(e) => setType(e.target.value as Space["type"])}
+            >
+              {Object.entries(kinds).map(([key, label]) => (
+                <option value={key} key={key}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {failure && <p role="alert">{failure}</p>}
+          <Button disabled={busy}>{busy ? "正在创建…" : "创建空间"}</Button>
+        </form>
+      </dialog>
+    </div>
+  );
+}
+
+export function SpaceHome() {
+  const { id = "" } = useParams();
+  const { spaces, loading, error } = useSpaces();
+  const { data } = useApp();
+  const { cards, user } = useCards(id);
+  const {
+    actionable: allAgreements,
+    ongoing: openAgreements,
+    toggle: toggleAgreement,
+  } = useDemoAgreements(id);
+
+  const space = spaces.find((s) => s.id === id);
+  if (loading) return <Loading label="正在加载空间" />;
+  if (!space || error)
+    return (
+      <div className="empty" role="alert">
+        空间不存在或暂时无法访问。<Link to="/spaces">回到关系空间</Link>
+      </div>
+    );
+
+  const peer = spacePeer(id);
+  const noteCount = data.notes.filter((n) => n.relationship_id === id).length;
+  const topicCount = data.topics.filter((t) => t.relationship_id === id).length;
+  const receivedCount = cards.filter(
+    (c) =>
+      c.recipient_id === user && c.status === "sent" && c.kind !== "message",
+  ).length;
+
+  return (
+    <div className="space-home">
+      <div className="d1-space-top">
+        <Link className="back" to="/spaces">
+          <Icon name="back" size={16} /> 关系空间
+        </Link>
+      </div>
+
+      <RelationshipCover space={space} detail />
+
+      {!peer && (
+        <div className="pending-invite" style={{ marginBottom: 14 }}>
+          <FeatureRow
+            to={`/spaces/${id}/invite`}
+            icon="custom"
+            title="还没有邀请对方"
+            description="生成 24 小时一次性链接，邀请对方加入"
+          />
+        </div>
+      )}
+
+      <section aria-label="空间核心功能" style={{ marginTop: 18 }}>
+        <div className="section-heading">
+          <h2>我们的记录</h2>
+        </div>
+        <div className="d1-space-doors">
+          <div className="d1-space-doors-pair">
+            <Link
+              className="d1-art-door is-pair tone-blue d1-sky-card d1-ocean-sky-card"
+              to={`/spaces/${id}/cards`}
+            >
+              <CrayonSunMoonScene variant="warm" ambient="sea" />
+              <span className="d1-art-door-copy">
+                <strong className="d1-art-door-title">传达心意</strong>
+              </span>
+              <span
+                className={`d1-art-door-badge${receivedCount > 0 ? " is-alert" : ""}`}
+              >
+                {receivedCount > 0 ? `${receivedCount} 张待回应` : "去写一封"}
+              </span>
+            </Link>
+
+            <Link
+              className="d1-art-door is-pair tone-blue d1-sky-card d1-ocean-sky-card"
+              to={`/spaces/${id}/negotiations`}
+            >
+              <CrayonCloudStarScene variant="oat" ambient="sea" />
+              <span className="d1-art-door-copy">
+                <strong className="d1-art-door-title">一起决定</strong>
+              </span>
+              <span className="d1-art-door-badge">
+                {topicCount > 0 ? `${topicCount} 个商量` : "发起商量"}
+              </span>
+            </Link>
+          </div>
+
+          <Link
+            className="d1-art-door tone-blue is-wide d1-sea-card"
+            to={`/spaces/${id}/emotions`}
+          >
+            <CrayonSeaScene />
+            <span className="d1-art-door-copy">
+              <strong className="d1-art-door-title">情绪海</strong>
+            </span>
+            <span className="d1-art-door-badge">
+              {noteCount > 0 ? `${noteCount} 篇心情` : "写下此刻"}
+            </span>
+          </Link>
+        </div>
+      </section>
+
+      <section aria-label="我们的约定" style={{ marginBottom: 16 }}>
+        <div className="section-heading">
+          <h2>我们的约定</h2>
+          <Link to={`/spaces/${id}/tasks`} className="text-action">
+            查看全部 <Icon name="next" size={14} />
+          </Link>
+        </div>
+        {openAgreements.length ? (
+          <AgreementTodoCard
+            items={openAgreements.slice(0, 3)}
+            totalCount={allAgreements.length}
+            doneCount={allAgreements.length - openAgreements.length}
+            showHeader={false}
+            exitOnComplete
+            onCommitToggle={toggleAgreement}
+          />
+        ) : (
+          <div className="d1-agreements-card">
+            <Link to={`/spaces/${id}/tasks`} className="d1-agreement-empty">
+              <span>当前没有进行中的约定，点此查看已完成</span>
+              <Icon name="next" size={15} />
+            </Link>
+          </div>
+        )}
+      </section>
+
+      <Link
+        className="d1-fused-card tone-sage is-wide has-night-glow d1-mango-banner has-wind-leaves"
+        to={`/spaces/${id}/assistant`}
+      >
+        <CrayonWindLeafScene />
+        <span className="d1-fused-copy" style={{ maxWidth: "66%" }}>
+          <strong className="d1-fused-title" style={{ fontSize: 17 }}>
+            和 Mango 聊聊
+          </strong>
+          <small className="d1-fused-desc">
+            整理此刻的想法，或请狗猫帮你想一句温和的话
+          </small>
+        </span>
+      </Link>
+    </div>
+  );
+}

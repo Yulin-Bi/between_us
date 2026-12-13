@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath, URL } from "node:url";
 
-const demoRoot = fileURLToPath(new URL("./demo/", import.meta.url))
+const demoRoot = fileURLToPath(new URL("./demo1/", import.meta.url))
   .replaceAll("\\", "/")
   .toLowerCase();
 export default defineConfig(({ command, mode }) => {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { addSpace, saveNote, seed } from "../../demo/src/features/demo/service";
+import { addSpace, saveNote, seed } from "../../demo1/src/features/demo/service";
 describe("Demo 数据隔离和输入边界", () => {
   it("创建独立空间，不覆盖原数据", () => {
     const next = addSpace(seed, { name: "家人", type: "family" });
@@ -24,7 +24,9 @@ describe("Demo 数据隔离和输入边界", () => {
         next.notes[0].id,
       ),
     ).toThrow();
-    expect(next.notes.filter((n) => n.relationship_id === "home")).toEqual([]);
+    expect(next.notes.filter((n) => n.relationship_id === "home")).toEqual(
+      seed.notes.filter((n) => n.relationship_id === "home"),
+    );
   });
   it("拒绝超长与非法关系", () => {
     expect(() => addSpace(seed, { name: "x", type: "group" })).toThrow();

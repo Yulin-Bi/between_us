@@ -12,7 +12,7 @@
 | Android APK 打包 | [Android APK 指南](operations/ANDROID_APK.md) | Capacitor 8 打包、深链配置、Windows 构建注意事项与安装方法 |
 | 智能体后端说明 | [agent-server README](../agent-server/README.md) | Python / openJiuwen 后端模块、本地启动与 Docker 部署 |
 | 自建 Supabase 编排 | [supabase-selfhost README](../infra/supabase-selfhost/README.md) | 2C4G 精简 5 容器 Supabase 编排与备份脚本 |
-| 前端样式与 Demo 规范 | [样式 README](../src/styles/README.md) · [Demo README](../demo/README.md) | 样式分层约定、独立 Demo 边界 |
+| 前端样式与 Demo 规范 | [样式 README](../src/styles/README.md) · [Demo README](../demo1/README.md) | 样式分层约定、独立原型边界 |
 | 离线评测基线 | [docs/evaluations](evaluations) | `npm run eval:p2` / `npm run eval:p4` 合成输入评测产物 |
 
 ## 维护约定

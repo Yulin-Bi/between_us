@@ -19,7 +19,7 @@ function documents(directory) {
 
 const defaults = [
   "README.md",
-  "demo/README.md",
+  "demo1/README.md",
   "src/styles/README.md",
   "tests/e2e-styles/README.md",
   "supabase/tests/README.md",

@@ -23,7 +23,7 @@ flowchart TD
   Agent --> LLM[deepseek-flash + 阿里云百炼 text-embedding-v3]
   Auth -->|SMTP SSL 465| Exmail[腾讯企业邮]
   Auth -->|Docker 内网 :8090| MailTpl[Caddy 邮件模板静态服务]
-  Demo[独立 Demo demo/src/] --> Local[浏览器本地存储]
+  Demo[独立原型 demo1/src/] --> Local[浏览器本地存储]
 ```
 
 所有核心服务均已 **100% 独立部署**在香港轻量应用服务器（2C4G）的 7 个 Docker 容器中，不再依赖海外托管 Supabase 或任何 Supabase Edge Functions。
@@ -48,7 +48,7 @@ between_project_tokyo/
 │   └── Caddyfile                # 生产环境 Caddy 路由与缓存配置
 ├── infra/supabase-selfhost/     # 精简 5 容器自建 Supabase 编排、备份脚本与 6 位 OTP 邮件模板
 ├── supabase/migrations/         # PostgreSQL 结构、RLS、RPC 迁移链（现行 70 条，详见目录清单）
-├── demo/                        # 独立本地演示应用（与正式前端构建期强隔离）
+├── demo1/                       # 独立本地交互原型（与正式前端构建期强隔离）
 ├── openjiuwen-assets/           # 开源社区资产包（Expert/Plugin/Skill 与上游 PR 说明）
 ├── scripts/                     # 文档校验、Android 深链配置、数据库测试脚本
 └── docs/                        # 现行架构与运维文档

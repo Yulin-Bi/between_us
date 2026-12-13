@@ -13,7 +13,7 @@ function sources(root: string): string[] {
   });
 }
 
-test.each(["src", "demo/src"])(
+test.each(["src", "demo1/src"])(
   "%s keeps relative imports inside its application",
   (directory) => {
     const root = resolve(directory);
@@ -36,7 +36,7 @@ test.each(["src", "demo/src"])(
 );
 
 test("Demo has no executable Supabase SDK imports or production environment access", () => {
-  for (const file of sources(resolve("demo/src")).filter((file) =>
+  for (const file of sources(resolve("demo1/src")).filter((file) =>
     /\.tsx?$/.test(file),
   )) {
     const content = readFileSync(file, "utf8");

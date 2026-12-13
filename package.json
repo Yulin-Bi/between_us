@@ -21,8 +21,10 @@
     "android:apk": "node scripts/build-android.mjs debug",
     "android:apk:release": "node scripts/build-android.mjs release",
     "android:open": "cap open android",
-    "dev:demo": "vite --config demo/vite.config.ts --host 127.0.0.1",
-    "build:demo": "tsc -p demo/tsconfig.json --noEmit && vite build --config demo/vite.config.ts",
+    "dev:demo": "vite --config demo1/vite.config.ts --host 127.0.0.1 --port 5175",
+    "build:demo": "tsc -p demo1/tsconfig.json --noEmit && vite build --config demo1/vite.config.ts",
+    "dev:demo1": "vite --config demo1/vite.config.ts --host 127.0.0.1 --port 5175",
+    "build:demo1": "tsc -p demo1/tsconfig.json --noEmit && vite build --config demo1/vite.config.ts",
     "test:styles": "playwright test --config tests/playwright.styles.config.ts",
     "check:docs": "node scripts/check-docs.mjs"
   },

@@ -1,0 +1,291 @@
+import { useState, useRef } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useApp } from "../../app/provider";
+import { Button } from "../../components/ui/button";
+import {
+  AvatarLightbox,
+  type AvatarPreviewTarget,
+} from "../../components/avatar-lightbox";
+import { Link } from "react-router-dom";
+import {
+  avatarCatalog,
+  avatarCategories,
+  categoryOfAvatar,
+  limitedAvatarMeta,
+  type AvatarCategoryId,
+} from "./avatar-catalog";
+import {
+  profileSchema as schema,
+  fallbackProfile as fallback,
+  readProfile,
+} from "./profile-data";
+import { authErrorMessage } from "../../lib/auth-errors";
+export function useProfile() {
+  const { user } = useApp();
+  return useQuery({
+    queryKey: ["account-profile", user],
+    enabled: true,
+    staleTime: 60000,
+    retry: false,
+    queryFn: async () => {
+      {
+        try {
+          return {
+            ...readProfile(
+              JSON.parse(
+                localStorage.getItem("between-demo-profile") ?? "null",
+              ),
+            ),
+            email: "demo@example.com",
+          };
+        } catch {
+          return { ...fallback, email: "demo@example.com" };
+        }
+      }
+    },
+  });
+}
+export function ProfileSummaryCard() {
+  const query = useProfile();
+  const profile = query.data ?? fallback;
+  return (
+    <Link to="/settings/profile" className="profile-summary-card">
+      <span className="profile-summary-avatar">
+        <img
+          src={avatarCatalog[profile.avatar]}
+          alt=""
+          width={64}
+          height={64}
+        />
+      </span>
+      <span className="profile-summary-details">
+        <strong>{profile.nickname}</strong>
+        <small>给自己的日常，留一点空间</small>
+      </span>
+      <span className="profile-summary-chevron" aria-hidden="true">
+        查看资料
+      </span>
+    </Link>
+  );
+}
+export function ProfileEditor() {
+  const { user } = useApp();
+  const cache = useQueryClient();
+  const [draft, setDraft] = useState<typeof fallback>();
+  const [selectedCategory, setSelectedCategory] =
+    useState<AvatarCategoryId | null>(null);
+  const [previewTarget, setPreviewTarget] =
+    useState<AvatarPreviewTarget | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const saving = useRef(false);
+  const query = useProfile();
+  const profile = query.data ?? fallback;
+  const editable = draft ?? profile;
+  const activeCategoryId = selectedCategory ?? categoryOfAvatar(editable.avatar);
+  const activeCategory =
+    avatarCategories.find((cat) => cat.id === activeCategoryId) ??
+    avatarCategories[0];
+  const disabled = busy || query.isLoading || !!query.error;
+  return (
+    <section className="profile-section">
+      <div className="d1-profile-hero">
+        <button
+          type="button"
+          className="cartoon-avatar d1-avatar-zoom-trigger"
+          aria-label="点击放大查看当前头像"
+          onClick={() =>
+            setPreviewTarget({
+              src: avatarCatalog[editable.avatar],
+              label: editable.nickname || profile.nickname,
+              subtitle:
+                avatarCategories.find((c) =>
+                  c.indices.includes(editable.avatar),
+                )?.label ?? "头像预览",
+            })
+          }
+        >
+          <img
+            src={avatarCatalog[editable.avatar]}
+            width={64}
+            height={64}
+            alt="已选头像"
+          />
+        </button>
+        <div>
+          <h2>{editable.nickname || profile.nickname}</h2>
+          <p>
+            {(
+              profile as {
+                email?: string;
+              }
+            ).email || "—"}
+          </p>
+        </div>
+      </div>
+      {query.error && (
+        <p role="alert">
+          资料读取失败。
+          <button className="text-action" onClick={() => void query.refetch()}>
+            重试
+          </button>
+        </p>
+      )}
+      <form
+        className="d1-profile-card"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (saving.current || disabled) return;
+          const parsed = schema.safeParse(editable);
+          if (!parsed.success) {
+            setMessage("昵称需为 1–24 个字符，请检查后保存。");
+            return;
+          }
+          saving.current = true;
+          setBusy(true);
+          setMessage("");
+          const next = parsed.data;
+          try {
+            localStorage.setItem(
+              "between-demo-profile",
+              JSON.stringify(next),
+            );
+            cache.setQueryData(["account-profile", user], {
+              ...next,
+              email:
+                (
+                  profile as {
+                    email?: string;
+                  }
+                ).email ?? "",
+            });
+            setDraft(undefined);
+            setMessage("资料已保存");
+            void cache.invalidateQueries({
+              queryKey: ["member-names", user],
+            });
+          } catch (error) {
+            setMessage(authErrorMessage(error, "profile"));
+          } finally {
+            saving.current = false;
+            setBusy(false);
+          }
+        }}
+      >
+        <div className="d1-profile-field">
+          <div className="d1-profile-field-head">
+            <label htmlFor="d1-profile-nickname">昵称</label>
+            <span className="d1-profile-count">
+              {editable.nickname.length}/24
+            </span>
+          </div>
+          <input
+            id="d1-profile-nickname"
+            aria-label="昵称"
+            required
+            maxLength={24}
+            value={editable.nickname}
+            disabled={disabled}
+            onChange={(e) =>
+              setDraft({ ...editable, nickname: e.target.value })
+            }
+          />
+        </div>
+        <fieldset className="d1-avatar-picker">
+          <div className="d1-avatar-picker-head">
+            <legend>选一个头像</legend>
+            <div className="d1-avatar-tabs" role="tablist" aria-label="头像风格分类">
+              {avatarCategories.map((cat) => {
+                const isActive = cat.id === activeCategory.id;
+                const hasSelected = cat.indices.includes(editable.avatar);
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    className={`d1-avatar-tab${isActive ? " is-active" : ""}${cat.limited ? " is-limited" : ""}`}
+                    onClick={() => setSelectedCategory(cat.id)}
+                  >
+                    <span>{cat.label}</span>
+                    {hasSelected && !isActive && (
+                      <i className="d1-avatar-tab-dot" aria-hidden="true" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          {activeCategory.limited ? (
+            <div className="d1-avatar-limited-list">
+              {activeCategory.indices.map((index) => {
+                const avatar = avatarCatalog[index];
+                const meta = limitedAvatarMeta[index] ?? {
+                  title: `限定头像 ${index + 1}`,
+                  subtitle: "特别限定款",
+                  tag: "限定",
+                };
+                const pressed = editable.avatar === index;
+                return (
+                  <button
+                    key={avatar}
+                    type="button"
+                    disabled={disabled}
+                    aria-label={`头像 ${index + 1}`}
+                    aria-pressed={pressed}
+                    className="d1-avatar-limited-card"
+                    onClick={() => setDraft({ ...editable, avatar: index })}
+                  >
+                    <span className="d1-avatar-limited-thumb">
+                      <img src={avatar} alt="" width={72} height={72} />
+                    </span>
+                    <span className="d1-avatar-limited-copy">
+                      <span className="d1-avatar-limited-title-row">
+                        <strong>{meta.title}</strong>
+                        <span className="d1-avatar-limited-badge">{meta.tag}</span>
+                      </span>
+                      <small>{meta.subtitle}</small>
+                    </span>
+                    <span className="d1-avatar-limited-check" aria-hidden="true">
+                      {pressed ? "已选" : "选用"}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="d1-avatar-grid">
+              {activeCategory.indices.map((index) => {
+                const avatar = avatarCatalog[index];
+                return (
+                  <button
+                    key={avatar}
+                    type="button"
+                    disabled={disabled}
+                    aria-label={`头像 ${index + 1}`}
+                    aria-pressed={editable.avatar === index}
+                    onClick={() => setDraft({ ...editable, avatar: index })}
+                  >
+                    <img src={avatar} alt="" width={46} height={46} />
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </fieldset>
+        <Button className="d1-profile-save" disabled={disabled}>
+          保存资料
+        </Button>
+      </form>
+      {message && (
+        <p className="d1-profile-toast" role="status">
+          {message}
+        </p>
+      )}
+      <AvatarLightbox
+        target={previewTarget}
+        onClose={() => setPreviewTarget(null)}
+      />
+    </section>
+  );
+}
