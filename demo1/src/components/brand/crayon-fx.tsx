@@ -114,31 +114,6 @@ export function CrayonSvgDefs() {
             yChannelSelector="G"
           />
         </filter>
-
-        {/* 绘本角色柔墨边（细微手绘笔触，保持五官与轮廓清晰不糊） */}
-        <filter
-          id="d1-crayon-ink"
-          x="-12%"
-          y="-12%"
-          width="124%"
-          height="124%"
-          colorInterpolationFilters="sRGB"
-        >
-          <feTurbulence
-            type="fractalNoise"
-            baseFrequency="0.42"
-            numOctaves="2"
-            seed="13"
-            result="noise"
-          />
-          <feDisplacementMap
-            in="SourceGraphic"
-            in2="noise"
-            scale="1.05"
-            xChannelSelector="R"
-            yChannelSelector="G"
-          />
-        </filter>
       </defs>
     </svg>
   );
@@ -945,235 +920,65 @@ const WIND_LEAVES = [
 ] as const;
 
 /**
- * 「和 Mango 聊聊」专属动态场景（零实时噪点滤镜，纯 GPU 合成高帧率）：
- * 1. 柔缓手绘微风弧线 + 随风旋落的手绘叶子（日间清新绿叶，夜间发光金黄叶）
- * 2. 贴着按钮底边坐稳等待的官方形象动态狗猫（背后柔影消除漂浮感，还原尖猫耳/大垂狗耳比例与鼻侧黑色胡须）
+ * 「和 Mango 聊聊」专属风吹落叶动态场景（零实时噪点滤镜，纯 GPU 合成高帧率）：
+ * 柔缓手绘微风弧线 + 随风旋落的手绘叶子（日间清新绿叶，夜间发光金黄叶）。
  */
 export function CrayonWindLeafScene() {
   return (
-    <>
-      <span className="d1-wind-scene" aria-hidden="true">
-        {/* 两条轻柔手绘风痕弧线（纯矢量描边，免逐帧滤镜重算） */}
-        <svg
-          className="d1-wind-streams"
-          viewBox="0 0 360 104"
-          preserveAspectRatio="none"
-        >
-          <path
-            className="d1-wind-arc is-a"
-            d="M-12,34 C58,20 124,44 196,28 C236,19 266,26 286,32"
-            fill="none"
-            strokeWidth="2.1"
-            strokeLinecap="round"
-          />
-          <path
-            className="d1-wind-arc is-b"
-            d="M16,74 C88,60 148,84 220,66 C248,59 272,62 292,68"
-            fill="none"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-          />
-        </svg>
-
-        {/* 随风轻飘翻卷的手绘叶子（纯 GPU transform 合成，零实时滤镜开销） */}
-        <span className="d1-wind-leaves">
-          {WIND_LEAVES.map((leaf, idx) => (
-            <svg
-              key={idx}
-              className={`d1-wind-leaf${leaf.alt ? " is-alt" : ""}`}
-              viewBox="0 0 24 18"
-              style={{
-                top: `${leaf.top}%`,
-                width: `${leaf.size}px`,
-                height: `${Math.round(leaf.size * 0.78)}px`,
-                animationDuration: `${leaf.dur}s`,
-                animationDelay: `${leaf.delay}s`,
-                ["--d1-leaf-rot" as string]: `${leaf.rot}deg`,
-                ["--d1-leaf-sway" as string]: `${leaf.sway}px`,
-              }}
-            >
-              <path
-                className="d1-wind-leaf-body"
-                d="M2,11.2 C4.8,3.2 13.8,1.2 22,4.2 C19.2,12.8 10.8,16.8 2,11.2 Z"
-              />
-              <path
-                className="d1-wind-leaf-vein"
-                d="M3.5,10.5 C9,8.5 14.5,6.8 19.5,5.2"
-                fill="none"
-                strokeWidth="1.35"
-                strokeLinecap="round"
-              />
-            </svg>
-          ))}
-        </span>
-      </span>
-
-      {/* 贴着按钮底边坐稳等待的官方形象手绘动态狗猫（背后柔影落地、双耳比例与鼻侧黑色胡须对齐官方设定） */}
+    <span className="d1-wind-scene" aria-hidden="true">
+      {/* 两条舒展全幅的轻柔手绘风痕弧线 */}
       <svg
-        className="d1-mango-lean-svg"
-        viewBox="0 0 132 104"
-        preserveAspectRatio="xMaxYMax meet"
-        aria-hidden="true"
+        className="d1-wind-streams"
+        viewBox="0 0 360 104"
+        preserveAspectRatio="none"
       >
-        <defs>
-          <linearGradient
-            id="d1-mango-fur-day"
-            x1="0%"
-            y1="15%"
-            x2="100%"
-            y2="85%"
-          >
-            <stop offset="0%" stopColor="#fffef9" />
-            <stop offset="76%" stopColor="#faf6ec" />
-            <stop offset="100%" stopColor="#eee9dc" />
-          </linearGradient>
-          <linearGradient
-            id="d1-mango-fur-night"
-            x1="0%"
-            y1="15%"
-            x2="100%"
-            y2="85%"
-          >
-            <stop offset="0%" stopColor="#f6f2e6" />
-            <stop offset="72%" stopColor="#e6eaf0" />
-            <stop offset="100%" stopColor="#cfd8e4" />
-          </linearGradient>
-          <radialGradient
-            id="d1-mango-back-shadow-day"
-            cx="45%"
-            cy="68%"
-            r="58%"
-          >
-            <stop offset="0%" stopColor="#35523e" stopOpacity="0.16" />
-            <stop offset="56%" stopColor="#35523e" stopOpacity="0.07" />
-            <stop offset="100%" stopColor="#35523e" stopOpacity="0" />
-          </radialGradient>
-          <radialGradient
-            id="d1-mango-back-shadow-night"
-            cx="45%"
-            cy="68%"
-            r="58%"
-          >
-            <stop offset="0%" stopColor="#05080d" stopOpacity="0.48" />
-            <stop offset="58%" stopColor="#05080d" stopOpacity="0.2" />
-            <stop offset="100%" stopColor="#05080d" stopOpacity="0" />
-          </radialGradient>
-        </defs>
-
-        {/* 画在身后的柔和靠坐投影（落在角色后背与右后侧，紧贴按钮底边，消除漂浮感） */}
-        <ellipse
-          className="d1-mango-back-shadow"
-          cx="94"
-          cy="86"
-          rx="32"
-          ry="21"
+        <path
+          className="d1-wind-arc is-a"
+          d="M-12,34 C68,18 148,46 232,26 C278,15 318,24 352,32"
+          fill="none"
+          strokeWidth="2.1"
+          strokeLinecap="round"
         />
-
-        <g className="d1-mango-lean-body-wrap">
-          {/* 右侧臀后探出的饱满小尾巴（贴近底边轻柔摇摆） */}
-          <path
-            className="d1-mango-lean-tail is-right-tail"
-            d="M96,95.5 C107.5,96 113.5,89 109.2,84.2 C105.8,80.8 100.5,85.2 97.5,90.5"
-          />
-
-          {/* 紧凑圆润的坐姿小身体（下移紧贴按钮底部边缘坐稳） */}
-          <path
-            className="d1-mango-lean-fill d1-mango-lean-ink"
-            d="M68,69.5 C64,77 64,90 69.5,97.5 L94.5,97.5 C100,90 100,77 96,69.5 Z"
-          />
-
-          {/* 向前伸出的两只圆滚滚坐姿小脚掌，底缘紧贴按钮底部边缘 (y≈102.5) */}
-          <path
-            className="d1-mango-lean-fill d1-mango-lean-ink"
-            d="M63.5,85.5 C57.2,88.8 58.2,100.2 67.2,101.4 C74.2,102 78.2,96.4 75.8,90.2 C73.8,85.4 68.2,83.8 63.5,85.5 Z"
-          />
-          <path
-            className="d1-mango-lean-fill d1-mango-lean-ink"
-            d="M81,87 C74.8,90.5 76,101.6 85.5,102.4 C93,102.8 97.6,97 95,90.8 C92.6,85.8 86.2,85 81,87 Z"
-          />
-
-          {/* 轻搭在身前小腿上方的一对圆润小短手 */}
-          <path
-            className="d1-mango-lean-fill d1-mango-lean-ink"
-            d="M64.5,75.2 C58.8,77.2 59.8,85.2 66.4,85.6 C71.2,85.8 74.2,82.2 72.4,77.8"
-          />
-          <path
-            className="d1-mango-lean-fill d1-mango-lean-ink"
-            d="M84,76.2 C78.6,78.2 79.6,86 86,86.4 C90.8,86.6 93.6,83 91.8,78.8"
-          />
-
-          {/* 标志性颈部两片小叶领巾（紧贴右颈下方，日间鼠尾草绿，夜间暖金微光） */}
-          <g className="d1-mango-lean-scarf">
-            <path
-              className="d1-mango-lean-leaf"
-              d="M90.5,69.5 C86.5,73.2 87.5,78.8 91.5,79.4 C95,78.8 95.2,73.5 93,69.5 Z"
-            />
-            <path
-              className="d1-mango-lean-leaf is-sub"
-              d="M93,69.5 C97.5,68.8 101.8,71.2 100.4,74.8 C98.6,76.8 94.6,74.5 93,71.2 Z"
-            />
-          </g>
-
-          {/* 官方比例宽面包头部（高圆润左尖猫耳 + 外扬饱满大垂狗耳 + 鼻子两侧黑色短胡须） */}
-          <g className="d1-mango-lean-head">
-            {/* 宽面包头 + 饱满高挺左猫耳 */}
-            <path
-              className="d1-mango-lean-fill d1-mango-lean-ink"
-              d="M59,39.5 L60.2,19.8 C60.5,14.8 65.4,14.2 69.2,18.6 L76.8,29.5 C84.2,28.5 92.2,28.8 99,30.2 C107.8,33.5 111.2,44.2 109.2,55.5 C107.2,65.2 98.2,70.8 84.8,71.4 C69.8,72 58.6,67.5 55.2,58.6 C52.4,51.8 54,44.2 59,39.5 Z"
-            />
-
-            {/* 左猫耳内侧标志性深色实心小三角 */}
-            <path
-              className="d1-mango-lean-solid"
-              d="M64.2,32.5 L64.8,22.2 L71.2,29.8 Z"
-            />
-
-            {/* 标志性大垂狗耳（高位外展、饱满圆润下垂至脸颊高度，随微风轻摆） */}
-            <path
-              className="d1-mango-lean-ear"
-              d="M95.5,29.8 C102.5,21.5 112.5,24 116.8,34.5 C120.2,43.2 117.5,52.8 110.2,53.2 C104.2,53.5 101.2,46.8 100.2,37.8"
-            />
-
-            {/* 竖椭圆形双眼（带温柔自然眨眼动效） */}
-            <g className="d1-mango-lean-eyes">
-              <ellipse
-                className="d1-mango-lean-solid"
-                cx="72.8"
-                cy="49.2"
-                rx="2.35"
-                ry="4.1"
-              />
-              <ellipse
-                className="d1-mango-lean-solid"
-                cx="89.4"
-                cy="48.4"
-                rx="2.35"
-                ry="4.1"
-              />
-            </g>
-
-            {/* 标志性斜椭圆形大鼻子（严格无猫嘴） */}
-            <ellipse
-              className="d1-mango-lean-solid"
-              cx="80.6"
-              cy="57"
-              rx="6.1"
-              ry="3.9"
-              transform="rotate(-21 80.6 57)"
-            />
-
-            {/* 鼻子两侧标志性黑色短毛/胡须（严格对齐官方设定） */}
-            <path
-              className="d1-mango-lean-whisker"
-              d="M60.2,56.5 L64.8,56.0 M61.0,61.4 L65.2,59.8"
-            />
-            <path
-              className="d1-mango-lean-whisker"
-              d="M96.8,53.8 L101.4,53.0 M97.0,57.8 L101.4,59.2"
-            />
-          </g>
-        </g>
+        <path
+          className="d1-wind-arc is-b"
+          d="M16,74 C96,58 172,86 254,66 C292,57 326,62 356,70"
+          fill="none"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+        />
       </svg>
-    </>
+
+      {/* 随风轻飘翻卷的手绘叶子（纯 GPU transform 合成，零实时滤镜开销） */}
+      <span className="d1-wind-leaves">
+        {WIND_LEAVES.map((leaf, idx) => (
+          <svg
+            key={idx}
+            className={`d1-wind-leaf${leaf.alt ? " is-alt" : ""}`}
+            viewBox="0 0 24 18"
+            style={{
+              top: `${leaf.top}%`,
+              width: `${leaf.size}px`,
+              height: `${Math.round(leaf.size * 0.78)}px`,
+              animationDuration: `${leaf.dur}s`,
+              animationDelay: `${leaf.delay}s`,
+              ["--d1-leaf-rot" as string]: `${leaf.rot}deg`,
+              ["--d1-leaf-sway" as string]: `${leaf.sway}px`,
+            }}
+          >
+            <path
+              className="d1-wind-leaf-body"
+              d="M2,11.2 C4.8,3.2 13.8,1.2 22,4.2 C19.2,12.8 10.8,16.8 2,11.2 Z"
+            />
+            <path
+              className="d1-wind-leaf-vein"
+              d="M3.5,10.5 C9,8.5 14.5,6.8 19.5,5.2"
+              fill="none"
+              strokeWidth="1.35"
+              strokeLinecap="round"
+            />
+          </svg>
+        ))}
+      </span>
+    </span>
   );
 }

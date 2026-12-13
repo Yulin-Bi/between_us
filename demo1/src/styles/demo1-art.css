@@ -11162,17 +11162,18 @@ button,
   color: var(--secondary);
 }
 
-/* 27.4 「和 Mango 聊聊」Right-Edge Waiting IP + Wind-Blown Leaves (Day Green / Night Golden Glow) */
+/* 27.4 「和 Mango 聊聊」Wind-Blown Leaves (Day Green / Night Golden Glow) */
 .d1-mango-banner.has-wind-leaves {
   position: relative;
   overflow: hidden;
-  min-height: 102px;
+  min-height: 86px;
   padding: 16px 18px;
 }
 
 .d1-mango-banner.has-wind-leaves .d1-fused-copy {
   position: relative;
   z-index: 3;
+  max-width: 100%;
 }
 
 :root[data-theme="dark"] .d1-mango-banner.has-wind-leaves::after {
@@ -11277,26 +11278,6 @@ button,
   stroke: rgba(186, 128, 30, 0.55);
 }
 
-/* Hand-drawn Crayon SVG Mango leaning comfortably against the right card wall */
-.d1-mango-lean-svg {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 132px;
-  height: 104px;
-  z-index: 2;
-  pointer-events: none;
-  overflow: visible;
-}
-
-.d1-mango-back-shadow {
-  fill: url(#d1-mango-back-shadow-day);
-}
-
-:root[data-theme="dark"] .d1-mango-back-shadow {
-  fill: url(#d1-mango-back-shadow-night);
-}
-
 /* Promote pre-filtered static sea wave strips to cached GPU layers */
 .d1-sea-layer {
   will-change: transform;
@@ -11305,157 +11286,6 @@ button,
 
 .d1-wind-leaf {
   will-change: transform, opacity;
-}
-
-.d1-mango-lean-shadow {
-  fill: rgba(46, 72, 54, 0.1);
-}
-
-.d1-mango-lean-wall-shadow {
-  fill: rgba(46, 72, 54, 0.08);
-}
-
-:root[data-theme="dark"] .d1-mango-lean-shadow {
-  fill: rgba(6, 10, 16, 0.42);
-}
-
-:root[data-theme="dark"] .d1-mango-lean-wall-shadow {
-  fill: rgba(6, 10, 16, 0.34);
-}
-
-.d1-mango-lean-fill {
-  fill: url(#d1-mango-fur-day);
-}
-
-.d1-mango-lean-ink {
-  stroke: #2c352e;
-  stroke-width: 2.55;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.d1-mango-lean-solid {
-  fill: #2c352e;
-}
-
-.d1-mango-lean-ear {
-  fill: url(#d1-mango-fur-day);
-  stroke: #2c352e;
-  stroke-width: 2.55;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  transform-box: fill-box;
-  transform-origin: 18% 12%;
-  animation: d1-mango-ear-breeze 4.4s ease-in-out infinite;
-}
-
-.d1-mango-lean-whisker {
-  fill: none;
-  stroke: #2c352e;
-  stroke-width: 2.15;
-  stroke-linecap: round;
-}
-
-.d1-mango-lean-blush {
-  fill: rgba(238, 152, 138, 0.44);
-}
-
-.d1-mango-lean-blush-stroke {
-  fill: none;
-  stroke: #ea9c8a;
-  stroke-width: 1.9;
-  stroke-linecap: round;
-  opacity: 0.78;
-}
-
-:root[data-theme="dark"] .d1-mango-lean-blush-stroke {
-  stroke: #f2a896;
-  opacity: 0.68;
-}
-
-.d1-mango-lean-tail {
-  fill: url(#d1-mango-fur-day);
-  stroke: #2c352e;
-  stroke-width: 2.45;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  transform-box: fill-box;
-  transform-origin: 92% 72%;
-  animation: d1-mango-tail-wag 3.2s ease-in-out infinite;
-}
-
-.d1-mango-lean-tail.is-right-tail {
-  transform-origin: 12% 74%;
-}
-
-.d1-mango-lean-body-wrap {
-  transform-box: fill-box;
-  transform-origin: 82% 100%;
-  animation: d1-mango-lean-breathe 5.2s ease-in-out infinite;
-}
-
-.d1-mango-lean-head {
-  transform-box: fill-box;
-  transform-origin: 58% 82%;
-  animation: d1-mango-head-nod 6.2s ease-in-out infinite;
-}
-
-.d1-mango-lean-eyes {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: d1-mango-blink 5.6s ease-in-out infinite;
-}
-
-.d1-mango-lean-scarf {
-  transform-box: fill-box;
-  transform-origin: 34% 10%;
-  animation: d1-mango-scarf-flutter 3.8s ease-in-out infinite;
-}
-
-.d1-mango-lean-leaf {
-  fill: #8bb98f;
-  stroke: #2c352e;
-  stroke-width: 2.2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.d1-mango-lean-leaf.is-sub {
-  fill: #a2ca9f;
-}
-
-/* Night Mode: moonlit ivory fur bathed in golden leaf glow + luminous golden neck leaves */
-:root[data-theme="dark"] .d1-mango-lean-svg {
-  filter: drop-shadow(-4px 0 12px rgba(255, 222, 132, 0.18));
-}
-
-:root[data-theme="dark"] .d1-mango-lean-fill,
-:root[data-theme="dark"] .d1-mango-lean-ear,
-:root[data-theme="dark"] .d1-mango-lean-tail {
-  fill: url(#d1-mango-fur-night);
-  stroke: #222a35;
-}
-
-:root[data-theme="dark"] .d1-mango-lean-solid {
-  fill: #222a35;
-}
-
-:root[data-theme="dark"] .d1-mango-lean-whisker {
-  stroke: #222a35;
-}
-
-:root[data-theme="dark"] .d1-mango-lean-blush {
-  fill: rgba(246, 174, 146, 0.36);
-}
-
-:root[data-theme="dark"] .d1-mango-lean-leaf {
-  fill: #ffe080;
-  stroke: #3b3016;
-  filter: drop-shadow(0 0 5px rgba(255, 214, 98, 0.65));
-}
-
-:root[data-theme="dark"] .d1-mango-lean-leaf.is-sub {
-  fill: #ffd060;
 }
 
 @keyframes d1-wind-flow {
@@ -11492,95 +11322,15 @@ button,
     opacity: 0.72;
   }
   100% {
-    transform: translate3d(345px, calc(var(--d1-leaf-sway, 10px) * -0.5), 0)
+    transform: translate3d(365px, calc(var(--d1-leaf-sway, 10px) * -0.5), 0)
       rotate(calc(var(--d1-leaf-rot, 0deg) + 190deg)) scale(0.82);
     opacity: 0;
   }
 }
 
-@keyframes d1-mango-lean-breathe {
-  0%,
-  100% {
-    transform: translateY(0) scaleY(1);
-  }
-  50% {
-    transform: translateY(-1.5px) scaleY(1.014);
-  }
-}
-
-@keyframes d1-mango-head-nod {
-  0%,
-  100% {
-    transform: rotate(0deg);
-  }
-  45% {
-    transform: rotate(-2.2deg);
-  }
-  75% {
-    transform: rotate(1.2deg);
-  }
-}
-
-@keyframes d1-mango-ear-breeze {
-  0%,
-  100% {
-    transform: rotate(0deg);
-  }
-  38% {
-    transform: rotate(-4.5deg);
-  }
-  66% {
-    transform: rotate(1.5deg);
-  }
-}
-
-@keyframes d1-mango-tail-wag {
-  0%,
-  100% {
-    transform: rotate(0deg);
-  }
-  35% {
-    transform: rotate(-10deg);
-  }
-  70% {
-    transform: rotate(5deg);
-  }
-}
-
-@keyframes d1-mango-scarf-flutter {
-  0%,
-  100% {
-    transform: rotate(0deg);
-  }
-  42% {
-    transform: rotate(5.5deg);
-  }
-  76% {
-    transform: rotate(-2deg);
-  }
-}
-
-@keyframes d1-mango-blink {
-  0%,
-  88%,
-  94%,
-  100% {
-    transform: scaleY(1);
-  }
-  91% {
-    transform: scaleY(0.14);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .d1-wind-arc,
-  .d1-wind-leaf,
-  .d1-mango-lean-body-wrap,
-  .d1-mango-lean-head,
-  .d1-mango-lean-ear,
-  .d1-mango-lean-tail,
-  .d1-mango-lean-scarf,
-  .d1-mango-lean-eyes {
+  .d1-wind-leaf {
     animation: none !important;
   }
 }

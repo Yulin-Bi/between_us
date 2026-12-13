@@ -43,7 +43,7 @@
           }
           document.documentElement.dataset.theme = t;
           var m = document.querySelector('meta[name="theme-color"]');
-          if (m) m.setAttribute("content", t === "dark" ? "#1e2925" : "#f8f7f2");
+          if (m) m.setAttribute("content", t === "dark" ? "#11161f" : "#f8f7f2");
         } catch (e) {}
       })();
     </script>
@@ -56,8 +56,8 @@
       }
       html[data-theme="dark"],
       html[data-theme="dark"] body {
-        background: #1e2925;
-        color: #e8ece8;
+        background: #11161f;
+        color: #edf1f8;
       }
       .app-boot-splash {
         min-height: 100dvh;
@@ -79,7 +79,7 @@
         animation: app-boot-pulse 1.3s ease-in-out infinite;
       }
       html[data-theme="dark"] .app-boot-dot {
-        background: #7bc4a4;
+        background: #7eb5e6;
       }
       .app-boot-title {
         font-size: 18px;

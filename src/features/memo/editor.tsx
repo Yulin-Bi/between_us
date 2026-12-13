@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Link,
   useNavigate,
@@ -11,9 +12,36 @@ import {
   type PersonalItem,
 } from "./service";
 import { Button } from "../../components/ui/button";
-import { PageIntro } from "../../components/page-primitives";
+import { Icon } from "../../components/ui/icons";
 import { recordLength, RECORD_LIMIT } from "../../lib/record-content";
 import { Loading } from "../../components/ui/loading";
+import { CalendarSheet } from "../../components/calendar-picker";
+import { dayKey } from "../reviews/dates";
+
+function formatShortDueLabel(day: string, today: string) {
+  if (day === today) return "今天";
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!m) return day;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const tm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(today);
+  if (tm) {
+    const targetDate = new Date(y, mo - 1, d);
+    const todayDate = new Date(
+      Number(tm[1]),
+      Number(tm[2]) - 1,
+      Number(tm[3]),
+    );
+    const diff = Math.round(
+      (targetDate.getTime() - todayDate.getTime()) / 86_400_000,
+    );
+    if (diff === 1) return "明天";
+    if (diff === -1) return "昨天";
+  }
+  return `${mo}月${d}日`;
+}
+
 export function MemoEditor() {
   const { itemId } = useParams();
   const item = usePersonalItem(itemId);
@@ -29,6 +57,7 @@ export function MemoEditor() {
     );
   return <MemoForm key={itemId ?? "new"} item={item.data ?? undefined} />;
 }
+
 function MemoForm({ item }: { item?: PersonalItem }) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
@@ -42,17 +71,50 @@ function MemoForm({ item }: { item?: PersonalItem }) {
   const [expectedUpdatedAt] = useState(item?.updated_at);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const today = dayKey(new Date());
+  const [calOpen, setCalOpen] = useState(false);
+  const [calMonth, setCalMonth] = useState(() => (due || today).slice(0, 7));
+
+  useEffect(() => {
+    if (!calOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setCalOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [calOpen]);
+
+  const overLimit = recordLength(content) > RECORD_LIMIT;
+
   return (
     <div className="personal-hub memo-editor-page">
-      <PageIntro
-        kicker="JUST FOR ME"
-        title={item ? "修改记录" : "新建记录"}
-        description=""
-        to="/memo"
-        back="个人备忘"
-      />
+      <div className="prototype-top">
+        <Link className="back" to="/memo">
+          <Icon name="back" size={17} /> 个人备忘
+        </Link>
+      </div>
+      <h1 className="d1-agreements-title">{item ? "修改记录" : "新建记录"}</h1>
+
+      <div
+        className="segmented d1-editor-segment"
+        role="group"
+        aria-label="选择记录类型"
+      >
+        {(["todo", "memo"] as const).map((value) => (
+          <button
+            key={value}
+            type="button"
+            disabled={busy}
+            aria-pressed={kind === value}
+            onClick={() => setKind(value)}
+          >
+            {value === "todo" ? "待办" : "随记"}
+          </button>
+        ))}
+      </div>
+
       <form
-        className="form"
+        className="d1-journal-composer d1-memo-composer"
         onSubmit={async (e) => {
           e.preventDefault();
           setBusy(true);
@@ -75,57 +137,149 @@ function MemoForm({ item }: { item?: PersonalItem }) {
           }
         }}
       >
-        <fieldset className="type-picker">
-          <legend>类型</legend>
-          <div className="segmented">
-            {(["todo", "memo"] as const).map((value) => (
-              <button
-                key={value}
-                type="button"
-                disabled={busy}
-                aria-pressed={kind === value}
-                onClick={() => setKind(value)}
-              >
-                {value === "todo" ? "待办" : "随记"}
-              </button>
-            ))}
-          </div>
-        </fieldset>
-        <label>
-          记录内容
+        <label className="d1-journal-field">
+          <span className="sr-only">个人记录内容</span>
           <textarea
+            id="memo-content-input"
             aria-label="个人记录内容"
-            required
             aria-describedby="memo-length"
+            required
+            rows={4}
             value={content}
             disabled={busy}
             onChange={(e) => setContent(e.target.value)}
-            placeholder="例如：周五记得买洗衣液"
+            placeholder={
+              kind === "todo"
+                ? "记一件准备要做的事……"
+                : "记下此刻想留住的事或念头……"
+            }
           />
         </label>
-        <small id="memo-length" role="status">
-          {recordLength(content)} / {RECORD_LIMIT} 字
-          {recordLength(content) > RECORD_LIMIT && " · 原文已保留，请精简到 520 字后保存。"}
-        </small>
-        {kind === "todo" ? (
-          <label>
-            计划日期（可选）
-            <input
-              type="date"
-              value={due}
-              disabled={busy}
-              onChange={(e) => setDue(e.target.value)}
-            />
-          </label>
-        ) : (
-          <></>
-        )}
+        <div className="d1-journal-bar">
+          <div className="d1-journal-bar-left">
+            {kind === "todo" && (
+              <span className={`d1-date-chip-wrap${due ? " has-date" : ""}`}>
+                <button
+                  type="button"
+                  className="d1-date-chip"
+                  disabled={busy}
+                  aria-label={
+                    due
+                      ? `计划日期：${formatShortDueLabel(due, today)}，点击修改`
+                      : "选择计划日期"
+                  }
+                  aria-haspopup="dialog"
+                  aria-expanded={calOpen}
+                  onClick={() => {
+                    setCalMonth((due || today).slice(0, 7));
+                    setCalOpen(true);
+                  }}
+                >
+                  <Icon name="calendar" size={16} />
+                  <span>
+                    {due ? formatShortDueLabel(due, today) : "选择日期"}
+                  </span>
+                </button>
+                {due && !busy && (
+                  <button
+                    type="button"
+                    className="d1-date-chip-clear"
+                    aria-label="清除日期"
+                    title="清除日期"
+                    onClick={() => setDue("")}
+                  >
+                    ×
+                  </button>
+                )}
+              </span>
+            )}
+            <small
+              id="memo-length"
+              role="status"
+              className={
+                overLimit ? "d1-journal-count is-over" : "d1-journal-count"
+              }
+            >
+              {recordLength(content)} / {RECORD_LIMIT}
+            </small>
+          </div>
+          <div className="d1-journal-bar-right">
+            <Button
+              className="d1-journal-save"
+              disabled={busy || !content.trim() || overLimit}
+            >
+              {busy ? "保存中…" : item ? "保存修改" : "保存"}
+            </Button>
+          </div>
+        </div>
         {error && <p role="alert">{error}</p>}
-        <Button disabled={busy || recordLength(content) > RECORD_LIMIT}>
-          {busy ? "正在保存…" : item ? "保存修改" : "保存记录"}
-        </Button>
-
       </form>
+
+      {calOpen &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="calendar-modal-backdrop"
+            role="presentation"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setCalOpen(false);
+            }}
+          >
+            <div
+              className="calendar-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-label="选择计划日期"
+            >
+              <header className="calendar-modal-head">
+                <h3>选择日期</h3>
+                <div className="calendar-modal-actions">
+                  <button
+                    type="button"
+                    className="text-action"
+                    onClick={() => {
+                      setDue(today);
+                      setCalOpen(false);
+                    }}
+                  >
+                    今天
+                  </button>
+                  {due && (
+                    <button
+                      type="button"
+                      className="text-action"
+                      onClick={() => {
+                        setDue("");
+                        setCalOpen(false);
+                      }}
+                    >
+                      清除
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="calendar-modal-close"
+                    aria-label="关闭日历"
+                    onClick={() => setCalOpen(false)}
+                  >
+                    ×
+                  </button>
+                </div>
+              </header>
+              <CalendarSheet
+                month={calMonth}
+                selected={due || undefined}
+                today={today}
+                onMonthChange={setCalMonth}
+                onSelect={(day) => {
+                  setDue(day);
+                  setCalOpen(false);
+                }}
+              />
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

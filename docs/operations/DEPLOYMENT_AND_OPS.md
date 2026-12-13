@@ -1,6 +1,6 @@
 # 知间 · 生产部署、域名与运维配置
 
-更新：2026-12-11。记录当前香港轻量服务器（`zhijianapp.online`）的全部基础设施配置、网络调优、CDN 接入与日常发版命令。
+更新：2026-12-13。记录当前香港轻量服务器（`zhijianapp.online`）的全部基础设施配置、网络调优、CDN 接入与日常发版命令。
 
 > 安全约定：本文档不存放任何明文密码、API Key、SMTP 授权码或数据库口令；所有敏感配置仅位于服务器 `.env` 与本机 `.env.local`。
 
@@ -86,7 +86,7 @@
 ## 5. 数据库自动备份
 
 - 备份脚本：[infra/supabase-selfhost/scripts/backup-db.sh](../../infra/supabase-selfhost/scripts/backup-db.sh)
-- 定时任务：服务器 `crontab` 每日 **北京时间 03:30** 自动执行逻辑备份（`pg_dump` gzip 压缩），默认保留 **14 天**。
+- 定时任务：服务器 `crontab` 每日 **北京时间 03:30** 自动执行逻辑备份（PostgreSQL custom archive，先经 `pg_restore --file=/dev/null` 校验通过后再落盘），本地仅保留 **最新 1 份已校验归档**，自动清理历史旧备份避免磁盘无限增长。
 - 手动立即备份：
 
 ```bash
@@ -159,7 +159,7 @@ ssh zhijian-hk "cd ~/zhijian/agent-server && docker compose -f docker-compose.pr
 
 发版记录使用同一 Git 提交号关联 Web 发布编号、Agent 实际运行的镜像 ID 和数据库已执行的迁移版本。可用 `ssh zhijian-hk "docker inspect --format '{{.Image}}' zhijian-agent-server"` 查看运行镜像。数据库变更记录本次已应用的 [迁移文件](../../supabase/migrations)。
 
-本批 Web 发版前先应用迁移 `202612110077_stable_history_and_agreements.sql` 并执行 `NOTIFY pgrst, 'reload schema'`。香港 Agent 的 `agent-server/.env` 设 `LLM_MODEL=deepseek-flash`（后端对 `deepseek-flash` 自动附带 `thinking={"type":"disabled"}` 以保持 `openjiuwen==0.1.22` 的对话/工具调用协议），若同步更新了锁定摘要的 Caddy 镜像，可执行 `docker compose -f docker-compose.prod.yml up -d --build` 一并更新。后台记忆提炼按北京时间 00:30–08:30 调度，供应商按其独立计费时段结算。
+本批 Web 发版前先应用迁移 `202612130079_plaza_and_drift_sea.sql`（广场与回声海表结构、严格 RLS 与安全 RPC）并执行 `NOTIFY pgrst, 'reload schema'`。香港 Agent 的 `agent-server/.env` 设 `LLM_MODEL=deepseek-flash`（后端对 `deepseek-flash` 自动附带 `thinking={"type":"disabled"}` 以保持 `openjiuwen==0.1.22` 的对话/工具调用协议），若同步更新了锁定摘要的 Caddy 镜像，可执行 `docker compose -f docker-compose.prod.yml up -d --build` 一并更新。后台记忆提炼按北京时间 00:30–08:30 调度，供应商按其独立计费时段结算。
 
 前端依赖由 `npm ci` 安装，Agent 依赖由 `uv.lock` 和 `uv sync --locked` 安装。2026-12-11 使用 npm 官方源复核时，生产依赖报告 0 项，完整开发工具链报告 6 项。React Router 已在原主版本内升级。开发侧剩余项涉及 Vitest 及其 Worker 依赖，以及打包工具的归档和文件匹配依赖。CI 用 [项目工作流](../../.github/workflows/ci.yml) 跑类型、Lint、浏览器、Python 和 PostgreSQL 15 完整迁移回归。
 

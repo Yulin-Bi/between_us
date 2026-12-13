@@ -1,0 +1,639 @@
+import { useCallback, useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { z } from "zod";
+import { useApp } from "../../app/provider";
+import { requireClient } from "../../lib/api";
+import {
+  normalizeBottleMood,
+  RELEASE_WINDOW_MS,
+  todayDateKey,
+  WARM_SEALS,
+  type BottleMood,
+  type DriftBottle,
+  type DriftSeaState,
+  type PlazaComment,
+  type PlazaPost,
+  type ThrownBottle,
+  type WarmSeal,
+} from "./data";
+
+const warmSealSchema = z.enum(["拍拍肩", "抱抱你", "送片星光"]);
+
+const commentSchema = z.object({
+  id: z.string(),
+  authorId: z.string(),
+  authorName: z.string(),
+  authorAvatar: z.number(),
+  anonymous: z.boolean().optional(),
+  body: z.string(),
+  createdAt: z.number(),
+});
+
+const postSchema = z.object({
+  id: z.string(),
+  authorId: z.string(),
+  authorName: z.string(),
+  authorAvatar: z.number(),
+  anonymous: z.boolean().optional(),
+  body: z.string(),
+  createdAt: z.number(),
+  likes: z.number(),
+  likedByMe: z.boolean(),
+  comments: z.array(commentSchema),
+});
+
+const driftBottleSchema = z.object({
+  id: z.string(),
+  mood: z.string().transform(normalizeBottleMood),
+  body: z.string(),
+  createdAt: z.number(),
+  pickedAt: z.number().nullable().optional(),
+  deadlineAt: z.number().nullable().optional(),
+  replySeal: warmSealSchema.nullable().optional(),
+  replyBody: z.string().nullable().optional(),
+  repliedAt: z.number().nullable().optional(),
+  status: z.enum(["floating", "pending", "replied", "expired"]),
+  alias: z.string(),
+});
+
+const thrownBottleSchema = z.object({
+  id: z.string(),
+  mood: z.string().transform(normalizeBottleMood),
+  body: z.string(),
+  createdAt: z.number(),
+  echoReply: z
+    .object({
+      seal: warmSealSchema.nullable().optional(),
+      body: z.string(),
+      repliedAt: z.number(),
+      alias: z.string(),
+      unread: z.boolean().optional(),
+    })
+    .nullable()
+    .optional(),
+});
+
+const driftStateSchema = z.object({
+  activeBottle: driftBottleSchema.nullable(),
+  pickedHistory: z.array(driftBottleSchema),
+  thrownBottles: z.array(thrownBottleSchema),
+  poolCount: z.number().default(0),
+  lastPickDate: z.string().nullable(),
+  todayKey: z.string(),
+  cooldownUntil: z.number().nullable(),
+});
+
+function toBottle(raw: z.infer<typeof driftBottleSchema>): DriftBottle {
+  return {
+    id: raw.id,
+    mood: raw.mood,
+    body: raw.body,
+    createdAt: raw.createdAt,
+    pickedAt: raw.pickedAt ?? undefined,
+    deadlineAt: raw.deadlineAt ?? undefined,
+    replySeal: raw.replySeal ?? undefined,
+    replyBody: raw.replyBody ?? undefined,
+    repliedAt: raw.repliedAt ?? undefined,
+    status: raw.status,
+    alias: raw.alias,
+  };
+}
+
+function toThrown(raw: z.infer<typeof thrownBottleSchema>): ThrownBottle {
+  return {
+    id: raw.id,
+    mood: raw.mood,
+    body: raw.body,
+    createdAt: raw.createdAt,
+    echoReply: raw.echoReply
+      ? {
+          seal: raw.echoReply.seal ?? undefined,
+          body: raw.echoReply.body,
+          repliedAt: raw.echoReply.repliedAt,
+          alias: raw.echoReply.alias,
+          unread: raw.echoReply.unread,
+        }
+      : undefined,
+  };
+}
+
+function friendlyPlazaError(err: unknown, fallback: string): string {
+  const msg =
+    typeof err === "object" && err && "message" in err
+      ? String((err as { message?: unknown }).message ?? "")
+      : String(err ?? "");
+  if (msg.includes("COOLDOWN_ACTIVE"))
+    return "冷静期内暂时不能捞瓶或扔瓶，请等待冷静期结束。";
+  if (msg.includes("DAILY_PICK_LIMIT"))
+    return "今天的捞瓶机会已经用完啦，明天再来海边看看吧。";
+  if (msg.includes("PENDING_BOTTLE_EXISTS"))
+    return "还有一只待回应的漂流瓶，先给它写一句回音吧。";
+  if (msg.includes("SEA_EMPTY"))
+    return "此刻海面上暂时没有其他旅人的漂流瓶，先匿名扔一只出去吧。";
+  if (msg.includes("RELEASE_WINDOW_CLOSED"))
+    return "已超过 5 分钟缓冲期，请给这只瓶子写一句回音吧。";
+  if (msg.includes("BOTTLE_EXPIRED"))
+    return "这只漂流瓶已超过 24 小时回应时限，已进入 3 天冷静期。";
+  if (msg.includes("BOTTLE_NOT_PENDING"))
+    return "这只漂流瓶当前不在待回应状态，页面已刷新。";
+  if (msg.includes("INVALID_POST_BODY")) return "发言内容需在 1–800 字之间。";
+  if (msg.includes("INVALID_COMMENT_BODY"))
+    return "评论内容需在 1–400 字之间。";
+  if (msg.includes("INVALID_BOTTLE_BODY"))
+    return "漂流瓶内容需在 1–500 字之间。";
+  if (msg.includes("INVALID_REPLY_BODY"))
+    return "写一句回应，或先选一个暖心贴印吧。";
+  if (msg.includes("ACCOUNT_DELETING")) return "账号正在注销中，暂时无法操作。";
+  if (msg.includes("FORBIDDEN")) return "只能删除自己发布的发言。";
+  if (msg.includes("POST_NOT_FOUND")) return "这条发言已被作者删除。";
+  return fallback;
+}
+
+const EMPTY_DRIFT: DriftSeaState = {
+  activeBottle: null,
+  pickedHistory: [],
+  thrownBottles: [],
+  poolCount: 0,
+  lastPickDate: null,
+  todayKey: todayDateKey(),
+  cooldownUntil: null,
+};
+
+export function usePlaza() {
+  const { user } = useApp();
+  const qc = useQueryClient();
+  const [now, setNow] = useState(() => Date.now());
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const postsKey = ["plaza-posts", user];
+  const driftKey = ["drift-state", user];
+
+  const postsQuery = useQuery({
+    queryKey: postsKey,
+    enabled: !!user,
+    staleTime: 30_000,
+    queryFn: async (): Promise<PlazaPost[]> => {
+      const { data, error } = await requireClient().rpc("plaza_list_posts", {
+        p_limit: 60,
+        p_only_mine: false,
+      });
+      if (error) throw Error(friendlyPlazaError(error, "广场发言读取失败。"));
+      return z.array(postSchema).parse(data ?? []);
+    },
+  });
+
+  const driftQuery = useQuery({
+    queryKey: driftKey,
+    enabled: !!user,
+    staleTime: 30_000,
+    queryFn: async (): Promise<DriftSeaState> => {
+      const { data, error } = await requireClient().rpc("drift_get_state");
+      if (error) throw Error(friendlyPlazaError(error, "回声海状态读取失败。"));
+      const parsed = driftStateSchema.parse(data);
+      return {
+        activeBottle: parsed.activeBottle ? toBottle(parsed.activeBottle) : null,
+        pickedHistory: parsed.pickedHistory.map(toBottle),
+        thrownBottles: parsed.thrownBottles.map(toThrown),
+        poolCount: parsed.poolCount,
+        lastPickDate: parsed.lastPickDate,
+        todayKey: parsed.todayKey,
+        cooldownUntil: parsed.cooldownUntil,
+      };
+    },
+  });
+
+  const posts = postsQuery.data ?? [];
+  const drift = driftQuery.data ?? EMPTY_DRIFT;
+
+  const isCoolingDown =
+    drift.cooldownUntil !== null && now < drift.cooldownUntil;
+  const cooldownRemainingMs = isCoolingDown
+    ? Math.max(0, (drift.cooldownUntil ?? 0) - now)
+    : 0;
+  const hasPendingReply =
+    drift.activeBottle !== null && (drift.activeBottle.deadlineAt ?? 0) > now;
+  const pendingRemainingMs = hasPendingReply
+    ? Math.max(0, (drift.activeBottle?.deadlineAt ?? 0) - now)
+    : 0;
+  const releaseRemainingMs =
+    hasPendingReply && drift.activeBottle?.pickedAt
+      ? Math.max(0, drift.activeBottle.pickedAt + RELEASE_WINDOW_MS - now)
+      : 0;
+  const canReleaseActive = releaseRemainingMs > 0;
+  const pickedToday = drift.lastPickDate === (drift.todayKey || todayDateKey(now));
+  const canPickToday = !isCoolingDown && !hasPendingReply && !pickedToday;
+  const canThrow = !isCoolingDown;
+
+  const unreadEchoBottles = drift.thrownBottles.filter(
+    (b) => b.echoReply && b.echoReply.unread,
+  );
+
+  // 当倒计时自然跨过截止线时，向后端刷新一次真实状态
+  useEffect(() => {
+    if (
+      drift.activeBottle?.deadlineAt &&
+      now > drift.activeBottle.deadlineAt
+    ) {
+      void qc.invalidateQueries({ queryKey: ["drift-state", user] });
+    }
+  }, [now, drift.activeBottle?.deadlineAt, qc, user]);
+
+  const createPost = useCallback(
+    async (input: {
+      body: string;
+      anonymous?: boolean;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      const text = input.body.trim();
+      if (!text) return { ok: false, error: "先写点什么再发布吧。" };
+      setBusy(true);
+      try {
+        const { data, error } = await requireClient().rpc("plaza_create_post", {
+          p_body: text,
+          p_anonymous: !!input.anonymous,
+        });
+        if (error) {
+          return {
+            ok: false,
+            error: friendlyPlazaError(error, "发布失败，请稍后重试。"),
+          };
+        }
+        const created = postSchema.parse(data);
+        qc.setQueryData<PlazaPost[]>(["plaza-posts", user], (prev) => [
+          created,
+          ...(prev ?? []),
+        ]);
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: friendlyPlazaError(err, "发布失败，请稍后重试。"),
+        };
+      } finally {
+        setBusy(false);
+      }
+    },
+    [qc, user],
+  );
+
+  const deletePost = useCallback(
+    async (postId: string): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const { error } = await requireClient().rpc("plaza_delete_post", {
+          p_post_id: postId,
+        });
+        if (error) {
+          return {
+            ok: false,
+            error: friendlyPlazaError(error, "删除失败，请稍后重试。"),
+          };
+        }
+        qc.setQueryData<PlazaPost[]>(["plaza-posts", user], (prev) =>
+          (prev ?? []).filter((p) => p.id !== postId),
+        );
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: friendlyPlazaError(err, "删除失败，请稍后重试。"),
+        };
+      }
+    },
+    [qc, user],
+  );
+
+  const hidePost = useCallback(
+    async (postId: string): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const { error } = await requireClient().rpc("plaza_hide_post", {
+          p_post_id: postId,
+        });
+        if (error) {
+          return {
+            ok: false,
+            error: friendlyPlazaError(error, "操作失败，请稍后重试。"),
+          };
+        }
+        qc.setQueryData<PlazaPost[]>(["plaza-posts", user], (prev) =>
+          (prev ?? []).filter((p) => p.id !== postId),
+        );
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: friendlyPlazaError(err, "操作失败，请稍后重试。"),
+        };
+      }
+    },
+    [qc, user],
+  );
+
+  const toggleLike = useCallback(
+    async (postId: string): Promise<void> => {
+      // 乐观更新点赞反馈
+      qc.setQueryData<PlazaPost[]>(["plaza-posts", user], (prev) =>
+        (prev ?? []).map((p) => {
+          if (p.id !== postId) return p;
+          const nextLiked = !p.likedByMe;
+          return {
+            ...p,
+            likedByMe: nextLiked,
+            likes: Math.max(0, p.likes + (nextLiked ? 1 : -1)),
+          };
+        }),
+      );
+      const { data, error } = await requireClient().rpc("plaza_toggle_like", {
+        p_post_id: postId,
+      });
+      if (error) {
+        void qc.invalidateQueries({ queryKey: ["plaza-posts", user] });
+        return;
+      }
+      const res = z
+        .object({ likedByMe: z.boolean(), likes: z.number() })
+        .safeParse(data);
+      if (res.success) {
+        qc.setQueryData<PlazaPost[]>(["plaza-posts", user], (prev) =>
+          (prev ?? []).map((p) =>
+            p.id === postId
+              ? { ...p, likedByMe: res.data.likedByMe, likes: res.data.likes }
+              : p,
+          ),
+        );
+      }
+    },
+    [qc, user],
+  );
+
+  const addComment = useCallback(
+    async (
+      postId: string,
+      input: { body: string; anonymous?: boolean },
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const text = input.body.trim();
+      if (!text) return { ok: false, error: "先写一句评论吧。" };
+      setBusy(true);
+      try {
+        const { data, error } = await requireClient().rpc("plaza_add_comment", {
+          p_post_id: postId,
+          p_body: text,
+          p_anonymous: !!input.anonymous,
+        });
+        if (error) {
+          return {
+            ok: false,
+            error: friendlyPlazaError(error, "评论发送失败，请重试。"),
+          };
+        }
+        const created: PlazaComment = commentSchema.parse(data);
+        qc.setQueryData<PlazaPost[]>(["plaza-posts", user], (prev) =>
+          (prev ?? []).map((p) =>
+            p.id === postId ? { ...p, comments: [...p.comments, created] } : p,
+          ),
+        );
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: friendlyPlazaError(err, "评论发送失败，请重试。"),
+        };
+      } finally {
+        setBusy(false);
+      }
+    },
+    [qc, user],
+  );
+
+  const markEchoesRead = useCallback(async () => {
+    qc.setQueryData<DriftSeaState>(["drift-state", user], (prev) =>
+      prev
+        ? {
+            ...prev,
+            thrownBottles: prev.thrownBottles.map((b) =>
+              b.echoReply?.unread
+                ? { ...b, echoReply: { ...b.echoReply, unread: false } }
+                : b,
+            ),
+          }
+        : prev,
+    );
+    await requireClient().rpc("drift_mark_echo_read", { p_bottle_id: null });
+  }, [qc, user]);
+
+  const throwBottle = useCallback(
+    async (input: {
+      mood: BottleMood;
+      body: string;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      const text = input.body.trim();
+      if (!text) return { ok: false, error: "先写下一点此刻的心情吧。" };
+      setBusy(true);
+      try {
+        const { error } = await requireClient().rpc("drift_throw_bottle", {
+          p_mood: input.mood,
+          p_body: text,
+        });
+        if (error) {
+          await qc.invalidateQueries({ queryKey: ["drift-state", user] });
+          return {
+            ok: false,
+            error: friendlyPlazaError(error, "扔漂流瓶失败，请稍后再试。"),
+          };
+        }
+        await qc.invalidateQueries({ queryKey: ["drift-state", user] });
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: friendlyPlazaError(err, "扔漂流瓶失败，请稍后再试。"),
+        };
+      } finally {
+        setBusy(false);
+      }
+    },
+    [qc, user],
+  );
+
+  const pickBottle = useCallback(async (): Promise<{
+    ok: boolean;
+    bottle?: DriftBottle;
+    error?: string;
+  }> => {
+    setBusy(true);
+    try {
+      const { data, error } = await requireClient().rpc("drift_pick_bottle");
+      if (error) {
+        await qc.invalidateQueries({ queryKey: ["drift-state", user] });
+        return {
+          ok: false,
+          error: friendlyPlazaError(error, "捞漂流瓶失败，请稍后再试。"),
+        };
+      }
+      const picked = toBottle(driftBottleSchema.parse(data));
+      await qc.invalidateQueries({ queryKey: ["drift-state", user] });
+      return { ok: true, bottle: picked };
+    } catch (err) {
+      return {
+        ok: false,
+        error: friendlyPlazaError(err, "捞漂流瓶失败，请稍后再试。"),
+      };
+    } finally {
+      setBusy(false);
+    }
+  }, [qc, user]);
+
+  const releaseActiveBottle = useCallback(async (): Promise<{
+    ok: boolean;
+    error?: string;
+  }> => {
+    const id = drift.activeBottle?.id;
+    if (!id) return { ok: false, error: "当前没有可放回的漂流瓶。" };
+    setBusy(true);
+    try {
+      const { error } = await requireClient().rpc("drift_release_bottle", {
+        p_bottle_id: id,
+      });
+      if (error) {
+        await qc.invalidateQueries({ queryKey: ["drift-state", user] });
+        return {
+          ok: false,
+          error: friendlyPlazaError(error, "放回失败，请稍后再试。"),
+        };
+      }
+      await qc.invalidateQueries({ queryKey: ["drift-state", user] });
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: friendlyPlazaError(err, "放回失败，请稍后再试。"),
+      };
+    } finally {
+      setBusy(false);
+    }
+  }, [drift.activeBottle?.id, qc, user]);
+
+  const reportActiveBottle = useCallback(async (): Promise<{
+    ok: boolean;
+    error?: string;
+  }> => {
+    const id = drift.activeBottle?.id;
+    if (!id) return { ok: false, error: "当前没有待处理的漂流瓶。" };
+    setBusy(true);
+    try {
+      const { error } = await requireClient().rpc("drift_report_bottle", {
+        p_bottle_id: id,
+      });
+      if (error) {
+        await qc.invalidateQueries({ queryKey: ["drift-state", user] });
+        return {
+          ok: false,
+          error: friendlyPlazaError(error, "举报处理失败，请重试。"),
+        };
+      }
+      await qc.invalidateQueries({ queryKey: ["drift-state", user] });
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: friendlyPlazaError(err, "举报处理失败，请重试。"),
+      };
+    } finally {
+      setBusy(false);
+    }
+  }, [drift.activeBottle?.id, qc, user]);
+
+  const replyActiveBottle = useCallback(
+    async (input: {
+      body: string;
+      seal?: WarmSeal;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      const id = drift.activeBottle?.id;
+      if (!id) {
+        return {
+          ok: false,
+          error: "这只漂流瓶已超过 24 小时回应时限，已进入 3 天冷静期。",
+        };
+      }
+      const trimmed = input.body.trim();
+      const sealHint = input.seal
+        ? (WARM_SEALS.find((s) => s.id === input.seal)?.hint ?? input.seal)
+        : "";
+      const finalBody = trimmed || sealHint;
+      if (!finalBody) {
+        return { ok: false, error: "写一句回应，或先选一个暖心贴印吧。" };
+      }
+      setBusy(true);
+      try {
+        const { error } = await requireClient().rpc("drift_reply_bottle", {
+          p_bottle_id: id,
+          p_body: finalBody,
+          p_seal: input.seal ?? null,
+        });
+        if (error) {
+          await qc.invalidateQueries({ queryKey: ["drift-state", user] });
+          return {
+            ok: false,
+            error: friendlyPlazaError(error, "送出回音失败，请稍后重试。"),
+          };
+        }
+        await qc.invalidateQueries({ queryKey: ["drift-state", user] });
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: friendlyPlazaError(err, "送出回音失败，请稍后重试。"),
+        };
+      } finally {
+        setBusy(false);
+      }
+    },
+    [drift.activeBottle?.id, qc, user],
+  );
+
+  return {
+    state: {
+      posts,
+      activeBottle: drift.activeBottle,
+      pickedHistory: drift.pickedHistory,
+      thrownBottles: drift.thrownBottles,
+      poolCount: drift.poolCount,
+      lastPickDate: drift.lastPickDate,
+      cooldownUntil: drift.cooldownUntil,
+    },
+    loading: postsQuery.isLoading || driftQuery.isLoading,
+    postsLoading: postsQuery.isLoading,
+    driftLoading: driftQuery.isLoading,
+    error: postsQuery.error ?? driftQuery.error,
+    refresh: () => {
+      void postsQuery.refetch();
+      void driftQuery.refetch();
+    },
+    busy,
+    now,
+    isCoolingDown,
+    cooldownRemainingMs,
+    hasPendingReply,
+    pendingRemainingMs,
+    canReleaseActive,
+    releaseRemainingMs,
+    pickedToday,
+    canPickToday,
+    canThrow,
+    unreadEchoBottles,
+    markEchoesRead,
+    createPost,
+    deletePost,
+    hidePost,
+    toggleLike,
+    addComment,
+    throwBottle,
+    pickBottle,
+    releaseActiveBottle,
+    reportActiveBottle,
+    replyActiveBottle,
+  };
+}

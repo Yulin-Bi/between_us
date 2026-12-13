@@ -4,20 +4,18 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useApp } from "../../app/provider";
 import { Button } from "../../components/ui/button";
 import { Icon } from "../../components/ui/icons";
+import { Loading } from "../../components/ui/loading";
 import type { PersonalMemory } from "../../lib/memory/types";
-import { memoryProvider, usePersonalMemory } from "./service";
+import {
+  memoryProvider,
+  useArchivedMemory,
+  usePersonalMemory,
+} from "./service";
 import { PreferenceDeck } from "./preference-deck";
 import { SuppressedSources } from "./suppressed-sources";
 import { groupPortraits } from "./portrait-model";
 import { MemoryEntryCard } from "./entry-card";
-import { PageHeader } from "../../components/page-primitives";
-import { useArchivedMemory } from "./service";
 
-const memoryKickers: Record<string, string> = {
-  个人记忆: "PERSONAL MEMORY",
-  用户偏好: "PREFERENCES",
-  个人画像: "PORTRAIT",
-};
 function MemoryHeader({
   title,
   home = false,
@@ -26,24 +24,16 @@ function MemoryHeader({
   home?: boolean;
 }) {
   return (
-    <PageHeader
-      className="memory-header"
-
-      back={home ? "/settings" : "/settings/memory"}
-      backLabel={home ? "我的" : "个人记忆"}
-      kicker={memoryKickers[title]}
-      title={title}
-      introClassName="memory-intro"
-      intro={
-        home
-          ? "你主动告诉我的偏好，和日常里慢慢形成的画像。"
-          : title === "个人画像"
-            ? "从你的记录中发现，由你来确认和更正。"
-            : "用舒服的方式，让 Mango 更了解你。"
-      }
-    />
+    <header className="memory-header d1-mem-header">
+      <Link className="back" to={home ? "/settings" : "/settings/memory"}>
+        <Icon name="back" size={16} />
+        {home ? "我的" : "个人记忆"}
+      </Link>
+      <h1>{title}</h1>
+    </header>
   );
 }
+
 function QueryState({ error, retry }: { error: boolean; retry: () => void }) {
   return error ? (
     <div className="memory-error" role="alert">
@@ -53,9 +43,10 @@ function QueryState({ error, retry }: { error: boolean; retry: () => void }) {
       </Button>
     </div>
   ) : (
-    <p role="status">加载中…</p>
+    <Loading label="正在读取记忆" />
   );
 }
+
 export function PersonalMemoryPage() {
   const query = usePersonalMemory();
   const portraits =
@@ -70,7 +61,7 @@ export function PersonalMemoryPage() {
         >
           <div className="memory-overview-topline">
             <span>
-              <Icon name="pencil" size={16} />
+              <Icon name="pencil" size={18} />
               由你告诉我
             </span>
             <span>
@@ -94,7 +85,7 @@ export function PersonalMemoryPage() {
         >
           <div className="memory-overview-topline">
             <span>
-              <Icon name="agent" size={16} />
+              <Icon name="agent" size={18} />
               从日常中发现
             </span>
             <span>
@@ -111,20 +102,11 @@ export function PersonalMemoryPage() {
           </p>
         </Link>
       </div>
-      <aside className="memory-source-note">
-        <Icon name="lock" size={16} />
-        <div>
-          <strong>了解你，也尊重你的边界</strong>
-          <p>
-            个人画像只对你可见。分析哪些记录，由你在
-            <Link to="/settings/ai">分析与回顾</Link>中决定。
-          </p>
-        </div>
-      </aside>
       {query.isError && <QueryState error retry={() => void query.refetch()} />}
     </div>
   );
 }
+
 export function PreferencesPage() {
   const query = usePersonalMemory();
   const { user } = useApp();
@@ -140,6 +122,7 @@ export function PreferencesPage() {
     </div>
   );
 }
+
 function SuppressedEntries({ data }: { data: PersonalMemory }) {
   const cache = useQueryClient();
   const [busy, setBusy] = useState(false);
@@ -179,12 +162,10 @@ function SuppressedEntries({ data }: { data: PersonalMemory }) {
     </section>
   );
 }
+
 export function PortraitPage() {
   const query = usePersonalMemory();
-  const cache = useQueryClient();
   const [params, setParams] = useSearchParams();
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [actionError, setActionError] = useState("");
   const archived = params.get("archived") === "1";
   const setArchived = (value: boolean) =>
     setParams(value ? { archived: "1" } : {});
@@ -194,25 +175,6 @@ export function PortraitPage() {
       (m) => m.source_kind === "inferred",
     ) ?? [];
   const current = archived ? archiveQuery : query;
-  const handleQuickAction = async (
-    id: string,
-    action: "confirm" | "archive",
-  ) => {
-    if (busyId) return;
-    setBusyId(id);
-    setActionError("");
-    try {
-      await memoryProvider().manage(id, action);
-      await Promise.all([
-        cache.invalidateQueries({ queryKey: ["personal-memory"] }),
-        cache.invalidateQueries({ queryKey: ["archived-memory"] }),
-      ]);
-    } catch {
-      setActionError("操作失败，请稍后重试。");
-    } finally {
-      setBusyId(null);
-    }
-  };
   return (
     <div className="memory-page">
       <MemoryHeader title="个人画像" />
@@ -230,10 +192,9 @@ export function PortraitPage() {
         </p>
       ) : (
         <p className="memory-archive-note">
-          当你积累足够新动态时，Mango 会每 3 天在夜间安静整理一次，经你确认后才会记住。
+          当你积累足够新动态时，Mango 会定期安静整理一次，经你确认后才会记住。
         </p>
       )}
-      {actionError && <p role="alert">{actionError}</p>}
       {current.isPending ? (
         <QueryState error={false} retry={() => void current.refetch()} />
       ) : current.isError ? (
@@ -256,24 +217,22 @@ export function PortraitPage() {
                   item={m}
                   to={`/settings/memory/portrait/${m.id}${archived ? "?archived=1" : ""}`}
                   archived={archived}
-                  hideType
-                  busy={busyId === m.id}
-                  onQuickAction={
-                    !archived && m.confirmation_state !== "confirmed"
-                      ? (act) => void handleQuickAction(m.id, act)
-                      : undefined
-                  }
                 />
               ))}
             </section>
           ))}
         </section>
       ) : (
-        <div className="portrait-empty">
-          <span>
-            <Icon name="agent" size={32} />
-          </span>
-          <h2>{archived ? "还没有归档的画像" : "尚未形成画像"}</h2>
+        <div className="portrait-empty d1-surface-card">
+          <img
+            className="d1-empty-art"
+            src="/assets/dogcat/scenes-new/dogcat-empty-notes-light.webp"
+            alt=""
+            aria-hidden="true"
+          />
+          <h2 className="d1-editorial-title">
+            {archived ? "还没有归档的画像" : "尚未形成画像"}
+          </h2>
           <p>
             {archived
               ? "归档后，你可以在这里重新查看结论和依据。原记录或授权变化后，失效的画像会自动移除。"

@@ -1,11 +1,10 @@
 import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
-import { MangoPeek } from "../../../components/brand/dogcat";
 import { Icon } from "../../../components/ui/icons";
 
 /**
- * 吸底输入条：单行起、自动增高（上限 132px）；发送后自动收回高度。
+ * 吸底输入条（Prompt Box 风格）：单行起、自动增高（上限 132px），去掉多余插画，
  * 桌面端回车发送（中文输入法组词中的回车不触发）、Shift+回车换行；
- * 生成中发送键变为停止键；历史读取中禁用，避免意外新建会话。
+ * 生成中发送键平滑切换为停止键。
  */
 export function ChatComposer({
   value,
@@ -52,9 +51,6 @@ export function ChatComposer({
         if (!disabled) onSend(value);
       }}
     >
-      <MangoPeek
-        className={`composer-mango-peek${busy ? " is-thinking" : ""}`}
-      />
       <textarea
         ref={textareaRef}
         rows={1}
@@ -84,7 +80,7 @@ export function ChatComposer({
           aria-label="发送"
           disabled={disabled || !value.trim()}
         >
-          <Icon name="send" size={20} weight="fill" />
+          <Icon name="send" size={18} weight="fill" />
         </button>
       )}
     </form>

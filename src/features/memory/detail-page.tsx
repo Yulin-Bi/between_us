@@ -8,7 +8,8 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useConfirm } from "../../components/confirmation";
 import { Button } from "../../components/ui/button";
-import { PageHeader } from "../../components/page-primitives";
+import { Icon } from "../../components/ui/icons";
+import { Loading } from "../../components/ui/loading";
 import { requireClient } from "../../lib/api";
 import type { MemoryItem } from "../../lib/memory/types";
 import {
@@ -17,17 +18,23 @@ import {
   usePersonalMemory,
 } from "./service";
 import { useSharedMemory } from "./shared-service";
-import { memoryState, memoryTypeLabels } from "./entry-card";
+import {
+  memoryState,
+  memoryStateTone,
+  memoryTypeLabels,
+} from "./entry-card";
 import { MemorySourceRecords } from "./source-records";
 import { portraitUpdatedDate } from "./portrait-model";
+
 const sourceLabels: Record<string, string> = {
-  private_notes: "情绪流",
+  private_notes: "情绪海",
   personal_items: "个人备忘",
   profile_entries: "用户偏好",
   relationship_wish_cards: "心意卡",
   lightweight_agreements: "共同约定",
   proposals: "一起决定",
 };
+
 export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
   const { id = "", memoryId = "" } = useParams();
   const [params] = useSearchParams();
@@ -51,6 +58,7 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
   const [error, setError] = useState("");
   const [editing, setEditing] = useState(false);
   const [correction, setCorrection] = useState("");
+
   const refresh = () =>
     Promise.all(
       [
@@ -61,6 +69,7 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
         "shared-memory-overview",
       ].map((key) => cache.invalidateQueries({ queryKey: [key] })),
     );
+
   const manage = async (
     action: "confirm" | "archive" | "forget" | "replace" | "restore",
   ) => {
@@ -109,7 +118,9 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
           p_action: action,
         });
         if (r.error) throw r.error;
-      } else await memoryProvider().manage(item.id, action);
+      } else {
+        await memoryProvider().manage(item.id, action);
+      }
       if (action === "archive" || action === "forget")
         navigate(back, { replace: true });
       else if (action === "restore")
@@ -121,22 +132,35 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
       setBusy(false);
     }
   };
+
   const sources = new Map<string, number>();
   for (const source of item?.source_refs ?? [])
     sources.set(source.table, (sources.get(source.table) ?? 0) + 1);
   const paused = !shared && personal.data?.paused;
   const m = item as MemoryItem | undefined;
+  const tone = item ? memoryStateTone(item, shared, archived) : "pending";
+  const statusLabel = item
+    ? archived
+      ? "已归档"
+      : memoryState(item, shared)
+    : "";
+  const canConfirm =
+    !archived &&
+    item?.confirmation_state !== "confirmed" &&
+    !(shared && item && "confirmed_by_me" in item && item.confirmed_by_me);
+
   return (
-    <div className="memory-page memory-detail-page">
-      <PageHeader
-        className="memory-header"
-        back={back}
-        backLabel={shared ? "共同记忆" : "个人画像"}
-        kicker="MEMORY DETAIL"
-        title="记忆详情"
-      />
+    <div className="memory-page d1-mem-detail-page">
+      <header className="memory-header d1-mem-header">
+        <Link className="back" to={back}>
+          <Icon name="back" size={16} />
+          {shared ? "共同记忆" : "个人画像"}
+        </Link>
+        <h1>记忆详情</h1>
+      </header>
+
       {query.isPending ? (
-        <p role="status">加载中…</p>
+        <Loading label="正在读取记忆详情" />
       ) : query.isError ? (
         <div role="alert" className="memory-error">
           <p>暂时无法读取这条记忆。</p>
@@ -145,39 +169,56 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
           </Button>
         </div>
       ) : !item ? (
-        <div className="memory-empty-panel">
+        <div className="memory-empty-panel d1-surface-card">
           <h2>这条记忆已更新或不可用</h2>
-          <Link to={back}>返回记忆列表</Link>
+          <Link className="text-action" to={back}>
+            返回记忆列表
+          </Link>
         </div>
       ) : (
         <>
-          <section className="memory-detail-conclusion" aria-label="记忆结论">
-            <div className="memory-entry-meta">
-              <span>{shared ? "相处模式" : memoryTypeLabels[item.type]}</span>
-              <span>{archived ? "已归档" : memoryState(item, shared)}</span>
+          <section
+            className={`d1-mem-hero${shared ? " is-shared" : " is-portrait"}`}
+            aria-label="记忆结论"
+          >
+            <div className="d1-mem-hero-top">
+              <span className="d1-mem-type">
+                {shared ? "相处模式" : memoryTypeLabels[item.type]}
+              </span>
+              <span className={`d1-mem-pill is-${tone}`}>{statusLabel}</span>
             </div>
-            <p>{item.content}</p>
-            <time dateTime={item.updated_at}>
-              整理于 {portraitUpdatedDate(item.updated_at)}
-            </time>
-          </section>
-          <section className="memory-detail-sources" aria-label="记忆来源">
-            <h2>从哪些经历中发现</h2>
-            <div className="memory-source-tags">
-              {[...sources].map(([table, count]) => (
-                <span key={table}>
-                  {sourceLabels[table] ?? "获准记录"} · {count} 条
+            <p className="d1-mem-hero-quote">{item.content}</p>
+            <footer className="d1-mem-hero-foot">
+              <time dateTime={item.updated_at}>
+                整理于 {portraitUpdatedDate(item.updated_at)}
+              </time>
+              {sources.size > 0 && (
+                <span className="d1-mem-hero-src">
+                  {[...sources]
+                    .map(
+                      ([table, count]) =>
+                        `${sourceLabels[table] ?? "获准记录"} ${count} 条`,
+                    )
+                    .join(" · ")}
                 </span>
-              ))}
-            </div>
-            <MemorySourceRecords key={item.id} memoryId={item.id} />
+              )}
+            </footer>
           </section>
-          {!archived && (
-            <section className="memory-detail-management" aria-label="管理记忆">
-              <h2>让这份了解更准确</h2>
+
+          <section className="d1-mem-evidence" aria-label="记忆来源">
+            <header className="d1-mem-evidence-head">
+              <h2>发现依据</h2>
+            </header>
+            <div className="d1-mem-quotes">
+              <MemorySourceRecords key={item.id} memoryId={item.id} />
+            </div>
+          </section>
+
+          {!archived && (editing || canConfirm || !shared) && (
+            <section className="d1-mem-actions" aria-label="管理记忆">
               {editing ? (
                 <form
-                  className="form"
+                  className="d1-journal-composer d1-mem-edit-box"
                   onSubmit={async (e) => {
                     e.preventDefault();
                     if (
@@ -208,43 +249,48 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
                 >
                   <textarea
                     aria-label="修正画像"
+                    rows={3}
                     maxLength={300}
                     required
+                    placeholder="用更贴合你的说法改写这条画像……"
                     value={correction}
                     onChange={(e) => setCorrection(e.target.value)}
                   />
-                  <div className="row">
-                    <Button disabled={busy || paused || !correction.trim()}>
-                      保存更正
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      disabled={busy}
-                      onClick={() => setEditing(false)}
-                    >
-                      取消
-                    </Button>
+                  <div className="d1-mem-edit-bar">
+                    <span className="d1-pref-char-count">
+                      {correction.length}/300
+                    </span>
+                    <div className="d1-mem-edit-btns">
+                      <button
+                        type="button"
+                        className="d1-mem-ghost-btn"
+                        disabled={busy}
+                        onClick={() => setEditing(false)}
+                      >
+                        取消
+                      </button>
+                      <Button
+                        className="d1-mem-save-btn"
+                        disabled={busy || paused || !correction.trim()}
+                      >
+                        保存更正
+                      </Button>
+                    </div>
                   </div>
                 </form>
               ) : (
-                <div className="memory-detail-buttons">
-                  {item.confirmation_state !== "confirmed" && (
+                <>
+                  {canConfirm && (
                     <Button
-                      disabled={
-                        busy ||
-                        paused ||
-                        (shared &&
-                          "confirmed_by_me" in item &&
-                          item.confirmed_by_me)
-                      }
+                      className="d1-mem-confirm-btn"
+                      disabled={busy || paused}
                       onClick={() => void manage("confirm")}
                     >
+                      <Icon name="check" size={16} />
                       {shared ? "符合我们的情况" : "符合我的情况"}
                     </Button>
                   )}
                   {!shared &&
-                    true &&
                     m?.related_memory &&
                     m.related_memory_version != null &&
                     item.confirmation_state !== "confirmed" && (
@@ -256,71 +302,63 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
                         替换旧分析
                       </Button>
                     )}
-                </div>
-              )}
-              {shared ? (
-                <p className="memory-detail-note">
-                  双方确认后才会用于建议。修改或删除空间中的原记录，相关记忆也会更新。
-                </p>
-              ) : (
-                !editing && (
-                  <>
-                    <div className="memory-management-buttons">
-                      {
-                        <Button
-                          variant="outline"
-                          disabled={busy || paused}
-                          onClick={() => {
-                            setCorrection(item.content);
-                            setEditing(true);
-                          }}
-                        >
-                          更正
-                        </Button>
-                      }
-                      <Button
-                        variant="outline"
+                  {!shared && (
+                    <div className="d1-mem-secondary-row">
+                      <button
+                        type="button"
+                        className="d1-mem-sec-btn"
+                        disabled={busy || paused}
+                        onClick={() => {
+                          setCorrection(item.content);
+                          setEditing(true);
+                        }}
+                      >
+                        <Icon name="pencil" size={14} />
+                        更正
+                      </button>
+                      <button
+                        type="button"
+                        className="d1-mem-sec-btn"
                         disabled={busy || paused}
                         onClick={() => void manage("archive")}
                       >
                         归档
-                      </Button>
-                      <Button
-                        variant="outline"
-                        className="danger-outline"
+                      </button>
+                      <button
+                        type="button"
+                        className="d1-mem-sec-btn is-danger"
                         disabled={busy || paused}
                         onClick={() => void manage("forget")}
                       >
                         不再记忆
-                      </Button>
+                      </button>
                     </div>
-                    <p className="memory-detail-note">
-                      归档后仍可查看这条结论；不再记忆会同时停止从相关来源继续提炼。
-                    </p>
-                  </>
-                )
+                  )}
+                </>
               )}
             </section>
           )}
+
           {archived && (
-            <section className="memory-detail-actions">
-              <div className="memory-detail-buttons">
+            <section className="d1-mem-actions">
+              <div className="d1-mem-secondary-row">
                 <Button
+                  className="d1-mem-confirm-btn"
                   disabled={busy || paused}
                   onClick={() => void manage("restore")}
                 >
                   恢复使用
                 </Button>
-                <Button
-                  variant="outline"
-                  className="danger-outline"
+                <button
+                  type="button"
+                  className="d1-mem-sec-btn is-danger"
                   disabled={busy || paused}
                   onClick={() => void manage("forget")}
                 >
                   不再记忆
-                </Button>
+                </button>
               </div>
-              <p className="memory-archive-note">
+              <p className="d1-mem-archive-note">
                 这条画像已归档，不再用于建议；若原记录仍在，可随时恢复使用。
               </p>
             </section>

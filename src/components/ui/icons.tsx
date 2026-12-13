@@ -1,6 +1,6 @@
 import {
   CalendarDots,
-  Stack,
+  HouseLine,
   Notebook,
   EnvelopeSimple,
   Checks,
@@ -36,14 +36,22 @@ import {
   Circle,
   MoonStars,
   Sun,
+  Compass,
+  Clock,
+  HourglassMedium,
+  EyeSlash,
+  DotsThree,
+  Flag,
+  HandHeart,
   type Icon as PhosphorIcon,
   type IconProps,
 } from "@phosphor-icons/react";
 
 export const iconMap = {
   calendar: CalendarDots,
-  spaces: Stack,
+  spaces: HouseLine,
   notes: Notebook,
+  plaza: Compass,
   cards: EnvelopeSimple,
   tasks: Checks,
   user: User,
@@ -78,16 +86,22 @@ export const iconMap = {
   circle: Circle,
   moon: MoonStars,
   sun: Sun,
+  clock: Clock,
+  hourglass: HourglassMedium,
+  anonymous: EyeSlash,
+  more: DotsThree,
+  flag: Flag,
+  hug: HandHeart,
 } satisfies Record<string, PhosphorIcon>;
 export type IconName = keyof typeof iconMap;
-/** 全站统一四档图标刻度：16（行内/返回/箭头）、20（常规操作/控件）、24（导航/功能块）、32（状态/空态主徽标）。 */
+/** 全站常用图标刻度（也兼容细微像素微调）。 */
 export type IconSize = 16 | 20 | 24 | 32;
 export function Icon({
   name,
-  size = 20,
+  size = 22,
   weight = "regular",
   ...props
-}: Omit<IconProps, "size"> & { name: IconName; size?: IconSize }) {
+}: IconProps & { name: IconName }) {
   const Symbol = iconMap[name];
   return <Symbol size={size} weight={weight} aria-hidden="true" {...props} />;
 }

@@ -44,6 +44,7 @@ export function Layout() {
   const authPage = ["/welcome", "/login", "/register", "/reset"].includes(
     location.pathname,
   );
+  const chatPage = /^\/spaces\/[^/]+\/assistant\/?$/.test(location.pathname);
   // SPA 客户端导航不会自动复位滚动：进入新页面（PUSH/REPLACE）在绘制前回到顶部；
   // 系统返回键（POP）不干预，交给浏览器自带的滚动位置恢复。
   useLayoutEffect(() => {
@@ -68,7 +69,10 @@ export function Layout() {
       }
       const path = window.location.pathname;
       const isRoot =
-        path === "/spaces" || path === "/memo" || path === "/settings";
+        path === "/spaces" ||
+        path === "/memo" ||
+        path === "/plaza" ||
+        path === "/settings";
       const idx =
         (
           window.history.state as {
@@ -116,6 +120,7 @@ export function Layout() {
   }[] = [
     { to: "/spaces", name: "关系空间", icon: "spaces" },
     { to: "/memo", name: "个人备忘", icon: "notes" },
+    { to: "/plaza", name: "广场", icon: "plaza" },
     { to: "/settings", name: "我的", icon: "user" },
   ];
   const links = items.map((item) => (
@@ -145,7 +150,11 @@ export function Layout() {
   ));
   return (
     <div
-      className={"app-frame" + (authPage ? " auth-frame" : "")}
+      className={
+        "app-frame" +
+        (authPage ? " auth-frame" : "") +
+        (chatPage ? " chat-mode" : "")
+      }
       data-lg-role="stage"
       data-keyboard={keyboard}
     >
@@ -204,7 +213,7 @@ export function Layout() {
           <Outlet />
         </main>
       </div>
-      {!authPage && <GlassDock>{links}</GlassDock>}
+      {!authPage && !chatPage && <GlassDock>{links}</GlassDock>}
     </div>
   );
 }

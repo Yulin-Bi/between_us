@@ -13,8 +13,6 @@ import { parseChatInsight } from "../../lib/agent-client";
 import { useConfirm } from "../../components/confirmation";
 import { Icon } from "../../components/ui/icons";
 import { Loading } from "../../components/ui/loading";
-import { BrandIllustration } from "../../components/brand/assets";
-import { PageHeader } from "../../components/page-primitives";
 import { useSpaces } from "../spaces/service";
 import { compareMessages } from "./message-order";
 import {
@@ -344,8 +342,6 @@ export function Assistant() {
     <Loading label="正在恢复私人会话" />
   ) : !loadFailed && !messages.length && stream.status === "idle" ? (
     <div className="chat-empty">
-      <BrandIllustration name="private-writing" />
-      <h2>想从哪里说起？</h2>
       <div className="chat-suggests">
         {suggestions.map((suggestion) => (
           <button
@@ -391,11 +387,9 @@ export function Assistant() {
           </button>
         </div>
       </div>
-      <PageHeader
-        className="chat-heading"
-        kicker={isCompanion ? "MANGO COMPANION" : "PRIVATE ASSISTANT"}
-        title={isCompanion ? "和 Mango 聊聊" : "私人助手"}
-      />
+      <header className="chat-heading">
+        <h1>{isCompanion ? "和 Mango 聊聊" : "私人助手"}</h1>
+      </header>
 
       <MessageList
         messages={messages}

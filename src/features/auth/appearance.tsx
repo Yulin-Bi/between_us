@@ -4,7 +4,7 @@ type Theme = "light" | "dark";
 /** 与 tokens.css 的 --bg 对齐：浏览器界面（状态栏/地址栏）跟随页面主题。 */
 const themeColor: Record<Theme, string> = {
   light: "#f8f7f2",
-  dark: "#1e2925",
+  dark: "#11161f",
 };
 function syncThemeColor(theme: Theme) {
   document

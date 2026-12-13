@@ -16,6 +16,7 @@ export const moods = {
   自豪: "proud",
   惊喜: "surprised",
 } as const;
+
 export function MoodSticker({
   mood,
   decorative = false,
@@ -28,7 +29,7 @@ export function MoodSticker({
   return name ? (
     <img
       className="mood-sticker"
-      src={`${root}dogcat-v15/moods/dogcat-${name}.webp`}
+      src={`${root}demo1-doodle/mood-${name}.webp`}
       alt={decorative ? "" : mood}
       title={mood}
       width={80}
@@ -39,7 +40,8 @@ export function MoodSticker({
     <span>{mood}</span>
   );
 }
-/** 关系封面图的真实像素尺寸：写进 width/height，浏览器才能在图片到达前按正确比例占位。 */
+
+/** 关系封面图的真实像素尺寸：保留双人与关系类型辨识度。 */
 const spaceScenes: Record<string, [number, number]> = {
   partner: [420, 327],
   friend: [420, 281],
@@ -62,32 +64,15 @@ export function RelationshipScene({ type }: { type: Space["type"] }) {
   );
 }
 
-/** 趴边探头 Mango：双爪直接搭在卡片、按钮或聊天框上沿，实现画幅与控件融合。 */
-export function MangoPeek({ className = "" }: { className?: string }) {
-  return (
-    <img
-      className={`mango-peek ${className}`.trim()}
-      src={`${root}scenes-new/mango-peek-edge.webp`}
-      alt=""
-      aria-hidden="true"
-      width={440}
-      height={313}
-      loading="lazy"
-    />
-  );
-}
-/** 每个场景的真实宽高比不一致（0.9–1.9），必须逐个声明，否则每张图挂载时都会抖动 40–60px。 */
+/** 场景小图（统一透明底轻量 WebP）。 */
 const scenes = {
-  emotion: { src: "scenes-new/dogcat-entry-emotion-light.webp", w: 540, h: 405 },
-  life: { src: "scenes-new/dogcat-entry-life-light.webp", w: 722, h: 790 },
-  calendar: { src: "scenes-new/dogcat-entry-calendar-light.webp", w: 790, h: 764 },
-  letter: { src: "scenes/dogcat-night-letter-light.webp", w: 540, h: 405 },
-  garden: { src: "scenes/dogcat-garden-light.webp", w: 632, h: 639 },
-  meet: { src: "dogcat-v15/features/dogcat-invite-note.webp", w: 780, h: 482 },
-  plan: { src: "scenes/dogcat-calendar-light.webp", w: 670, h: 391 },
-  words: { src: "scenes/dogcat-heart-letter-light.webp", w: 790, h: 766 },
-  decision: { src: "dogcat-v15/features/dogcat-decision-hero.webp", w: 780, h: 478 },
-  agreements: { src: "scenes-new/dogcat-agreements-hero-light.webp", w: 540, h: 501 },
+  letter: { src: "scenes-new/dogcat-empty-notes-light.webp", w: 790, h: 585 },
+  garden: { src: "demo1-pastel/guide-03.webp", w: 440, h: 440 },
+  meet: { src: "scenes-new/dogcat-empty-notes-light.webp", w: 790, h: 585 },
+  plan: { src: "scenes-new/dogcat-empty-notes-light.webp", w: 790, h: 585 },
+  words: { src: "scenes-new/dogcat-empty-notes-light.webp", w: 790, h: 585 },
+  decision: { src: "scenes-new/dogcat-empty-notes-light.webp", w: 790, h: 585 },
+  agreements: { src: "scenes-new/dogcat-empty-notes-light.webp", w: 790, h: 585 },
 } as const;
 export function DogcatScene({
   name,

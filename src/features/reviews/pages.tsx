@@ -1,12 +1,13 @@
-import { DogcatScene, MoodSticker } from "../../components/brand/dogcat";
-import { LetterStamp } from "../../components/brand/letter-stamp";
 import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { DogcatScene } from "../../components/brand/dogcat";
+import { LetterSheet } from "../../components/brand/letter-sheet";
 import { Button } from "../../components/ui/button";
 import { Loading } from "../../components/ui/loading";
 import { Icon } from "../../components/ui/icons";
-import { BackLink, PageHeader } from "../../components/page-primitives";
+import { TodoDayCard } from "../../components/todo-day-card";
+import { CalendarSheet } from "../../components/calendar-picker";
 import { useLetterFontReady } from "./letter-font";
 import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
@@ -16,68 +17,61 @@ import {
   reviewSchema,
   useReviews,
   useLifeCalendar,
+  toggleCalendarTodo,
   type Review,
 } from "./service";
 import { dayKey } from "./dates";
-import { CalendarSheet } from "../../components/calendar-picker";
+
 const titles = { memo: "最近生活", emotion: "情绪回顾" };
+
+function formatPeriodRange(startIso: string, endIso: string): string {
+  const s = dayKey(startIso);
+  const e = dayKey(endIso);
+  const sDot = s.replaceAll("-", ".");
+  const eDot = e.replaceAll("-", ".");
+  return s.slice(0, 4) === e.slice(0, 4)
+    ? `${sDot}–${eDot.slice(5)}`
+    : `${sDot}–${eDot}`;
+}
+
 function ReviewPostcard({ review }: { review: Review }) {
+  const isEmotion = review.scope === "emotion";
   return (
-    <article
-      className={`review-postcard review-postcard-${review.scope} first-letter`}
-      aria-label="来自狗猫的回顾来信"
+    <LetterSheet
+      tone={isEmotion ? "emotion" : "life"}
+      eyebrow={isEmotion ? "情绪来信" : "生活来信"}
+      date={dayKey(review.created_at)}
+      dateTime={review.created_at}
+      stampKind={isEmotion ? "emotion" : "life"}
+      stampId={review.id}
+      title={review.title}
+      meta={`${formatPeriodRange(review.period_start, review.period_end)} · ${review.source_count} 条记录`}
+      signature="你的狗猫"
+      mood="自豪"
+      ariaLabel="来自狗猫的回顾来信"
     >
-      <header className="first-letter-letterhead">
-        <span>A LETTER FROM DOGCAT</span>
-        <time dateTime={review.created_at}>
-          {dayKey(review.created_at).replaceAll("-", " / ")}
-        </time>
-      </header>
-      <LetterStamp
-        kind={review.scope === "emotion" ? "emotion" : "life"}
-        stableId={review.id}
-      />
-      <div className="first-letter-body">
-        <h2>{review.title}</h2>
-        <p className="review-summary">{review.summary}</p>
-        <p className="first-letter-note">{review.advice}</p>
-      </div>
-      <footer className="first-letter-ending">
-        <span className="first-letter-meta">
-          {dayKey(review.period_start)} — {dayKey(review.period_end)} ·{" "}
-          {review.source_count} 条记录
-        </span>
-        <span className="dc-review-sign">
-          <span>你的狗猫</span>
-          <MoodSticker
-            mood={review.scope === "emotion" ? "想念" : "开心"}
-            decorative
-          />
-        </span>
-      </footer>
-    </article>
+      <p>{review.summary}</p>
+      <p>{review.advice}</p>
+    </LetterSheet>
   );
 }
+
 /** 固定的产品欢迎来信，不是 AI 回顾，不上传私人笔记，也不会写入个人回顾表。 */
 const welcomeLetters = {
   memo: {
-    eyebrow: "A LETTER FROM DOGCAT",
+    eyebrow: "初次见面",
     title: "再忙，也要留一点时间给自己",
     body: "欢迎来到知间。往后的日子可能会很忙，但希望你偶尔也能停下来，喝口水、伸个懒腰，照顾好自己的身体和心情。你做过的每一件小事，都值得被看见。",
     note: "等你慢慢记录生活，狗猫会在你允许时帮你回顾那些努力过的瞬间，也提醒你：不必每天都做到满分。",
   },
   emotion: {
-    eyebrow: "A LETTER FROM DOGCAT",
+    eyebrow: "初次见面",
     title: "每一种心情，都有它的位置",
     body: "欢迎来到知间。开心的时候，可以尽情收藏快乐；难过的时候，也不用急着振作。所有真实的感受，都值得被温柔地记录。",
     note: "狗猫会陪你慢慢回看走过的心情。这里不用给情绪打分，只要允许自己做自己。",
   },
 } as const;
-/**
- * A non-generated welcome letter. Unlike the generated review postcard, this
- * follows the original v15 paper-envelope treatment with the IP sign-off in
- * the lower-right corner of the *same* sheet.
- */
+
 function WelcomeLetter({
   scope,
   joined,
@@ -86,36 +80,27 @@ function WelcomeLetter({
   joined: string;
 }) {
   const letter = welcomeLetters[scope];
+  const isEmotion = scope === "emotion";
   return (
-    <article
-      className={`review-postcard review-postcard-${scope} first-letter`}
-      aria-label={`${titles[scope]} · 来自狗猫的第一封信`}
+    <LetterSheet
+      tone={isEmotion ? "emotion" : "life"}
+      eyebrow={letter.eyebrow}
+      date={dayKey(joined)}
+      dateTime={joined}
+      stampKind="welcome"
+      stampId={`welcome-${scope}-${joined.slice(0, 10)}`}
+      title={letter.title}
+      meta="来自知间的第一封信"
+      signature="你的狗猫"
+      mood="自豪"
+      ariaLabel={`${titles[scope]} · 来自狗猫的第一封信`}
     >
-      <header className="first-letter-letterhead">
-        <span>{letter.eyebrow}</span>
-        <time dateTime={joined}>{dayKey(joined).replaceAll("-", " / ")}</time>
-      </header>
-      <LetterStamp
-        kind="welcome"
-        stableId={`welcome-${scope}-${joined.slice(0, 10)}`}
-      />
-      <div className="first-letter-body">
-        <h2>{letter.title}</h2>
-        <p className="review-summary">{letter.body}</p>
-        <p className="first-letter-note">{letter.note}</p>
-      </div>
-      <footer className="first-letter-ending">
-        <span className="dc-review-sign">
-          <span>你的狗猫</span>
-          <MoodSticker
-            mood={scope === "emotion" ? "想念" : "开心"}
-            decorative
-          />
-        </span>
-      </footer>
-    </article>
+      <p>{letter.body}</p>
+      <p>{letter.note}</p>
+    </LetterSheet>
   );
 }
+
 export function ReviewsPage() {
   const { scope: routeScope } = useParams();
   const scope: InsightScope = routeScope === "emotion" ? "emotion" : "memo";
@@ -187,29 +172,22 @@ export function ReviewsPage() {
   const review = selectedId
     ? isWelcomeLetter
       ? null
-      : selected.data
+      : (reviews.find((r) => r.id === selectedId) ?? selected.data)
     : reviews[0];
   if (routeScope !== "memo" && routeScope !== "emotion")
     return <p>没有这个回顾入口。</p>;
   return (
     <div className="reviews-page">
-      <BackLink to="/settings" label="我的" />
-      <PageHeader
-        kicker={scope === "memo" ? "LIFE NOTES" : "FEELINGS"}
-        title={titles[scope]}
-        actionPlacement="heading"
-        action={
-          <Link className="text-action heading-pill-action" to="/settings/calendar">
-            <Icon name="calendar" size={16} />
-            日历
-          </Link>
-        }
-        intro={
-          scope === "emotion"
-            ? "看见情绪的起伏，也给自己一点温柔。"
-            : "把忙碌的日常，慢慢整理成自己的节奏。"
-        }
-      />
+      <Link className="back" to="/settings">
+        <Icon name="back" size={17} /> 我的
+      </Link>
+      <header className="page-heading">
+        <h1>{titles[scope]}</h1>
+        <Link className="text-action" to="/settings/calendar">
+          <Icon name="calendar" size={18} />
+          日历
+        </Link>
+      </header>
       {permission?.auto_enabled ? (
         <p className="review-schedule">
           {permission.next_run_at
@@ -260,7 +238,7 @@ export function ReviewsPage() {
         ) : (
           <Loading label="正在展开信纸" />
         )
-      ) : review && (permission?.enabled) ? (
+      ) : review && permission?.enabled ? (
         letterFontReady ? (
           <ReviewPostcard review={review} />
         ) : (
@@ -287,31 +265,41 @@ export function ReviewsPage() {
         )
       )}
       <section className="review-history">
-        <h2>往期来信</h2>
-        <button
-          type="button"
-          className="review-history-row"
-          aria-current={isWelcomeLetter ? "true" : undefined}
-          onClick={() => setParams({ review: "welcome" }, { replace: true })}
-        >
-          <time>{dayKey(joinedDate)}</time>
-          <span>来自狗猫 · 初次见面</span>
-          <Icon name="next" size={16} />
-        </button>
-        {reviews.map((r) => (
+        <div className="section-heading">
+          <h2>往期来信</h2>
+          <small>{reviews.length + 1} 封信</small>
+        </div>
+        <div className="d1-group">
           <button
-            key={r.id}
+            type="button"
             className="review-history-row"
+            aria-current={isWelcomeLetter ? "true" : undefined}
             onClick={() => {
-              setParams({ review: r.id }, { replace: true });
-              window.scrollTo({ top: 0, behavior: "instant" });
+              setParams({ review: "welcome" }, { replace: true });
+              window.scrollTo({ top: 0, behavior: "smooth" });
             }}
           >
-            <time>{dayKey(r.created_at)}</time>
-            <span>{r.title}</span>
-            <Icon name="next" size={16} />
+            <time>{dayKey(joinedDate)}</time>
+            <span>来自狗猫 · 初次见面</span>
+            <Icon name="next" size={18} />
           </button>
-        ))}
+          {reviews.map((r) => (
+            <button
+              key={r.id}
+              type="button"
+              className="review-history-row"
+              aria-current={review?.id === r.id ? "true" : undefined}
+              onClick={() => {
+                setParams({ review: r.id }, { replace: true });
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+            >
+              <time>{dayKey(r.created_at)}</time>
+              <span>{r.title}</span>
+              <Icon name="next" size={18} />
+            </button>
+          ))}
+        </div>
         {query.hasNextPage && (
           <Button
             variant="ghost"
@@ -328,6 +316,7 @@ export function ReviewsPage() {
     </div>
   );
 }
+
 const labels = {
   memo: "随记",
   todo: "待办",
@@ -335,10 +324,14 @@ const labels = {
   "memo-review": "生活回顾",
   "emotion-review": "情绪回顾",
 };
+
 export function LifeCalendar() {
+  const { user } = useApp();
   const today = dayKey(new Date());
+  const cache = useQueryClient();
   const [month, setMonth] = useState(today.slice(0, 7));
   const [selected, setSelected] = useState(today);
+  const [toggleError, setToggleError] = useState("");
   const query = useLifeCalendar(month);
   const events = query.data ?? [];
   const navigate = (nextMonth: string) => {
@@ -346,26 +339,47 @@ export function LifeCalendar() {
     setSelected(nextMonth === today.slice(0, 7) ? today : nextMonth + "-01");
   };
   const dayEvents = events.filter((e) => e.day === selected);
+  const dayTodos = dayEvents
+    .filter((e) => e.kind === "todo")
+    .map((e) => ({
+      id: e.rawId ?? e.id,
+      content: e.title,
+      completed_at: e.completed_at ?? (e.done ? e.day : null),
+    }));
+  const otherEvents = dayEvents.filter((e) => e.kind !== "todo");
+
+  const handleToggleDayTodo = async (todoId: string, nextDone: boolean) => {
+    if (!user) return;
+    setToggleError("");
+    try {
+      await toggleCalendarTodo(todoId, nextDone, user);
+      await Promise.all([
+        cache.invalidateQueries({ queryKey: ["life-calendar"] }),
+        cache.invalidateQueries({ queryKey: ["personal-items"] }),
+        cache.invalidateQueries({ queryKey: ["personal-items-done-count"] }),
+      ]);
+    } catch (e) {
+      setToggleError(e instanceof Error ? e.message : "待办更新失败，请重试。");
+    }
+  };
+
   return (
     <div className="life-calendar">
-      <BackLink to="/settings" label="我的" />
-      <PageHeader
-        kicker="MY DAYS"
-        title="生活日历"
-        actionPlacement="heading"
-        action={
-          <button
-            className="text-action heading-pill-action"
-            onClick={() => {
-              setMonth(today.slice(0, 7));
-              setSelected(today);
-            }}
-          >
-            今天
-          </button>
-        }
-        intro="每一件小事，都有自己的位置。"
-      />
+      <Link className="back" to="/settings">
+        <Icon name="back" size={17} /> 我的
+      </Link>
+      <header className="page-heading">
+        <h1>生活日历</h1>
+        <button
+          className="text-action"
+          onClick={() => {
+            setMonth(today.slice(0, 7));
+            setSelected(today);
+          }}
+        >
+          今天
+        </button>
+      </header>
       <div className="calendar-layout">
         <CalendarSheet
           month={month}
@@ -420,16 +434,27 @@ export function LifeCalendar() {
             北京时间 · 待办优先按计划日期，其他按记录日期。
           </p>
           {query.isLoading && <Loading label="正在翻开这个月" />}
-          {query.error && (
+          {(query.error || toggleError) && (
             <p role="alert">
-              {query.error.message}
-              <button className="text-action" onClick={() => void query.refetch()}>
-                重试
-              </button>
+              {toggleError || query.error?.message}
+              {query.error && (
+                <button
+                  className="text-action"
+                  onClick={() => void query.refetch()}
+                >
+                  重试
+                </button>
+              )}
             </p>
           )}
           {!query.isLoading && !query.error && !dayEvents.length && (
-            <div className="calendar-empty">
+            <div className="calendar-empty d1-surface-card">
+              <img
+                className="d1-empty-art"
+                src="/assets/dogcat/scenes-new/dogcat-empty-notes-light.webp"
+                alt=""
+                aria-hidden="true"
+              />
               <p>这一天，还没有留下记录。</p>
               <Link className="text-action" to="/memo">
                 去记一件小事 <Icon name="next" size={16} />
@@ -437,7 +462,14 @@ export function LifeCalendar() {
             </div>
           )}
           <div className="calendar-events">
-            {dayEvents.map((event) => (
+            {dayTodos.length > 0 && (
+              <TodoDayCard
+                label="待办"
+                items={dayTodos}
+                onToggle={(id, nextDone) => void handleToggleDayTodo(id, nextDone)}
+              />
+            )}
+            {otherEvents.map((event) => (
               <article
                 key={event.id}
                 className={

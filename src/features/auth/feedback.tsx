@@ -1,57 +1,133 @@
-import { BackLink, PageHeader } from "../../components/page-primitives";
-import { LetterStamp } from "../../components/brand/letter-stamp";
-import { MoodSticker } from "../../components/brand/dogcat";
+import { useEffect } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { Icon } from "../../components/ui/icons";
 import { Loading } from "../../components/ui/loading";
-import { dayKey } from "../reviews/dates";
+import { LetterSheet } from "../../components/brand/letter-sheet";
 import { useLetterFontReady } from "../reviews/letter-font";
+import {
+  appNotices,
+  isNoticeUnread,
+  markNoticeRead,
+} from "./notices-data";
 
 /**
- * 反馈与说明：固定的产品说明信（非 AI 生成），
- * 复用情绪回顾「初次见面」来信的卡片样式（.review-postcard.first-letter）。
+ * 紧凑型通知横幅：置于「我的」页面个人资料卡正下方。
+ */
+export function NoticeBannerCard() {
+  const latest = appNotices[0];
+  if (!latest) return null;
+  const unread = isNoticeUnread(latest.id);
+
+  return (
+    <Link
+      to={`/settings/feedback?notice=${latest.id}`}
+      className={`d1-notice-banner${unread ? " is-unread" : ""}`}
+      aria-label={`${latest.tag}：${latest.bannerText}`}
+    >
+      <span className="d1-notice-banner-icon" aria-hidden="true">
+        <svg
+          width="15"
+          height="15"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+          <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+        </svg>
+        {unread && <i className="d1-notice-unread-dot" />}
+      </span>
+      <span className="d1-notice-banner-tag">{latest.tag}</span>
+      <span className="d1-notice-banner-text">{latest.bannerText}</span>
+      <Icon name="next" size={14} />
+    </Link>
+  );
+}
+
+/**
+ * 官方通知与说明页：
+ * 复用统一蜡笔纸本信纸组件，按需加载文楷字体，下方附带往期通知列表。
  */
 export function FeedbackPage() {
-  const today = dayKey(new Date().toISOString());
+  const [params, setParams] = useSearchParams();
+  const activeId = params.get("notice");
   const letterFontReady = useLetterFontReady();
+  const current =
+    appNotices.find((item) => item.id === activeId) ?? appNotices[0];
+
+  useEffect(() => {
+    if (current) markNoticeRead(current.id);
+  }, [current]);
+
   return (
-    <div className="reviews-page feedback-page">
-      <BackLink to="/settings" label="我的" />
-      <PageHeader
-        kicker="NOTES & FEEDBACK"
-        title="反馈与说明"
-        actionPlacement="heading"
-        intro="关于知间现阶段的一些说明。"
-      />
+    <div className="reviews-page feedback-page d1-notices-page">
+      <Link className="back" to="/settings">
+        <Icon name="back" size={17} /> 我的
+      </Link>
+      <header className="page-heading">
+        <h1>知间通知</h1>
+      </header>
+
       {letterFontReady ? (
-        <article
-          className="review-postcard review-postcard-emotion first-letter"
-          aria-label="来自知间的说明信"
+        <LetterSheet
+          tone="notice"
+          eyebrow={current.eyebrow}
+          date={current.date.replaceAll("-", " · ")}
+          dateTime={current.date}
+          stampKind={current.stampKind}
+          stampId={`notice-stamp-${current.id}`}
+          title={current.title}
+          meta={current.meta}
+          signature={current.signature}
+          mood="自豪"
+          ariaLabel={`知间通知 · ${current.title}`}
         >
-          <header className="first-letter-letterhead">
-            <span>A LETTER FROM DOGCAT</span>
-            <time dateTime={today}>{today.replaceAll("-", " / ")}</time>
-          </header>
-          <LetterStamp kind="welcome" stableId="feedback-notes-letter" />
-          <div className="first-letter-body">
-            <h2>谢谢你陪知间慢慢长大</h2>
-            <p className="review-summary">
-              知间目前还处于开发阶段，功能与体验都会不断完善和优化。
-            </p>
-            <p className="first-letter-note">
-              知间已部署在独立香港服务器（zhijianapp.online），你的私人记录与长期记忆均由你自主授权与管理，并支持随时导出或注销。
-              如果你有功能反馈或想法，欢迎写信给{" "}
-              <a href="mailto:biyulin@njust.edu.cn">biyulin@njust.edu.cn</a>
+          {current.paragraphs.map((text, index) => (
+            <p key={index}>{text}</p>
+          ))}
+          {current.email && (
+            <p>
+              {current.emailOutro ?? "如果你有反馈或想法，欢迎写信给"}{" "}
+              <a className="d1-letter-link" href={`mailto:${current.email}`}>
+                {current.email}
+              </a>
               ，每一条都会被认真读到。
             </p>
-          </div>
-          <footer className="first-letter-ending">
-            <span className="dc-review-sign">
-              <span>你的狗猫</span>
-              <MoodSticker mood="开心" decorative />
-            </span>
-          </footer>
-        </article>
+          )}
+        </LetterSheet>
       ) : (
         <Loading label="正在展开信纸" />
+      )}
+
+      {appNotices.length > 1 && (
+        <section className="review-history" aria-label="往期通知">
+          <div className="section-heading">
+            <h2>全部通知</h2>
+            <small>{appNotices.length} 条</small>
+          </div>
+          <div className="d1-group">
+            {appNotices.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="review-history-row"
+                aria-current={item.id === current.id ? "true" : undefined}
+                onClick={() => {
+                  markNoticeRead(item.id);
+                  setParams({ notice: item.id }, { replace: true });
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }}
+              >
+                <time>{item.date}</time>
+                <span>{item.title}</span>
+                <Icon name="next" size={18} />
+              </button>
+            ))}
+          </div>
+        </section>
       )}
     </div>
   );

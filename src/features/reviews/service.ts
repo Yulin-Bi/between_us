@@ -60,13 +60,31 @@ const legacySchema = z.object({
 });
 export type CalendarEvent = {
   id: string;
+  rawId?: string;
   day: string;
   kind: "memo" | "todo" | "emotion" | "memo-review" | "emotion-review";
   title: string;
   detail?: string;
   done?: boolean;
+  completed_at?: string | null;
   href?: string;
 };
+
+export async function toggleCalendarTodo(
+  todoId: string,
+  nextDone: boolean,
+  ownerId: string,
+) {
+  const { error } = await requireClient()
+    .from("personal_items")
+    .update({
+      completed_at: nextDone ? new Date().toISOString() : null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", todoId)
+    .eq("owner_id", ownerId);
+  if (error) throw Error("待办状态更新失败，请重试。");
+}
 export function useLifeCalendar(month: string) {
   const { user } = useApp();
   return useQuery({
@@ -156,10 +174,12 @@ export function useLifeCalendar(month: string) {
       const events: CalendarEvent[] = [
         ...memos.map((m) => ({
           id: "item-" + m.id,
+          rawId: m.id,
           day: m.due_at ?? dayKey(m.created_at),
           kind: m.kind,
           title: m.content,
           done: !!m.completed_at,
+          completed_at: m.completed_at,
         })),
         ...notes.map((n) => ({
           id: "note-" + n.id,

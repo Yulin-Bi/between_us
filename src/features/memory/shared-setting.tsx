@@ -103,15 +103,18 @@ export function SharedMemorySetting() {
         <Icon name="next" size={16} />
       </button>
       <dialog
-        className="native-sheet"
+        className="native-sheet d1-cal-sheet"
         aria-labelledby="shared-memory-setting-title"
         ref={dialog}
         onCancel={(e) => {
           if (busy) e.preventDefault();
         }}
       >
+        <div className="d1-grabber" />
         <div className="form">
-          <h2 id="shared-memory-setting-title">共同记忆</h2>
+          <h2 id="shared-memory-setting-title" className="d1-editorial-title">
+            共同记忆
+          </h2>
           <p className="tiny-label">
             双方都开启后，才会分析共同可见的心意卡、约定和已达成协商。
           </p>
@@ -120,26 +123,28 @@ export function SharedMemorySetting() {
               当前还没有双人关系空间；内置「Mango 猫狗」陪伴空间不参与双人共同记忆。
             </p>
           ) : (
-            relationshipSpaces.map((space) => (
-              <label className="permission-row" key={space.id}>
-                <span>
-                  <strong>{space.name}</strong>
-                </span>
-                <input
-                  type="checkbox"
-                  role="switch"
-                  aria-label={space.name}
-                  disabled={busy}
-                  checked={selected.has(space.id)}
-                  onChange={(e) => {
-                    const next = new Set(selected);
-                    if (e.target.checked) next.add(space.id);
-                    else next.delete(space.id);
-                    setSelected(next);
-                  }}
-                />
-              </label>
-            ))
+            <div className="d1-group">
+              {relationshipSpaces.map((space) => (
+                <label className="permission-row" key={space.id}>
+                  <span>
+                    <strong>{space.name}</strong>
+                  </span>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    aria-label={space.name}
+                    disabled={busy}
+                    checked={selected.has(space.id)}
+                    onChange={(e) => {
+                      const next = new Set(selected);
+                      if (e.target.checked) next.add(space.id);
+                      else next.delete(space.id);
+                      setSelected(next);
+                    }}
+                  />
+                </label>
+              ))}
+            </div>
           )}
           {!spaces.spaces.length && <p>还没有关系空间。</p>}
           {error && <p role="alert">{error}</p>}

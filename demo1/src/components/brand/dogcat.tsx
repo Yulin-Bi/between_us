@@ -64,26 +64,8 @@ export function RelationshipScene({ type }: { type: Space["type"] }) {
   );
 }
 
-/** 趴边探头 Mango：双爪直接搭在卡片、按钮或聊天框上沿，实现画幅与控件融合。 */
-export function MangoPeek({ className = "" }: { className?: string }) {
-  return (
-    <img
-      className={`mango-peek ${className}`.trim()}
-      src={`${root}scenes-new/mango-peek-edge.webp`}
-      alt=""
-      aria-hidden="true"
-      width={440}
-      height={313}
-      loading="lazy"
-    />
-  );
-}
-
 /** 场景小图（统一透明底轻量 WebP）。 */
 const scenes = {
-  emotion: { src: "scenes-new/dogcat-entry-emotion-light.webp", w: 540, h: 405 },
-  life: { src: "scenes-new/dogcat-entry-life-light.webp", w: 722, h: 790 },
-  calendar: { src: "scenes-new/dogcat-entry-calendar-light.webp", w: 790, h: 764 },
   letter: { src: "scenes-new/dogcat-empty-notes-light.webp", w: 790, h: 585 },
   garden: { src: "demo1-pastel/guide-03.webp", w: 440, h: 440 },
   meet: { src: "scenes-new/dogcat-empty-notes-light.webp", w: 790, h: 585 },

@@ -1,16 +1,20 @@
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { useApp } from "../../app/provider";
 import { requireClient, invoke } from "../../lib/api";
 import { useSpaces } from "../spaces/service";
-import { DogcatScene } from "../../components/brand/dogcat";
 import { BrandIllustration } from "../../components/brand/assets";
-import { PageIntro } from "../../components/page-primitives";
 import { Loading } from "../../components/ui/loading";
-import { splitInviteMeta } from "./postcard";
-const PAGE_SIZE = 30;
+import { Icon } from "../../components/ui/icons";
+import {
+  AgreementTodoCard,
+  type AgreementRowItem,
+} from "../../components/agreement-todo-card";
+
+const PAGE_SIZE = 50;
+
 const agreementSchema = z.object({
   id: z.uuid(),
   title: z.string(),
@@ -21,257 +25,466 @@ const agreementSchema = z.object({
   done: z.boolean(),
   card_id: z.uuid().nullable(),
 });
+
 const pageSchema = z.object({
   items: z.array(agreementSchema),
   counts: z.object({ ongoing: z.number(), done: z.number() }).nullable(),
 });
-type Agreement = z.infer<typeof agreementSchema>;
-type Filter = "ongoing" | "done" | "all";
+
+export type Agreement = z.infer<typeof agreementSchema>;
 type Cursor = Pick<Agreement, "created_at" | "origin" | "id">;
-const filters: [Filter, string][] = [
-  ["ongoing", "进行中"],
-  ["done", "已完成"],
-  ["all", "全部"],
-];
-export function AgreementsPage() {
-  const { id = "" } = useParams();
+type AgreementFilter = "ongoing" | "done" | "negotiation";
+
+export function useSpaceAgreements(relationshipId: string) {
   const { user } = useApp();
-  const { spaces } = useSpaces();
-  const isCompanion = !!spaces.find((s) => s.id === id)?.is_companion;
   const cache = useQueryClient();
-  const [filter, setFilter] = useState<Filter>("ongoing");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
   const query = useInfiniteQuery({
-    queryKey: ["agreements-page", user, id, filter],
-    enabled: !!user && !!id,
+    queryKey: ["agreements-page", user, relationshipId, "all"],
+    enabled: !!user && !!relationshipId,
     staleTime: 60_000,
     refetchInterval: 60_000,
     initialPageParam: undefined as Cursor | undefined,
     queryFn: async ({ pageParam }) => {
-      const { data, error } = await requireClient().rpc("list_relationship_agreements", {
-        p_relationship: id,
-        p_filter: filter,
-        p_before_at: pageParam?.created_at,
-        p_before_origin: pageParam?.origin,
-        p_before_id: pageParam?.id,
-        p_limit: PAGE_SIZE + 1,
-      });
-      if (error) throw Error("约定读取失败，请重试。");
+      const { data, error: rpcError } = await requireClient().rpc(
+        "list_relationship_agreements",
+        {
+          p_relationship: relationshipId,
+          p_filter: "all",
+          p_before_at: pageParam?.created_at,
+          p_before_origin: pageParam?.origin,
+          p_before_id: pageParam?.id,
+          p_limit: PAGE_SIZE + 1,
+        },
+      );
+      if (rpcError) throw Error("约定读取失败，请重试。");
       const { items, counts } = pageSchema.parse(data);
       const visible = items.slice(0, PAGE_SIZE);
       const last = visible.at(-1);
       return {
         items: visible,
         counts,
-        next: items.length > PAGE_SIZE && last
-          ? { created_at: last.created_at, origin: last.origin, id: last.id }
-          : undefined,
+        next:
+          items.length > PAGE_SIZE && last
+            ? { created_at: last.created_at, origin: last.origin, id: last.id }
+            : undefined,
       };
     },
     getNextPageParam: (page) => page.next,
   });
-  const counts = query.data?.pages[0]?.counts;
-  const visible = query.data?.pages.flatMap((page) => page.items) ?? [];
-  async function toggle(agreement: Agreement) {
-    if (agreement.mine === null) return;
-    setBusy(true);
-    setError("");
-    try {
-      if (agreement.origin === "card")
-        await invoke("wish-cards", {
-          action: "complete",
-          cardId: agreement.card_id,
-          done: !agreement.mine,
-        });
-      else
-        await invoke("negotiation", {
-          action: "task",
-          taskId: agreement.id,
-          status: agreement.mine ? "open" : "done",
-        });
-      await cache.invalidateQueries({ queryKey: ["agreements-page"] });
-      await cache.invalidateQueries({ queryKey: ["space-summary"] });
-      await cache.invalidateQueries({ queryKey: ["shared-memory"] });
-      await cache.invalidateQueries({ queryKey: ["shared-memory-overview"] });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "更新失败，请重试。");
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <div className="agreements-page">
-      <PageIntro
-        kicker="OUR LITTLE PLANS"
-        title={isCompanion ? "一起决定" : "我们的约定"}
-        description={
-          isCompanion
-            ? "和 Mango 互相发出的小邀请，都会留在这里陪你完成。"
-            : "来自双方同意的小邀请，以及正式协商确认的方案。"
+
+  const allItems = useMemo(
+    () => query.data?.pages.flatMap((page) => page.items) ?? [],
+    [query.data],
+  );
+  const actionable = useMemo(
+    () => allItems.filter((a) => a.origin !== "negotiation"),
+    [allItems],
+  );
+  const ongoing = useMemo(
+    () => actionable.filter((a) => !a.done),
+    [actionable],
+  );
+  const completed = useMemo(
+    () => actionable.filter((a) => a.done),
+    [actionable],
+  );
+  const negotiations = useMemo(
+    () => allItems.filter((a) => a.origin === "negotiation"),
+    [allItems],
+  );
+
+  const toggle = useCallback(
+    async (agreement: AgreementRowItem) => {
+      if (agreement.origin === "negotiation" || agreement.mine === null) return;
+      setBusy(true);
+      setError("");
+      try {
+        if (agreement.origin === "card") {
+          await invoke("wish-cards", {
+            action: "complete",
+            cardId: agreement.card_id,
+            done: !agreement.mine,
+          });
+        } else {
+          await invoke("negotiation", {
+            action: "task",
+            taskId: agreement.id,
+            status: agreement.mine ? "open" : "done",
+          });
         }
-        to={"/spaces/" + id}
-        back="回到空间"
-      />
-      <div className="agreement-hero">
-        <div>
-          <small className="page-kicker">THE DAYS AHEAD</small>
-          <h3>
-            {query.isLoading
-              ? "正在读取"
-              : query.error
-                ? "概览暂不可用"
-                : `${counts?.ongoing ?? "—"} 件事情`}
-            <br />
-            正在慢慢实现
-          </h3>
-          <p>把计划变成生活里的小小行动。</p>
-        </div>
-        <DogcatScene name="agreements" />
+        await Promise.all([
+          cache.invalidateQueries({ queryKey: ["agreements-page"] }),
+          cache.invalidateQueries({ queryKey: ["space-summary"] }),
+          cache.invalidateQueries({ queryKey: ["shared-memory"] }),
+          cache.invalidateQueries({ queryKey: ["shared-memory-overview"] }),
+        ]);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "更新失败，请重试。");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [cache],
+  );
+
+  return {
+    allItems,
+    actionable,
+    ongoing,
+    completed,
+    negotiations,
+    busy,
+    error,
+    loading: query.isLoading,
+    queryError: query.error,
+    hasNextPage: query.hasNextPage,
+    isFetching: query.isFetching,
+    isFetchingNextPage: query.isFetchingNextPage,
+    fetchNextPage: query.fetchNextPage,
+    refetch: query.refetch,
+    toggle,
+  };
+}
+
+type Spring = { x: number; v: number; t: number; k: number; c: number };
+
+function clamp(v: number, min: number, max: number) {
+  return Math.max(min, Math.min(max, v));
+}
+
+function stepSpring(s: Spring, dt: number) {
+  const a = -s.k * (s.x - s.t) - s.c * s.v;
+  s.v += a * dt;
+  s.x += s.v * dt;
+}
+
+/** 轻量进度卡：仅存在进行中约定时展示；弹簧推进 + 夜间柔光，潜移默化鼓励完成。 */
+function AgreementProgressCard({
+  doneCount,
+  totalCount,
+}: {
+  doneCount: number;
+  totalCount: number;
+}) {
+  const open = Math.max(0, totalCount - doneCount);
+  const targetPct =
+    totalCount > 0 ? clamp((doneCount / totalCount) * 100, 0, 100) : 0;
+
+  const [displayPct, setDisplayPct] = useState(() => Math.round(targetPct));
+  const [glowBoost, setGlowBoost] = useState(false);
+
+  const cardRef = useRef<HTMLDivElement>(null);
+  const fillRef = useRef<HTMLDivElement>(null);
+  const springRef = useRef<Spring>({
+    x: targetPct,
+    v: 0,
+    t: targetPct,
+    k: 210,
+    c: 23,
+  });
+  const prevTargetRef = useRef(targetPct);
+  const rafRef = useRef(0);
+  const lastNowRef = useRef(0);
+
+  const paintBar = useCallback((pct: number) => {
+    const safePct = clamp(pct, 0, 100);
+    if (fillRef.current) {
+      fillRef.current.style.width = `${safePct.toFixed(2)}%`;
+    }
+    if (cardRef.current) {
+      cardRef.current.style.setProperty("--ap-pct", `${safePct.toFixed(1)}%`);
+    }
+    setDisplayPct(Math.round(safePct));
+  }, []);
+
+  useEffect(() => {
+    paintBar(springRef.current.x);
+    return () => {
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = 0;
+      }
+    };
+  }, [paintBar]);
+
+  useEffect(() => {
+    const grew = targetPct > prevTargetRef.current + 0.5;
+    prevTargetRef.current = targetPct;
+
+    let boostTimer: number | undefined;
+    if (grew) {
+      setGlowBoost(true);
+      boostTimer = window.setTimeout(() => setGlowBoost(false), 720);
+    }
+
+    const reduce =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const s = springRef.current;
+    s.t = targetPct;
+
+    if (reduce) {
+      s.x = targetPct;
+      s.v = 0;
+      paintBar(targetPct);
+      return () => {
+        if (boostTimer) window.clearTimeout(boostTimer);
+      };
+    }
+
+    if (!rafRef.current) {
+      lastNowRef.current = performance.now();
+      const loop = (now: number) => {
+        const dt = Math.min((now - lastNowRef.current) / 1000, 1 / 30);
+        lastNowRef.current = now;
+        const sub = 4;
+        for (let i = 0; i < sub; i++) stepSpring(s, dt / sub);
+        paintBar(s.x);
+        if (Math.abs(s.x - s.t) < 0.05 && Math.abs(s.v) < 0.05) {
+          s.x = s.t;
+          s.v = 0;
+          paintBar(s.t);
+          rafRef.current = 0;
+          return;
+        }
+        rafRef.current = requestAnimationFrame(loop);
+      };
+      rafRef.current = requestAnimationFrame(loop);
+    }
+
+    return () => {
+      if (boostTimer) window.clearTimeout(boostTimer);
+    };
+  }, [targetPct, paintBar]);
+
+  const isFinishingLast = totalCount > 0 && open === 0;
+  const isUnstarted = totalCount > 0 && doneCount === 0;
+  const hasProgress = targetPct > 0;
+
+  const title = isFinishingLast
+    ? "这一步也做到啦"
+    : `${open} 项正在慢慢实现`;
+
+  return (
+    <section
+      ref={cardRef}
+      className={`d1-agreement-progress${isFinishingLast ? " is-complete" : ""}${
+        glowBoost ? " is-boost" : ""
+      }`}
+      aria-label="约定完成进度"
+    >
+      <div className="d1-ap-head">
+        <strong className="d1-ap-title">{title}</strong>
+        {isUnstarted ? (
+          <span className="d1-ap-badge is-idle" aria-live="polite">
+            待开始
+          </span>
+        ) : (
+          <span className="d1-ap-pct" aria-live="polite">
+            {displayPct}%
+          </span>
+        )}
       </div>
-      <div className="agreement-stats">
-        <div>
-          <strong>{counts?.ongoing ?? "—"}</strong>
-          <small>进行中</small>
-        </div>
-        <div>
-          <strong>
-            {counts?.done ?? "—"}
-          </strong>
-          <small>已完成</small>
+      <div
+        className="d1-ap-track"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={displayPct}
+        aria-label={`已完成 ${doneCount} / ${totalCount} 项约定`}
+      >
+        <div
+          ref={fillRef}
+          className={`d1-ap-fill${hasProgress ? " has-progress" : ""}`}
+        >
+          {hasProgress && !isFinishingLast && (
+            <span className="d1-ap-spark" aria-hidden="true" />
+          )}
         </div>
       </div>
-      <div className="section-heading">
-        <h2>一起完成</h2>
-        <small>{isCompanion ? "完成后直接勾选即可" : "状态以双方确认规则为准"}</small>
+    </section>
+  );
+}
+
+export function AgreementsPage() {
+  const { id = "" } = useParams();
+  const { spaces } = useSpaces();
+  const isCompanion = !!spaces.find((s) => s.id === id)?.is_companion;
+  const [filter, setFilter] = useState<AgreementFilter>("ongoing");
+  const {
+    actionable,
+    ongoing,
+    completed,
+    negotiations,
+    busy,
+    error,
+    loading,
+    queryError,
+    hasNextPage,
+    isFetching,
+    isFetchingNextPage,
+    fetchNextPage,
+    refetch,
+    toggle,
+  } = useSpaceAgreements(id);
+
+  const committedOpenCount = ongoing.length;
+  const committedDoneCount = completed.length;
+  const [liveDoneCount, setLiveDoneCount] = useState<number | null>(null);
+
+  const effectiveDoneCount = liveDoneCount ?? committedDoneCount;
+  const effectiveOpenCount = Math.max(
+    0,
+    actionable.length - effectiveDoneCount,
+  );
+
+  useEffect(() => {
+    setLiveDoneCount(null);
+  }, [committedDoneCount, filter]);
+
+  const visible =
+    filter === "ongoing"
+      ? ongoing
+      : filter === "done"
+        ? completed
+        : negotiations;
+
+  const headingLabel =
+    filter === "ongoing"
+      ? "正在进行"
+      : filter === "done"
+        ? "已完成"
+        : "协商共识";
+
+  const handleVisualDoneChange = useCallback((nextDone: number) => {
+    setLiveDoneCount(nextDone);
+  }, []);
+
+  const showProgressCard = !loading && !queryError && committedOpenCount > 0;
+  const filterTabs = isCompanion
+    ? ([
+        ["ongoing", "进行中", effectiveOpenCount],
+        ["done", "已完成", effectiveDoneCount],
+      ] as const)
+    : ([
+        ["ongoing", "进行中", effectiveOpenCount],
+        ["done", "已完成", effectiveDoneCount],
+        ["negotiation", "协商", negotiations.length],
+      ] as const);
+
+  return (
+    <div className="agreements-page d1-agreements-page">
+      <div className="prototype-top">
+        <Link className="back" to={"/spaces/" + id}>
+          <Icon name="back" size={17} /> 回到空间
+        </Link>
       </div>
-      <div className="segmented">
-        {filters.map(([value, label]) => (
+      <h1 className="d1-agreements-title">
+        {isCompanion ? "和 Mango 的约定" : "我们的约定"}
+      </h1>
+
+      {showProgressCard && (
+        <AgreementProgressCard
+          doneCount={effectiveDoneCount}
+          totalCount={actionable.length}
+        />
+      )}
+
+      <div className="segmented d1-agreements-seg">
+        {filterTabs.map(([value, label, count]) => (
           <button
             key={value}
+            type="button"
             aria-pressed={value === filter}
             onClick={() => setFilter(value)}
           >
-            {label}
+            <span>{label}</span>
+            <em className="d1-seg-count">{count}</em>
           </button>
         ))}
       </div>
-      {query.isLoading && <Loading label="正在读取约定" />}
-      {query.error && (
+
+      {loading && <Loading label="正在读取约定" />}
+      {queryError && (
         <p role="alert">
-          {query.error.message}
-          <button className="text-action" onClick={() => void query.refetch()}>
+          {queryError.message}
+          <button className="text-action" onClick={() => void refetch()}>
             重试
           </button>
         </p>
       )}
       {error && <p role="alert">{error}</p>}
-      {!query.isLoading && !query.error && !visible.length && (
+
+      {!loading && !queryError && !visible.length && (
         <div className="empty">
           <BrandIllustration name="shared-plans" />
-          <h3>暂时没有这类约定</h3>
+          <h3>
+            {filter === "negotiation"
+              ? "还没有协商共识"
+              : filter === "done"
+                ? "还没有已完成的约定"
+                : actionable.length === 0
+                  ? "暂时还没有约定"
+                  : "进行中的约定都完成啦"}
+          </h3>
           <p>
-            {isCompanion
-              ? "向 Mango 发出小邀请，或接受 Mango 的邀请后，都会出现在这里；心里话不会进入约定。"
-              : "双方同意的小邀请和协商提案会逐渐出现在这里；心里话不会进入约定。"}
+            {filter === "negotiation"
+              ? "在「一起决定」里双方确认的方案会归档在这里。"
+              : filter === "done"
+                ? "完成的小邀请和行动项会留在这里。"
+                : actionable.length === 0
+                  ? isCompanion
+                    ? "向 Mango 发出小邀请，或接受 Mango 的邀请后，都会出现在这里；心里话不会进入约定。"
+                    : "发一个小邀请，或把商量好的方案变成行动项吧。"
+                  : "可以切换到「已完成」回看一起做到的事。"}
           </p>
         </div>
       )}
-      {!!visible.length && (
-        <div className="agreement-list-card">
-          {visible.map((agreement) => (
-            <div className="agreement-item checkbox" key={`${agreement.origin}:${agreement.id}`}>
-              {agreement.origin === "negotiation" ? (
-                <span className="grow">
-                  <strong>{agreement.title}</strong>
-                  <span className="agreement-meta">
-                    <span className="pill">协商</span>
-                    <span className="pill">双方已确认</span>
-                  </span>
-                </span>
-              ) : (
-                <>
-                  <input
-                    className="checkbtn"
-                    type="checkbox"
-                    checked={agreement.mine ?? false}
-                    disabled={busy || agreement.mine === null}
-                    aria-label={"标记自己的完成状态：" + agreement.title}
-                    onChange={() => void toggle(agreement)}
-                  />
-                  <span className="grow">
-                    <strong className={agreement.done ? "is-complete" : ""}>
-                      {agreement.origin === "card"
-                        ? splitInviteMeta(agreement.title).text
-                        : agreement.title}
-                    </strong>
-                    <span className="agreement-meta">
-                      <span
-                        className={
-                          "pill" + (agreement.origin === "card" ? " blue" : "")
-                        }
-                      >
-                        {agreement.origin === "card" ? "小邀请" : "协商提案"}
-                      </span>
-                      {agreement.mine === null ? (
-                        <span className="pill muted">身份待确认</span>
-                      ) : agreement.origin === "card" && !isCompanion ? (
-                        <>
-                          <span
-                            className={
-                              "pill" + (agreement.mine ? "" : " muted")
-                            }
-                          >
-                            你 · {agreement.mine ? "已完成" : "未完成"}
-                          </span>
-                          <span
-                            className={
-                              "pill" + (agreement.peer ? "" : " muted")
-                            }
-                          >
-                            对方 · {agreement.peer ? "已完成" : "未完成"}
-                          </span>
-                        </>
-                      ) : (
-                        <span
-                          className={"pill" + (agreement.done ? "" : " muted")}
-                        >
-                          {agreement.done ? "已完成" : "进行中"}
-                        </span>
-                      )}
-                    </span>
-                  </span>
-                </>
-              )}
-            </div>
-          ))}
-        </div>
+
+      {!loading && !queryError && visible.length > 0 && (
+        <AgreementTodoCard
+          key={filter}
+          heading={headingLabel}
+          countLabel={
+            filter === "negotiation" ? `共 ${negotiations.length} 项` : undefined
+          }
+          items={visible}
+          totalCount={actionable.length}
+          doneCount={committedDoneCount}
+          exitOnComplete={filter === "ongoing"}
+          exitOnReopen={filter === "done"}
+          isCompanion={isCompanion}
+          disabled={busy}
+          onCommitToggle={(item) => void toggle(item)}
+          onVisualDoneChange={
+            filter === "negotiation" ? undefined : handleVisualDoneChange
+          }
+        />
       )}
-      {query.hasNextPage && (
+
+      {hasNextPage && (
         <button
           type="button"
           className="text-action"
-          disabled={query.isFetching}
-          onClick={() => void query.fetchNextPage()}
+          disabled={isFetching}
+          onClick={() => void fetchNextPage()}
         >
-          {query.isFetchingNextPage ? "正在读取…" : "加载更多约定"}
+          {isFetchingNextPage ? "正在读取…" : "加载更多约定"}
         </button>
       )}
-      <div className="card about-completion">
-        <h3>关于完成状态</h3>
-        <p>
-          {isCompanion
-            ? "向 Mango 发出或接受小邀请后，会作为小约定留在这里，完成后直接勾选即可。"
-            : "小邀请需要两个人分别标记完成；协商方案经双方同意后，会作为已达成的约定留在这里。"}
-          {""}
-        </p>
-      </div>
+
       <div className="space-management-links">
         <Link className="button outline" to={"/spaces/" + id + "/cards"}>
           去心意卡
         </Link>
         {!isCompanion && (
-          <Link className="button outline" to={"/spaces/" + id + "/negotiations"}>
+          <Link
+            className="button outline"
+            to={"/spaces/" + id + "/negotiations"}
+          >
             去一起商量
           </Link>
         )}

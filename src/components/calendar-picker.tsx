@@ -274,3 +274,157 @@ export function DateFilterButton({
     </span>
   );
 }
+
+const WEEKDAYS_ZH = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+
+function formatPickerDate(day: string, today: string) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!m) return day;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const wd = WEEKDAYS_ZH[new Date(y, mo - 1, d).getDay()] ?? "";
+  const base = `${y}年${mo}月${d}日`;
+  if (day === today) return `${base} · 今天`;
+  return wd ? `${base} · ${wd}` : base;
+}
+
+/**
+ * 表单内通用的「选择日期」控件：点击弹出与「生活日历」完全同源的选日弹窗，
+ * 替代样式割裂的原生 <input type="date">。
+ */
+export function DatePickerField({
+  value,
+  onChange,
+  disabled,
+  placeholder = "不设日期，点击从日历选择",
+  ariaLabel = "选择日期",
+  clearable = true,
+}: {
+  value: string;
+  onChange: (day: string) => void;
+  disabled?: boolean;
+  placeholder?: string;
+  ariaLabel?: string;
+  clearable?: boolean;
+}) {
+  const today = dayKey(new Date());
+  const [open, setOpen] = useState(false);
+  const [month, setMonth] = useState(() => (value || today).slice(0, 7));
+
+  const openModal = () => {
+    if (disabled) return;
+    setMonth((value || today).slice(0, 7));
+    setOpen(true);
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open]);
+
+  const modal =
+    open && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            className="calendar-modal-backdrop"
+            role="presentation"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setOpen(false);
+            }}
+          >
+            <div
+              className="calendar-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-label={ariaLabel}
+            >
+              <header className="calendar-modal-head">
+                <h3>选择日期</h3>
+                <div className="calendar-modal-actions">
+                  <button
+                    type="button"
+                    className="text-action"
+                    onClick={() => {
+                      onChange(today);
+                      setOpen(false);
+                    }}
+                  >
+                    今天
+                  </button>
+                  {clearable && value && (
+                    <button
+                      type="button"
+                      className="text-action"
+                      onClick={() => {
+                        onChange("");
+                        setOpen(false);
+                      }}
+                    >
+                      清除
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="calendar-modal-close"
+                    aria-label="关闭日历"
+                    onClick={() => setOpen(false)}
+                  >
+                    ×
+                  </button>
+                </div>
+              </header>
+              <CalendarSheet
+                month={month}
+                selected={value || undefined}
+                today={today}
+                onMonthChange={setMonth}
+                onSelect={(day) => {
+                  onChange(day);
+                  setOpen(false);
+                }}
+              />
+            </div>
+          </div>,
+          document.body,
+        )
+      : null;
+
+  return (
+    <div className={`d1-date-field${value ? " has-value" : ""}`}>
+      <button
+        type="button"
+        className="d1-date-field-trigger"
+        disabled={disabled}
+        aria-label={ariaLabel}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={openModal}
+      >
+        <Icon name="calendar" size={18} />
+        <span className="d1-date-field-text">
+          {value ? formatPickerDate(value, today) : placeholder}
+        </span>
+        {(!value || !clearable) && (
+          <Icon name="next" size={14} className="d1-date-field-chevron" />
+        )}
+      </button>
+      {clearable && value && !disabled && (
+        <button
+          type="button"
+          className="d1-date-field-clear"
+          aria-label="清除日期"
+          title="清除日期"
+          onClick={() => onChange("")}
+        >
+          ×
+        </button>
+      )}
+      {modal}
+    </div>
+  );
+}

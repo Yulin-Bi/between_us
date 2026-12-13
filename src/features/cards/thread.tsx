@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useWishReplies } from "./service";
-import { Button } from "../../components/ui/button";
 
 /**
- * 卡片的一次性回复区：接收方可回复一句，展示在卡片左下角。
- * 已有回复时只展示，不再提供输入。
+ * 卡片的一次性回复区：
+ * - 已有回复时展示紧凑回信气泡；
+ * - 编辑态采用单行圆角胶囊输入框 +「发送」按钮，无「取消」按钮，点击外部区域或按 Esc 自动收起。
  */
 export function CardReply({
   cardId,
@@ -24,50 +24,77 @@ export function CardReply({
   const replies = useWishReplies(cardId);
   const [text, setText] = useState("");
   const [error, setError] = useState("");
+  const formRef = useRef<HTMLFormElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: globalThis.PointerEvent) => {
+      const target = e.target as Node | null;
+      if (formRef.current && target && !formRef.current.contains(target)) {
+        onClose();
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    // 下一帧再监听，避免打开回复栏的那次点击立即触发外部关闭
+    const raf = window.requestAnimationFrame(() => {
+      document.addEventListener("pointerdown", onPointerDown, true);
+      window.addEventListener("keydown", onKeyDown);
+    });
+    return () => {
+      window.cancelAnimationFrame(raf);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, onClose]);
+
   if (replies.error) return null;
   const reply = (replies.data ?? [])[0];
   if (reply)
     return (
-      <div className="wish-reply-display">
+      <div className="d1-heart-reply-display">
+        <span>回复</span>
         <p>{reply.content}</p>
       </div>
     );
   if (!isRecipient || replies.isLoading || !open) return null;
   return (
     <form
-      className="wish-reply-form"
+      ref={formRef}
+      className="d1-inline-reply"
+      onClick={(e) => e.stopPropagation()}
       onSubmit={async (e) => {
         e.preventDefault();
         if (!text.trim()) return;
         setError("");
         try {
           await onSend(text.trim());
+          setText("");
+          onClose();
         } catch (err) {
           setError(err instanceof Error ? err.message : "回复失败");
         }
       }}
     >
-      <div className="wish-reply-row">
-        <textarea
+      <div className="d1-inline-reply-bar">
+        <input
+          type="text"
           aria-label="回复心里话"
           autoFocus
           maxLength={600}
-          rows={1}
           value={text}
-          placeholder="回复一句…"
+          placeholder="写一句回复……"
           onChange={(e) => setText(e.target.value)}
         />
-        <Button disabled={busy || !text.trim()}>回复</Button>
+        <button
+          type="submit"
+          className="d1-inline-reply-send"
+          disabled={busy || !text.trim()}
+        >
+          发送
+        </button>
       </div>
-      <Button
-        type="button"
-        variant="ghost"
-        className="wish-reply-cancel"
-        disabled={busy}
-        onClick={onClose}
-      >
-        取消
-      </Button>
       {error && <p role="alert">{error}</p>}
     </form>
   );
@@ -100,7 +127,10 @@ export function CardReplyAction({
       type="button"
       className="wish-header-action"
       disabled={busy}
-      onClick={onClick}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
     >
       回复
     </button>

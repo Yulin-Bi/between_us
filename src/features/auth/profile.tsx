@@ -1,16 +1,27 @@
 import { useState, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
 import { Button } from "../../components/ui/button";
-import { Link } from "react-router-dom";
-import { avatarCatalog } from "./avatar-catalog";
+import {
+  AvatarLightbox,
+  type AvatarPreviewTarget,
+} from "../../components/avatar-lightbox";
+import {
+  avatarCatalog,
+  avatarCategories,
+  categoryOfAvatar,
+  limitedAvatarMeta,
+  type AvatarCategoryId,
+} from "./avatar-catalog";
 import {
   profileSchema as schema,
   fallbackProfile as fallback,
   readProfile,
 } from "./profile-data";
 import { authErrorMessage } from "../../lib/auth-errors";
+
 export function useProfile() {
   const { user } = useApp();
   return useQuery({
@@ -28,6 +39,7 @@ export function useProfile() {
     },
   });
 }
+
 export function ProfileSummaryCard() {
   const query = useProfile();
   const profile = query.data ?? fallback;
@@ -35,7 +47,7 @@ export function ProfileSummaryCard() {
     <Link to="/settings/profile" className="profile-summary-card">
       <span className="profile-summary-avatar">
         <img
-          src={avatarCatalog[profile.avatar]}
+          src={avatarCatalog[profile.avatar] ?? avatarCatalog[0]}
           alt=""
           width={64}
           height={64}
@@ -51,30 +63,54 @@ export function ProfileSummaryCard() {
     </Link>
   );
 }
+
 export function ProfileEditor() {
   const { user } = useApp();
   const cache = useQueryClient();
   const [draft, setDraft] = useState<typeof fallback>();
+  const [selectedCategory, setSelectedCategory] =
+    useState<AvatarCategoryId | null>(null);
+  const [previewTarget, setPreviewTarget] =
+    useState<AvatarPreviewTarget | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const saving = useRef(false);
   const query = useProfile();
   const profile = query.data ?? fallback;
   const editable = draft ?? profile;
+  const activeCategoryId = selectedCategory ?? categoryOfAvatar(editable.avatar);
+  const activeCategory =
+    avatarCategories.find((cat) => cat.id === activeCategoryId) ??
+    avatarCategories[0];
   const disabled = busy || query.isLoading || !!query.error;
+
   return (
     <section className="profile-section">
-      <div className="profile-summary">
-        <span className="cartoon-avatar">
+      <div className="d1-profile-hero">
+        <button
+          type="button"
+          className="cartoon-avatar d1-avatar-zoom-trigger"
+          aria-label="点击放大查看当前头像"
+          onClick={() =>
+            setPreviewTarget({
+              src: avatarCatalog[editable.avatar] ?? avatarCatalog[0],
+              label: editable.nickname || profile.nickname,
+              subtitle:
+                avatarCategories.find((c) =>
+                  c.indices.includes(editable.avatar),
+                )?.label ?? "头像预览",
+            })
+          }
+        >
           <img
-            src={avatarCatalog[editable.avatar]}
+            src={avatarCatalog[editable.avatar] ?? avatarCatalog[0]}
             width={64}
             height={64}
             alt="已选头像"
           />
-        </span>
+        </button>
         <div>
-          <h2>{profile.nickname}</h2>
+          <h2>{editable.nickname || profile.nickname}</h2>
           <p>
             {(
               profile as {
@@ -93,7 +129,7 @@ export function ProfileEditor() {
         </p>
       )}
       <form
-        className="form profile-editor"
+        className="d1-profile-card"
         onSubmit={async (e) => {
           e.preventDefault();
           if (saving.current || disabled) return;
@@ -107,30 +143,27 @@ export function ProfileEditor() {
           setMessage("");
           const next = parsed.data;
           try {
-            {
-              const client = requireClient();
-              const { error } = await client.auth.updateUser({
-                data: { zhijian_profile: next },
-              });
-              if (error) {
-                if (
-                  error.status !== 0 &&
-                  !/network|fetch|timeout/i.test(error.message)
-                )
-                  throw error;
-                // If the response was lost after commit, confirm with a read rather than replaying the write.
-                const { data, error: readError } = await client.auth.getUser();
-                const saved = schema.safeParse(
-                  data.user?.user_metadata.zhijian_profile,
-                );
-                if (
-                  readError ||
-                  !saved.success ||
-                  saved.data.nickname !== next.nickname ||
-                  saved.data.avatar !== next.avatar
-                )
-                  throw error;
-              }
+            const client = requireClient();
+            const { error } = await client.auth.updateUser({
+              data: { zhijian_profile: next },
+            });
+            if (error) {
+              if (
+                error.status !== 0 &&
+                !/network|fetch|timeout/i.test(error.message)
+              )
+                throw error;
+              const { data, error: readError } = await client.auth.getUser();
+              const saved = schema.safeParse(
+                data.user?.user_metadata.zhijian_profile,
+              );
+              if (
+                readError ||
+                !saved.success ||
+                saved.data.nickname !== next.nickname ||
+                saved.data.avatar !== next.avatar
+              )
+                throw error;
             }
             cache.setQueryData(["account-profile", user], {
               ...next,
@@ -144,6 +177,7 @@ export function ProfileEditor() {
             setDraft(undefined);
             setMessage("资料已保存");
             void cache.invalidateQueries({ queryKey: ["member-names", user] });
+            void cache.invalidateQueries({ queryKey: ["plaza-posts"] });
           } catch (error) {
             setMessage(authErrorMessage(error, "profile"));
           } finally {
@@ -152,9 +186,15 @@ export function ProfileEditor() {
           }
         }}
       >
-        <label>
-          昵称
+        <div className="d1-profile-field">
+          <div className="d1-profile-field-head">
+            <label htmlFor="d1-profile-nickname">昵称</label>
+            <span className="d1-profile-count">
+              {editable.nickname.length}/24
+            </span>
+          </div>
           <input
+            id="d1-profile-nickname"
             aria-label="昵称"
             required
             maxLength={24}
@@ -164,27 +204,111 @@ export function ProfileEditor() {
               setDraft({ ...editable, nickname: e.target.value })
             }
           />
-        </label>
-        <fieldset className="avatar-picker">
-          <legend>选一个头像</legend>
-          {avatarCatalog.map((avatar, index) => (
-            <button
-              key={avatar}
-              type="button"
-              disabled={disabled}
-              aria-label={`头像 ${index + 1}`}
-              aria-pressed={editable.avatar === index}
-              onClick={() => setDraft({ ...editable, avatar: index })}
+        </div>
+        <fieldset className="d1-avatar-picker">
+          <div className="d1-avatar-picker-head">
+            <legend>选一个头像</legend>
+            <div
+              className="d1-avatar-tabs"
+              role="tablist"
+              aria-label="头像风格分类"
             >
-              <img src={avatar} alt="" width={55} height={55} />
-            </button>
-          ))}
+              {avatarCategories.map((cat) => {
+                const isActive = cat.id === activeCategory.id;
+                const hasSelected = cat.indices.includes(editable.avatar);
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    className={`d1-avatar-tab${isActive ? " is-active" : ""}${cat.limited ? " is-limited" : ""}`}
+                    onClick={() => setSelectedCategory(cat.id)}
+                  >
+                    <span>{cat.label}</span>
+                    {hasSelected && !isActive && (
+                      <i className="d1-avatar-tab-dot" aria-hidden="true" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          {activeCategory.limited ? (
+            <div className="d1-avatar-limited-list">
+              {activeCategory.indices.map((index) => {
+                const avatar = avatarCatalog[index];
+                const meta = limitedAvatarMeta[index] ?? {
+                  title: `限定头像 ${index + 1}`,
+                  subtitle: "特别限定款",
+                  tag: "限定",
+                };
+                const pressed = editable.avatar === index;
+                return (
+                  <button
+                    key={avatar}
+                    type="button"
+                    disabled={disabled}
+                    aria-label={`头像 ${index + 1}`}
+                    aria-pressed={pressed}
+                    className="d1-avatar-limited-card"
+                    onClick={() => setDraft({ ...editable, avatar: index })}
+                  >
+                    <span className="d1-avatar-limited-thumb">
+                      <img src={avatar} alt="" width={72} height={72} />
+                    </span>
+                    <span className="d1-avatar-limited-copy">
+                      <span className="d1-avatar-limited-title-row">
+                        <strong>{meta.title}</strong>
+                        <span className="d1-avatar-limited-badge">
+                          {meta.tag}
+                        </span>
+                      </span>
+                      <small>{meta.subtitle}</small>
+                    </span>
+                    <span
+                      className="d1-avatar-limited-check"
+                      aria-hidden="true"
+                    >
+                      {pressed ? "已选" : "选用"}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="d1-avatar-grid">
+              {activeCategory.indices.map((index) => {
+                const avatar = avatarCatalog[index];
+                return (
+                  <button
+                    key={avatar}
+                    type="button"
+                    disabled={disabled}
+                    aria-label={`头像 ${index + 1}`}
+                    aria-pressed={editable.avatar === index}
+                    onClick={() => setDraft({ ...editable, avatar: index })}
+                  >
+                    <img src={avatar} alt="" width={46} height={46} />
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </fieldset>
-        <Button className="profile-save-button" disabled={disabled}>
-          保存资料
+        <Button className="d1-profile-save" disabled={disabled}>
+          {busy ? "正在保存…" : "保存资料"}
         </Button>
       </form>
-      {message && <p role="status">{message}</p>}
+      {message && (
+        <p className="d1-profile-toast" role="status">
+          {message}
+        </p>
+      )}
+      <AvatarLightbox
+        target={previewTarget}
+        onClose={() => setPreviewTarget(null)}
+      />
     </section>
   );
 }

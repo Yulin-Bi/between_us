@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-# Daily automated PostgreSQL backup for self-hosted Supabase (keeps last 14 days)
+# Daily automated PostgreSQL backup for self-hosted Supabase (keeps ONLY the latest verified archive)
 # Keep owners, grants, schema dependencies and publications in a restorable archive.
 set -euo pipefail
 umask 077
 
 BACKUP_DIR="${BACKUP_DIR:-$HOME/zhijian/backups}"
-RETENTION_DAYS="${RETENTION_DAYS:-14}"
 CONTAINER_NAME="${CONTAINER_NAME:-zhijian-sb-db}"
 BACKUP_DB="${BACKUP_DB:-postgres}"
 OFFSITE_DIR="${BACKUP_OFFSITE_DIR:-}"
@@ -45,5 +44,6 @@ if [[ -n "$OFFSITE_DIR" ]]; then
   mv -- "$OFFSITE_TMP" "$OFFSITE_DIR/$(basename "$OUT_FILE").age"
 fi
 
-find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'zhijian-pg-*.dump' -o -name 'zhijian-pg-*.sql.gz' \) -mtime +"$RETENTION_DAYS" -delete
-echo "Backup saved: $OUT_FILE ($(du -h "$OUT_FILE" | cut -f1))"
+OUT_BASENAME="$(basename "$OUT_FILE")"
+find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'zhijian-pg-*.dump' -o -name 'zhijian-pg-*.sql.gz' \) ! -name "$OUT_BASENAME" -delete
+echo "Backup saved (single latest retained): $OUT_FILE ($(du -h "$OUT_FILE" | cut -f1))"

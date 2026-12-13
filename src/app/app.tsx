@@ -71,6 +71,7 @@ class DebugErrorBoundary extends React.Component<
 import { Layout } from "../components/app-shell";
 import { ConfirmationProvider } from "../components/confirmation";
 import { Loading } from "../components/ui/loading";
+import { CrayonSvgDefs } from "../components/brand/crayon-fx";
 import { PreferenceOnboarding } from "../features/memory/preference-onboarding";
 
 const Welcome = lazy(() =>
@@ -81,6 +82,14 @@ const Spaces = lazy(() =>
 );
 const PersonalHub = lazy(() =>
   import("../features/memo/page").then((m) => ({ default: m.PersonalHub })),
+);
+const PlazaPage = lazy(() =>
+  import("../features/plaza/page").then((m) => ({ default: m.PlazaPage })),
+);
+const DriftSeaPage = lazy(() =>
+  import("../features/plaza/drift-sea-page").then((m) => ({
+    default: m.DriftSeaPage,
+  })),
 );
 const Settings = lazy(() =>
   import("../features/auth/pages").then((m) => ({ default: m.Settings })),
@@ -213,6 +222,7 @@ export function App() {
     <BrowserRouter>
       <Provider>
         <ConfirmationProvider>
+          <CrayonSvgDefs />
           <DebugErrorBoundary>
             <Suspense fallback={<Loading label="正在打开页面" />}>
               <Routes>
@@ -234,6 +244,8 @@ export function App() {
                     />
                     <Route path="/memo/new" element={<MemoEditor />} />
                     <Route path="/memo/edit/:itemId" element={<MemoEditor />} />
+                    <Route path="/plaza" element={<PlazaPage />} />
+                    <Route path="/plaza/sea" element={<DriftSeaPage />} />
                     <Route path="/spaces/:id" element={<SpaceHome />} />
                     <Route path="/spaces/:id/manage" element={<SpaceSettings />} />
                     <Route

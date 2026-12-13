@@ -50,9 +50,11 @@ export function SourceAnalysisSettings() {
     }
   };
   return (
-    <section className="settings-group">
-      <h2>个人画像分析</h2>
-      <div className="settings-rows">
+    <>
+      <div className="section-heading">
+        <h2>个人画像分析</h2>
+      </div>
+      <div className="d1-group">
         <PreferenceAnalysisSetting />
         {[
           ["personal_items", "随记中的目标与偏好", "从随记提炼目标与偏好"],
@@ -61,10 +63,7 @@ export function SourceAnalysisSettings() {
           <label className="permission-row" key={key}>
             <span>
               <strong>{title}</strong>
-              <small>
-                {description}
-                {""}
-              </small>
+              <small>{description}</small>
             </span>
             <input
               type="checkbox"
@@ -87,6 +86,6 @@ export function SourceAnalysisSettings() {
           </button>
         </p>
       )}
-    </section>
+    </>
   );
 }

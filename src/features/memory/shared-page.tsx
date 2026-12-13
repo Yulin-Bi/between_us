@@ -1,40 +1,84 @@
+import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Button } from "../../components/ui/button";
 import { Icon } from "../../components/ui/icons";
 import { useSpaces } from "../spaces/service";
 import { useSharedMemory } from "./shared-service";
 import { MemoryEntryCard } from "./entry-card";
-import { PageHeader } from "../../components/page-primitives";
+
+type SharedFilter = "all" | "pending" | "confirmed";
+
 export function SharedMemoryPage() {
   const { id = "" } = useParams();
   const { spaces } = useSpaces();
   const space = spaces.find((s) => s.id === id);
   const query = useSharedMemory(id);
+  const [filter, setFilter] = useState<SharedFilter>("all");
   const state = query.data;
   const ready =
     !!state && state.member_count === 2 && state.enabled && state.peer_enabled;
+
+  const allItems = state?.items ?? [];
+  const pendingItems = allItems.filter(
+    (it) => it.confirmation_state !== "confirmed",
+  );
+  const confirmedItems = allItems.filter(
+    (it) => it.confirmation_state === "confirmed",
+  );
+  const visibleItems =
+    filter === "pending"
+      ? pendingItems
+      : filter === "confirmed"
+        ? confirmedItems
+        : allItems;
+
   return (
     <div className="memory-page shared-memory-page">
-      <PageHeader
-        className="memory-header"
-  
-        back="/settings/memory/spaces"
-        backLabel="空间记忆"
-        kicker="SHARED MEMORY"
-        title="共同记忆"
-        introClassName="memory-intro"
-        intro="从共同经历里，慢慢看见你们的相处习惯。"
-      >
-        <div className="memory-kicker">
-          <Icon name="spaces" size={16} />
-          {space?.name ?? "属于你们的空间"}
+      <header className="memory-header d1-mem-header">
+        <Link className="back" to="/settings/memory/spaces">
+          <Icon name="back" size={16} /> 空间记忆
+        </Link>
+        <div className="d1-title-action-row">
+          <div>
+            <h1>共同记忆</h1>
+            <div className="d1-space-mem-sub">
+              <Icon name="spaces" size={14} />
+              <span>{space?.name ?? "属于你们的空间"}</span>
+            </div>
+          </div>
+          {ready && (
+            <button
+              type="button"
+              className="d1-icon-circle is-compact"
+              aria-label="刷新共同记忆"
+              title="刷新共同记忆"
+              disabled={query.isFetching}
+              onClick={() => void query.refetch()}
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+                className={query.isFetching ? "d1-spin" : undefined}
+              >
+                <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                <path d="M21 3v6h-6" />
+              </svg>
+            </button>
+          )}
         </div>
-      </PageHeader>
+      </header>
 
       {query.isError ? (
-        <div className="memory-empty-panel memory-error" role="alert">
+        <div className="portrait-empty d1-surface-card memory-error" role="alert">
           <Icon name="info" size={32} />
-          <h2>暂时没能读到共同记忆</h2>
+          <h2 className="d1-editorial-title">暂时没能读到共同记忆</h2>
           <p>请重试，已保存的记录不会因此改变。</p>
           <Button variant="outline" onClick={() => void query.refetch()}>
             重新载入
@@ -47,9 +91,14 @@ export function SharedMemoryPage() {
           <p>正在取回你们的共同记忆…</p>
         </div>
       ) : !ready ? (
-        <div className="memory-empty-panel">
-          <Icon name={state.member_count < 2 ? "partner" : "lock"} size={32} />
-          <h2>
+        <div className="portrait-empty d1-surface-card">
+          <img
+            className="d1-empty-art"
+            src="/assets/dogcat/scenes-new/dogcat-empty-notes-light.webp"
+            alt=""
+            aria-hidden="true"
+          />
+          <h2 className="d1-editorial-title">
             {state.member_count < 2
               ? "等对方加入，一起留下回忆"
               : !state.enabled
@@ -59,7 +108,7 @@ export function SharedMemoryPage() {
           <p>
             {state.member_count < 2
               ? "两个人加入空间后，才能一起整理相处中的模式。"
-              : "需要双方都允许，才会从共同记录中整理记忆。"}
+              : "需要双方都允许，才会从共同记录中整理记忆。对方的私人情绪不会被读取。"}
           </p>
           <Link
             className="button outline"
@@ -67,52 +116,77 @@ export function SharedMemoryPage() {
               state.member_count < 2 ? `/spaces/${id}/invite` : "/settings/ai"
             }
           >
-            {state.member_count < 2 ? "邀请对方" : "查看授权设置"}
+            {state.member_count < 2 ? "邀请对方" : "授权设置"}
             <Icon name="arrow" size={16} />
           </Link>
         </div>
       ) : (
         <>
-          {state.items.length ? (
-            <section aria-label="共同模式">
-              {state.items.map((item) => (
-                <MemoryEntryCard
-                  key={item.id}
-                  item={item}
-                  shared
-                  to={`/settings/memory/spaces/${id}/${item.id}`}
-                />
-              ))}
+          <div
+            className="memory-list-tabs d1-mem-tabs-3"
+            role="group"
+            aria-label="共同记忆状态"
+          >
+            <button
+              type="button"
+              aria-pressed={filter === "all"}
+              onClick={() => setFilter("all")}
+            >
+              全部 <em className="d1-seg-count">{allItems.length}</em>
+            </button>
+            <button
+              type="button"
+              aria-pressed={filter === "pending"}
+              onClick={() => setFilter("pending")}
+            >
+              待确认 <em className="d1-seg-count">{pendingItems.length}</em>
+            </button>
+            <button
+              type="button"
+              aria-pressed={filter === "confirmed"}
+              onClick={() => setFilter("confirmed")}
+            >
+              已确认 <em className="d1-seg-count">{confirmedItems.length}</em>
+            </button>
+          </div>
+
+          {visibleItems.length ? (
+            <section className="portrait-section" aria-label="共同模式">
+              <div className="portrait-topic">
+                <header className="portrait-topic-heading">
+                  <h2>相处模式</h2>
+                  <span>{visibleItems.length} 条</span>
+                </header>
+                {visibleItems.map((item) => (
+                  <MemoryEntryCard
+                    key={item.id}
+                    item={item}
+                    shared
+                    to={`/settings/memory/spaces/${id}/${item.id}`}
+                  />
+                ))}
+              </div>
             </section>
           ) : (
-            <div className="memory-empty-panel">
-              <Icon name="waves" size={32} />
-              <h2>相处的默契，慢慢长出来</h2>
+            <div className="portrait-empty d1-surface-card">
+              <img
+                className="d1-empty-art"
+                src="/assets/dogcat/scenes-new/dogcat-empty-notes-light.webp"
+                alt=""
+                aria-hidden="true"
+              />
+              <h2 className="d1-editorial-title">
+                {allItems.length
+                  ? "当前分类下还没有记录"
+                  : "相处的默契，慢慢长出来"}
+              </h2>
               <p>
-                有足够的共同经历后，这里会整理反复出现的相处模式。不必为了形成记忆而刻意记录。
+                {allItems.length
+                  ? "可以切换标签查看其他共同记忆。"
+                  : "有足够的共同经历后，这里会整理反复出现的相处模式。"}
               </p>
-              <Link className="button outline" to={`/spaces/${id}`}>
-                回到关系空间
-                <Icon name="arrow" size={16} />
-              </Link>
             </div>
           )}
-          <aside className="memory-source-note">
-            <Icon name="notes" size={16} />
-            <div>
-              <strong>记忆跟着经历更新</strong>
-              <p>
-                修改或删除空间中的原记录，相关记忆也会随之更新。具体约定和心意仍在原来的位置。
-              </p>
-            </div>
-          </aside>
-          <button
-            className="memory-refresh"
-            disabled={query.isFetching}
-            onClick={() => void query.refetch()}
-          >
-            {query.isFetching ? "正在更新…" : "刷新共同记忆"}
-          </button>
         </>
       )}
     </div>

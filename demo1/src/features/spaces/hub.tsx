@@ -273,7 +273,7 @@ export function SpaceHome() {
         to={`/spaces/${id}/assistant`}
       >
         <CrayonWindLeafScene />
-        <span className="d1-fused-copy" style={{ maxWidth: "66%" }}>
+        <span className="d1-fused-copy">
           <strong className="d1-fused-title" style={{ fontSize: 17 }}>
             和 Mango 聊聊
           </strong>

@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { PageIntro, FeatureRow } from "../../components/page-primitives";
+import { FeatureRow } from "../../components/page-primitives";
 import { renameRelationship, useSpaces, useSpaceMembers } from "./service";
 import { useAdviceSettings, saveAdviceSetting } from "../insights/advice";
+import { useApp } from "../../app/provider";
 import { avatarCatalog } from "../auth/avatar-catalog";
 import { Button } from "../../components/ui/button";
 import { Icon } from "../../components/ui/icons";
@@ -13,13 +14,21 @@ import { themes, useRelationshipTheme, type Theme } from "./theme";
 import { kinds } from "../../lib/domain";
 import { useSpaceSummary } from "./summary";
 import { Loading } from "../../components/ui/loading";
+import {
+  AvatarLightbox,
+  type AvatarPreviewTarget,
+} from "../../components/avatar-lightbox";
+
 export function SpaceSettings({ invite = false }: { invite?: boolean }) {
   const { id = "" } = useParams();
+  const { user } = useApp();
   const queryClient = useQueryClient();
   const { spaces, loading, error } = useSpaces();
   const space = spaces.find((item) => item.id === id);
   const { theme, setTheme } = useRelationshipTheme(id, space?.type ?? "custom");
   const [failed, setFailed] = useState(false);
+  const [previewAvatar, setPreviewAvatar] =
+    useState<AvatarPreviewTarget | null>(null);
   const summary = useSpaceSummary(id);
   const advice = useAdviceSettings();
   const members = useSpaceMembers(id);
@@ -29,7 +38,7 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
   const [adviceBusy, setAdviceBusy] = useState(false);
   const [adviceError, setAdviceError] = useState(false);
   const currentName = name ?? space?.name ?? "";
-  // 无设置记录 = 默认开启；同一个开关控制情绪建议及可用确认偏好的使用。
+
   const adviceOn =
     (advice.data ?? []).find((s) => s.relationship_id === id)?.enabled ?? true;
   const toggleAdvice = async (enabled: boolean) => {
@@ -46,6 +55,7 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
   };
   const isCompanion = !!space?.is_companion;
   const needsInvite = !isCompanion && summary.data?.members === 1;
+
   if (loading) return <Loading label="正在读取空间" />;
   if (error || !space)
     return (
@@ -56,23 +66,22 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
         </Link>
       </div>
     );
+
   return (
     <div className="space-settings">
-      <PageIntro
-        kicker={invite ? "INVITE" : "SPACE SETTINGS"}
-        title={invite ? "邀请加入" : "空间设置"}
-        description={
-          invite
-            ? "将邀请链接私下发给对方，让他们自行决定是否加入。"
-            : "只调整这段关系的主题和成员设置，不影响其他空间。"
-        }
-        to={"/spaces/" + id}
-        back={space.name}
-      />
+      <div className="prototype-top">
+        <Link className="back" to={"/spaces/" + id}>
+          <Icon name="back" size={17} /> {space.name}
+        </Link>
+      </div>
+      <h1 className="d1-agreements-title">
+        {invite ? "邀请加入" : "空间设置"}
+      </h1>
+
       {invite ? (
-        <div className="invitation-card">
+        <div className="d1-surface-card invitation-card">
           <span className="pill">{kinds[space.type]}</span>
-          <h2>邀请加入「{space.name}」</h2>
+          <h2 className="d1-editorial-title">邀请加入「{space.name}」</h2>
           <Invite id={id} hideHeading />
         </div>
       ) : (
@@ -80,136 +89,174 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
           <div className="section-heading">
             <h2>空间信息</h2>
           </div>
-          {
-            <form
-              className="card form space-name-form"
-              onSubmit={async (e) => {
-                e.preventDefault();
-                setNameBusy(true);
-                setNameError(false);
-                try {
-                  await renameRelationship(id, currentName);
-                  setName(null);
-                  await queryClient.invalidateQueries({ queryKey: ["spaces"] });
-                } catch {
-                  setNameError(true);
-                } finally {
-                  setNameBusy(false);
-                }
-              }}
-            >
-              <label>
-                空间名称
-                <span className="space-name-row">
-                  <input
-                    value={currentName}
-                    maxLength={40}
-                    required
-                    onChange={(e) => setName(e.target.value)}
-                  />
-                  <Button
-                    className="space-name-save"
-                    disabled={
-                      nameBusy ||
-                      !currentName.trim() ||
-                      currentName.trim() === space.name
-                    }
-                  >
-                    保存
-                  </Button>
-                </span>
-              </label>
-              {nameError && <p role="alert">空间改名失败，请重试。</p>}
-            </form>
-          }
+          <form
+            className="d1-surface-card form space-name-form"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setNameBusy(true);
+              setNameError(false);
+              try {
+                await renameRelationship(id, currentName);
+                setName(null);
+                await queryClient.invalidateQueries({ queryKey: ["spaces"] });
+              } catch {
+                setNameError(true);
+              } finally {
+                setNameBusy(false);
+              }
+            }}
+          >
+            <label>
+              空间名称
+              <span className="space-name-row">
+                <input
+                  value={currentName}
+                  maxLength={40}
+                  required
+                  onChange={(e) => setName(e.target.value)}
+                />
+                <Button
+                  className="space-name-save"
+                  disabled={
+                    nameBusy ||
+                    !currentName.trim() ||
+                    currentName.trim() === space.name
+                  }
+                >
+                  保存
+                </Button>
+              </span>
+            </label>
+            {nameError && <p role="alert">空间改名失败，请重试。</p>}
+          </form>
+
           <div className="section-heading">
             <h2>空间成员</h2>
+            <small>
+              {isCompanion
+                ? "陪伴空间"
+                : `${members.data?.length ?? summary.data?.members ?? 1} / 2`}
+            </small>
           </div>
-          {members.data && members.data.length > 0 ? (
-            <div className="space-members-row">
-              {members.data.map((m) => (
-                <span className="space-member" key={m.user_id}>
-                  <img
-                    src={avatarCatalog[m.avatar] ?? avatarCatalog[0]}
-                    alt=""
-                  />
-                  <span>{m.name}</span>
-                </span>
-              ))}
-            </div>
-          ) : members.isError ? (
-            <p className="quiet-note">
-              成员资料暂时读取失败。
-              <button
-                type="button"
-                className="text-action"
-                onClick={() => void members.refetch()}
-              >
-                重试
-              </button>
-            </p>
-          ) : (
-            <p className="quiet-note">成员资料加载中。</p>
-          )}
+          <div className="d1-group">
+            {members.data && members.data.length > 0 ? (
+              members.data.map((m) => {
+                const avatarSrc = avatarCatalog[m.avatar] ?? avatarCatalog[0];
+                const isMe = m.user_id === user;
+                return (
+                  <div className="d1-member-row" key={m.user_id}>
+                    <button
+                      type="button"
+                      className="d1-plaza-avatar d1-avatar-zoom-trigger"
+                      aria-label={`查看${m.name}的头像`}
+                      onClick={() =>
+                        setPreviewAvatar({
+                          src: avatarSrc,
+                          label: m.name,
+                        })
+                      }
+                    >
+                      <img src={avatarSrc} alt="" width={38} height={38} />
+                    </button>
+                    <div>
+                      <strong>
+                        {m.name}
+                        {isMe ? "（我）" : ""}
+                      </strong>
+                      <small>已加入</small>
+                    </div>
+                  </div>
+                );
+              })
+            ) : members.isError ? (
+              <p className="quiet-note" style={{ padding: "12px 14px" }}>
+                成员资料暂时读取失败。
+                <button
+                  type="button"
+                  className="text-action"
+                  onClick={() => void members.refetch()}
+                >
+                  重试
+                </button>
+              </p>
+            ) : (
+              <p className="quiet-note" style={{ padding: "12px 14px" }}>
+                成员资料加载中…
+              </p>
+            )}
+            {needsInvite && (
+              <FeatureRow
+                to={"/spaces/" + id + "/invite"}
+                icon="custom"
+                title="邀请对方加入"
+                description="生成 24 小时一次性邀请链接"
+              />
+            )}
+          </div>
+
           <div className="section-heading">
             <h2>空间主题</h2>
           </div>
-          <fieldset className="theme-options">
-            <legend>空间配色 · 仅保存于当前账号的此设备</legend>
-            {Object.entries(themes).map(([value, label]) => (
-              <button
-                type="button"
-                key={value}
-                aria-pressed={theme === value}
-                className={"theme-swatch theme-" + value}
-                onClick={() => setFailed(!setTheme(value as Theme))}
-              >
-                <i aria-hidden="true" />
-                {label}
-                {theme === value && (
-                  <Icon name="check" size={16} aria-hidden="true" />
-                )}
-              </button>
-            ))}
-          </fieldset>
-          {failed && <p role="alert">当前浏览器无法保存配色。</p>}
+          <div className="d1-surface-card">
+            <fieldset
+              className="theme-options"
+              style={{ margin: 0, border: 0, padding: 0 }}
+            >
+              <legend>空间配色 · 仅保存于当前账号的此设备</legend>
+              {Object.entries(themes).map(([value, label]) => (
+                <button
+                  type="button"
+                  key={value}
+                  aria-pressed={theme === value}
+                  className={"theme-swatch theme-" + value}
+                  onClick={() => setFailed(!setTheme(value as Theme))}
+                >
+                  <i aria-hidden="true" />
+                  {label}
+                  {theme === value && (
+                    <Icon name="check" size={16} aria-hidden="true" />
+                  )}
+                </button>
+              ))}
+            </fieldset>
+            {failed && <p role="alert">当前浏览器无法保存配色。</p>}
+          </div>
+
           <div className="section-heading">
             <h2>成员与隐私</h2>
           </div>
-          <div className="settings-rows">
-            <label className="permission-row">
-              <span>
-                <strong>关系建议</strong>
-                <small>{"结合此空间情绪与可用的确认偏好"}</small>
-              </span>
-              <input
-                type="checkbox"
-                role="switch"
-                aria-label="此空间的关系建议"
-                checked={adviceOn}
-                disabled={adviceBusy || advice.isLoading}
-                onChange={(e) => void toggleAdvice(e.target.checked)}
-              />
-            </label>
+          <div className="d1-group">
+            {!isCompanion && (
+              <label className="permission-row">
+                <span>
+                  <strong>关系建议</strong>
+                  <small>结合此空间情绪与可用的确认偏好</small>
+                </span>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label="此空间的关系建议"
+                  checked={adviceOn}
+                  disabled={adviceBusy || advice.isLoading}
+                  onChange={(e) => void toggleAdvice(e.target.checked)}
+                />
+              </label>
+            )}
+            <FeatureRow
+              to="/settings/ai"
+              icon="lock"
+              title="授权设置"
+              description="私人分析与关系建议分别管理"
+            />
           </div>
           {adviceError && <p role="alert">建议设置保存失败，请重试。</p>}
-          {needsInvite && (
-            <FeatureRow
-              to={"/spaces/" + id + "/invite"}
-              icon="custom"
-              title="邀请另一个人"
-              description="生成邀请，加入需要对方同意"
-            />
-          )}
-          <FeatureRow
-            to="/settings/ai"
-            icon="lock"
-            title="Mango 权限"
-            description="私人分析与关系建议分别管理"
-          />
           {!isCompanion && <Leave id={id} />}
         </>
       )}
+      <AvatarLightbox
+        target={previewAvatar}
+        onClose={() => setPreviewAvatar(null)}
+      />
     </div>
   );
 }

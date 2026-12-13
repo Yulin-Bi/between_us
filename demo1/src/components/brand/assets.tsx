@@ -1,12 +1,3 @@
-import type { Space } from "../../lib/domain";
-
-const relationships = { couple: "couple", friend: "friends", roommate: "roommates", family: "family", partner: "partners", custom: "custom" } as const;
-export function RelationshipIcon({ type }: { type: Space["type"] }) {
-  return <img className="relationship-asset" src={`/assets/brand/icons/relationships/${relationships[type]}.svg`} alt="" width={32} height={32} />;
-}
-export function FeatureIcon({ name }: { name: "journal" | "decide" | "wish-card" | "promise" | "agent" | "private" | "invite" | "space" }) {
-  return <img className="feature-asset" src={`/assets/brand/icons/features/${name}.svg`} alt="" width={44} height={44} />;
-}
 /** 邀请与空状态场景插画（透明底轻量 WebP）。 */
 const illustrationSizes = {
   "empty-notes": [790, 585],

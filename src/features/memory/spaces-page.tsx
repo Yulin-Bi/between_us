@@ -1,29 +1,30 @@
 import { Link, Navigate, useParams } from "react-router-dom";
 import { Button } from "../../components/ui/button";
 import { Icon } from "../../components/ui/icons";
+import { Loading } from "../../components/ui/loading";
 import { kinds } from "../../lib/domain";
 import { useSpaces } from "../spaces/service";
 import { useSharedMemoryOverview } from "./shared-service";
-import { PageHeader } from "../../components/page-primitives";
+
+const cardTones = ["tone-sage", "tone-rose", "tone-blue", "tone-oat"] as const;
+
 export function SpaceMemoriesPage() {
   const { spaces, loading, error, refresh } = useSpaces();
   const relationshipSpaces = spaces.filter((s) => !s.is_companion);
   const overview = useSharedMemoryOverview();
   const states = new Map(overview.data?.map((s) => [s.relationship_id, s]));
+
   return (
     <div className="memory-page">
-      <PageHeader
-        className="memory-header"
-  
-        back="/settings"
-        backLabel="我的"
-        kicker="SHARED MEMORY"
-        title="空间记忆"
-        introClassName="memory-intro"
-        intro="每段关系，都有慢慢形成的相处方式。"
-      />
+      <header className="memory-header d1-mem-header">
+        <Link className="back" to="/settings">
+          <Icon name="back" size={16} /> 我的
+        </Link>
+        <h1>空间记忆</h1>
+      </header>
+
       {loading ? (
-        <p role="status">加载中…</p>
+        <Loading label="正在读取空间记忆" />
       ) : error ? (
         <div className="memory-error" role="alert">
           <p>空间读取失败，请重试。</p>
@@ -32,9 +33,17 @@ export function SpaceMemoriesPage() {
           </Button>
         </div>
       ) : relationshipSpaces.length ? (
-        <div className="memory-space-list">
-          {relationshipSpaces.map((space) => {
+        <div className="memory-overview">
+          {relationshipSpaces.map((space, idx) => {
             const state = states.get(space.id);
+            const tone = cardTones[idx % cardTones.length];
+            const updatedStr = state?.updated_at
+              ? new Date(state.updated_at).toLocaleDateString("zh-CN", {
+                  month: "numeric",
+                  day: "numeric",
+                  timeZone: "Asia/Shanghai",
+                })
+              : "";
             const status = !state
               ? overview.isError
                 ? "状态暂时不可用"
@@ -48,44 +57,46 @@ export function SpaceMemoriesPage() {
                     : state.pattern_count
                       ? `${state.pattern_count} 条共同模式`
                       : "等待相处中的发现";
+            const rightText = state?.pending_count
+              ? `${state.pending_count} 条待确认`
+              : status;
+
             return (
               <Link
-                className="memory-space-card"
+                className={`memory-overview-card d1-space-mem-card ${tone}`}
                 key={space.id}
                 to={`/settings/memory/spaces/${space.id}`}
               >
-                <div className="memory-space-topline">
-                  <span className="memory-category">
-                    <Icon name="spaces" size={16} />
+                <div className="memory-overview-topline">
+                  <span>
+                    <Icon name="spaces" size={17} />
                     {kinds[space.type]}
                   </span>
-                  <Icon name="next" size={16} />
+                  <span>{rightText}</span>
                 </div>
-                <h2>{space.name}</h2>
-                <div className="memory-space-summary">
-                  <span>{status}</span>
-                  {!!state?.pending_count && (
-                    <span className="memory-pending-count">
-                      {state.pending_count} 条待确认
-                    </span>
-                  )}
-                </div>
-                {state?.updated_at && (
-                  <small>
-                    最近整理于{" "}
-                    {new Date(state.updated_at).toLocaleDateString("zh-CN", {
-                      timeZone: "Asia/Shanghai",
-                    })}
-                  </small>
-                )}
+                <h2>
+                  {space.name} <Icon name="next" size={16} />
+                </h2>
+                <p>
+                  {status}
+                  {updatedStr ? ` · 最近整理于 ${updatedStr}` : ""}
+                </p>
               </Link>
             );
           })}
         </div>
       ) : (
-        <div className="empty">
-          <p>还没有关系空间。</p>
-          <Link to="/spaces">前往关系空间</Link>
+        <div className="portrait-empty d1-surface-card">
+          <img
+            className="d1-empty-art"
+            src="/assets/dogcat/scenes-new/dogcat-empty-notes-light.webp"
+            alt=""
+            aria-hidden="true"
+          />
+          <p>还没有双人关系空间。</p>
+          <Link className="button outline" to="/spaces">
+            前往关系空间
+          </Link>
         </div>
       )}
       {overview.isError && (
@@ -99,15 +110,10 @@ export function SpaceMemoriesPage() {
           </button>
         </p>
       )}
-      <aside className="memory-source-note">
-        <Icon name="words" size={16} />
-        <p>
-          这里留下共同经历中的模式与默契。具体的心意、约定和协商，仍在各自的关系空间里。
-        </p>
-      </aside>
     </div>
   );
 }
+
 export function LegacySharedMemoryRedirect() {
   const { id } = useParams();
   return (

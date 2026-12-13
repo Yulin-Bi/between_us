@@ -4,8 +4,8 @@
     python scripts/make-android-art.py
 
 素材来源：
-    public/assets/brand/logo/app-icon-cream-1024.png   圆角方形应用图标（奶油底，1.0.0）
-    public/assets/brand/logo/zhijian-mascot-mark.png   仅吉祥物图形（透明底，1.0.0）
+    scripts/android-art/app-icon-cream-1024.png   圆角方形应用图标（奶油底，1.0.0）
+    scripts/android-art/zhijian-mascot-mark.png   仅吉祥物图形（透明底，1.0.0）
 
 生成目标：
     android/app/src/main/res/mipmap-*/ic_launcher.png
@@ -21,8 +21,8 @@ from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
 RES = ROOT / "android" / "app" / "src" / "main" / "res"
-ICON = Image.open(ROOT / "public/assets/brand/logo/app-icon-cream-1024.png").convert("RGBA")
-MARK = Image.open(ROOT / "public/assets/brand/logo/zhijian-mascot-mark.png").convert("RGBA")
+ICON = Image.open(ROOT / "scripts/android-art/app-icon-cream-1024.png").convert("RGBA")
+MARK = Image.open(ROOT / "scripts/android-art/zhijian-mascot-mark.png").convert("RGBA")
 MARK = MARK.crop(MARK.getchannel("A").getbbox())
 
 # 品牌底色：取图标四角（避开中心图形）出现最多的颜色
