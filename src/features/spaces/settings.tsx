@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link, useParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { FeatureRow } from "../../components/page-primitives";
@@ -32,12 +33,29 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
   const summary = useSpaceSummary(id);
   const advice = useAdviceSettings();
   const members = useSpaceMembers(id);
-  const [name, setName] = useState<string | null>(null);
+  const [name, setName] = useState("");
+  const [renameOpen, setRenameOpen] = useState(false);
   const [nameBusy, setNameBusy] = useState(false);
   const [nameError, setNameError] = useState(false);
   const [adviceBusy, setAdviceBusy] = useState(false);
   const [adviceError, setAdviceError] = useState(false);
-  const currentName = name ?? space?.name ?? "";
+  const renameBackdropDownRef = useRef(false);
+
+  useEffect(() => {
+    if (!renameOpen) return;
+    renameBackdropDownRef.current = false;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !nameBusy) setRenameOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [renameOpen, nameBusy]);
+
+  const openRenameModal = () => {
+    setName(space?.name ?? "");
+    setNameError(false);
+    setRenameOpen(true);
+  };
 
   const adviceOn =
     (advice.data ?? []).find((s) => s.relationship_id === id)?.enabled ?? true;
@@ -89,46 +107,26 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
           <div className="section-heading">
             <h2>空间信息</h2>
           </div>
-          <form
-            className="d1-surface-card form space-name-form"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              setNameBusy(true);
-              setNameError(false);
-              try {
-                await renameRelationship(id, currentName);
-                setName(null);
-                await queryClient.invalidateQueries({ queryKey: ["spaces"] });
-              } catch {
-                setNameError(true);
-              } finally {
-                setNameBusy(false);
-              }
-            }}
+          <button
+            type="button"
+            className="d1-space-card d1-space-preview-trigger"
+            aria-label={`空间「${space.name}」，点击修改空间名称`}
+            onClick={openRenameModal}
           >
-            <label>
-              空间名称
-              <span className="space-name-row">
-                <input
-                  value={currentName}
-                  maxLength={40}
-                  required
-                  onChange={(e) => setName(e.target.value)}
-                />
-                <Button
-                  className="space-name-save"
-                  disabled={
-                    nameBusy ||
-                    !currentName.trim() ||
-                    currentName.trim() === space.name
-                  }
-                >
-                  保存
-                </Button>
+            <div
+              className={`d1-space-hero theme-${theme}`}
+              style={{ minHeight: 98 }}
+            >
+              <div className="d1-space-copy">
+                <span className="d1-space-kind">{kinds[space.type]}</span>
+                <h2 className="d1-space-name">{space.name}</h2>
+              </div>
+              <span className="d1-space-preview-edit" aria-hidden="true">
+                <Icon name="pencil" size={14} />
+                <span>改名</span>
               </span>
-            </label>
-            {nameError && <p role="alert">空间改名失败，请重试。</p>}
-          </form>
+            </div>
+          </button>
 
           <div className="section-heading">
             <h2>空间成员</h2>
@@ -253,6 +251,101 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
           {!isCompanion && <Leave id={id} />}
         </>
       )}
+      {renameOpen &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="calendar-modal-backdrop"
+            role="presentation"
+            onPointerDown={(e) => {
+              renameBackdropDownRef.current = e.target === e.currentTarget;
+            }}
+            onClick={(e) => {
+              if (
+                e.target === e.currentTarget &&
+                renameBackdropDownRef.current &&
+                !nameBusy
+              ) {
+                renameBackdropDownRef.current = false;
+                setRenameOpen(false);
+              }
+            }}
+          >
+            <div
+              className="calendar-modal d1-rename-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="space-rename-title"
+            >
+              <header className="calendar-modal-head">
+                <h3 id="space-rename-title">修改空间名称</h3>
+                <button
+                  type="button"
+                  className="calendar-modal-close"
+                  aria-label="关闭修改名称"
+                  disabled={nameBusy}
+                  onClick={() => setRenameOpen(false)}
+                >
+                  ×
+                </button>
+              </header>
+              <form
+                className="d1-rename-form"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const trimmed = name.trim();
+                  if (!trimmed || trimmed === space.name) {
+                    setRenameOpen(false);
+                    return;
+                  }
+                  setNameBusy(true);
+                  setNameError(false);
+                  try {
+                    await renameRelationship(id, trimmed);
+                    setRenameOpen(false);
+                    void queryClient.invalidateQueries({ queryKey: ["spaces"] });
+                  } catch {
+                    setNameError(true);
+                  } finally {
+                    setNameBusy(false);
+                  }
+                }}
+              >
+                <input
+                  value={name}
+                  maxLength={40}
+                  required
+                  autoFocus
+                  placeholder="给这个空间起个名字"
+                  aria-label="空间名称"
+                  onChange={(e) => setName(e.target.value)}
+                />
+                {nameError && <p role="alert">空间改名失败，请重试。</p>}
+                <div className="d1-agreement-detail-actions">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={nameBusy}
+                    onClick={() => setRenameOpen(false)}
+                  >
+                    取消
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={
+                      nameBusy ||
+                      !name.trim() ||
+                      name.trim() === space.name
+                    }
+                  >
+                    {nameBusy ? "保存中…" : "保存"}
+                  </Button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body,
+        )}
       <AvatarLightbox
         target={previewAvatar}
         onClose={() => setPreviewAvatar(null)}

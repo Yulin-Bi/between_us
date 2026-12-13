@@ -1,9 +1,4 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import {
-  nextPaintLength,
-  PAINT_INTERVAL_MS,
-  safeSliceEnd,
-} from "./stream-pacer";
 import { agentServerUrl, requireClient } from "../../../lib/api";
 import {
   ChatRequestError,
@@ -42,24 +37,19 @@ export function useChatStream(config: {
   const [consultedSteps, setConsultedSteps] = useState<string[]>([]);
   const [pendingText, setPendingText] = useState("");
   const [streamText, setStreamText] = useState("");
+  const [streamFinalized, setStreamFinalized] = useState(false);
   const [error, setError] = useState("");
   const statusRef = useRef<ChatStatus>("idle");
   const runRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
   const pendingRef = useRef<ChatRequest | null>(null);
+  const pendingFinishRef = useRef<ChatFinish | null>(null);
   const configRef = useRef(config);
   configRef.current = config;
   const targetRef = useRef("");
-  const shownRef = useRef(0);
-  const rafRef = useRef(0);
-  const lastPaintRef = useRef(0);
   const updateStatus = useCallback((next: ChatStatus) => {
     statusRef.current = next;
     setStatus(next);
-  }, []);
-  const cancelFrame = useCallback(() => {
-    cancelAnimationFrame(rafRef.current);
-    rafRef.current = 0;
   }, []);
   const clearPending = useCallback((request: ChatRequest, owner: string) => {
     if (pendingRef.current?.requestId === request.requestId)
@@ -75,6 +65,27 @@ export function useChatStream(config: {
     }
   }, []);
 
+  const commitFinish = useCallback(
+    (result: ChatFinish) => {
+      pendingFinishRef.current = null;
+      setStreamFinalized(false);
+      configRef.current.onFinish(result);
+      updateStatus("idle");
+      setStatusText("");
+      setConsultedSteps([]);
+      setPendingText("");
+      setStreamText("");
+      targetRef.current = "";
+    },
+    [updateStatus],
+  );
+
+  const completeReveal = useCallback(() => {
+    const result = pendingFinishRef.current;
+    if (!result) return;
+    commitFinish(result);
+  }, [commitFinish]);
+
   const run = useCallback(
     async (request: ChatRequest) => {
       const owner = configRef.current.userId;
@@ -85,53 +96,25 @@ export function useChatStream(config: {
       )
         return;
       abortRef.current?.abort();
-      cancelFrame();
       const sequence = ++runRef.current;
       const controller = new AbortController();
       abortRef.current = controller;
       const alive = () => sequence === runRef.current;
       pendingRef.current = request;
+      pendingFinishRef.current = null;
       try {
         savePending(sessionStorage, owner, request);
       } catch {
         /* in-memory recovery still works */
       }
       targetRef.current = "";
-      shownRef.current = 0;
-      lastPaintRef.current = performance.now();
       updateStatus("submitted");
       setStatusText("");
       setConsultedSteps([]);
       setPendingText(request.message ?? "");
       setStreamText("");
+      setStreamFinalized(false);
       setError("");
-      const paint = () => {
-        rafRef.current = 0;
-        if (!alive()) return;
-        if (shownRef.current >= targetRef.current.length) return;
-        const now = performance.now(),
-          elapsed = Math.min(120, now - lastPaintRef.current);
-        if (elapsed >= PAINT_INTERVAL_MS) {
-          lastPaintRef.current = now;
-          const end = safeSliceEnd(
-            targetRef.current,
-            nextPaintLength(
-              shownRef.current,
-              targetRef.current.length,
-              elapsed,
-            ),
-          );
-          if (end > shownRef.current) {
-            shownRef.current = end;
-            setStreamText(targetRef.current.slice(0, end));
-          }
-        }
-        if (shownRef.current < targetRef.current.length)
-          rafRef.current = requestAnimationFrame(paint);
-      };
-      const schedule = () => {
-        if (!rafRef.current) rafRef.current = requestAnimationFrame(paint);
-      };
       try {
         if (!AGENT_URL) throw new Error("尚未配置智能体服务地址，请检查环境配置。");
         const client = requireClient();
@@ -168,21 +151,18 @@ export function useChatStream(config: {
             if (!alive()) return;
             updateStatus("streaming");
             targetRef.current += text;
-            schedule();
+            setStreamText(targetRef.current);
           },
           (text) => {
             if (!alive()) return;
             if (!text) {
-              cancelFrame();
               targetRef.current = "";
-              shownRef.current = 0;
               setStreamText("");
               updateStatus("submitted");
               return;
             }
             targetRef.current = text;
-            shownRef.current = Math.min(shownRef.current, text.length);
-            schedule();
+            setStreamText(text);
           },
           undefined,
           (text) => {
@@ -199,19 +179,25 @@ export function useChatStream(config: {
           },
         );
         if (!alive()) return;
-        // 回复已完成：不再等打字机追上尾巴，直接把最终消息交给列表。
-        cancelFrame();
-        configRef.current.onFinish(result);
         clearPending(request, owner);
-        updateStatus("idle");
-        setStatusText("");
-        setConsultedSteps([]);
-        setPendingText("");
-        setStreamText("");
-        targetRef.current = "";
+        // 服务端已完整落库：若正文非空，先交给 LiveStreamingBubble 以 demo1 呼吸节奏播完逐词吐字，
+        // 播完后由 completeReveal 无缝切换到持久化的 Markdown 气泡（避免 buffered 模式“一下全吐出来”）。
+        const reduce =
+          typeof window !== "undefined" &&
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        if (!result.answer.trim() || reduce) {
+          commitFinish(result);
+        } else {
+          pendingFinishRef.current = result;
+          targetRef.current = result.answer;
+          setStreamText(result.answer);
+          setStreamFinalized(true);
+          updateStatus("streaming");
+        }
       } catch (e) {
         if (!alive()) return;
-        cancelFrame();
+        pendingFinishRef.current = null;
+        setStreamFinalized(false);
         setStatusText("");
         setConsultedSteps([]);
         setStreamText(targetRef.current);
@@ -224,7 +210,7 @@ export function useChatStream(config: {
         if (alive()) abortRef.current = null;
       }
     },
-    [cancelFrame, clearPending, updateStatus],
+    [clearPending, commitFinish, updateStatus],
   );
 
   const send = useCallback(
@@ -254,14 +240,19 @@ export function useChatStream(config: {
   );
 
   const stop = useCallback(() => {
+    // 若服务端已完成落库、当前仅在播尾段吐字动画，点停止直接展示完整消息并结束动画
+    if (pendingFinishRef.current) {
+      commitFinish(pendingFinishRef.current);
+      return;
+    }
     const request = pendingRef.current,
       owner = configRef.current.userId;
     if (!request || !owner) return;
     const sequence = ++runRef.current;
     abortRef.current?.abort();
-    cancelFrame();
     setStatusText("");
     setConsultedSteps([]);
+    setStreamFinalized(false);
     setStreamText(targetRef.current);
     updateStatus("stopped");
     void (async () => {
@@ -288,9 +279,12 @@ export function useChatStream(config: {
         /* keep the ID so retry can resolve the uncertain cancellation */
       }
     })();
-  }, [cancelFrame, clearPending, updateStatus]);
+  }, [clearPending, commitFinish, updateStatus]);
 
   const reset = useCallback(() => {
+    if (pendingFinishRef.current) {
+      commitFinish(pendingFinishRef.current);
+    }
     const request = pendingRef.current,
       owner = configRef.current.userId;
     if (request && owner) {
@@ -305,34 +299,35 @@ export function useChatStream(config: {
     ++runRef.current;
     abortRef.current?.abort();
     abortRef.current = null;
-    cancelFrame();
+    pendingFinishRef.current = null;
     targetRef.current = "";
-    shownRef.current = 0;
     updateStatus("idle");
     setStatusText("");
     setConsultedSteps([]);
     setPendingText("");
     setStreamText("");
+    setStreamFinalized(false);
     setError("");
-  }, [cancelFrame, clearPending, updateStatus]);
+  }, [clearPending, commitFinish, updateStatus]);
 
   const detach = useCallback(() => {
     ++runRef.current;
     abortRef.current?.abort();
     abortRef.current = null;
-    cancelFrame();
     pendingRef.current = null;
+    pendingFinishRef.current = null;
     statusRef.current = "idle";
-  }, [cancelFrame]);
+  }, []);
 
   useLayoutEffect(() => {
     targetRef.current = "";
-    shownRef.current = 0;
+    pendingFinishRef.current = null;
     updateStatus("idle");
     setStatusText("");
     setConsultedSteps([]);
     setPendingText("");
     setStreamText("");
+    setStreamFinalized(false);
     setError("");
     try {
       if (config.userId) {
@@ -355,10 +350,12 @@ export function useChatStream(config: {
     busy: status === "submitted" || status === "streaming",
     pendingText,
     streamText,
+    streamFinalized,
     error,
     send,
     stop,
     reset,
+    completeReveal,
     retry: () =>
       pendingRef.current ? void run(pendingRef.current) : send(pendingText),
   };

@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 type Spring = { x: number; v: number; t: number; k: number; c: number };
 
 type RawToken =
-  | { kind: "word"; text: string }
+  | { kind: "word"; text: string; pauseMs: number }
   | { kind: "space"; text: string }
   | { kind: "newline"; text: string };
 
@@ -11,6 +11,7 @@ type WordAnim = {
   s: Spring;
   on: boolean;
   done: boolean;
+  pauseMs: number;
 };
 
 const PAD_X = 15;
@@ -34,9 +35,10 @@ function isSettled(s: Spring, eps = 0.004) {
 }
 
 /**
- * 将实时到达的 SSE 文本按中英自然颗粒切分：
- * - 中文单字吸附后置标点、前置引号吸附后字，连续英文/数字保持整词，
- *   让流式气泡与最终静态排版换行一致、无标点孤立。
+ * 将实时到达的 SSE 文本按中英自然排版颗粒切分，并附带与 demo1 一致的标点停顿节奏：
+ * - 句末标点（。？！：）：105ms 轻呼停顿
+ * - 句中标点（，、；）：54ms 轻顿
+ * - 常规字词：34ms 自然匀速吐字
  */
 function tokenizeLiveText(text: string): RawToken[] {
   const tokens: RawToken[] = [];
@@ -81,7 +83,14 @@ function tokenizeLiveText(text: string): RawToken[] {
       i += tail[0].length;
     }
 
-    tokens.push({ kind: "word", text: chunk });
+    const last = chunk[chunk.length - 1] ?? "";
+    const pauseMs = /[。？！：]/.test(last)
+      ? 105
+      : /[，、；]/.test(last)
+        ? 54
+        : 34;
+
+    tokens.push({ kind: "word", text: chunk, pauseMs });
   }
   return tokens;
 }
@@ -94,57 +103,74 @@ function computeMaxMetrics(host: HTMLElement | null) {
 }
 
 /**
- * 真实 SSE 实时驱动的弹簧生长流式气泡（复刻 demo1 StreamingBubble）：
- * - 随 SSE chunk 增量到达，新词元逐个以柔焦上浮弹簧显影；
- * - 气泡宽高以弹簧跟随文字逐行平滑延展，不闪烁、不跳变。
+ * 真实 SSE 与缓冲校验模式统一的弹簧逐词吐字气泡（对齐 demo1 StreamingBubble）：
+ * - 内部维护严格先进先出（FIFO）的逐词显影游标，每个字词按标点呼吸节奏依次上浮、柔焦清晰化；
+ * - 无论后端是逐 token 流式下发还是 buffered 校验后一次性返回，都能呈现平滑稳定的 demo1 吐字感；
+ * - 回复较长时动态微调节奏，确保既不"一下全吐"也不拖沓；全部播完并弹簧收敛后调用 onRevealDone。
  */
 export function LiveStreamingBubble({
   text,
+  finalized = false,
   containerRef,
   onFrameGrow,
+  onRevealDone,
 }: {
   text: string;
+  finalized?: boolean;
   containerRef: React.RefObject<HTMLElement | null>;
   onFrameGrow: () => void;
+  onRevealDone?: () => void;
 }) {
   const tokens = useMemo(() => tokenizeLiveText(text), [text]);
   const bubbleRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLParagraphElement>(null);
   const wordElsRef = useRef<Array<HTMLSpanElement | null>>([]);
   const wordAnimsRef = useRef<Map<number, WordAnim>>(new Map());
-  const timersRef = useRef<number[]>([]);
+  const totalWordsRef = useRef(0);
+  const revealedCountRef = useRef(0);
+  const finalizedRef = useRef(finalized);
+  const revealDoneSentRef = useRef(false);
+  const revealTimerRef = useRef<number | null>(null);
+  const finishTimerRef = useRef<number | null>(null);
   const rafRef = useRef(0);
   const lastNowRef = useRef(0);
   const initializedSizeRef = useRef(false);
   const enterSRef = useRef<Spring>({ x: 0, v: 0, t: 1, k: 300, c: 22 });
   const wSRef = useRef<Spring>({ x: 76, v: 0, t: 76, k: 260, c: 26 });
   const hSRef = useRef<Spring>({ x: 46, v: 0, t: 46, k: 260, c: 26 });
-  const onFrameGrowRef = useRef(onFrameGrow);
+
+  const callbacksRef = useRef({ onFrameGrow, onRevealDone });
   useEffect(() => {
-    onFrameGrowRef.current = onFrameGrow;
-  }, [onFrameGrow]);
+    callbacksRef.current = { onFrameGrow, onRevealDone };
+  }, [onFrameGrow, onRevealDone]);
 
   const reduceRef = useRef(
     typeof window !== "undefined" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches,
   );
 
-  // Reset per-bubble animation map on unmount
+  // Clean up timers & animation frame on unmount
   useEffect(() => {
-    const timers = timersRef.current;
     const anims = wordAnimsRef.current;
     return () => {
-      timers.forEach((t) => window.clearTimeout(t));
-      timers.length = 0;
-      anims.clear();
+      if (revealTimerRef.current !== null) {
+        window.clearTimeout(revealTimerRef.current);
+        revealTimerRef.current = null;
+      }
+      if (finishTimerRef.current !== null) {
+        window.clearTimeout(finishTimerRef.current);
+        finishTimerRef.current = null;
+      }
       if (rafRef.current) {
         cancelAnimationFrame(rafRef.current);
         rafRef.current = 0;
       }
+      anims.clear();
     };
   }, []);
 
   useLayoutEffect(() => {
+    finalizedRef.current = finalized;
     const bubbleEl = bubbleRef.current;
     const textEl = textRef.current;
     if (!bubbleEl || !textEl) return;
@@ -153,13 +179,43 @@ export function LiveStreamingBubble({
     const { maxBubbleW, maxInnerW } = computeMaxMetrics(containerRef.current);
     textEl.style.width = `${maxInnerW}px`;
 
-    const wordCount = tokens.reduce(
-      (n, t) => (t.kind === "word" ? n + 1 : n),
-      0,
-    );
-    if (wordCount === 0) return;
+    const wordMeta: number[] = [];
+    for (const tok of tokens) {
+      if (tok.kind === "word") wordMeta.push(tok.pauseMs);
+    }
+    const wordCount = wordMeta.length;
+    totalWordsRef.current = wordCount;
+
+    if (wordCount === 0) {
+      if (finalized && !revealDoneSentRef.current) {
+        revealDoneSentRef.current = true;
+        callbacksRef.current.onRevealDone?.();
+      }
+      return;
+    }
 
     const anims = wordAnimsRef.current;
+    // Register any new words & update pauseMs if trailing punctuation merged into the last token
+    for (let i = 0; i < wordCount; i++) {
+      const existing = anims.get(i);
+      if (!existing) {
+        anims.set(i, {
+          s: { x: reduce ? 1 : 0, v: 0, t: reduce ? 1 : 0, k: 340, c: 26 },
+          on: false,
+          done: false,
+          pauseMs: wordMeta[i],
+        });
+        const el = wordElsRef.current[i];
+        if (el) {
+          el.style.opacity = reduce ? "1" : "0";
+          el.style.visibility = reduce ? "visible" : "hidden";
+          el.style.transform = reduce ? "none" : "translateY(6px)";
+          el.style.filter = reduce ? "none" : "blur(4px)";
+        }
+      } else {
+        existing.pauseMs = wordMeta[i];
+      }
+    }
 
     const measureTargets = () => {
       const firstEl = wordElsRef.current[0];
@@ -167,10 +223,10 @@ export function LiveStreamingBubble({
       let maxRight = firstEl.offsetLeft + firstEl.offsetWidth;
       let maxBottom = firstEl.offsetTop + firstEl.offsetHeight;
       let wrapped = false;
-      for (let i = 0; i < wordCount; i++) {
-        const anim = anims.get(i);
+      const limit = Math.min(revealedCountRef.current, totalWordsRef.current);
+      for (let i = 0; i < limit; i++) {
         const el = wordElsRef.current[i];
-        if (!el || !anim?.on) continue;
+        if (!el) continue;
         const right = el.offsetLeft + el.offsetWidth;
         const bottom = el.offsetTop + el.offsetHeight;
         if (el.offsetTop > firstEl.offsetTop + 4) wrapped = true;
@@ -198,6 +254,27 @@ export function LiveStreamingBubble({
         wSRef.current.t = nextW;
         hSRef.current.t = nextH;
       }
+    };
+
+    const maybeFinish = () => {
+      if (
+        !finalizedRef.current ||
+        revealDoneSentRef.current ||
+        revealedCountRef.current < totalWordsRef.current
+      )
+        return;
+      if (finishTimerRef.current !== null) return;
+      finishTimerRef.current = window.setTimeout(() => {
+        finishTimerRef.current = null;
+        if (
+          finalizedRef.current &&
+          !revealDoneSentRef.current &&
+          revealedCountRef.current >= totalWordsRef.current
+        ) {
+          revealDoneSentRef.current = true;
+          callbacksRef.current.onRevealDone?.();
+        }
+      }, reduce ? 0 : 120);
     };
 
     const paint = () => {
@@ -259,7 +336,7 @@ export function LiveStreamingBubble({
           });
         }
         paint();
-        onFrameGrowRef.current();
+        callbacksRef.current.onFrameGrow();
 
         let anyActive =
           !isSettled(enterSRef.current) ||
@@ -277,67 +354,87 @@ export function LiveStreamingBubble({
           wSRef.current.x = wSRef.current.t;
           hSRef.current.x = hSRef.current.t;
           paint();
-          onFrameGrowRef.current();
+          callbacksRef.current.onFrameGrow();
           rafRef.current = 0;
+          maybeFinish();
         }
       };
       rafRef.current = requestAnimationFrame(loop);
     };
 
-    // Detect newly arrived word indices in this SSE update
-    const newlyArrived: number[] = [];
-    for (let i = 0; i < wordCount; i++) {
-      if (!anims.has(i)) {
-        anims.set(i, {
-          s: { x: reduce ? 1 : 0, v: 0, t: reduce ? 1 : 0, k: 340, c: 26 },
-          on: false,
-          done: false,
-        });
+    if (reduce) {
+      for (let i = 0; i < wordCount; i++) {
+        const anim = anims.get(i);
         const el = wordElsRef.current[i];
-        if (el) {
-          el.style.opacity = reduce ? "1" : "0";
-          el.style.visibility = reduce ? "visible" : "hidden";
-          el.style.transform = reduce ? "none" : "translateY(6px)";
-          el.style.filter = reduce ? "none" : "blur(4px)";
+        if (anim) {
+          anim.on = true;
+          anim.s.x = 1;
+          anim.s.t = 1;
+          anim.done = true;
         }
-        newlyArrived.push(i);
+        if (el) {
+          el.style.opacity = "1";
+          el.style.visibility = "visible";
+          el.style.transform = "none";
+          el.style.filter = "none";
+        }
       }
+      revealedCountRef.current = wordCount;
+      measureTargets();
+      paint();
+      callbacksRef.current.onFrameGrow();
+      maybeFinish();
+      return;
     }
 
-    if (newlyArrived.length > 0) {
-      const stepDelay =
-        newlyArrived.length > 1
-          ? Math.min(22, Math.floor(130 / newlyArrived.length))
-          : 0;
-      newlyArrived.forEach((wordIdx, batchOffset) => {
-        const reveal = () => {
-          const anim = anims.get(wordIdx);
-          const el = wordElsRef.current[wordIdx];
-          if (!anim || anim.on) return;
-          anim.on = true;
-          anim.s.t = 1;
-          if (reduce) anim.s.x = 1;
-          if (el) el.style.visibility = "visible";
-          measureTargets();
-          paint();
-          startLoop();
-        };
-        if (batchOffset === 0 || reduce) {
-          reveal();
-        } else {
-          const timer = window.setTimeout(() => {
-            timersRef.current = timersRef.current.filter((t) => t !== timer);
-            reveal();
-          }, batchOffset * stepDelay);
-          timersRef.current.push(timer);
-        }
-      });
+    const pumpReveal = () => {
+      if (revealTimerRef.current !== null) return;
+      const idx = revealedCountRef.current;
+      const total = totalWordsRef.current;
+      if (idx >= total) {
+        maybeFinish();
+        return;
+      }
+
+      const anim = anims.get(idx);
+      const el = wordElsRef.current[idx];
+      if (anim) {
+        anim.on = true;
+        anim.s.t = 1;
+      }
+      if (el) el.style.visibility = "visible";
+      revealedCountRef.current = idx + 1;
+
+      measureTargets();
+      paint();
+      startLoop();
+
+      const remaining = totalWordsRef.current - revealedCountRef.current;
+      if (remaining > 0) {
+        // 常规短中篇使用与 demo1 一致的自然呼吸节奏（34 / 54 / 105ms）；
+        // 长文本按积压字数平滑微调，既保留清晰的逐字柔焦感，又避免等待过久。
+        const basePause = anim?.pauseMs ?? 34;
+        const speedScale =
+          remaining <= 28 ? 1 : Math.max(0.32, 28 / remaining);
+        const delay = Math.max(12, Math.round(basePause * speedScale));
+        revealTimerRef.current = window.setTimeout(() => {
+          revealTimerRef.current = null;
+          pumpReveal();
+        }, delay);
+      } else {
+        maybeFinish();
+      }
+    };
+
+    if (revealedCountRef.current < wordCount) {
+      pumpReveal();
     } else {
       measureTargets();
       paint();
       startLoop();
+      maybeFinish();
     }
-  }, [tokens, containerRef]);
+  }, [tokens, finalized, containerRef]);
 
   let spanIdx = 0;
   return (

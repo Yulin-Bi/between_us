@@ -854,8 +854,26 @@ button,
 }
 
 .d1-cal-sheet {
-  padding: 10px 18px calc(22px + var(--safe-bottom));
-  border-radius: 28px 28px 0 0;
+  padding: 12px 20px 22px;
+  border-radius: 26px;
+}
+
+/* 移动端底部抽屉全宽贴边（左右/底部无缝铺满，曲屏无割裂感） */
+@media (max-width: 700px) {
+  .native-sheet.d1-cal-sheet,
+  .native-sheet.d1-cal-sheet[open] {
+    width: 100%;
+    max-width: 100%;
+    margin: auto 0 0 0;
+    border-radius: 26px 26px 0 0;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 0;
+    max-height: calc(100dvh - max(32px, var(--safe-top) + 10px));
+    padding: 10px max(18px, var(--safe-right)) calc(22px + var(--safe-bottom))
+      max(18px, var(--safe-left));
+    box-sizing: border-box;
+  }
 }
 
 .d1-grabber {
@@ -1326,6 +1344,155 @@ button,
 .d1-history-list button.d1-history-item.is-current {
   background: var(--d1-btn-bg-flat);
   border-color: var(--d1-btn-border);
+}
+
+.d1-history-item-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.d1-history-item-row button.d1-history-item {
+  flex: 1;
+  min-width: 0;
+}
+
+.d1-history-del {
+  flex: 0 0 38px;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  border: 0.5px solid var(--art-hairline);
+  background: var(--surface-subtle);
+  color: var(--secondary);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, transform 110ms ease;
+}
+
+.d1-history-del:hover,
+.d1-history-del:active {
+  background: color-mix(in srgb, var(--danger) 12%, var(--surface));
+  color: var(--danger);
+}
+
+.d1-history-del:active {
+  transform: scale(0.94);
+}
+
+.d1-history-empty,
+.d1-history-error {
+  margin: 0;
+  padding: 16px 8px;
+  text-align: center;
+  font-size: 13.5px;
+  color: var(--secondary);
+}
+
+.d1-history-error {
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+  color: var(--danger);
+}
+
+.d1-history-foot {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 0.5px solid var(--art-hairline);
+  display: flex;
+  justify-content: center;
+}
+
+.d1-history-clear-all {
+  background: transparent;
+  border: 0;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 560;
+  color: var(--secondary);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.d1-history-clear-all:hover,
+.d1-history-clear-all:active {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+}
+
+/* Space Settings clickable theme preview card + rename modal */
+button.d1-space-preview-trigger {
+  width: 100%;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  display: block;
+  transition: transform 130ms ease-out, box-shadow 160ms ease;
+}
+
+button.d1-space-preview-trigger:active {
+  transform: scale(0.985);
+}
+
+button.d1-space-preview-trigger .d1-space-hero {
+  align-items: center;
+  justify-content: space-between;
+}
+
+.d1-space-preview-edit {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.72);
+  border: 0.5px solid rgba(38, 56, 46, 0.12);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+:root[data-theme="dark"] .d1-space-preview-edit {
+  background: rgba(18, 28, 42, 0.56);
+  border-color: rgba(210, 232, 252, 0.18);
+  color: var(--text);
+}
+
+.d1-rename-modal {
+  padding: 18px 18px 18px;
+}
+
+.d1-rename-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.d1-rename-form input {
+  width: 100%;
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 14px;
+  border: 0.5px solid var(--art-hairline);
+  background: var(--surface-subtle);
+  color: var(--text);
+  font-size: 15px;
+}
+
+.d1-rename-form input:focus {
+  outline: none;
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--d1-check-fill) 58%, var(--art-hairline));
+  box-shadow: 0 0 0 3px rgba(100, 149, 122, 0.16);
+}
+
+:root[data-theme="dark"] .d1-rename-form input {
+  background: rgba(210, 232, 252, 0.06);
+  border-color: rgba(210, 232, 252, 0.14);
 }
 
 .d1-history-item-top {

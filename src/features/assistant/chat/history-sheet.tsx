@@ -1,12 +1,14 @@
 import { useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "../../../components/ui/icons";
 import { Loading } from "../../../components/ui/loading";
-import {
-  threadTitle,
-  threadWhen,
-  type ChatThread,
-} from "./threads";
+import { threadTitle, threadWhen, type ChatThread } from "./threads";
 
+/**
+ * 历史对话弹窗（对齐 demo1 居中毛玻璃风格 + 保留单条删除、清空全部与加载状态）：
+ * - 点击弹窗外遮罩或按 Esc / Android 返回手势均可退出；
+ * - 删除中状态禁止误关弹窗。
+ */
 export function ChatHistorySheet({
   open,
   threads,
@@ -34,130 +36,144 @@ export function ChatHistorySheet({
   onDelete: (threadId: string) => void;
   onDeleteAll: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const busy = !!deletingId || deletingAll;
+  const backdropDownRef = useRef(false);
 
   useEffect(() => {
-    const node = dialog.current;
-    if (!node) return;
-    if (open && !node.open) node.showModal();
-    if (!open && node.open) node.close();
-  }, [open]);
+    if (!open) return;
+    backdropDownRef.current = false;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, busy, onClose]);
 
-  return (
-    <dialog
-      ref={dialog}
-      className="native-sheet chat-history-sheet"
-      aria-labelledby="chat-history-title"
-      aria-busy={busy}
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
+  if (!open || typeof document === "undefined") return null;
+
+  return createPortal(
+    <div
+      className="calendar-modal-backdrop"
+      role="presentation"
+      onPointerDown={(e) => {
+        backdropDownRef.current = e.target === e.currentTarget;
       }}
-      onClose={onClose}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
+      onClick={(e) => {
+        if (e.target === e.currentTarget && backdropDownRef.current && !busy) {
+          backdropDownRef.current = false;
+          onClose();
+        }
       }}
     >
-      <div className="chat-sheet-head">
-        <div>
-          <span className="chat-sheet-kicker">私人助手</span>
-          <h2 id="chat-history-title">会话记录</h2>
-        </div>
-        <button
-          type="button"
-          className="icon-button chat-sheet-close"
-          aria-label="关闭会话记录"
-          onClick={onClose}
-        >
-          <Icon name="close" size={20} />
-        </button>
-      </div>
-
-      <button
-        type="button"
-        className="chat-thread-new"
-        disabled={busy}
-        onClick={() => {
-          onNew();
-          onClose();
-        }}
+      <div
+        className="calendar-modal d1-history-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="chat-history-title"
+        aria-busy={busy}
       >
-        <Icon name="plus" size={16} weight="bold" /> 开始新对话
-      </button>
+        <header className="calendar-modal-head">
+          <h3 id="chat-history-title">历史对话</h3>
+          <div className="calendar-modal-actions">
+            <button
+              type="button"
+              className="text-action"
+              disabled={busy}
+              onClick={() => {
+                onNew();
+                onClose();
+              }}
+            >
+              + 新建
+            </button>
+            <button
+              type="button"
+              className="calendar-modal-close"
+              aria-label="关闭历史对话"
+              disabled={busy}
+              onClick={onClose}
+            >
+              ×
+            </button>
+          </div>
+        </header>
 
-      {error && (
-        <p className="chat-sheet-error" role="alert">
-          {error}
-        </p>
-      )}
-
-      <div className="chat-sheet-body">
-        {loading ? (
-          <Loading label="正在读取会话记录" />
-        ) : threads.length === 0 ? (
-          <p className="chat-thread-empty">
-            还没有会话。
-            <br />
-            现在开始一段新的对话吧。
+        {error && (
+          <p className="d1-history-error" role="alert">
+            {error}
           </p>
-        ) : (
-          <ul className="chat-thread-list">
-            {threads.map((thread) => {
-              const active = thread.thread_id === activeThreadId;
+        )}
+
+        <div className="d1-history-list">
+          {loading ? (
+            <Loading label="正在读取历史对话" />
+          ) : threads.length === 0 ? (
+            <p className="d1-history-empty">
+              还没有历史对话，开始一段新的聊天吧。
+            </p>
+          ) : (
+            threads.map((thread) => {
+              const isCurrent = thread.thread_id === activeThreadId;
               const title = threadTitle(thread);
+              const when = threadWhen(thread.created_at);
+              const preview = (thread.last_message ?? "").replace(/\s+/g, " ").trim();
+              const deleting = deletingId === thread.thread_id;
               return (
-                <li
+                <div
                   key={thread.thread_id}
-                  className={`chat-thread-row${active ? " is-active" : ""}`}
+                  className={`d1-history-item-row${isCurrent ? " is-current" : ""}`}
                 >
                   <button
                     type="button"
-                    className="chat-thread-open"
-                    aria-current={active ? "true" : undefined}
+                    className={`d1-history-item${isCurrent ? " is-current" : ""}`}
+                    aria-current={isCurrent ? "true" : undefined}
+                    disabled={busy}
                     onClick={() => {
                       onSelect(thread.thread_id);
                       onClose();
                     }}
                   >
-                    <span className="chat-thread-title">{title}</span>
-                    <span className="chat-thread-meta">
-                      {threadWhen(thread.created_at)} · {thread.message_count} 条
-                    </span>
+                    <div className="d1-history-item-top">
+                      <strong>{title}</strong>
+                      <time>{when}</time>
+                    </div>
+                    <p>
+                      {preview ||
+                        (thread.message_count > 0
+                          ? `共 ${thread.message_count} 条消息`
+                          : "空白对话")}
+                    </p>
                   </button>
                   <button
                     type="button"
-                    className="chat-thread-delete"
-                    aria-label={`删除会话：${title}`}
+                    className="d1-history-del"
+                    aria-label={`删除对话「${title}」`}
+                    title="删除这段对话"
                     disabled={busy}
                     onClick={() => onDelete(thread.thread_id)}
                   >
-                    {deletingId === thread.thread_id ? (
-                      <Loading compact label="正在删除会话" />
-                    ) : (
-                      <Icon name="trash" size={16} />
-                    )}
+                    {deleting ? "…" : <Icon name="trash" size={15} />}
                   </button>
-                </li>
+                </div>
               );
-            })}
-          </ul>
+            })
+          )}
+        </div>
+
+        {threads.length > 0 && (
+          <footer className="d1-history-foot">
+            <button
+              type="button"
+              className="d1-history-clear-all"
+              disabled={busy}
+              onClick={onDeleteAll}
+            >
+              {deletingAll ? "正在清空…" : "清空全部历史对话"}
+            </button>
+          </footer>
         )}
       </div>
-
-      {threads.length > 0 && (
-        <div className="chat-sheet-foot">
-          <small>仅你可见 · 删除后不可恢复</small>
-          <button
-            type="button"
-            className="text-action chat-sheet-danger"
-            disabled={busy}
-            onClick={onDeleteAll}
-          >
-            {deletingAll ? "正在删除…" : "删除全部"}
-          </button>
-        </div>
-      )}
-    </dialog>
+    </div>,
+    document.body,
   );
 }

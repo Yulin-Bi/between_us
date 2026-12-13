@@ -40,7 +40,9 @@ export function MessageList({
   statusText,
   pendingText,
   streamText,
+  streamFinalized,
   streamKey,
+  onStreamRevealDone,
   notice,
   empty,
   conversationId,
@@ -56,7 +58,9 @@ export function MessageList({
   statusText?: string;
   pendingText: string;
   streamText: string;
+  streamFinalized?: boolean;
   streamKey?: string;
+  onStreamRevealDone?: () => void;
   notice?: ReactNode;
   empty?: ReactNode;
   conversationId?: string;
@@ -259,8 +263,10 @@ export function MessageList({
           <LiveStreamingBubble
             key={streamKey ?? "live"}
             text={streamText}
+            finalized={streamFinalized}
             containerRef={listRef}
             onFrameGrow={pinBottomSync}
+            onRevealDone={onStreamRevealDone}
           />
         )}
         {notice}

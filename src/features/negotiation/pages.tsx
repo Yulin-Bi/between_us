@@ -481,6 +481,7 @@ export function Negotiation() {
   const { user } = useApp();
   const action = useRefresh(id);
   const [brief, setBrief] = useState("");
+  const [shareOverride, setShareOverride] = useState<boolean | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [reader, setReader] = useState<ReaderRecord | null>(null);
@@ -516,7 +517,7 @@ export function Negotiation() {
         : false,
     queryFn: async () => {
       const db = requireClient();
-      const [n, c, p, cv] = await Promise.all([
+      const [n, c, p, cv, peerBriefRes] = await Promise.all([
         db
           .from("negotiations")
           .select("id,relationship_id,created_by,topic,status,current_version")
@@ -524,7 +525,9 @@ export function Negotiation() {
           .single(),
         db
           .from("negotiation_contributions")
-          .select("private_draft,approved_at,revoked_at,consent_version")
+          .select(
+            "private_draft,approved_at,revoked_at,consent_version,share_with_peer",
+          )
           .eq("negotiation_id", id)
           .eq("user_id", user!)
           .maybeSingle(),
@@ -541,6 +544,7 @@ export function Negotiation() {
           .eq("negotiation_id", id)
           .eq("user_id", user!)
           .order("version", { ascending: true }),
+        db.rpc("get_peer_shared_brief", { p_negotiation_id: id }),
       ]);
       if (n.error || c.error || p.error) throw Error("读取失败");
       const parsedN = topicSchema.parse(n.data);
@@ -558,6 +562,16 @@ export function Negotiation() {
             )
         : { data: [], error: null };
       if (votes.error) throw Error("投票读取失败");
+      const parsedPeerBrief = peerBriefRes.error
+        ? { peerName: "对方", hasSubmitted: false, shared: false, brief: null }
+        : z
+            .object({
+              peerName: z.string().default("对方"),
+              hasSubmitted: z.boolean().default(false),
+              shared: z.boolean().default(false),
+              brief: z.string().nullable().default(null),
+            })
+            .parse(peerBriefRes.data ?? {});
       return {
         n: parsedN,
         c: z
@@ -566,9 +580,11 @@ export function Negotiation() {
             approved_at: z.string().nullable(),
             revoked_at: z.string().nullable(),
             consent_version: z.number().nullable(),
+            share_with_peer: z.boolean().optional(),
           })
           .nullable()
           .parse(c.data),
+        peerBrief: parsedPeerBrief,
         p: currentProposal,
         allProposals,
         contributionVersions: z
@@ -647,7 +663,28 @@ export function Negotiation() {
   if (query.error || !query.data)
     return <p role="alert">议题不存在、已退出空间或网络不可用。</p>;
 
-  const { n, c, p, allProposals, contributionVersions, votes } = query.data;
+  const { n, c, peerBrief, p, allProposals, contributionVersions, votes } =
+    query.data;
+  const shareBrief = shareOverride ?? !!c?.share_with_peer;
+  const peerName = peerBrief.peerName || "对方";
+  const toggleShareBrief = (next: boolean) => {
+    const prev = shareBrief;
+    setShareOverride(next);
+    setError("");
+    void (async () => {
+      const res = await requireClient().rpc("set_negotiation_share_brief", {
+        p_negotiation_id: id,
+        p_share: next,
+      });
+      if (res.error) {
+        setShareOverride(prev);
+        setError("更新原文共享设置失败，请稍后重试");
+        return;
+      }
+      await query.refetch();
+      setShareOverride(null);
+    })();
+  };
   const approved =
     !!c?.approved_at &&
     !c.revoked_at &&
@@ -794,6 +831,12 @@ export function Negotiation() {
                 {n.status === "INVITED" ? "等待对方加入" : "双方已加入"}
               </strong>
             </div>
+            <div className="d1-step-meta-item">
+              <span>想法原文</span>
+              <strong>
+                {shareBrief ? `允许${peerName}查看` : "仅自己可见"}
+              </strong>
+            </div>
           </div>
           {n.status === "INVITED" && (
             <div className="d1-step-actions" style={{ marginTop: 14 }}>
@@ -854,13 +897,19 @@ export function Negotiation() {
           ? iRequestedRevision
             ? "说说你想怎样调整"
             : "各自整理想法"
-          : "想法记录",
-      badge: approved ? "已提交" : n.status === "COLLECTING" ? "待提交" : "仅自己可见",
+          : "双方的想法记录",
+      badge: approved
+        ? "点击看完整原文"
+        : n.status === "COLLECTING"
+          ? "待提交"
+          : shareBrief
+            ? `已对${peerName}开放`
+            : "仅自己可见",
       body:
         n.status === "COLLECTING" && previousProposal && !iRequestedRevision ? (
           <div className="d1-brief-private-note">
             <span>
-              对方想调整一些想法，等对方重新提交后会自动生成新的共同建议。
+              {peerName}想调整一些想法，等对方重新提交后会自动生成新的共同建议。
             </span>
           </div>
         ) : n.status === "COLLECTING" && !approved ? (
@@ -872,9 +921,22 @@ export function Negotiation() {
               value={brief}
               disabled={busy}
               onChange={(e) => setBrief(e.target.value)}
-              placeholder="写下你最在意的部分或期望的安排（原文仅自己可见，不会直接展示给对方）…"
+              placeholder="写下你最在意的部分或期望的安排……"
               style={{ width: "100%" }}
             />
+            <div className="d1-brief-share-bar">
+              <span>提交后允许{peerName}查看原文</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={shareBrief}
+                aria-label={`允许${peerName}查看原文`}
+                className={`d1-ios-switch is-sm${shareBrief ? " is-on" : ""}`}
+                onClick={() => toggleShareBrief(!shareBrief)}
+              >
+                <span className="d1-ios-switch-thumb" aria-hidden="true" />
+              </button>
+            </div>
             <div className="d1-step-btn-row">
               <Button
                 type="button"
@@ -889,7 +951,15 @@ export function Negotiation() {
                 type="button"
                 className="d1-step-primary-btn"
                 disabled={busy || !brief.trim()}
-                onClick={() => void run("approve", { brief, consent: true })}
+                onClick={async () => {
+                  await run("approve", { brief, consent: true });
+                  if (shareBrief) {
+                    void requireClient().rpc("set_negotiation_share_brief", {
+                      p_negotiation_id: id,
+                      p_share: true,
+                    });
+                  }
+                }}
               >
                 提交想法
               </Button>
@@ -897,33 +967,74 @@ export function Negotiation() {
           </div>
         ) : latestSubmittedBrief ? (
           <div className="d1-brief-stack">
-            <button
-              type="button"
-              className="d1-brief-card"
-              onClick={() =>
-                setReader({
-                  eyebrow: `第 2 步 · 我的想法（第 ${n.current_version} 版）`,
-                  title: "我的想法原文",
-                  content: latestSubmittedBrief,
-                  footnote: "仅自己可见；Mango 在隔离环境内综合双方诉求。",
-                })
-              }
-            >
-              <div className="d1-brief-card-head">
-                <span className="d1-brief-who">我的想法</span>
-                <span className="d1-brief-more">
-                  全文 <Icon name="next" size={13} />
+            <div className="d1-brief-block">
+              <button
+                type="button"
+                className="d1-brief-card"
+                onClick={() =>
+                  setReader({
+                    eyebrow: `第 2 步 · 我的想法（第 ${n.current_version} 版）`,
+                    title: "我的想法原文",
+                    content: latestSubmittedBrief,
+                    footnote: shareBrief
+                      ? `已开启公开，${peerName}可查看这段原文`
+                      : "当前仅自己可见；Mango 在隔离环境内综合双方诉求。",
+                  })
+                }
+              >
+                <div className="d1-brief-card-head">
+                  <span className="d1-brief-who">我的想法</span>
+                  <span className="d1-brief-more">
+                    全文 <Icon name="next" size={13} />
+                  </span>
+                </div>
+                <p className="d1-brief-excerpt">{latestSubmittedBrief}</p>
+              </button>
+              <div className="d1-brief-share-bar">
+                <span>允许{peerName}查看原文</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={shareBrief}
+                  aria-label={`允许${peerName}查看原文`}
+                  className={`d1-ios-switch is-sm${shareBrief ? " is-on" : ""}`}
+                  onClick={() => toggleShareBrief(!shareBrief)}
+                >
+                  <span className="d1-ios-switch-thumb" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            {peerBrief.shared && peerBrief.brief ? (
+              <button
+                type="button"
+                className="d1-brief-card is-peer"
+                onClick={() =>
+                  setReader({
+                    eyebrow: "第 2 步 · 整理想法",
+                    title: `${peerName}的想法原文`,
+                    content: peerBrief.brief!,
+                    footnote: `${peerName}已允许你在本次商量中查看原文`,
+                  })
+                }
+              >
+                <div className="d1-brief-card-head">
+                  <span className="d1-brief-who">{peerName}的想法</span>
+                  <span className="d1-brief-more">
+                    全文 <Icon name="next" size={13} />
+                  </span>
+                </div>
+                <p className="d1-brief-excerpt">{peerBrief.brief}</p>
+              </button>
+            ) : (
+              <div className="d1-brief-private-note">
+                <span>
+                  {!peerBrief.hasSubmitted && n.status === "COLLECTING"
+                    ? `你已提交想法，等待${peerName}完成整理。`
+                    : `${peerName}已完成整理 · 原文设为仅自己可见`}
                 </span>
               </div>
-              <p className="d1-brief-excerpt">{latestSubmittedBrief}</p>
-            </button>
-            <div className="d1-brief-private-note">
-              <span>
-                {n.status === "COLLECTING"
-                  ? "你已提交想法，等待对方完成整理。"
-                  : "对方想法受隐私边界保护，原文互不可见。"}
-              </span>
-            </div>
+            )}
           </div>
         ) : (
           <div className="d1-brief-private-note">

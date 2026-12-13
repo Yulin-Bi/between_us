@@ -95,6 +95,47 @@ export function Layout() {
       void listener.then((handle) => handle.remove());
     };
   }, []);
+  // 点击任意底部/居中 native-sheet 弹窗外部遮罩即可退出（按坐标判断，避免误触内边距或文本拖拽关闭）
+  useEffect(() => {
+    let downDialog: HTMLDialogElement | null = null;
+    const isOutside = (dlg: HTMLDialogElement, x: number, y: number) => {
+      const r = dlg.getBoundingClientRect();
+      return x < r.left || x > r.right || y < r.top || y > r.bottom;
+    };
+    const isDismissible = (node: EventTarget | null): node is HTMLDialogElement =>
+      node instanceof HTMLDialogElement &&
+      node.open &&
+      node.classList.contains("native-sheet") &&
+      !node.classList.contains("memory-onboarding") &&
+      node.getAttribute("aria-busy") !== "true";
+    const onPointerDown = (e: PointerEvent) => {
+      downDialog =
+        isDismissible(e.target) && isOutside(e.target, e.clientX, e.clientY)
+          ? e.target
+          : null;
+    };
+    const onClick = (e: MouseEvent) => {
+      const target = downDialog;
+      downDialog = null;
+      if (
+        !target ||
+        e.target !== target ||
+        !isDismissible(target) ||
+        !isOutside(target, e.clientX, e.clientY)
+      )
+        return;
+      const shouldClose = target.dispatchEvent(
+        new Event("cancel", { cancelable: true }),
+      );
+      if (shouldClose && target.open) target.close();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("click", onClick);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("click", onClick);
+    };
+  }, []);
   useEffect(() => {
     const viewport = window.visualViewport;
     const sync = () =>

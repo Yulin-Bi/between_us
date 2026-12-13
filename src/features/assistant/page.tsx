@@ -282,8 +282,9 @@ export function Assistant() {
   };
 
   const handleStop = () => {
+    const alreadyDone = stream.streamFinalized;
     stream.stop();
-    flashBanner("stopped", "已停止生成", 1500);
+    if (!alreadyDone) flashBanner("stopped", "已停止生成", 1500);
   };
 
   const startNew = () => {
@@ -531,7 +532,9 @@ export function Assistant() {
         statusText={stream.statusText}
         pendingText={stream.pendingText}
         streamText={stream.streamText}
+        streamFinalized={stream.streamFinalized}
         streamKey={`${activeThreadId ?? "new"}-${streamSessionSeq}`}
+        onStreamRevealDone={stream.completeReveal}
         notice={notice}
         empty={empty}
         conversationId={activeThreadId ?? "new"}
