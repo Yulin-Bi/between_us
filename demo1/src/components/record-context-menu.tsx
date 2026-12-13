@@ -41,6 +41,7 @@ export function LongPressCard({
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [pressing, setPressing] = useState(false);
+  const lastTriggeredAtRef = useRef(0);
 
   const stateRef = useRef<{
     x: number;
@@ -71,6 +72,8 @@ export function LongPressCard({
     const el = hostRef.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
+    lastTriggeredAtRef.current = Date.now();
+    clearTimers();
     setPressing(false);
     try {
       navigator.vibrate?.(12);
@@ -146,9 +149,20 @@ export function LongPressCard({
   const onContextMenu = (e: MouseEvent<HTMLDivElement>) => {
     if (disabled) return;
     e.preventDefault();
+    e.stopPropagation();
+    // 移动端长按 380ms 弹出后，系统常在 ~500ms 补发一次原生 contextmenu，避免重复触发闪烁
+    if (Date.now() - lastTriggeredAtRef.current < 800) return;
     clearTimers();
     stateRef.current = null;
     triggerMenu();
+  };
+
+  const onClickCapture = (e: MouseEvent<HTMLDivElement>) => {
+    // 吞掉长按松手瞬间可能触发的合成 click，避免穿透误触待办勾选或卡片点击
+    if (Date.now() - lastTriggeredAtRef.current < 800) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
   };
 
   return (
@@ -160,6 +174,7 @@ export function LongPressCard({
       onPointerUp={onPointerEnd}
       onPointerCancel={onPointerEnd}
       onContextMenu={onContextMenu}
+      onClickCapture={onClickCapture}
     >
       {children}
     </div>
@@ -179,14 +194,32 @@ export function RecordContextMenu({
   target: ContextMenuTarget | null;
   onClose: () => void;
 }) {
+  // 只有菜单挂载之后新发起的按压才允许关闭遮罩或点击菜单项，
+  // 彻底隔离打开菜单那次长按松手时的幽灵 click 与系统补发 contextmenu。
+  const backdropDownRef = useRef(false);
+  const menuDownRef = useRef(false);
+  const onCloseRef = useRef(onClose);
   useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    backdropDownRef.current = false;
+    menuDownRef.current = false;
     if (!target) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") onCloseRef.current();
+    };
+    const suppressNativeMenu = (e: globalThis.MouseEvent) => {
+      e.preventDefault();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [target, onClose]);
+    window.addEventListener("contextmenu", suppressNativeMenu, { capture: true });
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("contextmenu", suppressNativeMenu, { capture: true });
+    };
+  }, [target]);
 
   if (!target || typeof document === "undefined") return null;
 
@@ -234,12 +267,18 @@ export function RecordContextMenu({
       className={`d1-ctx-menu${placeAbove ? " is-above" : " is-below"}`}
       role="menu"
       aria-label="记录操作"
+      onPointerDown={() => {
+        menuDownRef.current = true;
+        backdropDownRef.current = false;
+      }}
     >
       <button
         type="button"
         role="menuitem"
         className="d1-ctx-item"
-        onClick={() => {
+        onClick={(e) => {
+          if (e.detail !== 0 && !menuDownRef.current) return;
+          menuDownRef.current = false;
           onClose();
           target.onEdit();
         }}
@@ -252,7 +291,9 @@ export function RecordContextMenu({
         type="button"
         role="menuitem"
         className="d1-ctx-item is-danger"
-        onClick={() => {
+        onClick={(e) => {
+          if (e.detail !== 0 && !menuDownRef.current) return;
+          menuDownRef.current = false;
           onClose();
           target.onDelete();
         }}
@@ -267,12 +308,22 @@ export function RecordContextMenu({
     <div
       className="d1-ctx-backdrop"
       role="presentation"
+      onPointerDown={(e) => {
+        backdropDownRef.current = e.target === e.currentTarget;
+        if (backdropDownRef.current) menuDownRef.current = false;
+      }}
+      onPointerCancel={() => {
+        backdropDownRef.current = false;
+        menuDownRef.current = false;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && backdropDownRef.current) {
+          backdropDownRef.current = false;
+          onClose();
+        }
       }}
       onContextMenu={(e) => {
         e.preventDefault();
-        onClose();
       }}
     >
       <div
