@@ -70,10 +70,10 @@ async function fixture(
   let saved = mode === "reload" || mode === "history",
     cancelled = false;
   const sameTimestamp = "2026-10-28T01:00:00+00:00";
-  const history = Array.from({ length: 32 }, (_, index) => ({
+  const history = Array.from({ length: 22 }, (_, index) => ({
     id: `50000000-0000-4000-8000-${String(200 - index).padStart(12, "0")}`,
-    role: index === 30 ? "user" : "assistant",
-    content: index === 30 ? "同一轮的问题" : index === 29 ? "同一轮的回答" : `旧消息 ${index}`,
+    role: index === 20 ? "user" : "assistant",
+    content: index === 20 ? "同一轮的问题" : index === 19 ? "同一轮的回答" : `旧消息 ${index}`,
     created_at: sameTimestamp,
   }));
   await page.routeWebSocket("wss://p2-fixture.supabase.co/**", (ws) =>
@@ -122,10 +122,10 @@ async function fixture(
       expect(params.get("order")).toBe("created_at.desc,id.desc");
       const filter = params.get("or");
       if (filter) {
-        expect(filter).toContain(`created_at.eq.${sameTimestamp},id.lt.${history[29].id}`);
-        return json(history.slice(30));
+        expect(filter).toContain(`created_at.eq.${sameTimestamp},id.lt.${history[19].id}`);
+        return json(history.slice(20));
       }
-      return json(history.slice(0, 31));
+      return json(history.slice(0, 21));
     }
     if (path === "/rest/v1/agent_messages")
       return json(

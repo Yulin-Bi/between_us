@@ -1348,6 +1348,19 @@ export function PersonalHub() {
         ))
       )}
 
+      {query.hasNextPage && filter !== "advice" && (
+        <div className="d1-list-load-more">
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={query.isFetchingNextPage}
+            onClick={() => void query.fetchNextPage()}
+          >
+            {query.isFetchingNextPage ? "正在加载…" : "加载更多"}
+          </Button>
+        </div>
+      )}
+
       <FeatureRow
         to="/settings/reviews/memo"
         icon="notes"
