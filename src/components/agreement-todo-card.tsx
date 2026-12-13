@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "./ui/icons";
+import { Button } from "./ui/button";
 import { splitInviteMeta } from "../features/cards/postcard";
 
 export interface AgreementRowItem {
@@ -100,6 +102,18 @@ export function AgreementTodoCard<T extends AgreementRowItem>({
   const [pendingState, setPendingState] = useState<
     Record<string, { nextMine: boolean; nextDone: boolean; exiting: boolean }>
   >({});
+  const [detailItem, setDetailItem] = useState<T | null>(null);
+  const detailBackdropDownRef = useRef(false);
+
+  useEffect(() => {
+    if (!detailItem) return;
+    detailBackdropDownRef.current = false;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDetailItem(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [detailItem]);
 
   const colRef = useRef<HTMLSpanElement | null>(null);
   const cbRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
@@ -430,6 +444,9 @@ export function AgreementTodoCard<T extends AgreementRowItem>({
                   ? "协商行动 · 已完成"
                   : "协商行动 · 进行中";
 
+          const isLong =
+            displayTitle.length > 26 || displayTitle.includes("\n");
+
           return (
             <li
               key={`${agreement.origin}:${agreement.id}`}
@@ -437,9 +454,7 @@ export function AgreementTodoCard<T extends AgreementRowItem>({
             >
               <div
                 className={`d1-todo-day-row d1-agreement-todo-row${isReadonly ? " is-readonly" : ""}`}
-                onClick={() => {
-                  if (!isReadonly) handleToggleItem(agreement);
-                }}
+                onClick={() => setDetailItem(agreement)}
               >
                 {isReadonly ? (
                   <span
@@ -483,22 +498,153 @@ export function AgreementTodoCard<T extends AgreementRowItem>({
                 )}
 
                 <div className="d1-todo-day-text-box">
-                  <span
-                    className="d1-todo-day-text"
-                    ref={(el) => {
-                      if (el) textRefs.current.set(agreement.id, el);
-                      else textRefs.current.delete(agreement.id);
-                    }}
-                  >
-                    {displayTitle}
-                  </span>
-                  <small className="d1-agreement-sub">{subtitle}</small>
+                  <div className="d1-agreement-text-clamp">
+                    <span
+                      className="d1-todo-day-text"
+                      ref={(el) => {
+                        if (el) textRefs.current.set(agreement.id, el);
+                        else textRefs.current.delete(agreement.id);
+                      }}
+                    >
+                      {displayTitle}
+                    </span>
+                  </div>
+                  <div className="d1-agreement-sub-row">
+                    <small className="d1-agreement-sub">{subtitle}</small>
+                    {isLong && (
+                      <span className="d1-agreement-more-cue" aria-hidden="true">
+                        查看全文 <Icon name="next" size={11} />
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
             </li>
           );
         })}
       </ul>
+
+      {detailItem &&
+        typeof document !== "undefined" &&
+        (() => {
+          const liveItem =
+            items.find(
+              (x) =>
+                x.id === detailItem.id && x.origin === detailItem.origin,
+            ) ?? detailItem;
+          const pending = pendingState[liveItem.id];
+          const checked = pending ? pending.nextMine : !!liveItem.mine;
+          const done =
+            liveItem.origin === "negotiation"
+              ? false
+              : pending
+                ? pending.nextDone
+                : !isAgreementOngoing(liveItem);
+          const isConsensus = liveItem.origin === "negotiation";
+          const isReadonly = isConsensus || liveItem.mine === null;
+          const fullText =
+            liveItem.origin === "card"
+              ? splitInviteMeta(liveItem.title).text
+              : liveItem.title;
+          const originLabel =
+            liveItem.origin === "negotiation"
+              ? "协商共识"
+              : liveItem.origin === "card"
+                ? "小邀请"
+                : "协商行动";
+          const statusLabel = isConsensus
+            ? "双方已确认"
+            : done
+              ? isCompanion || liveItem.origin !== "card"
+                ? "已完成"
+                : "双方已完成"
+              : liveItem.origin === "card" && !isCompanion
+                ? checked
+                  ? "你已完成 · 等待对方"
+                  : liveItem.peer
+                    ? "对方已完成"
+                    : "待双方完成"
+                : "进行中";
+          const createdDate = liveItem.created_at
+            ? new Date(liveItem.created_at).toLocaleDateString("zh-CN")
+            : "";
+
+          return createPortal(
+            <div
+              className="calendar-modal-backdrop"
+              role="presentation"
+              onPointerDown={(e) => {
+                detailBackdropDownRef.current = e.target === e.currentTarget;
+              }}
+              onClick={(e) => {
+                if (
+                  e.target === e.currentTarget &&
+                  detailBackdropDownRef.current
+                ) {
+                  detailBackdropDownRef.current = false;
+                  setDetailItem(null);
+                }
+              }}
+            >
+              <div
+                className="calendar-modal d1-agreement-detail-modal"
+                role="dialog"
+                aria-modal="true"
+                aria-label="约定详情"
+              >
+                <header className="calendar-modal-head">
+                  <h3>约定详情</h3>
+                  <button
+                    type="button"
+                    className="calendar-modal-close"
+                    aria-label="关闭约定详情"
+                    onClick={() => setDetailItem(null)}
+                  >
+                    ×
+                  </button>
+                </header>
+
+                <div className="d1-agreement-detail-pills">
+                  <span className="d1-agreement-detail-pill">{originLabel}</span>
+                  <span
+                    className={`d1-agreement-detail-pill${done || isConsensus ? " is-done" : ""}`}
+                  >
+                    {statusLabel}
+                  </span>
+                </div>
+
+                <p className="d1-agreement-detail-body">{fullText}</p>
+
+                {createdDate && (
+                  <div className="d1-agreement-detail-meta">
+                    <span>生成于 {createdDate}</span>
+                  </div>
+                )}
+
+                <div className="d1-agreement-detail-actions">
+                  {!isReadonly && (
+                    <Button
+                      disabled={disabled}
+                      onClick={() => {
+                        setDetailItem(null);
+                        handleToggleItem(liveItem);
+                      }}
+                    >
+                      {checked ? "取消完成" : "标记已完成"}
+                    </Button>
+                  )}
+                  <Button
+                    variant="outline"
+                    onClick={() => setDetailItem(null)}
+                  >
+                    关闭
+                  </Button>
+                </div>
+              </div>
+            </div>,
+            document.body,
+          );
+        })()}
     </section>
   );
 }

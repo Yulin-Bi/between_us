@@ -227,7 +227,7 @@ export function Notes() {
                   : "d1-journal-count"
               }
             >
-              {recordLength(content)} / {RECORD_LIMIT}
+              {recordLength(content)}/{RECORD_LIMIT}
             </small>
           </div>
           <div className="d1-journal-bar-right">

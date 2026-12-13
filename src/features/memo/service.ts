@@ -2,6 +2,7 @@ import {
   useInfiniteQuery,
   useQuery,
   useQueryClient,
+  type InfiniteData,
 } from "@tanstack/react-query";
 import { z } from "zod";
 import { useApp } from "../../app/provider";
@@ -40,6 +41,22 @@ type Cursor =
       id: string;
     }
   | undefined;
+type PersonalPage = {
+  items: PersonalItem[];
+  next: Cursor;
+};
+
+// 按条串行化快速连续切换，避免快点「勾上→取消→勾上」时并发写竞态乱序
+const toggleQueues = new Map<string, Promise<void>>();
+function enqueueItemToggle(id: string, task: () => Promise<void>): Promise<void> {
+  const prev = toggleQueues.get(id) ?? Promise.resolve();
+  const next = prev.catch(() => {}).then(task);
+  const cleanup = next.finally(() => {
+    if (toggleQueues.get(id) === cleanup) toggleQueues.delete(id);
+  });
+  toggleQueues.set(id, cleanup);
+  return next;
+}
 const pageSize = 20;
 export function usePersonalItem(id?: string) {
   const { user } = useApp();
@@ -242,31 +259,184 @@ export function usePersonalItems(
             throw Error("保存状态不确定，请刷新后检查；草稿已保留。");
         } else if (error) throw Error("保存失败，草稿已保留，请重试。");
       }
-      await refreshItem(id);
+      const nowIso = new Date().toISOString();
+      if (expectedUpdatedAt) {
+        client.setQueriesData<InfiniteData<PersonalPage>>(
+          { queryKey: ["personal-items", user] },
+          (old) =>
+            old
+              ? {
+                  ...old,
+                  pages: old.pages.map((p) => ({
+                    ...p,
+                    items: p.items.map((it) =>
+                      it.id === id
+                        ? {
+                            ...it,
+                            ...input,
+                            completed_at:
+                              input.kind === "memo" ? null : it.completed_at,
+                            updated_at: nowIso,
+                          }
+                        : it,
+                    ),
+                  })),
+                }
+              : old,
+        );
+      } else {
+        const created: PersonalItem = {
+          id,
+          kind: input.kind,
+          content: input.content,
+          due_at: input.due_at,
+          completed_at: null,
+          ai_opt_in: false,
+          created_at: nowIso,
+          updated_at: nowIso,
+        };
+        client.setQueriesData<InfiniteData<PersonalPage>>(
+          { queryKey: ["personal-items", user] },
+          (old) => {
+            if (!old || old.pages.length === 0) return old;
+            return {
+              ...old,
+              pages: [
+                {
+                  ...old.pages[0],
+                  items: [
+                    created,
+                    ...old.pages[0].items.filter((it) => it.id !== id),
+                  ],
+                },
+                ...old.pages.slice(1),
+              ],
+            };
+          },
+        );
+      }
+      void refreshItem(id);
     },
-    toggleCompleted: async (id: string, previous: string | null) => {
-      const request = requireClient().from("personal_items")
-        .update({ completed_at: previous ? null : new Date().toISOString() })
-        .eq("id", id)
-        .eq("owner_id", user!)
-        .eq("kind", "todo");
-      const filtered = previous ? request.eq("completed_at", previous) : request.is("completed_at", null);
-      const { data, error } = await filtered.select("id").maybeSingle();
-      if (error) throw Error("更新失败，请重试。");
-      await refreshItem(id);
-      if (!data) throw Error("待办状态已变化，请核对最新记录。");
-    },
-    remove: async (id: string) => {
-      {
+    toggleCompleted: (id: string, previous: string | null) => {
+      const nextCompleted = previous ? null : new Date().toISOString();
+      const nowIso = new Date().toISOString();
+
+      // 0ms 乐观更新本地所有相关查询缓存（待办列表 / 截止提醒 / 生活日历），立即触发弹簧动效
+      const prevPersonal = client.getQueriesData<InfiniteData<PersonalPage>>({
+        queryKey: ["personal-items", user],
+      });
+      const prevDue = client.getQueriesData<Array<{ id: string }>>({
+        queryKey: ["due-todos"],
+      });
+      const prevCal = client.getQueriesData<
+        Array<{ id: string; rawId?: string; done?: boolean; completed_at?: string | null }>
+      >({
+        queryKey: ["life-calendar", user],
+      });
+
+      client.setQueriesData<InfiniteData<PersonalPage>>(
+        { queryKey: ["personal-items", user] },
+        (old) => {
+          if (!old) return old;
+          return {
+            ...old,
+            pages: old.pages.map((p) => ({
+              ...p,
+              items: p.items.map((it) =>
+                it.id === id
+                  ? { ...it, completed_at: nextCompleted, updated_at: nowIso }
+                  : it,
+              ),
+            })),
+          };
+        },
+      );
+      if (nextCompleted) {
+        client.setQueriesData<Array<{ id: string }>>(
+          { queryKey: ["due-todos"] },
+          (old) => (old ? old.filter((d) => d.id !== id) : old),
+        );
+      }
+      client.setQueriesData<
+        Array<{ id: string; rawId?: string; done?: boolean; completed_at?: string | null }>
+      >({ queryKey: ["life-calendar", user] }, (old) =>
+        old
+          ? old.map((ev) =>
+              ev.rawId === id || ev.id === "item-" + id
+                ? { ...ev, done: !!nextCompleted, completed_at: nextCompleted }
+                : ev,
+            )
+          : old,
+      );
+
+      // 异步写入 Supabase，失败时自动回滚并抛出供提示
+      return enqueueItemToggle(id, async () => {
         const { error } = await requireClient()
           .from("personal_items")
-          .delete()
+          .update({ completed_at: nextCompleted })
           .eq("id", id)
-          .eq("owner_id", user!);
-        if (error) throw Error("删除失败，请重试。");
-      }
-      await refresh();
+          .eq("owner_id", user!)
+          .eq("kind", "todo");
+        if (error) {
+          for (const [k, data] of prevPersonal) client.setQueryData(k, data);
+          for (const [k, data] of prevDue) client.setQueryData(k, data);
+          for (const [k, data] of prevCal) client.setQueryData(k, data);
+          throw Error("更新失败，已恢复原状态，请重试。");
+        }
+        // 后台静默刷新派生缓存（不阻塞当前交互）
+        void refreshItem(id);
+      });
+    },
+    remove: async (id: string) => {
+      const prevPersonal = client.getQueriesData<InfiniteData<PersonalPage>>({
+        queryKey: ["personal-items", user],
+      });
+      const prevDue = client.getQueriesData<Array<{ id: string }>>({
+        queryKey: ["due-todos"],
+      });
+      const prevCal = client.getQueriesData<Array<{ id: string; rawId?: string }>>({
+        queryKey: ["life-calendar", user],
+      });
+
+      // 0ms 乐观移除，确认后卡片立即消失
+      client.setQueriesData<InfiniteData<PersonalPage>>(
+        { queryKey: ["personal-items", user] },
+        (old) => {
+          if (!old) return old;
+          return {
+            ...old,
+            pages: old.pages.map((p) => ({
+              ...p,
+              items: p.items.filter((it) => it.id !== id),
+            })),
+          };
+        },
+      );
+      client.setQueriesData<Array<{ id: string }>>(
+        { queryKey: ["due-todos"] },
+        (old) => (old ? old.filter((d) => d.id !== id) : old),
+      );
+      client.setQueriesData<Array<{ id: string; rawId?: string }>>(
+        { queryKey: ["life-calendar", user] },
+        (old) =>
+          old
+            ? old.filter((ev) => ev.rawId !== id && ev.id !== "item-" + id)
+            : old,
+      );
       client.removeQueries({ queryKey: ["personal-item", user, id] });
+
+      const { error } = await requireClient()
+        .from("personal_items")
+        .delete()
+        .eq("id", id)
+        .eq("owner_id", user!);
+      if (error) {
+        for (const [k, data] of prevPersonal) client.setQueryData(k, data);
+        for (const [k, data] of prevDue) client.setQueryData(k, data);
+        for (const [k, data] of prevCal) client.setQueryData(k, data);
+        throw Error("删除失败，请重试。");
+      }
+      void refresh();
     },
   };
 }

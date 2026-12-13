@@ -348,19 +348,35 @@ export function LifeCalendar() {
     }));
   const otherEvents = dayEvents.filter((e) => e.kind !== "todo");
 
-  const handleToggleDayTodo = async (todoId: string, nextDone: boolean) => {
+  const handleToggleDayTodo = (todoId: string, nextDone: boolean) => {
     if (!user) return;
     setToggleError("");
-    try {
-      await toggleCalendarTodo(todoId, nextDone, user);
-      await Promise.all([
-        cache.invalidateQueries({ queryKey: ["life-calendar"] }),
-        cache.invalidateQueries({ queryKey: ["personal-items"] }),
-        cache.invalidateQueries({ queryKey: ["personal-items-done-count"] }),
-      ]);
-    } catch (e) {
-      setToggleError(e instanceof Error ? e.message : "待办更新失败，请重试。");
-    }
+    const nextCompleted = nextDone ? new Date().toISOString() : null;
+    const calKey = ["life-calendar", user, month];
+    const prevCal = cache.getQueryData<typeof events>(calKey);
+
+    // 0ms 乐观更新当前日历视图，立即播放勾选弹簧动效
+    cache.setQueryData<typeof events>(calKey, (old) =>
+      old
+        ? old.map((ev) =>
+            ev.rawId === todoId || ev.id === "item-" + todoId
+              ? { ...ev, done: nextDone, completed_at: nextCompleted }
+              : ev,
+          )
+        : old,
+    );
+
+    void toggleCalendarTodo(todoId, nextDone, user)
+      .then(() => {
+        void cache.invalidateQueries({ queryKey: ["life-calendar"] });
+        void cache.invalidateQueries({ queryKey: ["personal-items"] });
+        void cache.invalidateQueries({ queryKey: ["personal-items-done-count"] });
+        void cache.invalidateQueries({ queryKey: ["due-todos"] });
+      })
+      .catch((e) => {
+        cache.setQueryData(calKey, prevCal);
+        setToggleError(e instanceof Error ? e.message : "待办更新失败，已恢复原状态。");
+      });
   };
 
   return (

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
   useInfiniteQuery,
@@ -12,16 +12,23 @@ import { requireClient } from "../../lib/api";
 import { parseChatInsight } from "../../lib/agent-client";
 import { useConfirm } from "../../components/confirmation";
 import { Icon } from "../../components/ui/icons";
+import { BrandIllustration } from "../../components/brand/assets";
 import { Loading } from "../../components/ui/loading";
-import { useSpaces } from "../spaces/service";
 import { compareMessages } from "./message-order";
 import {
   useChatStream,
   type ChatFinish,
   type ChatInsight,
 } from "./chat/use-chat-stream";
-import { MessageList, type HistoryMessage } from "./chat/message-list";
-import { ChatComposer } from "./chat/chat-composer";
+import {
+  MessageList,
+  type HistoryMessage,
+  type MessageListHandle,
+} from "./chat/message-list";
+import {
+  ChatComposer,
+  type PromptStatusKind,
+} from "./chat/chat-composer";
 import { ChatHistorySheet } from "./chat/history-sheet";
 import {
   deleteAllChatThreads,
@@ -29,27 +36,28 @@ import {
   listChatThreads,
   type ChatThread,
 } from "./chat/threads";
+
 const suggestions = [
   "今天有点累，想说说",
   "帮我理一理最近的情绪",
   "有件事，我还没想清楚",
 ];
+
 function localId() {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto)
     return crypto.randomUUID();
   return `local-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
+
 function readableError(error: unknown, fallback: string) {
   const raw = error instanceof Error ? error.message : "";
   if (raw.includes("FORBIDDEN")) return "没有权限执行这个操作";
   return raw || fallback;
 }
+
 export function Assistant() {
   const { id = "" } = useParams();
   const { user } = useApp();
-  const { spaces } = useSpaces();
-  const space = spaces.find((s) => s.id === id);
-  const isCompanion = !!space?.is_companion;
   const client = useQueryClient();
   const confirm = useConfirm();
   const [message, setMessage] = useState("");
@@ -63,12 +71,46 @@ export function Assistant() {
   const [insightsByMessageId, setInsightsByMessageId] = useState<
     Record<string, ChatInsight>
   >({});
+  const [streamSessionSeq, setStreamSessionSeq] = useState(0);
+
+  // Prompt Box 完成/停止后的短暂回执状态（与 demo1 一致：done 展示 2s，stopped 展示 1.5s 后平滑收起）
+  const [bannerOverride, setBannerOverride] = useState<{
+    kind: PromptStatusKind;
+    text: string;
+    open: boolean;
+  }>({ kind: "idle", text: "", open: false });
+  const bannerTimerRef = useRef<number | null>(null);
+  const consultedStepsRef = useRef<string[]>([]);
+  const listHandleRef = useRef<MessageListHandle>(null);
+
+  const clearBannerTimer = useCallback(() => {
+    if (bannerTimerRef.current !== null) {
+      window.clearTimeout(bannerTimerRef.current);
+      bannerTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearBannerTimer, [clearBannerTimer]);
+
+  const flashBanner = useCallback(
+    (kind: PromptStatusKind, text: string, durationMs: number) => {
+      clearBannerTimer();
+      setBannerOverride({ kind, text, open: true });
+      bannerTimerRef.current = window.setTimeout(() => {
+        bannerTimerRef.current = null;
+        setBannerOverride((prev) => ({ ...prev, open: false }));
+      }, durationMs);
+    },
+    [clearBannerTimer],
+  );
+
   // 让整页进入“视口高度”模式：只有消息区滚动，输入条不再悬浮遮挡。
   useLayoutEffect(() => {
     const frame = document.querySelector(".app-frame");
     frame?.classList.add("chat-mode");
     return () => frame?.classList.remove("chat-mode");
   }, []);
+
   const threadsKey = ["chat-threads", user, id];
   const threadsQuery = useQuery<ChatThread[]>({
     queryKey: threadsKey,
@@ -106,7 +148,9 @@ export function Assistant() {
         .limit(CHAT_PAGE_SIZE + 1);
       if (pageParam) {
         const { created_at, id } = pageParam;
-        req = req.or(`created_at.lt.${created_at},and(created_at.eq.${created_at},id.lt.${id})`);
+        req = req.or(
+          `created_at.lt.${created_at},and(created_at.eq.${created_at},id.lt.${id})`,
+        );
       }
       const { data, error } = await req;
       if (error) throw error;
@@ -160,6 +204,7 @@ export function Assistant() {
   const loadFailed =
     (!!threadsQuery.error && !threadsQuery.data) ||
     (!!messagesQuery.error && !messagesQuery.data);
+
   const onFinish = (result: ChatFinish) => {
     setSelectedThreadId(result.threadId);
     const targetKey = ["chat-messages", user, id, result.threadId];
@@ -169,8 +214,6 @@ export function Assistant() {
       const captured = result.insight;
       setInsightsByMessageId((prev) => ({ ...prev, [assistantId]: captured }));
     }
-    // 先把这一轮写进缓存，再后台刷新；否则 done 到 REST 返回之间，
-    // 界面会先清空、再让回复“闪回来”。
     client.setQueryData<InfiniteData<MessagePage>>(targetKey, (previous) => {
       const pages = previous?.pages ?? [{ items: [], nextCursor: undefined }];
       const pageParams = previous?.pageParams ?? [undefined];
@@ -205,34 +248,64 @@ export function Assistant() {
         ],
       };
     });
+    const steps = consultedStepsRef.current;
+    const memCount = result.insight?.recalledMemories.length ?? 0;
+    const summaryParts = [...steps];
+    if (memCount > 0) summaryParts.push(`${memCount} 条记忆`);
+    const doneLabel =
+      summaryParts.length > 0
+        ? `回复完成 · 查阅${summaryParts.join("、")}`
+        : "回复完成";
+    flashBanner("done", doneLabel, 2000);
     void client.invalidateQueries({ queryKey: targetKey });
     void client.invalidateQueries({ queryKey: threadsKey });
   };
+
   const stream = useChatStream({
     userId: user,
     relationshipId: id,
     threadId: activeThreadId,
     onFinish,
   });
+
+  useEffect(() => {
+    consultedStepsRef.current = stream.consultedSteps;
+  }, [stream.consultedSteps]);
+
   const send = (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || stream.busy || loadFailed || !user) return;
+    clearBannerTimer();
+    setBannerOverride({ kind: "idle", text: "", open: false });
+    setStreamSessionSeq((s) => s + 1);
     if (stream.send(trimmed)) setMessage("");
   };
+
+  const handleStop = () => {
+    stream.stop();
+    flashBanner("stopped", "已停止生成", 1500);
+  };
+
   const startNew = () => {
     if (stream.busy) return;
+    clearBannerTimer();
+    setBannerOverride({ kind: "idle", text: "", open: false });
     stream.reset();
     setSelectedThreadId(null);
     setMessage("");
     setHistoryOpen(false);
   };
+
   const selectThread = (threadId: string) => {
     if (stream.busy) return;
     if (threadId === activeThreadId) return;
+    clearBannerTimer();
+    setBannerOverride({ kind: "idle", text: "", open: false });
     stream.reset();
     setSelectedThreadId(threadId);
     setMessage("");
   };
+
   const removeThread = async (threadId: string) => {
     if (stream.busy || deletingId || deletingAll) return;
     const ok = await confirm(
@@ -260,6 +333,7 @@ export function Assistant() {
       setDeletingId(null);
     }
   };
+
   const removeAll = async () => {
     if (stream.busy || deletingId || deletingAll || !threads.length) return;
     const ok = await confirm(
@@ -283,15 +357,42 @@ export function Assistant() {
       setDeletingAll(false);
     }
   };
+
   const restoreInput = () => {
     setMessage(stream.pendingText);
     stream.reset();
     requestAnimationFrame(() => {
       document
-        .querySelector<HTMLTextAreaElement>(".chat-composer textarea")
+        .querySelector<HTMLTextAreaElement>(".d1-prompt-box textarea")
         ?.focus();
     });
   };
+
+  // 将真实 SSE 状态无缝映射为 demo1 风格 Prompt Box 顶部思考/流式状态条
+  const promptStatus: {
+    kind: PromptStatusKind;
+    text: string;
+    open: boolean;
+  } =
+    stream.status === "submitted"
+      ? {
+          kind: "think",
+          text: stream.statusText || "正在思考…",
+          open: true,
+        }
+      : stream.status === "streaming"
+        ? {
+            kind: "think",
+            text:
+              stream.consultedSteps.length > 0
+                ? `已查阅${stream.consultedSteps.join("、")} · 正在回复…`
+                : "正在回复…",
+            open: true,
+          }
+        : stream.status === "error"
+          ? { kind: "idle", text: "", open: false }
+          : bannerOverride;
+
   const streamNotice =
     stream.status === "error" ? (
       <div className="chat-notice is-error" role="alert">
@@ -322,6 +423,7 @@ export function Assistant() {
         </button>
       </div>
     ) : null;
+
   const loadNotice = loadFailed ? (
     <div className="chat-notice is-error" role="alert">
       <span>会话读取失败，请稍后重试。</span>
@@ -337,11 +439,14 @@ export function Assistant() {
       </button>
     </div>
   ) : null;
+
   const notice = streamNotice ?? loadNotice;
   const empty = isLoading ? (
     <Loading label="正在恢复私人会话" />
   ) : !loadFailed && !messages.length && stream.status === "idle" ? (
-    <div className="chat-empty">
+    <div className="chat-empty d1-chat-empty">
+      <BrandIllustration name="private-writing" />
+      <h2>想从哪里说起？</h2>
       <div className="chat-suggests">
         {suggestions.map((suggestion) => (
           <button
@@ -355,49 +460,78 @@ export function Assistant() {
       </div>
     </div>
   ) : undefined;
+
+  const handleComposerSpringFrame = useCallback(() => {
+    listHandleRef.current?.pinBottom();
+  }, []);
+
   return (
-    <div className="assistant-page chat-stream-page">
-      <div className="chat-top">
+    <div className="assistant-page chat-stream-page d1-assistant-page">
+      <header className="d1-chat-header">
         <Link className="back" to={"/spaces/" + id}>
-          <Icon name="back" size={16} /> 回到空间
+          <Icon name="back" size={17} /> 回到空间
         </Link>
-        <div className="chat-actions">
+        <div className="d1-chat-header-actions">
           <button
             type="button"
-            className="chat-icon-action"
-            aria-label="新建对话"
-            title="新建对话"
-            disabled={stream.busy || !user}
-            onClick={startNew}
-          >
-            <Icon name="plus" size={20} />
-          </button>
-          <button
-            type="button"
-            className="chat-icon-action"
-            aria-label={`会话记录${threads.length ? `，共 ${threads.length} 段` : ""}`}
-            title="会话记录"
+            className="d1-icon-circle is-compact"
+            aria-label={`历史对话${threads.length ? `，共 ${threads.length} 段` : ""}`}
+            title="历史对话"
             disabled={stream.busy}
             onClick={() => {
               setHistoryError("");
               setHistoryOpen(true);
             }}
           >
-            <Icon name="chat" size={20} />
+            <svg
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+              <path d="M3 3v5h5" />
+              <path d="M12 7.5V12l3 1.8" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="d1-icon-circle is-compact"
+            aria-label="新建对话"
+            title="新建对话"
+            disabled={stream.busy || !user}
+            onClick={startNew}
+          >
+            <svg
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.05"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M12 5.25v13.5M5.25 12h13.5" />
+            </svg>
           </button>
         </div>
-      </div>
-      <header className="chat-heading">
-        <h1>{isCompanion ? "和 Mango 聊聊" : "私人助手"}</h1>
       </header>
 
       <MessageList
+        handleRef={listHandleRef}
         messages={messages}
         status={stream.status}
         statusText={stream.statusText}
-        consultedSteps={stream.consultedSteps}
         pendingText={stream.pendingText}
         streamText={stream.streamText}
+        streamKey={`${activeThreadId ?? "new"}-${streamSessionSeq}`}
         notice={notice}
         empty={empty}
         conversationId={activeThreadId ?? "new"}
@@ -412,9 +546,13 @@ export function Assistant() {
         value={message}
         onChange={setMessage}
         onSend={send}
-        onStop={stream.stop}
+        onStop={handleStop}
         busy={stream.busy}
         disabled={isLoading || loadFailed || !user}
+        statusKind={promptStatus.kind}
+        statusLabel={promptStatus.text}
+        statusOpen={promptStatus.open}
+        onSpringFrame={handleComposerSpringFrame}
       />
 
       <ChatHistorySheet

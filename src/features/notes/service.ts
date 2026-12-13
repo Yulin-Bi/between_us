@@ -2,6 +2,7 @@ import {
   useInfiniteQuery,
   useQuery,
   useQueryClient,
+  type InfiniteData,
 } from "@tanstack/react-query";
 import { z } from "zod";
 import { useApp } from "../../app/provider";
@@ -113,28 +114,101 @@ export function useNotes(id: string, selectedDate?: string) {
     save: async (input: unknown, noteId?: string) => {
       const value = noteInput.parse(input);
       const db = requireClient();
-      const { error } = noteId
-        ? await db
-            .from("private_notes")
-            .update({ ...value, updated_at: new Date().toISOString() })
-            .eq("id", noteId)
-            .eq("relationship_id", id)
-            .eq("owner_id", user!)
-        : await db
-            .from("private_notes")
-            .insert({ ...value, relationship_id: id });
-      if (error) throw Error("保存失败");
-      await refresh();
+      const nowIso = new Date().toISOString();
+      type NoteRow = z.infer<typeof schema>[number];
+      type NotePage = { items: NoteRow[]; next: NoteCursor };
+      if (noteId) {
+        const { error } = await db
+          .from("private_notes")
+          .update({ ...value, updated_at: nowIso })
+          .eq("id", noteId)
+          .eq("relationship_id", id)
+          .eq("owner_id", user!);
+        if (error) throw Error("保存失败");
+        client.setQueriesData<InfiniteData<NotePage>>(
+          { queryKey: baseKey },
+          (old) =>
+            old
+              ? {
+                  ...old,
+                  pages: old.pages.map((p) => ({
+                    ...p,
+                    items: p.items.map((n) =>
+                      n.id === noteId
+                        ? { ...n, content: value.content, mood: value.mood }
+                        : n,
+                    ),
+                  })),
+                }
+              : old,
+        );
+      } else {
+        const { data, error } = await db
+          .from("private_notes")
+          .insert({ ...value, relationship_id: id })
+          .select("id,relationship_id,content,mood,created_at")
+          .single();
+        if (error) throw Error("保存失败");
+        if (data) {
+          const created = schema.element.parse(data);
+          client.setQueriesData<InfiniteData<NotePage>>(
+            { queryKey: baseKey },
+            (old) =>
+              old && old.pages.length > 0
+                ? {
+                    ...old,
+                    pages: [
+                      { ...old.pages[0], items: [created, ...old.pages[0].items] },
+                      ...old.pages.slice(1),
+                    ],
+                  }
+                : old,
+          );
+        }
+      }
+      void refresh();
     },
     remove: async (noteId: string) => {
+      type NoteRow = z.infer<typeof schema>[number];
+      type NotePage = { items: NoteRow[]; next: NoteCursor };
+      const prevNotes = client.getQueriesData<InfiniteData<NotePage>>({
+        queryKey: baseKey,
+      });
+      const prevCal = client.getQueriesData<Array<{ id: string }>>({
+        queryKey: ["life-calendar", user],
+      });
+
+      // 0ms 乐观移除情绪记录
+      client.setQueriesData<InfiniteData<NotePage>>(
+        { queryKey: baseKey },
+        (old) =>
+          old
+            ? {
+                ...old,
+                pages: old.pages.map((p) => ({
+                  ...p,
+                  items: p.items.filter((n) => n.id !== noteId),
+                })),
+              }
+            : old,
+      );
+      client.setQueriesData<Array<{ id: string }>>(
+        { queryKey: ["life-calendar", user] },
+        (old) => (old ? old.filter((ev) => ev.id !== "note-" + noteId) : old),
+      );
+
       const { error } = await requireClient()
         .from("private_notes")
         .delete()
         .eq("id", noteId)
         .eq("relationship_id", id)
         .eq("owner_id", user!);
-      if (error) throw Error("删除失败");
-      await refresh();
+      if (error) {
+        for (const [k, data] of prevNotes) client.setQueryData(k, data);
+        for (const [k, data] of prevCal) client.setQueryData(k, data);
+        throw Error("删除失败");
+      }
+      void refresh();
     },
   };
 }

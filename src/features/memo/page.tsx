@@ -124,6 +124,8 @@ export function PersonalHub() {
     vx: number;
   } | null>(null);
   const stackDidSwipe = useRef(false);
+  const stackLastSwipeAt = useRef(0);
+  const noticeBackdropDownRef = useRef(false);
 
   const [modalDragX, setModalDragX] = useState(0);
   const [modalDragging, setModalDragging] = useState(false);
@@ -138,7 +140,6 @@ export function PersonalHub() {
   } | null>(null);
   const modalDidSwipe = useRef(false);
 
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   const [params, setParams] = useSearchParams();
@@ -184,14 +185,10 @@ export function PersonalHub() {
 
   const handleDeleteRecord = async (id: string, title: string) => {
     if (!(await confirm("删除后无法恢复。", title))) return;
-    setBusy(true);
-    try {
-      await query.remove(id);
-    } catch {
-      setError("删除失败，请重试");
-    } finally {
-      setBusy(false);
-    }
+    setError("");
+    void query.remove(id).catch(() => {
+      setError("删除失败，已恢复记录，请重试。");
+    });
   };
 
   // 聚合多来源 Mango 通知：待办截止提醒 + 回声海匿名回音 + 关系空间新建议 + 欢迎卡
@@ -310,7 +307,7 @@ export function PersonalHub() {
     const dx = e.clientX - start.x;
     const dy = e.clientY - start.y;
     if (!start.captured) {
-      if (Math.abs(dx) <= 6 || Math.abs(dx) <= Math.abs(dy)) return;
+      if (Math.abs(dx) <= 12 || Math.abs(dx) <= Math.abs(dy)) return;
       start.captured = true;
       stackDidSwipe.current = true;
       setStackDragging(true);
@@ -333,19 +330,17 @@ export function PersonalHub() {
     const start = stackDragStart.current;
     if (!start || start.id !== e.pointerId) return;
     const dx = e.clientX - start.x;
-    const dy = e.clientY - start.y;
     const projectedDx = dx + start.vx * 160;
     stackDragStart.current = null;
     setStackDragging(false);
     setStackDragX(0);
     if (stackDidSwipe.current) {
+      stackLastSwipeAt.current = Date.now();
       if ((dx <= -52 || projectedDx <= -125) && safeIndex < totalNotices - 1) {
         setActiveIndex(safeIndex + 1);
       } else if ((dx >= 52 || projectedDx >= 125) && safeIndex > 0) {
         setActiveIndex(safeIndex - 1);
       }
-    } else if (Math.abs(dx) < 8 && Math.abs(dy) < 8) {
-      setDetailOpen(true);
     }
   };
 
@@ -423,39 +418,42 @@ export function PersonalHub() {
     }
   };
 
-  const handlePrimaryNotice = async (notice: StackNotice) => {
-    setBusy(true);
+  const handlePrimaryNotice = (notice: StackNotice) => {
     setError("");
-    try {
-      if (notice.kind === "due" && notice.todoId) {
-        await query.toggleCompleted(notice.todoId, null);
-        dismissNotice(notice.id);
-        void queryClient.invalidateQueries({ queryKey: ["due-todos"] });
-      } else if (notice.kind === "advice" && notice.adviceId) {
-        dismissNotice(notice.id);
-        await acceptAdvice(notice.adviceId);
-        await queryClient.invalidateQueries({
-          queryKey: ["relationship-advice"],
+    if (notice.kind === "due" && notice.todoId) {
+      const todoId = notice.todoId;
+      dismissNotice(notice.id);
+      void query.toggleCompleted(todoId, null).catch(() => {
+        setError("待办完成失败，请稍后重试。");
+      });
+    } else if (notice.kind === "advice" && notice.adviceId) {
+      const adviceId = notice.adviceId;
+      dismissNotice(notice.id);
+      void acceptAdvice(adviceId)
+        .then(() =>
+          queryClient.invalidateQueries({ queryKey: ["relationship-advice"] }),
+        )
+        .catch(() => {
+          setError("收入建议失败，请稍后重试。");
         });
-      } else if (notice.kind === "echo") {
-        void markEchoesRead();
-        setDetailOpen(false);
-        navigate("/plaza/sea?tab=thrown");
-      } else if (notice.kind === "welcome") {
-        await query.save(
+    } else if (notice.kind === "echo") {
+      void markEchoesRead();
+      setDetailOpen(false);
+      navigate("/plaza/sea?tab=thrown");
+    } else if (notice.kind === "welcome") {
+      hideWelcome();
+      void query
+        .save(
           {
             kind: "todo",
             content: "欢迎来到 Mango 的知间APP，希望你在这里收获温暖和成长。",
             due_at: null,
           },
           crypto.randomUUID(),
-        );
-        hideWelcome();
-      }
-    } catch {
-      setError("操作失败，请稍后重试。");
-    } finally {
-      setBusy(false);
+        )
+        .catch(() => {
+          setError("加入待办失败，请稍后重试。");
+        });
     }
   };
 
@@ -517,19 +515,14 @@ export function PersonalHub() {
       }));
   })();
 
-  const handleToggleTodo = async (id: string) => {
+  const handleToggleTodo = (id: string) => {
     const target = query.items.find((it) => it.id === id);
     if (!target) return;
     setContextMenu(null);
-    setBusy(true);
-    try {
-      await query.toggleCompleted(target.id, target.completed_at);
-      void queryClient.invalidateQueries({ queryKey: ["due-todos"] });
-    } catch (e) {
+    setError("");
+    void query.toggleCompleted(target.id, target.completed_at).catch((e) => {
       setError(e instanceof Error ? e.message : "更新失败，请重试");
-    } finally {
-      setBusy(false);
-    }
+    });
   };
 
   const openTodoContextMenu = (
@@ -800,7 +793,7 @@ export function PersonalHub() {
   };
 
   const stackDeckHeight =
-    totalNotices >= 3 ? 132 : totalNotices === 2 ? 125 : 116;
+    totalNotices >= 3 ? 146 : totalNotices === 2 ? 139 : 130;
 
   const stackWinStart = Math.max(0, safeIndex - STACK_RENDER_BEHIND);
   const stackWinEnd = Math.min(
@@ -854,8 +847,14 @@ export function PersonalHub() {
           <div
             className="d1-notice-modal-backdrop"
             role="presentation"
+            onPointerDown={(e) => {
+              noticeBackdropDownRef.current = e.target === e.currentTarget;
+            }}
             onClick={(e) => {
-              if (e.target === e.currentTarget) setDetailOpen(false);
+              if (e.target === e.currentTarget && noticeBackdropDownRef.current) {
+                noticeBackdropDownRef.current = false;
+                setDetailOpen(false);
+              }
             }}
           >
             <div
@@ -923,15 +922,11 @@ export function PersonalHub() {
               </div>
 
               <div className="d1-modal-actions-bar">
-                <Button
-                  disabled={busy}
-                  onClick={() => void handlePrimaryNotice(currentNotice)}
-                >
+                <Button onClick={() => handlePrimaryNotice(currentNotice)}>
                   {currentNotice.primaryLabel}
                 </Button>
                 <Button
                   variant="outline"
-                  disabled={busy}
                   onClick={() => handleSecondaryNotice(currentNotice)}
                 >
                   {currentNotice.secondaryLabel}
@@ -1154,11 +1149,21 @@ export function PersonalHub() {
                   role={isActive ? "button" : undefined}
                   tabIndex={isActive ? 0 : -1}
                   aria-hidden={!isActive}
+                  onClick={
+                    isActive
+                      ? () => {
+                          if (Date.now() - stackLastSwipeAt.current < 260) return;
+                          noticeBackdropDownRef.current = false;
+                          setDetailOpen(true);
+                        }
+                      : undefined
+                  }
                   onKeyDown={
                     isActive
                       ? (e) => {
                           if (e.key === "Enter" || e.key === " ") {
                             e.preventDefault();
+                            noticeBackdropDownRef.current = false;
                             setDetailOpen(true);
                           }
                         }
@@ -1357,7 +1362,6 @@ export function PersonalHub() {
                   {group.items.map((item) => (
                     <LongPressCard
                       key={item.id}
-                      disabled={busy}
                       className={
                         contextMenu?.id === item.id ? "is-lifted" : undefined
                       }
@@ -1392,8 +1396,7 @@ export function PersonalHub() {
                 items={group.items}
                 activeMenuId={contextMenu?.id ?? null}
                 onOpenMenu={openTodoContextMenu}
-                onToggle={(id) => void handleToggleTodo(id)}
-                disabled={busy}
+                onToggle={(id) => handleToggleTodo(id)}
               />
             ))}
           </div>

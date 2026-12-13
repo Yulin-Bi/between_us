@@ -106,14 +106,6 @@ export function RelationshipCover({
     ? (avatarCatalog[peer.avatar] ?? avatarCatalog[0])
     : null;
 
-  const memberLabel = isCompanion
-    ? "我和 Mango"
-    : peer
-      ? `我和${peer.name}`
-      : memberCount >= 2
-        ? "2 位成员"
-        : "等待另一方加入";
-
   const hero = (
     <div className={`d1-space-hero theme-${theme}`}>
       <div className="d1-space-copy">
@@ -130,7 +122,6 @@ export function RelationshipCover({
             <img src={myAvatar} alt="" />
             {peerAvatar && <img src={peerAvatar} alt="" />}
           </span>
-          <span>{memberLabel}</span>
           {detail && (
             <Icon
               name="next"

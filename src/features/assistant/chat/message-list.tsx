@@ -2,17 +2,18 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useImperativeHandle,
   useRef,
   useState,
   type ReactNode,
+  type Ref,
 } from "react";
 import { Icon } from "../../../components/ui/icons";
 import { beijingDateKey, friendlyDateLabel } from "../../../lib/date-groups";
 import type { ChatStatus } from "./use-chat-stream";
 import type { ChatInsight } from "../../../lib/agent-client";
 import { MessageBubble } from "./message-bubble";
-import { StreamingIndicator } from "./streaming-indicator";
-import { Markdown } from "./markdown";
+import { LiveStreamingBubble } from "./live-streaming-bubble";
 
 export type HistoryMessage = {
   id: string;
@@ -22,21 +23,24 @@ export type HistoryMessage = {
   insight?: ChatInsight;
 };
 
+export type MessageListHandle = {
+  pinBottom: () => void;
+};
+
 /**
- * 消息列表：同角色相邻消息紧凑、角色切换拉开。
- *
- * 滚动策略：
- * - `.chat-history` 自己是滚动容器，输入条在它下方、参与布局，不再遮住消息；
- * - 只在贴近底部时自动跟随；用户上滑后暂停，并提供“回到最新”；
- * - 用 ResizeObserver 跟随内容/容器高度变化，避免每个 token 都强制同步布局。
+ * 消息列表（与 demo1 统一的流式动效体验 + 真实后端历史分页、日期分隔、Markdown、草稿卡与思考溯源）：
+ * - 生成过程中由底部 Prompt Box 状态栏展示思考/查记忆步骤；
+ * - 首个 SSE token 到达后以 LiveStreamingBubble 弹簧逐词生长；
+ * - 贴底锁滚与上滑暂停自动跟随。
  */
 export function MessageList({
+  handleRef,
   messages,
   status,
   statusText,
-  consultedSteps,
   pendingText,
   streamText,
+  streamKey,
   notice,
   empty,
   conversationId,
@@ -46,12 +50,13 @@ export function MessageList({
   loadingOlder,
   onLoadOlder,
 }: {
+  handleRef?: Ref<MessageListHandle>;
   messages: HistoryMessage[];
   status: ChatStatus;
   statusText?: string;
-  consultedSteps?: string[];
   pendingText: string;
   streamText: string;
+  streamKey?: string;
   notice?: ReactNode;
   empty?: ReactNode;
   conversationId?: string;
@@ -63,14 +68,31 @@ export function MessageList({
 }) {
   const listRef = useRef<HTMLElement>(null);
   const atBottomRef = useRef(true);
+  const pinningUntilRef = useRef(0);
   const followFrameRef = useRef(0);
   const settledRef = useRef(false);
   const prependAnchorRef = useRef<number | null>(null);
   const [showJump, setShowJump] = useState(false);
 
+  const pinBottomSync = useCallback(() => {
+    const list = listRef.current;
+    if (!list || !atBottomRef.current) return;
+    const targetTop = Math.max(0, list.scrollHeight - list.clientHeight);
+    if (Math.abs(list.scrollTop - targetTop) > 0.5) {
+      pinningUntilRef.current = performance.now() + 100;
+      list.scrollTop = targetTop;
+    }
+  }, []);
+
+  useImperativeHandle(
+    handleRef,
+    () => ({
+      pinBottom: pinBottomSync,
+    }),
+    [pinBottomSync],
+  );
+
   const follow = useCallback((smooth: boolean) => {
-    // 合并同一帧内的多次请求；不要取消已排队的帧，否则内容持续增长时
-    // ResizeObserver 每次触发都会把它推迟到下一帧，滚动永远不执行。
     if (followFrameRef.current) return;
     followFrameRef.current = requestAnimationFrame(() => {
       followFrameRef.current = 0;
@@ -79,6 +101,7 @@ export function MessageList({
       const reduce = window.matchMedia(
         "(prefers-reduced-motion: reduce)",
       ).matches;
+      pinningUntilRef.current = performance.now() + 120;
       list.scrollTo({
         top: list.scrollHeight,
         behavior: smooth && !reduce ? "smooth" : "auto",
@@ -92,16 +115,22 @@ export function MessageList({
     const onScroll = () => {
       const distance =
         list.scrollHeight - list.scrollTop - list.clientHeight;
-      const near = distance < 80;
-      atBottomRef.current = near;
-      setShowJump(!near);
+      if (distance <= 32) {
+        atBottomRef.current = true;
+        setShowJump(false);
+      } else if (
+        performance.now() > pinningUntilRef.current &&
+        distance > 64
+      ) {
+        atBottomRef.current = false;
+        setShowJump(true);
+      }
     };
     list.addEventListener("scroll", onScroll, { passive: true });
     onScroll();
     return () => list.removeEventListener("scroll", onScroll);
   }, []);
 
-  // 切换会话或首次载入历史后直接落底；之后只在用户停留底部时跟随。
   useEffect(() => {
     settledRef.current = false;
     atBottomRef.current = true;
@@ -117,7 +146,6 @@ export function MessageList({
     follow(false);
   }, [messages.length, follow]);
 
-  // 向前加载更早消息后保持当前可视位置不跳动。
   useEffect(() => {
     const prevHeight = prependAnchorRef.current;
     const list = listRef.current;
@@ -131,19 +159,16 @@ export function MessageList({
     const list = listRef.current;
     if (!list) return;
     const observer = new ResizeObserver(() => {
-      if (atBottomRef.current) follow(false);
+      if (atBottomRef.current) pinBottomSync();
     });
     observer.observe(list);
     return () => observer.disconnect();
-  }, [follow]);
+  }, [pinBottomSync]);
 
-  // 滚动容器高度是固定的，内容增长不会触发它自己的 ResizeObserver；
-  // 所以流式文本/错误提示变化时，只要还在底部就继续跟随。
   useEffect(() => {
-    if (atBottomRef.current) follow(false);
-  }, [streamText, status, follow]);
+    if (atBottomRef.current) pinBottomSync();
+  }, [streamText, status, pinBottomSync]);
 
-  // 自己发消息时，无论之前是否上滑，都回到最新。
   useEffect(() => {
     if (!pendingText) return;
     atBottomRef.current = true;
@@ -157,16 +182,10 @@ export function MessageList({
       status === "stopped" ||
       status === "error") &&
     !!pendingText;
-  const showLive =
-    status === "submitted" ||
-    status === "streaming" ||
-    ((status === "error" || status === "stopped") && !!streamText);
-  const liveThoughtLabel = statusText
-    ? statusText
-    : consultedSteps && consultedSteps.length > 0
-      ? `已查阅 ${consultedSteps.join("、")}`
-      : "";
-  const hasEmpty = !messages.length && !!empty;
+  const showLiveStream =
+    !!streamText &&
+    (status === "streaming" || status === "error" || status === "stopped");
+  const hasEmpty = !messages.length && !showPendingUser && !showLiveStream && !!empty;
 
   return (
     <>
@@ -183,7 +202,7 @@ export function MessageList({
       </p>
       <section
         ref={listRef}
-        className={`chat-history${hasEmpty ? " has-empty" : ""}`}
+        className={`chat-history d1-chat-history${hasEmpty ? " has-empty" : ""}`}
         aria-label="私人对话"
         aria-busy={status === "submitted" || status === "streaming"}
       >
@@ -230,42 +249,30 @@ export function MessageList({
           );
         })}
         {showPendingUser && (
-          <MessageBubble role="user" content={pendingText} pending />
-        )}
-        {showLive && (
-          <article
-            className={`chat-message chat-assistant is-live${
-              liveThoughtLabel ? " has-thought" : ""
-            }${status === "streaming" && streamText ? " is-streaming" : ""}`}
-          >
-            {liveThoughtLabel && (
-              <div
-                className="chat-thought is-live"
-                role="status"
-                aria-live="polite"
-              >
-                <span
-                  className={`chat-thought-dot${statusText ? " is-pulsing" : ""}`}
-                  aria-hidden="true"
-                />
-                <span className="chat-thought-label">{liveThoughtLabel}</span>
-              </div>
-            )}
+          <article className="chat-message chat-user d1-msg-enter">
             <div className="chat-bubble">
-              {streamText ? (
-                <Markdown text={streamText} streaming />
-              ) : status === "submitted" || status === "streaming" ? (
-                <StreamingIndicator />
-              ) : null}
+              <p style={{ whiteSpace: "pre-wrap" }}>{pendingText}</p>
             </div>
           </article>
+        )}
+        {showLiveStream && (
+          <LiveStreamingBubble
+            key={streamKey ?? "live"}
+            text={streamText}
+            containerRef={listRef}
+            onFrameGrow={pinBottomSync}
+          />
         )}
         {notice}
         {showJump && (
           <button
             type="button"
             className="chat-jump"
-            onClick={() => follow(true)}
+            onClick={() => {
+              atBottomRef.current = true;
+              setShowJump(false);
+              follow(true);
+            }}
           >
             <Icon name="next" size={16} /> 回到最新
           </button>

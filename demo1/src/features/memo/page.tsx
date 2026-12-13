@@ -90,6 +90,8 @@ export function PersonalHub() {
     vx: number;
   } | null>(null);
   const stackDidSwipe = useRef(false);
+  const stackLastSwipeAt = useRef(0);
+  const noticeBackdropDownRef = useRef(false);
 
   const [modalDragX, setModalDragX] = useState(0);
   const [modalDragging, setModalDragging] = useState(false);
@@ -259,7 +261,7 @@ export function PersonalHub() {
     const dx = e.clientX - start.x;
     const dy = e.clientY - start.y;
     if (!start.captured) {
-      if (Math.abs(dx) <= 6 || Math.abs(dx) <= Math.abs(dy)) return;
+      if (Math.abs(dx) <= 12 || Math.abs(dx) <= Math.abs(dy)) return;
       start.captured = true;
       stackDidSwipe.current = true;
       setStackDragging(true);
@@ -282,19 +284,17 @@ export function PersonalHub() {
     const start = stackDragStart.current;
     if (!start || start.id !== e.pointerId) return;
     const dx = e.clientX - start.x;
-    const dy = e.clientY - start.y;
     const projectedDx = dx + start.vx * 160;
     stackDragStart.current = null;
     setStackDragging(false);
     setStackDragX(0);
     if (stackDidSwipe.current) {
+      stackLastSwipeAt.current = Date.now();
       if ((dx <= -52 || projectedDx <= -125) && safeIndex < totalNotices - 1) {
         setActiveIndex(safeIndex + 1);
       } else if ((dx >= 52 || projectedDx >= 125) && safeIndex > 0) {
         setActiveIndex(safeIndex - 1);
       }
-    } else if (Math.abs(dx) < 8 && Math.abs(dy) < 8) {
-      setDetailOpen(true);
     }
   };
 
@@ -318,7 +318,7 @@ export function PersonalHub() {
     const dx = e.clientX - start.x;
     const dy = e.clientY - start.y;
     if (!start.captured) {
-      if (Math.abs(dx) <= 6 || Math.abs(dx) <= Math.abs(dy)) return;
+      if (Math.abs(dx) <= 12 || Math.abs(dx) <= Math.abs(dy)) return;
       start.captured = true;
       modalDidSwipe.current = true;
       setModalDragging(true);
@@ -772,7 +772,7 @@ export function PersonalHub() {
   };
 
   const stackDeckHeight =
-    totalNotices >= 3 ? 132 : totalNotices === 2 ? 125 : 116;
+    totalNotices >= 3 ? 146 : totalNotices === 2 ? 139 : 130;
 
   // 按当前索引计算滑动窗口，保证通知堆叠与弹窗的 DOM 渲染上限恒定
   const stackWinStart = Math.max(0, safeIndex - STACK_RENDER_BEHIND);
@@ -827,8 +827,14 @@ export function PersonalHub() {
           <div
             className="d1-notice-modal-backdrop"
             role="presentation"
+            onPointerDown={(e) => {
+              noticeBackdropDownRef.current = e.target === e.currentTarget;
+            }}
             onClick={(e) => {
-              if (e.target === e.currentTarget) setDetailOpen(false);
+              if (e.target === e.currentTarget && noticeBackdropDownRef.current) {
+                noticeBackdropDownRef.current = false;
+                setDetailOpen(false);
+              }
             }}
           >
             <div
@@ -1095,11 +1101,21 @@ export function PersonalHub() {
                   role={isActive ? "button" : undefined}
                   tabIndex={isActive ? 0 : -1}
                   aria-hidden={!isActive}
+                  onClick={
+                    isActive
+                      ? () => {
+                          if (Date.now() - stackLastSwipeAt.current < 260) return;
+                          noticeBackdropDownRef.current = false;
+                          setDetailOpen(true);
+                        }
+                      : undefined
+                  }
                   onKeyDown={
                     isActive
                       ? (e) => {
                           if (e.key === "Enter" || e.key === " ") {
                             e.preventDefault();
+                            noticeBackdropDownRef.current = false;
                             setDetailOpen(true);
                           }
                         }

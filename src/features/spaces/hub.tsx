@@ -149,6 +149,8 @@ export function SpaceHome() {
   const summary = useSpaceSummary(id);
   const notes = useEmotionCount(id);
   const alerts = useNegotiationAlerts(id);
+  const space = spaces.find((s) => s.id === id);
+  const isCompanionSpace = !!space?.is_companion;
   const {
     actionable: allAgreements,
     ongoing: openAgreements,
@@ -156,9 +158,8 @@ export function SpaceHome() {
     error: agreementError,
     loading: agreementsLoading,
     toggle: toggleAgreement,
-  } = useSpaceAgreements(id);
+  } = useSpaceAgreements(id, isCompanionSpace);
 
-  const space = spaces.find((s) => s.id === id);
   if (loading) return <Loading label="正在加载空间" />;
   if (!space || error)
     return (

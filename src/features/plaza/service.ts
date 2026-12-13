@@ -282,21 +282,24 @@ export function usePlaza() {
 
   const deletePost = useCallback(
     async (postId: string): Promise<{ ok: boolean; error?: string }> => {
+      const prev = qc.getQueryData<PlazaPost[]>(["plaza-posts", user]);
+      qc.setQueryData<PlazaPost[]>(["plaza-posts", user], (list) =>
+        (list ?? []).filter((p) => p.id !== postId),
+      );
       try {
         const { error } = await requireClient().rpc("plaza_delete_post", {
           p_post_id: postId,
         });
         if (error) {
+          qc.setQueryData(["plaza-posts", user], prev);
           return {
             ok: false,
             error: friendlyPlazaError(error, "删除失败，请稍后重试。"),
           };
         }
-        qc.setQueryData<PlazaPost[]>(["plaza-posts", user], (prev) =>
-          (prev ?? []).filter((p) => p.id !== postId),
-        );
         return { ok: true };
       } catch (err) {
+        qc.setQueryData(["plaza-posts", user], prev);
         return {
           ok: false,
           error: friendlyPlazaError(err, "删除失败，请稍后重试。"),
@@ -308,21 +311,24 @@ export function usePlaza() {
 
   const hidePost = useCallback(
     async (postId: string): Promise<{ ok: boolean; error?: string }> => {
+      const prev = qc.getQueryData<PlazaPost[]>(["plaza-posts", user]);
+      qc.setQueryData<PlazaPost[]>(["plaza-posts", user], (list) =>
+        (list ?? []).filter((p) => p.id !== postId),
+      );
       try {
         const { error } = await requireClient().rpc("plaza_hide_post", {
           p_post_id: postId,
         });
         if (error) {
+          qc.setQueryData(["plaza-posts", user], prev);
           return {
             ok: false,
             error: friendlyPlazaError(error, "操作失败，请稍后重试。"),
           };
         }
-        qc.setQueryData<PlazaPost[]>(["plaza-posts", user], (prev) =>
-          (prev ?? []).filter((p) => p.id !== postId),
-        );
         return { ok: true };
       } catch (err) {
+        qc.setQueryData(["plaza-posts", user], prev);
         return {
           ok: false,
           error: friendlyPlazaError(err, "操作失败，请稍后重试。"),
@@ -334,9 +340,10 @@ export function usePlaza() {
 
   const toggleLike = useCallback(
     async (postId: string): Promise<void> => {
+      const prev = qc.getQueryData<PlazaPost[]>(["plaza-posts", user]);
       // 乐观更新点赞反馈
-      qc.setQueryData<PlazaPost[]>(["plaza-posts", user], (prev) =>
-        (prev ?? []).map((p) => {
+      qc.setQueryData<PlazaPost[]>(["plaza-posts", user], (list) =>
+        (list ?? []).map((p) => {
           if (p.id !== postId) return p;
           const nextLiked = !p.likedByMe;
           return {
@@ -350,7 +357,7 @@ export function usePlaza() {
         p_post_id: postId,
       });
       if (error) {
-        void qc.invalidateQueries({ queryKey: ["plaza-posts", user] });
+        qc.setQueryData(["plaza-posts", user], prev);
         return;
       }
       const res = z

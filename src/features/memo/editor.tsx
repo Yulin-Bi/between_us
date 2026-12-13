@@ -200,7 +200,7 @@ function MemoForm({ item }: { item?: PersonalItem }) {
                 overLimit ? "d1-journal-count is-over" : "d1-journal-count"
               }
             >
-              {recordLength(content)} / {RECORD_LIMIT}
+              {recordLength(content)}/{RECORD_LIMIT}
             </small>
           </div>
           <div className="d1-journal-bar-right">

@@ -96,7 +96,6 @@ export function RelationshipCover({
             <img src={avatarCatalog[profile?.avatar ?? 0]} alt="" />
             {peer && <img src={avatarCatalog[peer.avatar]} alt="" />}
           </span>
-          <span>{peer ? `我和${peer.name}` : "等待另一方加入"}</span>
           {detail && (
             <Icon
               name="next"

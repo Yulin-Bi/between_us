@@ -43,7 +43,7 @@ export const limitedAvatarMeta: Readonly<
   Record<number, { title: string; subtitle: string; tag: string }>
 > = {
   16: {
-    title: "初雪围巾",
+    title: "初雪",
     subtitle: "冬日粉彩限定 · 戴蓝围巾的小狗猫与雪人",
     tag: "限定",
   },

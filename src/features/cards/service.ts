@@ -3,6 +3,7 @@ import {
   useInfiniteQuery,
   useQuery,
   useQueryClient,
+  type InfiniteData,
 } from "@tanstack/react-query";
 import { z } from "zod";
 import { useApp } from "../../app/provider";
@@ -204,14 +205,14 @@ export function useCards(
         confirm: true,
         kind,
       });
-      await client.invalidateQueries({ queryKey: baseKey });
-      await client.invalidateQueries({ queryKey: ["cards-days", user, id] });
-      await client.invalidateQueries({ queryKey: ["cards-waiting", user, id] });
-      await client.invalidateQueries({ queryKey: ["wish-replies"] });
-      await client.invalidateQueries({ queryKey: ["agreements-page"] });
-      await client.invalidateQueries({ queryKey: ["space-summary"] });
-      await client.invalidateQueries({ queryKey: ["shared-memory"] });
-      await client.invalidateQueries({ queryKey: ["shared-memory-overview"] });
+      void client.invalidateQueries({ queryKey: baseKey });
+      void client.invalidateQueries({ queryKey: ["cards-days", user, id] });
+      void client.invalidateQueries({ queryKey: ["cards-waiting", user, id] });
+      void client.invalidateQueries({ queryKey: ["wish-replies"] });
+      void client.invalidateQueries({ queryKey: ["agreements-page"] });
+      void client.invalidateQueries({ queryKey: ["space-summary"] });
+      void client.invalidateQueries({ queryKey: ["shared-memory"] });
+      void client.invalidateQueries({ queryKey: ["shared-memory-overview"] });
     },
     action: async (
       cardId: string,
@@ -219,23 +220,86 @@ export function useCards(
       decision?: string,
       content?: string,
     ) => {
-      await invoke("wish-cards", {
-        action,
-        cardId,
-        ...(decision ? { decision } : {}),
-        ...(content
-          ? action === "reply"
-            ? { note: content }
-            : { content }
-          : {}),
+      type CardPage = { items: Wish[]; next: CardCursor };
+      const prevCards = client.getQueriesData<InfiniteData<CardPage>>({
+        queryKey: baseKey,
       });
-      await client.invalidateQueries({ queryKey: baseKey });
-      await client.invalidateQueries({ queryKey: ["cards-days", user, id] });
-      await client.invalidateQueries({ queryKey: ["cards-waiting", user, id] });
-      await client.invalidateQueries({ queryKey: ["light-agreements"] });
-      await client.invalidateQueries({ queryKey: ["wish-replies"] });
-      await client.invalidateQueries({ queryKey: ["shared-memory"] });
-      await client.invalidateQueries({ queryKey: ["shared-memory-overview"] });
+      const prevWaiting = client.getQueryData<number>([
+        "cards-waiting",
+        user,
+        id,
+      ]);
+
+      // 0ms 乐观更新本地心意卡状态（接受/调整/拒绝/撤回/删除），避免等待 7 次串行刷新卡顿
+      if (
+        action === "delete" ||
+        action === "withdraw" ||
+        (action === "reply" &&
+          (decision === "accepted" ||
+            decision === "revise" ||
+            decision === "declined"))
+      ) {
+        client.setQueriesData<InfiniteData<CardPage>>(
+          { queryKey: baseKey },
+          (old) =>
+            old
+              ? {
+                  ...old,
+                  pages: old.pages.map((p) => ({
+                    ...p,
+                    items:
+                      action === "delete"
+                        ? p.items.filter((c) => c.id !== cardId)
+                        : p.items.map((c) =>
+                            c.id === cardId
+                              ? {
+                                  ...c,
+                                  status:
+                                    action === "withdraw"
+                                      ? "withdrawn"
+                                      : (decision as Wish["status"]),
+                                }
+                              : c,
+                          ),
+                  })),
+                }
+              : old,
+        );
+        if (action === "reply" && typeof prevWaiting === "number") {
+          client.setQueryData(
+            ["cards-waiting", user, id],
+            Math.max(0, prevWaiting - 1),
+          );
+        }
+      }
+
+      try {
+        await invoke("wish-cards", {
+          action,
+          cardId,
+          ...(decision ? { decision } : {}),
+          ...(content
+            ? action === "reply"
+              ? { note: content }
+              : { content }
+            : {}),
+        });
+      } catch (err) {
+        for (const [k, data] of prevCards) client.setQueryData(k, data);
+        if (prevWaiting !== undefined) {
+          client.setQueryData(["cards-waiting", user, id], prevWaiting);
+        }
+        throw err;
+      }
+      void client.invalidateQueries({ queryKey: baseKey });
+      void client.invalidateQueries({ queryKey: ["cards-days", user, id] });
+      void client.invalidateQueries({ queryKey: ["cards-waiting", user, id] });
+      void client.invalidateQueries({ queryKey: ["agreements-page"] });
+      void client.invalidateQueries({ queryKey: ["light-agreements"] });
+      void client.invalidateQueries({ queryKey: ["space-summary"] });
+      void client.invalidateQueries({ queryKey: ["wish-replies"] });
+      void client.invalidateQueries({ queryKey: ["shared-memory"] });
+      void client.invalidateQueries({ queryKey: ["shared-memory-overview"] });
     },
   };
 }

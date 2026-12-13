@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useQueryClient,
+  type InfiniteData,
+} from "@tanstack/react-query";
 import { z } from "zod";
 import { useApp } from "../../app/provider";
 import { requireClient, invoke } from "../../lib/api";
@@ -35,10 +39,12 @@ export type Agreement = z.infer<typeof agreementSchema>;
 type Cursor = Pick<Agreement, "created_at" | "origin" | "id">;
 type AgreementFilter = "ongoing" | "done" | "negotiation";
 
-export function useSpaceAgreements(relationshipId: string) {
+export function useSpaceAgreements(
+  relationshipId: string,
+  isCompanion = false,
+) {
   const { user } = useApp();
   const cache = useQueryClient();
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   const query = useInfiniteQuery({
@@ -99,35 +105,60 @@ export function useSpaceAgreements(relationshipId: string) {
   const toggle = useCallback(
     async (agreement: AgreementRowItem) => {
       if (agreement.origin === "negotiation" || agreement.mine === null) return;
-      setBusy(true);
       setError("");
+      const nextMine = !agreement.mine;
+      const nextDone =
+        agreement.origin === "card" && !isCompanion
+          ? nextMine && !!agreement.peer
+          : nextMine;
+      const key = ["agreements-page", user, relationshipId, "all"];
+      type AgreementsPageData = {
+        items: Agreement[];
+        counts: { ongoing: number; done: number } | null;
+        next: Cursor | undefined;
+      };
+      const prevData = cache.getQueryData<InfiniteData<AgreementsPageData>>(key);
+
+      // 0ms 乐观更新本地约定缓存，勾选完成/取消无需阻塞等待网络
+      cache.setQueryData<InfiniteData<AgreementsPageData>>(key, (old) => {
+        if (!old) return old;
+        return {
+          ...old,
+          pages: old.pages.map((p) => ({
+            ...p,
+            items: p.items.map((it) =>
+              it.id === agreement.id && it.origin === agreement.origin
+                ? { ...it, mine: nextMine, done: nextDone }
+                : it,
+            ),
+          })),
+        };
+      });
+
       try {
         if (agreement.origin === "card") {
           await invoke("wish-cards", {
             action: "complete",
             cardId: agreement.card_id,
-            done: !agreement.mine,
+            done: nextMine,
           });
         } else {
           await invoke("negotiation", {
             action: "task",
             taskId: agreement.id,
-            status: agreement.mine ? "open" : "done",
+            status: nextMine ? "done" : "open",
           });
         }
-        await Promise.all([
-          cache.invalidateQueries({ queryKey: ["agreements-page"] }),
-          cache.invalidateQueries({ queryKey: ["space-summary"] }),
-          cache.invalidateQueries({ queryKey: ["shared-memory"] }),
-          cache.invalidateQueries({ queryKey: ["shared-memory-overview"] }),
-        ]);
+        void cache.invalidateQueries({ queryKey: ["agreements-page"] });
+        void cache.invalidateQueries({ queryKey: ["space-summary"] });
+        void cache.invalidateQueries({ queryKey: ["shared-memory"] });
+        void cache.invalidateQueries({ queryKey: ["shared-memory-overview"] });
       } catch (e) {
-        setError(e instanceof Error ? e.message : "更新失败，请重试。");
-      } finally {
-        setBusy(false);
+        cache.setQueryData(key, prevData);
+        setError(e instanceof Error ? e.message : "更新失败，已恢复原状态。");
       }
     },
-    [cache],
+    [cache, isCompanion, relationshipId, user],
   );
 
   return {
@@ -136,7 +167,7 @@ export function useSpaceAgreements(relationshipId: string) {
     ongoing,
     completed,
     negotiations,
-    busy,
+    busy: false,
     error,
     loading: query.isLoading,
     queryError: query.error,
@@ -329,7 +360,7 @@ export function AgreementsPage() {
     fetchNextPage,
     refetch,
     toggle,
-  } = useSpaceAgreements(id);
+  } = useSpaceAgreements(id, isCompanion);
 
   const committedOpenCount = ongoing.length;
   const committedDoneCount = completed.length;

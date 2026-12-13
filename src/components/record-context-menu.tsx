@@ -225,11 +225,18 @@ export function RecordContextMenu({
 
   const vh = window.innerHeight || 844;
   const vw = window.innerWidth || 390;
-  const estimatedPreviewH = Math.max(target.rect.height, 76);
+  const rootStyle = getComputedStyle(document.documentElement);
+  const safeTopCss = parseFloat(rootStyle.getPropertyValue("--safe-top")) || 0;
+  const safeBottomCss =
+    parseFloat(rootStyle.getPropertyValue("--safe-bottom")) || 0;
+  const estimatedPreviewH = Math.min(
+    Math.max(target.rect.height, 76),
+    Math.round(vh * 0.46),
+  );
   const menuHeight = 96;
   const gap = 10;
-  const safeTop = 24;
-  const safeBottom = 32;
+  const safeTop = Math.max(24, Math.ceil(safeTopCss) + 12);
+  const safeBottom = Math.max(32, Math.ceil(safeBottomCss) + 18);
 
   const placeAbove =
     target.rect.top + estimatedPreviewH + gap + menuHeight > vh - safeBottom &&

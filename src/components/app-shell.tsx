@@ -67,6 +67,15 @@ export function Layout() {
         if (shouldClose && dialog.open) dialog.close();
         return;
       }
+      const portalOverlay = document.querySelector(
+        '[role="dialog"][aria-modal="true"], .d1-ctx-backdrop',
+      );
+      if (portalOverlay) {
+        window.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+        );
+        return;
+      }
       const path = window.location.pathname;
       const isRoot =
         path === "/spaces" ||
