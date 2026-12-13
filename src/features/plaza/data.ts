@@ -35,6 +35,15 @@ export interface PlazaComment {
 export type PlazaTab = "all" | "mine";
 export type PlazaSort = "latest" | "hot";
 export const PLAZA_PAGE_SIZE = 20;
+export const PLAZA_POST_MAX = 500;
+export const PLAZA_COMMENT_MAX = 240;
+
+export interface PlazaActivitySummary {
+  unreadComments: number;
+  unreadLikes: number;
+  totalUnread: number;
+  latestPostId: string | null;
+}
 
 export interface PlazaPost {
   id: string;

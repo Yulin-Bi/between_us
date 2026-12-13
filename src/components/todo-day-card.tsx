@@ -1,10 +1,13 @@
 import { useEffect, useRef } from "react";
 import { LongPressCard, type ContextMenuTarget } from "./record-context-menu";
+import { Icon } from "./ui/icons";
+import { hapticLight } from "../lib/native-ux";
 
 export type TodoDayItem = {
   id: string;
   content: string;
   completed_at: string | null;
+  repeat_rule?: "daily" | "weekly" | null;
 };
 
 type SpringState = { x: number; v: number; t: number; k: number; c: number };
@@ -280,6 +283,7 @@ export function TodoDayCard({
           const isLifted = activeMenuId === item.id;
           const handleTriggerToggle = () => {
             if (disabled) return;
+            hapticLight();
             onToggle(item.id, !done);
           };
 
@@ -328,6 +332,17 @@ export function TodoDayCard({
                 >
                   {item.content}
                 </span>
+                {item.repeat_rule && (
+                  <span
+                    className="d1-todo-repeat-badge"
+                    aria-label={
+                      item.repeat_rule === "daily" ? "每天重复" : "每周重复"
+                    }
+                  >
+                    <Icon name="repeat" size={11} />
+                    <span>{item.repeat_rule === "daily" ? "每天" : "每周"}</span>
+                  </span>
+                )}
               </div>
             </div>
           );

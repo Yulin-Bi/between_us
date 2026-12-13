@@ -17,6 +17,7 @@ import {
   type BottleMood,
   type DriftBottle,
   type DriftSeaState,
+  type PlazaActivitySummary,
   type PlazaComment,
   type PlazaPost,
   type PlazaSort,
@@ -94,6 +95,13 @@ const driftStateSchema = z.object({
   cooldownUntil: z.number().nullable(),
 });
 
+const activitySummarySchema = z.object({
+  unreadComments: z.number().default(0),
+  unreadLikes: z.number().default(0),
+  totalUnread: z.number().default(0),
+  latestPostId: z.string().nullable().default(null),
+});
+
 function toBottle(raw: z.infer<typeof driftBottleSchema>): DriftBottle {
   return {
     id: raw.id,
@@ -147,16 +155,22 @@ function friendlyPlazaError(err: unknown, fallback: string): string {
     return "这只漂流瓶已超过 24 小时回应时限，已进入 3 天冷静期。";
   if (msg.includes("BOTTLE_NOT_PENDING"))
     return "这只漂流瓶当前不在待回应状态，页面已刷新。";
-  if (msg.includes("INVALID_POST_BODY")) return "发言内容需在 1–800 字之间。";
+  if (msg.includes("INVALID_POST_BODY")) return "发言内容需在 1–500 字之间。";
   if (msg.includes("INVALID_COMMENT_BODY"))
-    return "评论内容需在 1–400 字之间。";
+    return "评论内容需在 1–240 字之间。";
+  if (msg.includes("RATE_LIMITED_POST"))
+    return "发言太频繁啦，稍等一分钟再继续吧。";
+  if (msg.includes("RATE_LIMITED_COMMENT"))
+    return "评论发得有点快，稍等片刻再继续吧。";
+  if (msg.includes("DAILY_THROW_LIMIT"))
+    return "今天已经向回声海扔了 5 只瓶子，明天再来吧。";
   if (msg.includes("INVALID_BOTTLE_BODY"))
     return "漂流瓶内容需在 1–500 字之间。";
   if (msg.includes("INVALID_REPLY_BODY"))
     return "写一句回应，或先选一个暖心贴印吧。";
   if (msg.includes("ACCOUNT_DELETING")) return "账号正在注销中，暂时无法操作。";
-  if (msg.includes("FORBIDDEN")) return "只能删除自己发布的发言。";
-  if (msg.includes("POST_NOT_FOUND")) return "这条发言已被作者删除。";
+  if (msg.includes("FORBIDDEN")) return "只能删除自己发布的内容。";
+  if (msg.includes("POST_NOT_FOUND")) return "这条发言已被作者删除或隐藏。";
   return fallback;
 }
 
@@ -216,6 +230,26 @@ export function usePlaza(options?: UsePlazaOptions) {
       lastPage.length === PLAZA_PAGE_SIZE
         ? allPages.length * PLAZA_PAGE_SIZE
         : undefined,
+  });
+
+  const activityQuery = useQuery({
+    queryKey: ["plaza-activity", user],
+    enabled: !!user && includePosts,
+    staleTime: 30_000,
+    queryFn: async (): Promise<PlazaActivitySummary> => {
+      const { data, error } = await requireClient().rpc(
+        "plaza_get_activity_summary",
+      );
+      if (error) {
+        return {
+          unreadComments: 0,
+          unreadLikes: 0,
+          totalUnread: 0,
+          latestPostId: null,
+        };
+      }
+      return activitySummarySchema.parse(data);
+    },
   });
 
   const driftQuery = useQuery({
@@ -411,6 +445,94 @@ export function usePlaza(options?: UsePlazaOptions) {
     [qc, updateAllPostPages, user],
   );
 
+  const reportPost = useCallback(
+    async (
+      postId: string,
+      reason = "inappropriate",
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const prev = qc.getQueriesData<InfiniteData<PlazaPost[]>>({
+        queryKey: ["plaza-posts", user],
+      });
+      updateAllPostPages((list) => list.filter((p) => p.id !== postId));
+      try {
+        const { error } = await requireClient().rpc("plaza_report_post", {
+          p_post_id: postId,
+          p_reason: reason,
+        });
+        if (error) {
+          for (const [k, v] of prev) qc.setQueryData(k, v);
+          return {
+            ok: false,
+            error: friendlyPlazaError(error, "举报提交失败，请稍后重试。"),
+          };
+        }
+        return { ok: true };
+      } catch (err) {
+        for (const [k, v] of prev) qc.setQueryData(k, v);
+        return {
+          ok: false,
+          error: friendlyPlazaError(err, "举报提交失败，请稍后重试。"),
+        };
+      }
+    },
+    [qc, updateAllPostPages, user],
+  );
+
+  const deleteComment = useCallback(
+    async (
+      postId: string,
+      commentId: string,
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const prev = qc.getQueriesData<InfiniteData<PlazaPost[]>>({
+        queryKey: ["plaza-posts", user],
+      });
+      updateAllPostPages((list) =>
+        list.map((p) => {
+          if (p.id !== postId) return p;
+          const nextComments = p.comments.filter((c) => c.id !== commentId);
+          return {
+            ...p,
+            commentCount: Math.max(
+              0,
+              (p.commentCount ?? p.comments.length) - 1,
+            ),
+            comments: nextComments,
+          };
+        }),
+      );
+      try {
+        const { error } = await requireClient().rpc("plaza_delete_comment", {
+          p_comment_id: commentId,
+        });
+        if (error) {
+          for (const [k, v] of prev) qc.setQueryData(k, v);
+          return {
+            ok: false,
+            error: friendlyPlazaError(error, "删除评论失败，请重试。"),
+          };
+        }
+        return { ok: true };
+      } catch (err) {
+        for (const [k, v] of prev) qc.setQueryData(k, v);
+        return {
+          ok: false,
+          error: friendlyPlazaError(err, "删除评论失败，请重试。"),
+        };
+      }
+    },
+    [qc, updateAllPostPages, user],
+  );
+
+  const markPlazaActivityRead = useCallback(async () => {
+    qc.setQueryData<PlazaActivitySummary>(["plaza-activity", user], {
+      unreadComments: 0,
+      unreadLikes: 0,
+      totalUnread: 0,
+      latestPostId: null,
+    });
+    await requireClient().rpc("plaza_mark_activity_read");
+  }, [qc, user]);
+
   const toggleLike = useCallback(
     async (postId: string): Promise<void> => {
       const prev = qc.getQueriesData<InfiniteData<PlazaPost[]>>({
@@ -605,6 +727,7 @@ export function usePlaza(options?: UsePlazaOptions) {
   const pickBottle = useCallback(async (): Promise<{
     ok: boolean;
     bottle?: DriftBottle;
+    code?: "SEA_EMPTY" | string;
     error?: string;
   }> => {
     setBusy(true);
@@ -612,8 +735,11 @@ export function usePlaza(options?: UsePlazaOptions) {
       const { data, error } = await requireClient().rpc("drift_pick_bottle");
       if (error) {
         await qc.invalidateQueries({ queryKey: ["drift-state", user] });
+        const raw = error.message ?? "";
+        const code = raw.includes("SEA_EMPTY") ? "SEA_EMPTY" : undefined;
         return {
           ok: false,
+          code,
           error: friendlyPlazaError(error, "捞漂流瓶失败，请稍后再试。"),
         };
       }
@@ -621,8 +747,11 @@ export function usePlaza(options?: UsePlazaOptions) {
       await qc.invalidateQueries({ queryKey: ["drift-state", user] });
       return { ok: true, bottle: picked };
     } catch (err) {
+      const raw = err instanceof Error ? err.message : "";
+      const code = raw.includes("SEA_EMPTY") ? "SEA_EMPTY" : undefined;
       return {
         ok: false,
+        code,
         error: friendlyPlazaError(err, "捞漂流瓶失败，请稍后再试。"),
       };
     } finally {
@@ -775,12 +904,21 @@ export function usePlaza(options?: UsePlazaOptions) {
     canPickToday,
     canThrow,
     unreadEchoBottles,
+    plazaActivity: activityQuery.data ?? {
+      unreadComments: 0,
+      unreadLikes: 0,
+      totalUnread: 0,
+      latestPostId: null,
+    },
+    markPlazaActivityRead,
     markEchoesRead,
     createPost,
     deletePost,
     hidePost,
+    reportPost,
     toggleLike,
     addComment,
+    deleteComment,
     throwBottle,
     pickBottle,
     releaseActiveBottle,

@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import secrets
 from contextlib import asynccontextmanager
 from typing import Annotated, Any, AsyncIterator, Literal, Union
@@ -17,7 +18,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from app.admin import AdminMonitorService
 
@@ -100,6 +101,14 @@ class WorkerRunRequest(BaseModel):
 _TrimmedName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
 _TrimmedCardText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=600)]
 _InviteTokenHex = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
+_SHORT_CODE_CLEAN_RE = re.compile(r"^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$")
+
+
+def _normalize_invite_short_code(raw: str) -> str:
+    cleaned = re.sub(r"[^0-9A-Za-z]", "", raw or "").upper()
+    if not _SHORT_CODE_CLEAN_RE.match(cleaned):
+        raise ValueError("INVALID_SHORT_CODE")
+    return f"{cleaned[:4]}-{cleaned[4:]}"
 
 
 class RelationshipCreateReq(BaseModel):
@@ -118,7 +127,18 @@ class RelationshipInviteReq(BaseModel):
 class RelationshipAcceptReq(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: Literal["accept"]
-    token: _InviteTokenHex
+    token: _InviteTokenHex | None = None
+    code: str | None = None
+
+    @model_validator(mode="after")
+    def _validate_token_or_code(self) -> "RelationshipAcceptReq":
+        has_token = self.token is not None
+        has_code = self.code is not None and self.code.strip() != ""
+        if has_token == has_code:
+            raise ValueError("Provide either token or code")
+        if has_code and self.code is not None:
+            self.code = _normalize_invite_short_code(self.code)
+        return self
 
 
 class RelationshipIdActionReq(BaseModel):
@@ -608,9 +628,13 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 "tokenHash": hashlib.sha256(raw_token.encode("utf-8")).hexdigest(),
             }
         elif isinstance(body, RelationshipAcceptReq):
-            payload = {
-                "tokenHash": hashlib.sha256(body.token.encode("utf-8")).hexdigest(),
-            }
+            if body.code is not None:
+                payload = {"shortCode": body.code}
+            else:
+                assert body.token is not None
+                payload = {
+                    "tokenHash": hashlib.sha256(body.token.encode("utf-8")).hexdigest(),
+                }
         else:
             payload = body.model_dump(mode="json", exclude_none=True)
 

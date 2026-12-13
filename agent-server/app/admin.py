@@ -403,6 +403,30 @@ class AdminMonitorService:
                     )
                 ).mappings().one()
 
+                plaza_mod_row: dict[str, int] = {"reports": 0, "hiddenPosts": 0}
+                try:
+                    mod_check = await conn.execute(
+                        text("SELECT to_regclass('public.plaza_reports') IS NOT NULL AS has_reports")
+                    )
+                    if bool(mod_check.scalar_one()):
+                        mod_res = (
+                            await conn.execute(
+                                text(
+                                    """
+                                    SELECT
+                                      (SELECT count(*) FROM public.plaza_reports) AS reports,
+                                      (SELECT count(*) FROM public.plaza_posts WHERE moderation_status <> 'active') AS hidden_posts
+                                    """
+                                )
+                            )
+                        ).mappings().one()
+                        plaza_mod_row = {
+                            "reports": int(mod_res["reports"]),
+                            "hiddenPosts": int(mod_res["hidden_posts"]),
+                        }
+                except Exception:
+                    pass
+
                 trend_rows = (
                     await conn.execute(
                         text(
@@ -491,6 +515,8 @@ class AdminMonitorService:
                     "adviceTotal": int(biz_row["advice_total"]),
                     "adviceAccepted": int(biz_row["advice_accepted"]),
                     "advice7d": int(biz_row["advice_7d"]),
+                    "plazaReports": plaza_mod_row["reports"],
+                    "plazaHiddenPosts": plaza_mod_row["hiddenPosts"],
                 },
                 "memory": {
                     "activeTotal": int(biz_row["memories_active"]),

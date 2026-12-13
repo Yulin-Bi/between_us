@@ -43,6 +43,7 @@ export function PlazaPage() {
     hidePost,
     toggleLike,
     addComment,
+    deleteComment,
     throwBottle,
     pickBottle,
   } = usePlaza();
@@ -463,7 +464,19 @@ export function PlazaPage() {
                   className="d1-plaza-post-body-btn"
                   onClick={() => openDetail(post.id)}
                 >
-                  <p>{post.body}</p>
+                  <p
+                    className={
+                      post.body.length > 130 || post.body.split("\n").length > 5
+                        ? "d1-plaza-post-body-clamped"
+                        : undefined
+                    }
+                  >
+                    {post.body}
+                  </p>
+                  {(post.body.length > 130 ||
+                    post.body.split("\n").length > 5) && (
+                    <span className="d1-plaza-read-more">展开全文</span>
+                  )}
                 </button>
 
                 <div className="d1-plaza-post-foot">
@@ -549,7 +562,7 @@ export function PlazaPage() {
           <div className="d1-plaza-paper-box">
             <textarea
               rows={4}
-              maxLength={300}
+              maxLength={500}
               required
               value={composeBody}
               onChange={(e) => setComposeBody(e.target.value)}
@@ -576,7 +589,7 @@ export function PlazaPage() {
                 )}
               </span>
               <span className="d1-plaza-char-count">
-                {composeBody.length}/300
+                {composeBody.length}/500
               </span>
             </div>
           </div>
@@ -725,6 +738,18 @@ export function PlazaPage() {
                               <div className="d1-plaza-comment-meta">
                                 <strong>{cAuthor.name}</strong>
                                 <time>{formatRelativeTime(c.createdAt, now)}</time>
+                                {cAuthor.isMe && (
+                                  <button
+                                    type="button"
+                                    className="d1-plaza-comment-del"
+                                    aria-label="删除这条评论"
+                                    onClick={() =>
+                                      deleteComment(activePost.id, c.id)
+                                    }
+                                  >
+                                    <Icon name="trash" size={13} />
+                                  </button>
+                                )}
                               </div>
                               <p>{c.body}</p>
                             </div>
@@ -751,7 +776,7 @@ export function PlazaPage() {
                   </button>
                   <input
                     type="text"
-                    maxLength={180}
+                    maxLength={240}
                     value={commentDraft}
                     onChange={(e) => setCommentDraft(e.target.value)}
                     placeholder={

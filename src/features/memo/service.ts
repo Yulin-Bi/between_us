@@ -13,6 +13,8 @@ import {
   beijingMonthRangeUtc,
 } from "../../lib/date-groups";
 import { recordContent } from "../../lib/record-content";
+export type RepeatRule = "daily" | "weekly" | null;
+
 export const personalInput = z
   .object({
     kind: z.enum(["memo", "todo"]),
@@ -21,18 +23,30 @@ export const personalInput = z
       .string()
       .regex(/^\d{4}-\d{2}-\d{2}$/)
       .nullable(),
+    repeat_rule: z.enum(["daily", "weekly"]).nullable().optional(),
   })
-  .refine((v) => v.kind === "todo" || !v.due_at);
+  .refine((v) => v.kind === "todo" || (!v.due_at && !v.repeat_rule));
+
 const itemSchema = z.object({
   id: z.uuid(),
   kind: z.enum(["memo", "todo"]),
   content: z.string(),
   due_at: z.string().nullable(),
   completed_at: z.string().nullable(),
+  repeat_rule: z.enum(["daily", "weekly"]).nullable().optional().default(null),
   ai_opt_in: z.literal(false),
   created_at: z.string(),
   updated_at: z.string(),
 });
+
+const toggleRpcResultSchema = z.object({
+  item: itemSchema,
+  spawned: itemSchema.nullable().optional(),
+});
+
+function escapeIlikePattern(raw: string): string {
+  return raw.replace(/[\\%_]/g, "\\$&");
+}
 export type PersonalItem = z.infer<typeof itemSchema>;
 export type PersonalInput = z.infer<typeof personalInput>;
 type Cursor =
@@ -47,8 +61,8 @@ type PersonalPage = {
 };
 
 // 按条串行化快速连续切换，避免快点「勾上→取消→勾上」时并发写竞态乱序
-const toggleQueues = new Map<string, Promise<void>>();
-function enqueueItemToggle(id: string, task: () => Promise<void>): Promise<void> {
+const toggleQueues = new Map<string, Promise<unknown>>();
+function enqueueItemToggle<T>(id: string, task: () => Promise<T>): Promise<T> {
   const prev = toggleQueues.get(id) ?? Promise.resolve();
   const next = prev.catch(() => {}).then(task);
   const cleanup = next.finally(() => {
@@ -78,6 +92,7 @@ export function usePersonalItem(id?: string) {
 export type PersonalItemsOptions = {
   completed?: "open" | "done" | "all";
   selectedDate?: string;
+  searchQuery?: string;
   enabled?: boolean;
 };
 
@@ -154,9 +169,17 @@ export function usePersonalItems(
   const client = useQueryClient();
   const completed = options?.completed ?? "all";
   const selectedDate = options?.selectedDate;
+  const searchQuery = options?.searchQuery?.trim() ?? "";
   const enabled = options?.enabled ?? true;
   const query = useInfiniteQuery({
-    queryKey: ["personal-items", user, filter, completed, selectedDate ?? ""],
+    queryKey: [
+      "personal-items",
+      user,
+      filter,
+      completed,
+      selectedDate ?? "",
+      searchQuery,
+    ],
     enabled: !!user && enabled,
     initialPageParam: undefined as Cursor,
     queryFn: async ({ pageParam }) => {
@@ -165,7 +188,7 @@ export function usePersonalItems(
         let request = requireClient()
           .from("personal_items")
           .select(
-            "id,kind,content,due_at,completed_at,ai_opt_in,created_at,updated_at",
+            "id,kind,content,due_at,completed_at,repeat_rule,ai_opt_in,created_at,updated_at",
           )
           .eq("owner_id", user!)
           .order("created_at", { ascending: false })
@@ -176,6 +199,12 @@ export function usePersonalItems(
           request = request.is("completed_at", null);
         else if (filter === "todo" && completed === "done")
           request = request.not("completed_at", "is", null);
+        if (searchQuery) {
+          request = request.ilike(
+            "content",
+            `%${escapeIlikePattern(searchQuery)}%`,
+          );
+        }
         if (selectedDate) {
           const { start, end } = beijingDayRangeUtc(selectedDate);
           if (filter === "todo") {
@@ -231,7 +260,13 @@ export function usePersonalItems(
     ...query,
     items: query.data?.pages.flatMap((page) => page.items) ?? [],
     save: async (value: PersonalInput, id: string, expectedUpdatedAt?: string) => {
-      const input = personalInput.parse(value);
+      const parsed = personalInput.parse(value);
+      const input = {
+        kind: parsed.kind,
+        content: parsed.content,
+        due_at: parsed.kind === "todo" ? parsed.due_at : null,
+        repeat_rule: parsed.kind === "todo" ? (parsed.repeat_rule ?? null) : null,
+      };
       const db = requireClient();
       if (expectedUpdatedAt) {
         const { data, error } = await db
@@ -250,12 +285,13 @@ export function usePersonalItems(
         if (error?.code === "23505") {
           // The same ID may already have committed after a lost response.
           const saved = await db.from("personal_items")
-            .select("content,kind,due_at")
+            .select("content,kind,due_at,repeat_rule")
             .eq("id", id)
             .eq("owner_id", user!)
             .single();
           if (saved.error || saved.data.content !== input.content ||
-              saved.data.kind !== input.kind || saved.data.due_at !== input.due_at)
+              saved.data.kind !== input.kind || saved.data.due_at !== input.due_at ||
+              (saved.data.repeat_rule ?? null) !== input.repeat_rule)
             throw Error("保存状态不确定，请刷新后检查；草稿已保留。");
         } else if (error) throw Error("保存失败，草稿已保留，请重试。");
       }
@@ -291,6 +327,7 @@ export function usePersonalItems(
           content: input.content,
           due_at: input.due_at,
           completed_at: null,
+          repeat_rule: input.repeat_rule,
           ai_opt_in: false,
           created_at: nowIso,
           updated_at: nowIso,
@@ -369,22 +406,44 @@ export function usePersonalItems(
           : old,
       );
 
-      // 异步写入 Supabase，失败时自动回滚并抛出供提示
-      return enqueueItemToggle(id, async () => {
-        const { error } = await requireClient()
-          .from("personal_items")
-          .update({ completed_at: nextCompleted })
-          .eq("id", id)
-          .eq("owner_id", user!)
-          .eq("kind", "todo");
+      // 异步调用原子 RPC `toggle_personal_todo`（若为重复待办首次勾选完成，将原子生成下一次待办）
+      return enqueueItemToggle(id, async (): Promise<{ spawned: PersonalItem | null }> => {
+        const { data, error } = await requireClient().rpc("toggle_personal_todo", {
+          p_item_id: id,
+          p_done: !previous,
+        });
         if (error) {
-          for (const [k, data] of prevPersonal) client.setQueryData(k, data);
-          for (const [k, data] of prevDue) client.setQueryData(k, data);
-          for (const [k, data] of prevCal) client.setQueryData(k, data);
+          for (const [k, cached] of prevPersonal) client.setQueryData(k, cached);
+          for (const [k, cached] of prevDue) client.setQueryData(k, cached);
+          for (const [k, cached] of prevCal) client.setQueryData(k, cached);
           throw Error("更新失败，已恢复原状态，请重试。");
+        }
+        const parsed = toggleRpcResultSchema.safeParse(data);
+        const spawned = parsed.success ? (parsed.data.spawned ?? null) : null;
+        if (spawned) {
+          client.setQueriesData<InfiniteData<PersonalPage>>(
+            { queryKey: ["personal-items", user] },
+            (old) => {
+              if (!old || old.pages.length === 0) return old;
+              return {
+                ...old,
+                pages: [
+                  {
+                    ...old.pages[0],
+                    items: [
+                      spawned,
+                      ...old.pages[0].items.filter((it) => it.id !== spawned.id),
+                    ],
+                  },
+                  ...old.pages.slice(1),
+                ],
+              };
+            },
+          );
         }
         // 后台静默刷新派生缓存（不阻塞当前交互）
         void refreshItem(id);
+        return { spawned };
       });
     },
     remove: async (id: string) => {

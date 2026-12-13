@@ -468,13 +468,36 @@ async def test_relationships_and_wish_cards_routes_replace_edge_functions() -> N
                 "tokenHash": hashlib.sha256(token.encode()).hexdigest()
             }
 
-            # 3) invalid token rejected with 422
+            # 3) accept also supports 8-char Crockford short invite code
+            acc_code = await client.post(
+                "/v1/relationships",
+                headers={"Authorization": "Bearer fake-jwt"},
+                json={"action": "accept", "code": " ab2c 9xyz "},
+            )
+            assert acc_code.status_code == 200
+            assert fake_sb.user_rpcs[-1][1]["payload"] == {"shortCode": "AB2C-9XYZ"}
+
+            # 4) invalid token / invalid short code / empty accept rejected with 422
             bad_acc = await client.post(
                 "/v1/relationships",
                 headers={"Authorization": "Bearer fake-jwt"},
                 json={"action": "accept", "token": "not-hex"},
             )
             assert bad_acc.status_code == 422
+
+            bad_code = await client.post(
+                "/v1/relationships",
+                headers={"Authorization": "Bearer fake-jwt"},
+                json={"action": "accept", "code": "0000-1111"},
+            )
+            assert bad_code.status_code == 422
+
+            empty_acc = await client.post(
+                "/v1/relationships",
+                headers={"Authorization": "Bearer fake-jwt"},
+                json={"action": "accept"},
+            )
+            assert empty_acc.status_code == 422
 
             # 4) wish-cards send + complete
             send = await client.post(

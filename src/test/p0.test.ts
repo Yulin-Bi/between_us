@@ -8,7 +8,7 @@ const A='30000000-0000-0000-0000-000000000001', B='30000000-0000-0000-0000-00000
 let db:PGlite;
 async function as(uid:string,sql:string){await db.exec(`reset role;set role authenticated;select set_config('request.jwt.claim.sub','${uid}',false)`);return db.query(sql);}
 async function action(uid:string,act:string,payload:object){await as(uid,'select 1');return (await db.query<{result:{id:string}}>('select public.relationship_action($1,$2) result',[act,payload])).rows[0].result;}
-type Invite={id:string;status:string;expires_at:string};
+type Invite={id:string;status:string;expires_at:string;short_code:string|null};
 async function list(uid:string,rid:string){return ((await as(uid,`select public.list_relationship_invites('${rid}') invites`)).rows[0] as {invites:Invite[]}).invites;}
 beforeAll(async()=>{
  db=new PGlite();
@@ -61,13 +61,15 @@ it('invites expose safe metadata only; nonmembers, anonymous and closed-space ac
  await action(A,'invite',{relationshipId:rid,tokenHash:'b'.repeat(64)});
  const rows=await list(A,rid);
  expect(rows).toHaveLength(1);expect(rows[0].status).toBe('pending');
- expect(Object.keys(rows[0]).sort()).toEqual(['id','created_at','expires_at','used_at','revoked_at','status'].sort());
+ expect(Object.keys(rows[0]).sort()).toEqual(['id','created_at','expires_at','used_at','revoked_at','short_code','status'].sort());
+ expect(rows[0]).not.toHaveProperty('token_hash');
  await expect(list(B,rid)).rejects.toThrow('FORBIDDEN');
  await db.exec('reset role;set role anon');
  await expect(db.query('select public.list_relationship_invites($1)',[rid])).rejects.toThrow();
  await expect(as(A,'select * from public.relationship_invites')).rejects.toThrow();
  await action(A,'revoke-invite',{relationshipId:rid});
  expect((await list(A,rid))[0].status).toBe('revoked');
+ expect((await list(A,rid))[0].short_code).toBeNull();
  await expect(action(B,'accept',{tokenHash:'b'.repeat(64)})).rejects.toThrow('INVITE_EXPIRED_OR_USED');
  await action(A,'invite',{relationshipId:rid,tokenHash:'c'.repeat(64)});
  await action(B,'accept',{tokenHash:'c'.repeat(64)});

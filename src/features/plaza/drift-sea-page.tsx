@@ -15,6 +15,7 @@ import {
   type WarmSeal,
 } from "./data";
 import { usePlaza } from "./service";
+import { hapticLight } from "../../lib/native-ux";
 
 export function DriftSeaPage() {
   const [params, setParams] = useSearchParams();
@@ -53,6 +54,9 @@ export function DriftSeaPage() {
   const [throwMood, setThrowMood] = useState<BottleMood>("平静");
   const [throwBody, setThrowBody] = useState("");
   const [fishing, setFishing] = useState(false);
+  const [calmSeaOpen, setCalmSeaOpen] = useState(
+    () => params.get("calm") === "1",
+  );
 
   const throwDialog = useRef<HTMLDialogElement>(null);
   const rulesDialog = useRef<HTMLDialogElement>(null);
@@ -108,6 +112,8 @@ export function DriftSeaPage() {
     const res = await pickBottle();
     setFishing(false);
     if (res.ok) {
+      hapticLight();
+      setCalmSeaOpen(false);
       setReplySeal(undefined);
       setReplyDraft("");
       showToast("捞到了一只漂流瓶，请在 24 小时内送出回音。");
@@ -117,6 +123,8 @@ export function DriftSeaPage() {
           block: "center",
         });
       }, 80);
+    } else if (res.code === "SEA_EMPTY") {
+      setCalmSeaOpen(true);
     } else if (res.error) {
       showToast(res.error);
     }
@@ -152,6 +160,8 @@ export function DriftSeaPage() {
     if (busy) return;
     const res = await throwBottle({ mood: throwMood, body: throwBody });
     if (res.ok) {
+      hapticLight();
+      setCalmSeaOpen(false);
       setThrowBody("");
       setThrowMood("平静");
       throwDialog.current?.close();
@@ -270,6 +280,47 @@ export function DriftSeaPage() {
               </p>
             </div>
           </div>
+        </section>
+      )}
+
+      {/* 冷海面温柔兜底明信片（诚实署名为狗猫，绝不伪装陌生人） */}
+      {calmSeaOpen && !hasPendingReply && !isCoolingDown && (
+        <section className="d1-drift-calm-card" role="status">
+          <div className="d1-drift-calm-head">
+            <span className="d1-drift-calm-badge">狗猫 · 海边留声</span>
+            <button
+              type="button"
+              className="d1-drift-calm-close"
+              aria-label="收起海边明信片"
+              onClick={() => setCalmSeaOpen(false)}
+            >
+              <Icon name="close" size={14} />
+            </button>
+          </div>
+          <div className="d1-drift-calm-body">
+            <div className="d1-drift-calm-copy">
+              <strong>此刻海面很安静</strong>
+              <p>
+                潮汐刚退下去，这片海里暂时还没有其他旅人漂来的瓶子。今天的捞瓶机会不会消耗，你可以待会再来听潮，或者先扔下今晚的第一只瓶子，等远方的人捞到它。
+              </p>
+            </div>
+            <span className="d1-drift-mood-stamp" aria-hidden="true">
+              <MoodSticker mood="平静" decorative />
+            </span>
+          </div>
+          {canThrow && (
+            <div className="d1-drift-calm-actions">
+              <Button
+                type="button"
+                onClick={() => {
+                  setCalmSeaOpen(false);
+                  throwDialog.current?.showModal();
+                }}
+              >
+                我来扔第一只瓶子
+              </Button>
+            </div>
+          )}
         </section>
       )}
 

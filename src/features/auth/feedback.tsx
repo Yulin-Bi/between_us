@@ -5,18 +5,23 @@ import { Loading } from "../../components/ui/loading";
 import { LetterSheet } from "../../components/brand/letter-sheet";
 import { useLetterFontReady } from "../reviews/letter-font";
 import {
-  appNotices,
+  APP_CLIENT_VERSION,
   isNoticeUnread,
+  isUpdateNoticeRequired,
   markNoticeRead,
+  useAppNotices,
 } from "./notices-data";
 
 /**
  * 紧凑型通知横幅：置于「我的」页面个人资料卡正下方。
+ * 支持后台 `app_notices` 实时热更新，若存在新版本客户端提醒会优先置顶提示。
  */
 export function NoticeBannerCard() {
-  const latest = appNotices[0];
+  const notices = useAppNotices();
+  const updateNotice = notices.find((item) => isUpdateNoticeRequired(item));
+  const latest = updateNotice ?? notices[0];
   if (!latest) return null;
-  const unread = isNoticeUnread(latest.id);
+  const unread = isNoticeUnread(latest.id) || !!updateNotice;
 
   return (
     <Link
@@ -40,7 +45,9 @@ export function NoticeBannerCard() {
         </svg>
         {unread && <i className="d1-notice-unread-dot" />}
       </span>
-      <span className="d1-notice-banner-tag">{latest.tag}</span>
+      <span className="d1-notice-banner-tag">
+        {updateNotice ? "新版本" : latest.tag}
+      </span>
       <span className="d1-notice-banner-text">{latest.bannerText}</span>
       <Icon name="next" size={14} />
     </Link>
@@ -55,12 +62,16 @@ export function FeedbackPage() {
   const [params, setParams] = useSearchParams();
   const activeId = params.get("notice");
   const letterFontReady = useLetterFontReady();
+  const notices = useAppNotices();
   const current =
-    appNotices.find((item) => item.id === activeId) ?? appNotices[0];
+    notices.find((item) => item.id === activeId) ?? notices[0];
+  const needsUpdate = current ? isUpdateNoticeRequired(current) : false;
 
   useEffect(() => {
     if (current) markNoticeRead(current.id);
   }, [current]);
+
+  if (!current) return null;
 
   return (
     <div className="reviews-page feedback-page d1-notices-page">
@@ -70,6 +81,25 @@ export function FeedbackPage() {
       <header className="page-heading">
         <h1>知间通知</h1>
       </header>
+
+      {needsUpdate && current.minAppVersion && (
+        <section className="d1-notice-update-card" role="status">
+          <div className="d1-notice-update-copy">
+            <strong>发现新版本 v{current.minAppVersion}</strong>
+            <span>当前客户端 v{APP_CLIENT_VERSION}，更新后可体验最新功能。</span>
+          </div>
+          {current.downloadUrl && (
+            <a
+              className="d1-notice-update-link"
+              href={current.downloadUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              前往更新
+            </a>
+          )}
+        </section>
+      )}
 
       {letterFontReady ? (
         <LetterSheet
@@ -102,14 +132,14 @@ export function FeedbackPage() {
         <Loading label="正在展开信纸" />
       )}
 
-      {appNotices.length > 1 && (
+      {notices.length > 1 && (
         <section className="review-history" aria-label="往期通知">
           <div className="section-heading">
             <h2>全部通知</h2>
-            <small>{appNotices.length} 条</small>
+            <small>{notices.length} 条</small>
           </div>
           <div className="d1-group">
-            {appNotices.map((item) => (
+            {notices.map((item) => (
               <button
                 key={item.id}
                 type="button"

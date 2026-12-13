@@ -41,16 +41,28 @@ test("广场工具栏胶囊紧致无空隙，支持最新/最热排序、发帖�
     "true",
   );
 
-  // Compose a new post & verify it appears under 我发的
+  // Compose a long post (>130 chars) & verify 展开全文 clamp + comment create & delete
+  const longText =
+    "今晚在江边走了很久，风很温柔，路灯把树影拉得很长。想起这周忙碌的每一天，其实只要慢下来认真吃顿饭、喝杯热茶，心里就又能安静下来。把这段小小的感受留在广场里，祝路过的人也能有一个好梦。希望明天也是温和的一天，不管白天有多少琐碎的小事，晚上总有一盏温暖的灯和一片安静的海在等着我们慢慢歇口气。";
   await plusBtn.click();
   const dialog = page.locator("dialog[open]");
   await expect(dialog).toBeVisible();
-  await dialog.getByLabel("发言内容").fill("今晚散步风很温柔");
+  await dialog.getByLabel("发言内容").fill(longText);
   await dialog.getByRole("button", { name: "发布到广场" }).click();
   await expect(dialog).not.toBeVisible();
 
   await filterBar.getByRole("tab", { name: "我发的" }).click();
-  await expect(page.getByText("今晚散步风很温柔", { exact: true })).toBeVisible();
+  await expect(page.getByText("展开全文").first()).toBeVisible();
+
+  // Open detail sheet, post a comment, then delete own comment
+  await page.getByText("展开全文").first().click();
+  const detailDialog = page.locator("dialog[open]");
+  await expect(detailDialog).toBeVisible();
+  await detailDialog.locator(".d1-plaza-comment-bar input").fill("给自己留一句晚安");
+  await detailDialog.locator(".d1-plaza-comment-send").click();
+  await expect(detailDialog.getByText("给自己留一句晚安", { exact: true })).toBeVisible();
+  await detailDialog.getByRole("button", { name: "删除这条评论" }).click();
+  await expect(detailDialog.getByText("给自己留一句晚安", { exact: true })).toHaveCount(0);
 });
 
 test("来信页无左下角冗余日期/条数、无北京时间与无新记录提示，落款不溢出", async ({

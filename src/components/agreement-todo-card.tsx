@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Icon } from "./ui/icons";
 import { Button } from "./ui/button";
 import { splitInviteMeta } from "../features/cards/postcard";
+import { hapticLight } from "../lib/native-ux";
 
 export interface AgreementRowItem {
   id: string;
@@ -478,6 +479,7 @@ export function AgreementTodoCard<T extends AgreementRowItem>({
                     }}
                     onClick={(e) => {
                       e.stopPropagation();
+                      hapticLight();
                       handleToggleItem(agreement);
                     }}
                   >

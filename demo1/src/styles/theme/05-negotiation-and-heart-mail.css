@@ -1,0 +1,911 @@
+/* ==========================================================================
+   15. NEGOTIATION DUAL BRIEFS + READER MODAL & COMPACT HEART MAIL CARDS
+   ========================================================================== */
+.d1-brief-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.d1-brief-block {
+  border-radius: 16px;
+  background: var(--surface-subtle);
+  overflow: hidden;
+}
+
+.negotiation-page button.d1-brief-card {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 13px 10px;
+  border: 0;
+  border-radius: 16px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: var(--text);
+  transition: background 140ms ease;
+}
+
+.negotiation-page button.d1-brief-card.is-peer {
+  background: var(--surface-subtle);
+}
+
+.negotiation-page button.d1-brief-card:active {
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-subtle));
+}
+
+.d1-brief-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.d1-brief-who {
+  font-size: 12px;
+  font-weight: 660;
+  color: var(--accent);
+}
+
+.d1-brief-card.is-peer .d1-brief-who {
+  color: var(--text);
+}
+
+.d1-brief-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 11.5px;
+  font-weight: 540;
+  color: var(--secondary);
+}
+
+.d1-brief-excerpt {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.62;
+  color: var(--text);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.d1-brief-share-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 13px 9px;
+  border-top: 0.5px solid var(--art-hairline);
+  font-size: 12px;
+  font-weight: 540;
+  color: var(--secondary);
+}
+
+.d1-brief-share-bar button.d1-ios-switch.is-sm {
+  position: relative;
+  flex: 0 0 auto;
+  width: 38px;
+  height: 22px;
+  min-width: 38px;
+  min-height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(34, 51, 41, 0.16);
+  cursor: pointer;
+  transition: background 200ms ease;
+}
+
+:root[data-theme="dark"] .d1-brief-share-bar button.d1-ios-switch.is-sm {
+  background: rgba(236, 242, 236, 0.18);
+}
+
+.d1-brief-share-bar button.d1-ios-switch.is-sm.is-on,
+:root[data-theme="dark"] .d1-brief-share-bar button.d1-ios-switch.is-sm.is-on {
+  background: var(--accent);
+}
+
+.d1-brief-share-bar button.d1-ios-switch.is-sm .d1-ios-switch-thumb {
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+}
+
+.d1-brief-share-bar button.d1-ios-switch.is-sm.is-on .d1-ios-switch-thumb {
+  transform: translateX(16px);
+}
+
+:root[data-theme="dark"] .d1-brief-share-bar button.d1-ios-switch.is-sm.is-on .d1-ios-switch-thumb {
+  background: #0f1c29;
+}
+
+.d1-brief-private-note {
+  padding: 11px 13px;
+  border-radius: 14px;
+  background: var(--surface-subtle);
+  font-size: 12.5px;
+  color: var(--secondary);
+}
+
+.negotiation-page button.d1-step-proposal-trigger {
+  width: 100%;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+}
+
+.d1-step-proposal-body.is-clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 9;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.d1-step-read-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent);
+  align-self: flex-end;
+}
+
+/* Secondary Full-Record Reader Modal */
+.d1-reader-modal {
+  padding: 18px 18px 20px;
+}
+
+.d1-reader-eyebrow {
+  font-size: 12px;
+  font-weight: 640;
+  color: var(--accent);
+}
+
+.d1-reader-title {
+  margin: 0 0 12px;
+  font-size: 18.5px;
+  font-weight: 700;
+  line-height: 1.38;
+  color: var(--text);
+}
+
+.d1-reader-scroll {
+  max-height: 58dvh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.d1-reader-body {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.85;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.d1-reader-foot {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 0.5px solid var(--art-hairline);
+  font-size: 12px;
+  color: var(--secondary);
+}
+
+/* Compact Single-Layer Heart Mail Cards (Message & Invitation) */
+.d1-heart-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.d1-heart-list .date-group-section {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.d1-heart-list .date-group-heading {
+  margin: 2px 0 0;
+}
+
+.d1-heart-group-items {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.d1-heart-card {
+  padding: 13px 14px 12px;
+  border-radius: 20px;
+  border: 0.5px solid var(--art-hairline);
+  box-shadow: var(--art-elevated-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.d1-heart-card.is-message {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, #f8e5de 36%, var(--surface)) 0%,
+    var(--surface) 100%
+  );
+}
+
+.d1-heart-card.is-invite {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, #deede2 36%, var(--surface)) 0%,
+    var(--surface) 100%
+  );
+}
+
+:root[data-theme="dark"] .d1-heart-card.is-message {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, #4b322d 44%, var(--surface)) 0%,
+    var(--surface) 100%
+  );
+}
+
+:root[data-theme="dark"] .d1-heart-card.is-invite {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, #1f3448 52%, var(--surface)) 0%,
+    var(--surface) 100%
+  );
+}
+
+.d1-heart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.d1-heart-from {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--secondary);
+}
+
+.d1-heart-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.d1-heart-status {
+  font-size: 11.5px;
+  font-weight: 560;
+  color: var(--secondary);
+}
+
+.d1-heart-status.is-waiting {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--d1-prompt-bg);
+  color: var(--d1-prompt-ink);
+  font-weight: 640;
+  box-shadow: 0 0 9px rgba(217, 93, 82, 0.16);
+}
+
+:root[data-theme="dark"] .d1-heart-status.is-waiting {
+  background: var(--d1-prompt-bg);
+  color: var(--d1-prompt-ink);
+  box-shadow: 0 0 11px rgba(255, 217, 112, 0.22);
+}
+
+.d1-heart-head-right .wish-header-action {
+  min-height: 24px;
+  padding: 2px 0;
+  font-size: 12px;
+}
+
+.d1-heart-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.d1-heart-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.d1-heart-card p.d1-heart-text {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.62;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.d1-heart-withdrawn {
+  margin: 0;
+  font-size: 13px;
+  color: var(--secondary);
+  opacity: 0.72;
+}
+
+.d1-heart-meta-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.d1-heart-meta-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.65);
+  border: 0.5px solid var(--art-hairline);
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--secondary);
+}
+
+:root[data-theme="dark"] .d1-heart-meta-tag {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.d1-heart-stamp {
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.d1-heart-stamp img {
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+}
+
+.d1-heart-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.d1-heart-actions .button.d1-heart-btn-primary,
+.d1-heart-actions .button.d1-heart-btn-sub,
+.d1-heart-actions .button.d1-heart-btn-ghost {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.d1-heart-actions .button.d1-heart-btn-primary {
+  flex: 1.1;
+}
+
+.d1-heart-actions .button.d1-heart-btn-sub {
+  flex: 1;
+}
+
+.d1-heart-actions .button.d1-heart-btn-ghost {
+  flex: 0 0 auto;
+  padding: 0 10px;
+  color: var(--secondary);
+}
+
+.d1-heart-agreed-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 11px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  text-decoration: none;
+  font-size: 12.5px;
+  font-weight: 620;
+}
+
+.d1-heart-agreed-link span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.d1-heart-subform {
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 0.5px solid var(--art-hairline);
+}
+
+/* ==========================================================================
+   16. HEART MAIL TAPPABLE CARDS, INLINE SINGLE-BAR REPLY & DETAIL MODAL
+   ========================================================================== */
+.d1-heart-card.is-tappable {
+  cursor: pointer;
+  transition: transform 130ms ease-out;
+}
+
+.d1-heart-card.is-tappable:active {
+  transform: scale(0.986);
+}
+
+.d1-heart-card p.d1-heart-text.is-clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.d1-heart-status.is-agreed {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 640;
+  text-decoration: none;
+}
+
+.d1-heart-reply-display {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 7px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.56);
+  border: 0.5px solid var(--art-hairline);
+}
+
+:root[data-theme="dark"] .d1-heart-reply-display {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.d1-heart-reply-display span {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--accent);
+}
+
+.d1-heart-reply-display p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+  word-break: break-word;
+}
+
+/* Single-pill inline reply bar (Send only, tap outside to cancel) */
+.d1-inline-reply {
+  margin-top: 2px;
+}
+
+.d1-inline-reply-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 4px 4px 12px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 0.5px solid color-mix(in srgb, var(--accent) 34%, var(--art-hairline));
+  box-shadow: 0 2px 8px rgba(24, 42, 32, 0.06);
+}
+
+.d1-inline-reply .d1-inline-reply-bar input,
+.d1-inline-reply .d1-inline-reply-bar input:focus,
+.d1-inline-reply .d1-inline-reply-bar input:focus-visible {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  margin: 0;
+  border: 0 !important;
+  border-radius: 0;
+  background: transparent !important;
+  outline: none !important;
+  box-shadow: none !important;
+  color: var(--text);
+  font-size: 13.5px;
+}
+
+.d1-inline-reply-bar:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.d1-inline-reply-bar button.d1-inline-reply-send {
+  flex: 0 0 auto;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 640;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease, transform 100ms ease-out;
+}
+
+.d1-inline-reply-bar button.d1-inline-reply-send:active {
+  transform: scale(0.95);
+}
+
+.d1-inline-reply-bar button.d1-inline-reply-send:disabled {
+  background: var(--surface-subtle);
+  color: var(--secondary);
+  cursor: default;
+}
+
+:root[data-theme="dark"] .d1-inline-reply-bar button.d1-inline-reply-send:disabled {
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(236, 242, 236, 0.45);
+}
+
+/* Heart Mail Secondary Detail Modal */
+.d1-card-detail-modal {
+  padding: 18px 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.d1-card-detail-modal .calendar-modal-head {
+  margin-bottom: 0;
+}
+
+.d1-card-detail-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.d1-card-detail-from {
+  font-size: 14px;
+  font-weight: 660;
+  color: var(--text);
+}
+
+.d1-card-detail-sheet {
+  padding: 16px 16px 12px;
+  border-radius: 18px;
+  border: 0.5px solid var(--art-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.d1-card-detail-sheet.is-message {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, #f8e5de 42%, var(--surface)) 0%,
+    var(--surface) 100%
+  );
+}
+
+.d1-card-detail-sheet.is-invite {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, #deede2 42%, var(--surface)) 0%,
+    var(--surface) 100%
+  );
+}
+
+:root[data-theme="dark"] .d1-card-detail-sheet.is-message {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, #4b322d 48%, var(--surface)) 0%,
+    var(--surface) 100%
+  );
+}
+
+:root[data-theme="dark"] .d1-card-detail-sheet.is-invite {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, #1f3448 56%, var(--surface)) 0%,
+    var(--surface) 100%
+  );
+}
+
+.d1-card-detail-scroll {
+  max-height: 46dvh;
+  overflow-y: auto;
+}
+
+.d1-card-detail-body {
+  margin: 0;
+  font-size: 15.5px;
+  line-height: 1.82;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.d1-card-detail-sign {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--art-hairline);
+}
+
+.d1-card-detail-sign time {
+  font-size: 12px;
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.d1-card-detail-actions {
+  padding-top: 0;
+}
+
+.d1-card-detail-agree {
+  margin-top: 0;
+}
+
+.d1-card-detail-reply {
+  margin-top: -2px;
+}
+
+.d1-card-detail-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Refined Apple two-tier decision buttons inside Invitation Detail Modal */
+.d1-invite-decision-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.d1-invite-decision-stack button.d1-decision-accept {
+  width: 100%;
+  height: 46px;
+  min-height: 46px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 650;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  box-shadow: 0 6px 16px rgba(46, 92, 70, 0.2);
+  transition: transform 110ms ease-out, filter 140ms ease;
+}
+
+.d1-invite-decision-stack button.d1-decision-accept:active {
+  transform: scale(0.975);
+}
+
+.d1-decision-secondary-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.d1-decision-secondary-row button.d1-decision-adjust,
+.d1-decision-secondary-row button.d1-decision-decline {
+  height: 42px;
+  min-height: 42px;
+  padding: 0 12px;
+  border-radius: 13px;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: transform 110ms ease-out, background 140ms ease;
+}
+
+.d1-decision-secondary-row button.d1-decision-adjust:active,
+.d1-decision-secondary-row button.d1-decision-decline:active {
+  transform: scale(0.97);
+}
+
+.d1-decision-secondary-row button.d1-decision-adjust {
+  border: 0.5px solid var(--art-hairline);
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+.d1-decision-secondary-row button.d1-decision-decline {
+  border: 0.5px solid rgba(194, 75, 58, 0.14);
+  background: rgba(194, 75, 58, 0.08);
+  color: #b44b39;
+}
+
+:root[data-theme="dark"] .d1-decision-secondary-row button.d1-decision-decline {
+  border-color: rgba(240, 152, 136, 0.18);
+  background: rgba(240, 140, 125, 0.12);
+  color: #f0a496;
+}
+
+/* ==========================================================================
+   17. GLOBAL MISTY-SAGE PRIMARY BUTTONS, TABS, STEP PILLS & CONTROLS
+   Replaces heavy dark-green slabs with luminous Apple-tinted botanical sage
+   (#DAEBE0 / #244E3A light; #345242 / #DCF2E2 dark) across all 25 routes.
+   ========================================================================== */
+.primary,
+.button.primary,
+.button:not(.ghost):not(.outline):not(.danger),
+.d1-journal-composer .button.d1-journal-save:not(:disabled),
+.d1-invite-decision-stack button.d1-decision-accept,
+.d1-step-link-btn,
+.d1-inline-reply-bar button.d1-inline-reply-send:not(:disabled),
+.d1-circle-cta,
+.d1-icon-circle.is-primary,
+.memory-detail-buttons .button,
+.personal-hub > .section-heading .button,
+.chat-composer-send {
+  background: var(--d1-btn-bg);
+  color: var(--d1-btn-ink);
+  border: 1px solid var(--d1-btn-border);
+  box-shadow: var(--d1-btn-shadow);
+}
+
+.d1-journal-composer .button.d1-journal-save:disabled {
+  background: var(--surface-subtle);
+  color: var(--secondary);
+  border-color: transparent;
+  box-shadow: none;
+  opacity: 0.72;
+}
+
+:root[data-theme="dark"] .d1-journal-composer .button.d1-journal-save:disabled {
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(236, 242, 236, 0.42);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+/* Soften secondary outline buttons so they harmonize with misty-sage primary */
+.button.outline,
+.app-main .button.outline,
+.d1-step-btn-row .button.outline {
+  background: var(--surface-subtle);
+  color: var(--text);
+  border: 0.5px solid var(--art-hairline);
+  outline: none;
+  box-shadow: none;
+}
+
+.button.outline:focus-visible,
+.app-main .button.outline:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+:root[data-theme="dark"] .button.outline,
+:root[data-theme="dark"] .app-main .button.outline,
+:root[data-theme="dark"] .d1-step-btn-row .button.outline {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  border-color: rgba(236, 242, 236, 0.14);
+  outline: none;
+}
+
+/* Segmented tabs & memory filter tabs */
+.segmented button[aria-pressed="true"],
+.cards-page .segmented button[aria-pressed="true"],
+.memory-page .memory-list-tabs button[aria-pressed="true"],
+.memory-list-tabs button[aria-pressed="true"] {
+  background: var(--d1-btn-bg-flat);
+  color: var(--d1-btn-ink);
+  box-shadow:
+    inset 0 0 0 0.5px var(--d1-btn-border),
+    0 1px 3px rgba(36, 78, 58, 0.06);
+  font-weight: 660;
+}
+
+/* Negotiation active step pills & agreed status pill */
+.d1-step-pills button.d1-step-pill.is-active {
+  background: var(--d1-btn-bg-flat);
+  border-color: var(--d1-btn-border);
+  color: var(--d1-btn-ink);
+  box-shadow: 0 2px 8px rgba(36, 78, 58, 0.08);
+}
+
+.d1-step-pills button.d1-step-pill.is-active .d1-step-pill-dot {
+  background: rgba(36, 78, 58, 0.12);
+  color: var(--d1-btn-ink);
+}
+
+:root[data-theme="dark"] .d1-step-pills button.d1-step-pill.is-active .d1-step-pill-dot {
+  background: rgba(214, 236, 255, 0.16);
+  color: var(--d1-btn-ink);
+}
+
+.d1-neg-status-pill.is-agreed {
+  background: var(--d1-btn-bg-flat);
+  color: var(--d1-btn-ink);
+  border: 0.5px solid var(--d1-btn-border);
+}
+
+/* Calendar selected date pill */
+.calendar-grid button[aria-pressed="true"],
+.calendar-modal .calendar-grid button[aria-pressed="true"],
+.d1-cal-day.is-selected {
+  background: var(--d1-btn-bg-flat);
+  color: var(--d1-btn-ink);
+  box-shadow: inset 0 0 0 1px var(--d1-btn-border);
+}
+
+.calendar-grid button[aria-pressed="true"] span,
+.calendar-modal .calendar-grid button[aria-pressed="true"] span {
+  color: var(--d1-btn-ink);
+}
+
+/* Fresh sunlit botanical sage for small tactile controls: switches, checkboxes, dots */
+.d1-step-toggle-row button.d1-ios-switch.is-on,
+:root[data-theme="dark"] .d1-step-toggle-row button.d1-ios-switch.is-on,
+.d1-brief-share-bar button.d1-ios-switch.is-sm.is-on,
+:root[data-theme="dark"] .d1-brief-share-bar button.d1-ios-switch.is-sm.is-on,
+.permission-row input:checked,
+.d1-ctx-cb.is-done,
+.d1-step-dots button.is-active,
+.guide-dots button.is-active::after {
+  background: var(--d1-check-fill);
+}
+
+.d1-cb svg,
+.d1-ctx-cb svg {
+  stroke: #ffffff;
+}
+
+:root[data-theme="dark"] .d1-cb svg,
+:root[data-theme="dark"] .d1-ctx-cb svg {
+  stroke: #0f1c29;
+}
+

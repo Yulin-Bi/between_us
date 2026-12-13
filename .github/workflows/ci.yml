@@ -22,6 +22,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck && npm run lint && npm run check:docs
       - run: npm test -- --maxWorkers=2 --testTimeout=15000
+      - run: npm run build:demo
       - run: npm run build -- --manifest
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test --config tests/playwright.admin.config.ts --workers=2

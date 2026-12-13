@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Icon } from "../../components/ui/icons";
+import { syncNativeStatusBar } from "../../lib/native-ux";
 type Theme = "light" | "dark";
-/** 与 tokens.css 的 --bg 对齐：浏览器界面（状态栏/地址栏）跟随页面主题。 */
+/** 与 tokens.css 的 --bg 对齐：浏览器界面与 Android/iOS 原生状态栏跟随页面主题。 */
 const themeColor: Record<Theme, string> = {
   light: "#f8f7f2",
   dark: "#11161f",
@@ -10,6 +11,7 @@ function syncThemeColor(theme: Theme) {
   document
     .querySelector('meta[name="theme-color"]')
     ?.setAttribute("content", themeColor[theme]);
+  void syncNativeStatusBar(theme);
 }
 export function ThemeSetting() {
   const [dark, setDark] = useState(() =>

@@ -9,12 +9,17 @@ import {
 } from "react-router-dom";
 import { App as CapApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
+import { useQueryClient } from "@tanstack/react-query";
 import { Icon, type IconName } from "./ui/icons";
 import { GlassDock } from "./glass/dock";
 import { nativeLinkTarget } from "../lib/native-links";
+import { createForegroundThrottle } from "../lib/native-ux";
+
 export function Layout() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const navigateRef = useRef(navigate);
+  const foregroundThrottle = useRef(createForegroundThrottle(15_000));
   useEffect(() => {
     navigateRef.current = navigate;
   }, [navigate]);
@@ -51,6 +56,7 @@ export function Layout() {
     if (navigationType !== "POP") window.scrollTo(0, 0);
   }, [location.pathname, navigationType]);
   const [online, setOnline] = useState(navigator.onLine);
+  const [reconnected, setReconnected] = useState(false);
   const [keyboard, setKeyboard] = useState(false);
   // Android 返回手势（Capacitor 8 核心不再处理，由 @capacitor/app 插件接管）：
   // 优先关闭打开中的弹窗（派发 cancel 让组件自行收尾）；
@@ -154,14 +160,52 @@ export function Layout() {
     };
   }, []);
   useEffect(() => {
-    const change = () => setOnline(navigator.onLine);
-    window.addEventListener("online", change);
-    window.addEventListener("offline", change);
-    return () => {
-      window.removeEventListener("online", change);
-      window.removeEventListener("offline", change);
+    let reconnectTimer: number | undefined;
+    const onOffline = () => {
+      window.clearTimeout(reconnectTimer);
+      setReconnected(false);
+      setOnline(false);
     };
-  }, []);
+    const onOnline = () => {
+      setOnline(true);
+      setReconnected(true);
+      foregroundThrottle.current.markSynced();
+      void queryClient.invalidateQueries({ refetchType: "active" });
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = window.setTimeout(() => setReconnected(false), 2600);
+    };
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.clearTimeout(reconnectTimer);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, [queryClient]);
+
+  // 切回前台静默同步：桌面端切回标签页 / 手机 APK 从后台恢复且距上次同步 >= 15s 时刷新活跃数据
+  useEffect(() => {
+    const syncActiveQueries = () => {
+      if (!navigator.onLine) return;
+      if (!foregroundThrottle.current.shouldSync()) return;
+      void queryClient.invalidateQueries({ refetchType: "active" });
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") syncActiveQueries();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    let capListener: Promise<{ remove: () => Promise<void> }> | null = null;
+    if (Capacitor.isNativePlatform()) {
+      capListener = CapApp.addListener("appStateChange", ({ isActive }) => {
+        if (isActive) syncActiveQueries();
+      });
+    }
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      if (capListener) void capListener.then((handle) => handle.remove());
+    };
+  }, [queryClient]);
   const items: {
     to: string;
     name: string;
@@ -213,8 +257,15 @@ export function Layout() {
       </a>
 
       {!online && (
-        <div className="error" role="alert">
-          当前离线，联网后可继续云端操作。
+        <div className="d1-network-banner is-offline" role="alert">
+          <span className="d1-network-dot" aria-hidden="true" />
+          <span>当前离线，联网后将自动同步云端记录</span>
+        </div>
+      )}
+      {online && reconnected && (
+        <div className="d1-network-banner is-online" role="status">
+          <span className="d1-network-dot" aria-hidden="true" />
+          <span>网络已恢复，正在为你同步最新内容</span>
         </div>
       )}
       <div className="app-body">

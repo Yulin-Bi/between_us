@@ -1,0 +1,1827 @@
+/* ==========================================================================
+   26. THREE-CATEGORY AVATAR PICKER, VINTAGE PENCIL MEMORY SCENES &
+       DYNAMIC CRAYON HEART-LETTER / INVITE CHOICE CARDS
+   ========================================================================== */
+
+/* 26.1 Three-category Avatar Picker (油画棒 / 绘本小景 / 限定) */
+.d1-avatar-picker-head {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-bottom: 10px;
+}
+
+.d1-avatar-picker-head legend {
+  margin-bottom: 0;
+}
+
+.d1-avatar-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3.5px;
+  border-radius: 13px;
+  background: var(--surface-subtle);
+  border: 0.5px solid var(--art-hairline);
+}
+
+:root[data-theme="dark"] .d1-avatar-tabs {
+  background: rgba(210, 232, 252, 0.06);
+  border-color: rgba(210, 232, 252, 0.12);
+}
+
+.d1-avatar-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 33px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--secondary);
+  font-size: 13px;
+  font-weight: 560;
+  cursor: pointer;
+  transition:
+    background 180ms var(--art-spring),
+    color 160ms ease,
+    box-shadow 180ms ease,
+    transform 100ms ease-out;
+}
+
+.d1-avatar-tab:active {
+  transform: scale(0.96);
+}
+
+.d1-avatar-tab.is-active {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 660;
+  box-shadow:
+    0 1px 3px rgba(24, 42, 32, 0.08),
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.7);
+}
+
+:root[data-theme="dark"] .d1-avatar-tab.is-active {
+  background: rgba(146, 194, 232, 0.2);
+  color: #e6f2fc;
+  box-shadow:
+    0 2px 8px rgba(0, 0, 0, 0.28),
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.12);
+}
+
+.d1-avatar-tab.is-limited.is-active {
+  color: #2f5c7e;
+}
+
+:root[data-theme="dark"] .d1-avatar-tab.is-limited.is-active {
+  color: #cbe7ff;
+}
+
+.d1-avatar-tab-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--d1-check-fill);
+  flex: none;
+}
+
+/* Limited edition avatar showcase card */
+.d1-avatar-limited-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 132px;
+  justify-content: center;
+}
+
+.d1-avatar-limited-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 13px 14px;
+  border-radius: 18px;
+  border: 1px solid rgba(110, 162, 204, 0.28);
+  background:
+    radial-gradient(62% 90% at 12% 20%, rgba(168, 214, 248, 0.22), transparent 72%),
+    linear-gradient(148deg, #f3f8fc 0%, #eaf2f8 100%);
+  color: #24455c;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform 110ms ease-out,
+    border-color 160ms ease,
+    box-shadow 180ms ease;
+}
+
+.d1-avatar-limited-card:active {
+  transform: scale(0.985);
+}
+
+.d1-avatar-limited-card[aria-pressed="true"] {
+  border: 1.5px solid #5c98c6;
+  box-shadow:
+    0 4px 16px rgba(72, 132, 182, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+:root[data-theme="dark"] .d1-avatar-limited-card {
+  border-color: rgba(154, 206, 246, 0.24);
+  background:
+    radial-gradient(58% 85% at 14% 20%, rgba(124, 186, 238, 0.18), transparent 70%),
+    linear-gradient(148deg, #1d2d3e 0%, #162332 100%);
+  color: #dcecf9;
+}
+
+:root[data-theme="dark"] .d1-avatar-limited-card[aria-pressed="true"] {
+  border: 1.5px solid #88bee6;
+  box-shadow: 0 0 18px rgba(124, 178, 222, 0.24);
+}
+
+.d1-avatar-limited-thumb {
+  width: 70px;
+  height: 70px;
+  flex: 0 0 70px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 1px solid rgba(110, 162, 204, 0.22);
+  box-shadow: 0 2px 10px rgba(48, 92, 128, 0.08);
+  display: grid;
+  place-items: center;
+  padding: 6px;
+}
+
+:root[data-theme="dark"] .d1-avatar-limited-thumb {
+  background: #ffffff;
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.3);
+}
+
+.d1-avatar-limited-thumb img {
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+}
+
+.d1-avatar-limited-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.d1-avatar-limited-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.d1-avatar-limited-title-row strong {
+  font-size: 15.5px;
+  font-weight: 680;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.d1-avatar-limited-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(78, 146, 200, 0.15);
+  color: #2c6794;
+  font-size: 11px;
+  font-weight: 640;
+  line-height: 1.3;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+:root[data-theme="dark"] .d1-avatar-limited-badge {
+  background: rgba(146, 204, 248, 0.2);
+  color: #c2e3fc;
+}
+
+.d1-avatar-limited-copy small {
+  font-size: 12px;
+  line-height: 1.45;
+  opacity: 0.78;
+}
+
+.d1-avatar-limited-check {
+  flex: none;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 620;
+  white-space: nowrap;
+  background: rgba(255, 255, 255, 0.68);
+  color: inherit;
+  border: 0.5px solid rgba(110, 162, 204, 0.24);
+}
+
+@media (max-width: 420px) {
+  .d1-avatar-limited-card {
+    padding: 12px;
+    gap: 10px;
+  }
+  .d1-avatar-limited-thumb {
+    width: 60px;
+    height: 60px;
+    flex: 0 0 60px;
+    padding: 5px;
+  }
+  .d1-avatar-limited-thumb img {
+    width: 48px;
+    height: 48px;
+  }
+}
+
+.d1-avatar-limited-card[aria-pressed="true"] .d1-avatar-limited-check {
+  background: #5c98c6;
+  color: #ffffff;
+  border-color: transparent;
+}
+
+:root[data-theme="dark"] .d1-avatar-limited-check {
+  background: rgba(214, 236, 255, 0.1);
+  border-color: rgba(214, 236, 255, 0.16);
+}
+
+:root[data-theme="dark"] .d1-avatar-limited-card[aria-pressed="true"] .d1-avatar-limited-check {
+  background: #82b8e2;
+  color: #0e1c29;
+}
+
+/* 26.2 Clean Memory Overview Card Heading Alignment */
+.memory-overview-card h2 {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: flex-start !important;
+  gap: 5px;
+}
+
+.memory-overview-card h2 svg {
+  margin-left: 0 !important;
+  flex: none;
+}
+
+/* 26.3 Lineless Pastel Sticker Guide, Empty States, Invite & Mango Banner Harmony */
+.d1-guide-visual {
+  height: 152px;
+  margin: 2px 0 4px;
+}
+
+.d1-guide-visual img {
+  max-height: 144px;
+  max-width: 82%;
+  filter: drop-shadow(0 4px 10px rgba(48, 42, 32, 0.06));
+}
+
+:root[data-theme="dark"] .d1-guide-visual img,
+:root[data-theme="dark"] .d1-empty-art,
+:root[data-theme="dark"] .empty .brand-illustration,
+:root[data-theme="dark"] .journal-empty .brand-illustration,
+:root[data-theme="dark"] .chat-empty .brand-illustration,
+:root[data-theme="dark"] .review-empty .dogcat-scene,
+:root[data-theme="dark"] .join-visual .brand-illustration,
+:root[data-theme="dark"] .invite-panel .brand-illustration {
+  filter: brightness(0.98) drop-shadow(0 0 10px rgba(214, 232, 248, 0.16))
+    drop-shadow(0 4px 12px rgba(0, 0, 0, 0.28));
+}
+
+/* Relationship Space Hero Illustration: Subtle Sunlit / Moonlit Ambient Glow */
+.d1-space-hero {
+  overflow: hidden;
+}
+
+.d1-space-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  background: radial-gradient(
+    ellipse 42% 76% at 81% 56%,
+    rgba(255, 253, 244, 0.3) 0%,
+    rgba(255, 248, 224, 0.1) 46%,
+    transparent 72%
+  );
+}
+
+:root[data-theme="dark"] .d1-space-hero::after {
+  background: radial-gradient(
+    ellipse 42% 76% at 81% 56%,
+    rgba(255, 228, 152, 0.11) 0%,
+    rgba(168, 214, 250, 0.06) 44%,
+    transparent 68%
+  );
+  animation: d1-space-aura-breathe 6.4s ease-in-out infinite;
+  will-change: opacity;
+}
+
+.d1-space-art {
+  position: relative;
+  z-index: 2;
+  filter: drop-shadow(0 0 6px rgba(255, 252, 238, 0.36))
+    drop-shadow(0 2px 6px rgba(48, 66, 54, 0.07));
+}
+
+/* Static filter on img + GPU opacity pulse on ::after = zero per-frame filter repaints */
+:root[data-theme="dark"] .d1-space-art {
+  filter: brightness(1.01)
+    drop-shadow(0 0 6px rgba(255, 232, 168, 0.17))
+    drop-shadow(0 0 12px rgba(170, 214, 250, 0.11));
+}
+
+@keyframes d1-space-aura-breathe {
+  0%,
+  100% {
+    opacity: 0.78;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme="dark"] .d1-space-hero::after {
+    animation: none !important;
+  }
+}
+
+.d1-empty-art {
+  width: 152px;
+  max-width: 56%;
+  height: auto;
+  margin: 0 auto 12px;
+  display: block;
+}
+
+.empty .brand-illustration,
+.journal-empty .brand-illustration,
+.chat-empty .brand-illustration,
+.review-empty .dogcat-scene {
+  width: 156px;
+  max-width: 58%;
+  height: auto;
+  object-fit: contain;
+  margin: 0 auto 10px;
+  display: block;
+}
+
+.invite-panel .brand-illustration {
+  width: 214px;
+  max-width: 82%;
+  height: auto;
+  object-fit: contain;
+  margin: 0 auto 10px;
+  display: block;
+}
+
+.join-visual {
+  display: grid;
+  place-items: center;
+  padding: 18px 16px;
+  border-radius: 20px;
+  background: var(--art-sage-grad);
+  border: 0.5px solid var(--art-hairline);
+}
+
+:root[data-theme="dark"] .join-visual {
+  background:
+    radial-gradient(64% 72% at 50% 42%, rgba(168, 212, 248, 0.14), transparent 72%),
+    linear-gradient(156deg, #1d2b3b 0%, #15212f 100%);
+  border-color: rgba(206, 230, 250, 0.16);
+}
+
+.join-visual .brand-illustration {
+  width: 224px !important;
+  max-width: 88% !important;
+  max-height: 156px !important;
+  height: auto;
+  object-fit: contain;
+  margin: 0 auto;
+}
+
+.d1-mango-pencil-art {
+  width: 74px !important;
+  height: auto;
+  right: 16px !important;
+  bottom: 7px !important;
+  opacity: 1 !important;
+  filter: drop-shadow(0 3px 8px rgba(48, 42, 32, 0.06));
+}
+
+:root[data-theme="dark"] .d1-mango-pencil-art {
+  filter: brightness(0.97) drop-shadow(0 0 12px rgba(255, 214, 128, 0.28));
+}
+
+/* Crisp mood stickers & 2-pack segmented switcher (粉彩绒感 / 搞怪脑洞) */
+.mood-sticker {
+  object-fit: contain;
+}
+
+:root[data-theme="dark"] .mood-sticker {
+  filter: brightness(0.97) drop-shadow(0 1px 4px rgba(0, 0, 0, 0.25));
+}
+
+.d1-mood-pack-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3.5px;
+  margin: 0 0 12px;
+  border-radius: 13px;
+  background: var(--surface-subtle);
+  border: 0.5px solid var(--art-hairline);
+}
+
+:root[data-theme="dark"] .d1-mood-pack-tabs {
+  background: rgba(210, 232, 252, 0.06);
+  border-color: rgba(210, 232, 252, 0.12);
+}
+
+.d1-mood-pack-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 33px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--secondary);
+  font-size: 13px;
+  font-weight: 560;
+  cursor: pointer;
+  transition:
+    background 180ms var(--art-spring),
+    color 160ms ease,
+    box-shadow 180ms ease,
+    transform 100ms ease-out;
+}
+
+.d1-mood-pack-tab:active {
+  transform: scale(0.96);
+}
+
+.d1-mood-pack-tab.is-active {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 660;
+  box-shadow:
+    0 1px 3px rgba(24, 42, 32, 0.08),
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.7);
+}
+
+:root[data-theme="dark"] .d1-mood-pack-tab.is-active {
+  background: rgba(146, 194, 232, 0.2);
+  color: #e6f2fc;
+  box-shadow:
+    0 2px 8px rgba(0, 0, 0, 0.28),
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* 26.4 Dynamic Crayon Choice Cards (说句心里话 & 发个小邀请) */
+.d1-art-door.d1-card-choice.has-crayon-fx {
+  position: relative;
+  overflow: hidden;
+  min-height: 128px;
+  padding: 15px 14px 14px;
+}
+
+.d1-art-door.d1-card-choice.has-crayon-fx.tone-rose {
+  background:
+    radial-gradient(64% 64% at 86% 78%, rgba(242, 168, 152, 0.22), transparent 70%),
+    linear-gradient(148deg, #fbf1ec 0%, #f4e4dc 100%);
+  color: #6b3f33;
+}
+
+.d1-art-door.d1-card-choice.has-crayon-fx.tone-sage {
+  background:
+    radial-gradient(64% 64% at 86% 78%, rgba(164, 202, 174, 0.24), transparent 70%),
+    linear-gradient(148deg, #eef6ee 0%, #e1eee3 100%);
+  color: #254b38;
+}
+
+:root[data-theme="dark"] .d1-art-door.d1-card-choice.has-crayon-fx.tone-rose {
+  background:
+    radial-gradient(62% 68% at 78% 76%, rgba(244, 154, 138, 0.16), transparent 68%),
+    linear-gradient(150deg, #2d2228 0%, #22191f 100%);
+  color: #f3d7ce;
+  border-color: rgba(242, 198, 188, 0.16);
+}
+
+:root[data-theme="dark"] .d1-art-door.d1-card-choice.has-crayon-fx.tone-sage {
+  background:
+    radial-gradient(62% 68% at 78% 76%, rgba(132, 188, 232, 0.16), transparent 68%),
+    linear-gradient(150deg, #1c2a39 0%, #15212f 100%);
+  color: #d6e9f8;
+  border-color: rgba(206, 230, 250, 0.16);
+}
+
+.d1-art-door.d1-card-choice.has-crayon-fx .d1-art-door-copy,
+.d1-art-door.d1-card-choice.has-crayon-fx .d1-art-door-badge {
+  position: relative;
+  z-index: 2;
+}
+
+.d1-art-door.d1-card-choice.has-crayon-fx .d1-art-door-title {
+  font-family: inherit;
+  font-weight: 680;
+  font-size: 16.5px;
+  letter-spacing: -0.015em;
+}
+
+.d1-art-door.d1-card-choice.has-crayon-fx .d1-art-door-sub {
+  font-size: 12px;
+  opacity: 0.76;
+}
+
+.d1-choice-fx {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  overflow: hidden;
+}
+
+.d1-choice-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Heart-Letter Crayon Palette (Day) */
+.d1-letter-trail {
+  stroke: rgba(176, 114, 98, 0.42);
+}
+
+.d1-letter-shadow {
+  fill: rgba(128, 76, 62, 0.13);
+}
+
+.d1-letter-paper {
+  fill: #fffaf2;
+  stroke: #b9826e;
+  stroke-width: 2.3;
+}
+
+.d1-letter-flap {
+  stroke: #c68e7a;
+}
+
+.d1-letter-crease {
+  stroke: rgba(188, 134, 114, 0.42);
+}
+
+.d1-letter-seal-bg {
+  fill: #e88374;
+}
+
+.d1-letter-seal-heart {
+  fill: #fff6f2;
+}
+
+.d1-letter-heart {
+  fill: #ea8678;
+}
+
+.d1-letter-heart.is-h1 {
+  animation: d1-heart-drift 4.6s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.d1-letter-heart.is-h2 {
+  fill: #f0a496;
+  animation: d1-heart-drift 5.4s ease-in-out -2.1s infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.d1-letter-envelope-float {
+  animation: d1-envelope-bob 5.2s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* Heart-Letter Crayon Palette (Night — warm rose-gold glow) */
+:root[data-theme="dark"] .d1-letter-trail {
+  stroke: rgba(242, 186, 170, 0.42);
+}
+
+:root[data-theme="dark"] .d1-letter-shadow {
+  fill: rgba(8, 4, 10, 0.36);
+}
+
+:root[data-theme="dark"] .d1-letter-paper {
+  fill: #f7eadc;
+  stroke: #d4a08e;
+}
+
+:root[data-theme="dark"] .d1-letter-flap {
+  stroke: #cfa08e;
+}
+
+:root[data-theme="dark"] .d1-letter-seal-bg {
+  fill: #f08d7e;
+  filter: drop-shadow(0 0 6px rgba(255, 168, 146, 0.65));
+}
+
+:root[data-theme="dark"] .d1-letter-heart {
+  fill: #f49b8d;
+  filter: drop-shadow(0 0 5px rgba(255, 172, 152, 0.65));
+}
+
+/* Invite Double-Teacup Crayon Palette (Day) */
+.d1-cup-shadow {
+  fill: rgba(46, 82, 62, 0.13);
+}
+
+.d1-cup-body-a {
+  fill: #fff8ea;
+  stroke: #8e775c;
+  stroke-width: 2.2;
+  stroke-linejoin: round;
+}
+
+.d1-cup-handle-a {
+  stroke: #8e775c;
+}
+
+.d1-cup-body-b {
+  fill: #d4e8da;
+  stroke: #5c836c;
+  stroke-width: 2.2;
+  stroke-linejoin: round;
+}
+
+.d1-cup-handle-b {
+  stroke: #5c836c;
+}
+
+.d1-cup-tea {
+  fill: #c9996d;
+}
+
+.d1-cup-motif-a {
+  fill: #8bb48c;
+}
+
+.d1-cup-motif-b {
+  fill: #e8b861;
+}
+
+.d1-cup-steam {
+  stroke: rgba(112, 148, 126, 0.48);
+}
+
+.d1-cup-steam.is-st1 {
+  animation: d1-steam-rise 4.4s ease-in-out infinite;
+}
+
+.d1-cup-steam.is-st2 {
+  animation: d1-steam-rise 5.0s ease-in-out -1.8s infinite;
+}
+
+.d1-cup-steam.is-st3 {
+  stroke: rgba(112, 148, 126, 0.34);
+  animation: d1-steam-rise 4.8s ease-in-out -3.1s infinite;
+}
+
+.d1-cup-left {
+  animation: d1-cup-sway-l 6.0s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: bottom center;
+}
+
+.d1-cup-right {
+  animation: d1-cup-sway-r 6.0s ease-in-out -1.5s infinite;
+  transform-box: fill-box;
+  transform-origin: bottom center;
+}
+
+/* Invite Double-Teacup Crayon Palette (Night — moonlit porcelain + warm amber steam) */
+:root[data-theme="dark"] .d1-cup-shadow {
+  fill: rgba(4, 10, 18, 0.42);
+}
+
+:root[data-theme="dark"] .d1-cup-body-a {
+  fill: #f4ead6;
+  stroke: #a58f74;
+}
+
+:root[data-theme="dark"] .d1-cup-handle-a {
+  stroke: #a58f74;
+}
+
+:root[data-theme="dark"] .d1-cup-body-b {
+  fill: #b8d8f0;
+  stroke: #6f9bc0;
+}
+
+:root[data-theme="dark"] .d1-cup-handle-b {
+  stroke: #6f9bc0;
+}
+
+:root[data-theme="dark"] .d1-cup-tea {
+  fill: #d8a26a;
+}
+
+:root[data-theme="dark"] .d1-cup-motif-b {
+  fill: #ffe28c;
+  filter: drop-shadow(0 0 5px rgba(255, 218, 114, 0.72));
+}
+
+:root[data-theme="dark"] .d1-cup-steam {
+  stroke: rgba(255, 224, 152, 0.52);
+  filter: drop-shadow(0 0 4px rgba(255, 214, 122, 0.48));
+}
+
+/* Shared choice sparkles */
+.d1-choice-spark {
+  fill: #e8b566;
+  animation: d1-choice-twinkle 4.2s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.d1-choice-spark.is-s2 {
+  animation-delay: -1.7s;
+}
+
+.d1-choice-dot {
+  fill: rgba(208, 156, 118, 0.48);
+  animation: d1-choice-twinkle 5s ease-in-out -0.9s infinite;
+}
+
+:root[data-theme="dark"] .d1-choice-spark {
+  fill: #ffe49c;
+  filter: drop-shadow(0 0 6px rgba(255, 220, 128, 0.78));
+}
+
+:root[data-theme="dark"] .d1-choice-dot {
+  fill: rgba(255, 232, 174, 0.68);
+  filter: drop-shadow(0 0 4px rgba(255, 224, 144, 0.6));
+}
+
+@keyframes d1-envelope-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3.5px);
+  }
+}
+
+@keyframes d1-heart-drift {
+  0%,
+  100% {
+    transform: translateY(0) scale(0.96);
+    opacity: 0.76;
+  }
+  50% {
+    transform: translateY(-4.5px) scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes d1-steam-rise {
+  0%,
+  100% {
+    transform: translateY(2px);
+    opacity: 0.34;
+  }
+  50% {
+    transform: translateY(-4px);
+    opacity: 0.85;
+  }
+}
+
+@keyframes d1-cup-sway-l {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(-1.4deg);
+  }
+}
+
+@keyframes d1-cup-sway-r {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(1.6deg);
+  }
+}
+
+@keyframes d1-choice-twinkle {
+  0%,
+  100% {
+    opacity: 0.52;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .d1-letter-envelope-float,
+  .d1-letter-heart,
+  .d1-cup-steam,
+  .d1-cup-left,
+  .d1-cup-right,
+  .d1-choice-spark,
+  .d1-choice-dot {
+    animation: none !important;
+  }
+}
+
+/* ==========================================================================
+   27. AVATAR LIGHTBOX, DRIFT-BOTTLE MOOD STICKERS, HEART PREVIEW CARD &
+       MANGO RIGHT-EDGE WIND-LEAF BANNER
+   ========================================================================== */
+
+/* 27.1 Clickable White-Circle Avatars + Zoom Lightbox */
+.d1-avatar-zoom-trigger {
+  cursor: pointer;
+  transition: transform 130ms var(--art-spring), box-shadow 160ms ease;
+}
+
+.d1-avatar-zoom-trigger:active {
+  transform: scale(0.92);
+}
+
+.d1-plaza-composer-id img {
+  border-radius: 50%;
+  background: #ffffff;
+  padding: 2px;
+  border: 0.5px solid rgba(34, 51, 41, 0.1);
+  object-fit: contain;
+}
+
+.d1-avatar-lightbox-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(14, 22, 28, 0.52);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  animation: d1-fade-in 180ms ease-out;
+}
+
+:root[data-theme="dark"] .d1-avatar-lightbox-backdrop {
+  background: rgba(4, 8, 14, 0.76);
+  backdrop-filter: blur(22px) saturate(135%);
+  -webkit-backdrop-filter: blur(22px) saturate(135%);
+}
+
+/* Global strengthened backdrop blur for calendar / detail modals & native dialog sheets */
+.calendar-modal-backdrop {
+  background: rgba(14, 22, 28, 0.48);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+}
+
+:root[data-theme="dark"] .calendar-modal-backdrop {
+  background: rgba(4, 8, 14, 0.74);
+  backdrop-filter: blur(20px) saturate(135%);
+  -webkit-backdrop-filter: blur(20px) saturate(135%);
+}
+
+.native-sheet::backdrop {
+  background: rgba(14, 22, 28, 0.48);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+}
+
+:root[data-theme="dark"] .native-sheet::backdrop {
+  background: rgba(4, 8, 14, 0.74);
+  backdrop-filter: blur(20px) saturate(135%);
+  -webkit-backdrop-filter: blur(20px) saturate(135%);
+}
+
+.d1-avatar-tab {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Android WebView safe-area protection on overlays & prevent system font inflation */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+.d1-notice-modal-backdrop,
+.calendar-modal-backdrop,
+.d1-avatar-lightbox-backdrop {
+  padding: calc(16px + var(--safe-top)) 16px calc(16px + var(--safe-bottom));
+}
+
+.d1-avatar-lightbox-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 28px 30px 24px;
+  border-radius: 28px;
+  background: var(--surface);
+  border: 0.5px solid var(--art-hairline);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
+  animation: d1-lightbox-pop 240ms var(--art-spring);
+}
+
+.d1-avatar-lightbox-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--surface-subtle);
+  color: var(--secondary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.d1-avatar-lightbox-circle {
+  width: 216px;
+  height: 216px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid rgba(34, 51, 41, 0.08);
+  box-shadow: 0 10px 28px rgba(24, 42, 32, 0.12);
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  box-sizing: border-box;
+}
+
+:root[data-theme="dark"] .d1-avatar-lightbox-circle {
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.44);
+}
+
+.d1-avatar-lightbox-circle img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.d1-avatar-lightbox-name {
+  margin-top: 4px;
+  font-size: 17px;
+  font-weight: 680;
+  color: var(--text);
+}
+
+.d1-avatar-lightbox-sub {
+  font-size: 12.5px;
+  color: var(--secondary);
+}
+
+@keyframes d1-lightbox-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.88);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* 27.2 Drift Bottle Visual Mood Strip & Stamp Display (No "心情 · 平静" pill!) */
+.d1-bottle-mood-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 2px 6px;
+  margin: -2px -2px 2px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.d1-bottle-mood-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.d1-bottle-mood-btn {
+  flex: 0 0 60px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 6px 4px 5px;
+  border-radius: 15px;
+  border: 1.5px solid transparent;
+  background: var(--surface-subtle);
+  color: var(--secondary);
+  font-size: 11px;
+  font-weight: 560;
+  cursor: pointer;
+  transition:
+    transform 110ms ease-out,
+    border-color 150ms ease,
+    background 150ms ease,
+    color 150ms ease;
+}
+
+.d1-bottle-mood-btn:active {
+  transform: scale(0.93);
+}
+
+.d1-bottle-mood-btn .mood-sticker {
+  width: 38px;
+  height: 38px;
+}
+
+.d1-bottle-mood-btn.is-active {
+  border-color: var(--d1-check-fill);
+  background: var(--d1-btn-bg-flat);
+  color: var(--d1-btn-ink);
+  font-weight: 660;
+}
+
+:root[data-theme="dark"] .d1-bottle-mood-btn.is-active {
+  border-color: #88bee6;
+  background: rgba(136, 190, 230, 0.18);
+  color: #e4f2fc;
+}
+
+.d1-drift-bottle-main,
+.d1-drift-log-main {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.d1-drift-bottle-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.d1-drift-bottle-time {
+  display: block;
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--secondary);
+}
+
+.d1-drift-mood-stamp {
+  flex: 0 0 54px;
+  width: 54px;
+  height: 54px;
+  display: grid;
+  place-items: center;
+}
+
+.d1-drift-mood-stamp .mood-sticker {
+  width: 52px;
+  height: 52px;
+}
+
+.d1-drift-mood-stamp.is-sm {
+  flex: 0 0 46px;
+  width: 46px;
+  height: 46px;
+}
+
+.d1-drift-mood-stamp.is-sm .mood-sticker {
+  width: 44px;
+  height: 44px;
+}
+
+.d1-drift-log-main .d1-drift-log-body {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+/* 27.3 Heart Mail / Invitation Unified Live Preview Card */
+.card-preview-panel {
+  background: transparent !important;
+  border: 0 !important;
+  padding: 0 !important;
+  box-shadow: none !important;
+}
+
+.d1-heart-preview-card {
+  cursor: default;
+}
+
+.d1-heart-text.is-placeholder {
+  opacity: 0.54;
+}
+
+.d1-heart-preview-date {
+  font-size: 11.5px;
+  color: var(--secondary);
+}
+
+/* 27.4 「和 Mango 聊聊」Wind-Blown Leaves (Day Green / Night Golden Glow) */
+.d1-mango-banner.has-wind-leaves {
+  position: relative;
+  overflow: hidden;
+  min-height: 86px;
+  padding: 16px 18px;
+}
+
+.d1-mango-banner.has-wind-leaves .d1-fused-copy {
+  position: relative;
+  z-index: 3;
+  max-width: 100%;
+}
+
+:root[data-theme="dark"] .d1-mango-banner.has-wind-leaves::after {
+  background: radial-gradient(
+    ellipse 52% 88% at 84% 58%,
+    rgba(255, 218, 118, 0.16) 0%,
+    rgba(255, 206, 98, 0.05) 46%,
+    transparent 74%
+  );
+}
+
+.d1-wind-scene {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.34) 0%,
+    rgba(0, 0, 0, 0.56) 44%,
+    rgba(0, 0, 0, 0.94) 68%,
+    #000 100%
+  );
+  mask-image: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.34) 0%,
+    rgba(0, 0, 0, 0.56) 44%,
+    rgba(0, 0, 0, 0.94) 68%,
+    #000 100%
+  );
+}
+
+.d1-wind-streams {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.d1-wind-arc {
+  stroke: rgba(84, 134, 98, 0.2);
+  stroke-dasharray: 90 180;
+  animation: d1-wind-flow 6.4s linear infinite;
+}
+
+.d1-wind-arc.is-b {
+  stroke: rgba(84, 134, 98, 0.14);
+  stroke-dasharray: 70 200;
+  animation-duration: 7.8s;
+  animation-delay: -3.2s;
+}
+
+:root[data-theme="dark"] .d1-wind-arc {
+  stroke: rgba(255, 224, 138, 0.24);
+  filter: drop-shadow(0 0 4px rgba(255, 216, 110, 0.35));
+}
+
+:root[data-theme="dark"] .d1-wind-arc.is-b {
+  stroke: rgba(255, 224, 138, 0.16);
+}
+
+.d1-wind-leaves {
+  position: absolute;
+  inset: 0;
+}
+
+.d1-wind-leaf {
+  position: absolute;
+  left: -24px;
+  overflow: visible;
+  animation: d1-leaf-drift 8s linear infinite;
+}
+
+/* Day Mode: fresh botanical sage/meadow green leaves */
+.d1-wind-leaf-body {
+  fill: #7cb084;
+}
+
+.d1-wind-leaf.is-alt .d1-wind-leaf-body {
+  fill: #9ec89d;
+}
+
+.d1-wind-leaf-vein {
+  stroke: rgba(42, 82, 54, 0.42);
+}
+
+/* Night Mode: luminous warm golden-yellow glowing leaves */
+:root[data-theme="dark"] .d1-wind-leaf {
+  filter: drop-shadow(0 0 6px rgba(255, 214, 98, 0.78));
+}
+
+:root[data-theme="dark"] .d1-wind-leaf-body {
+  fill: #ffe285;
+}
+
+:root[data-theme="dark"] .d1-wind-leaf.is-alt .d1-wind-leaf-body {
+  fill: #ffd060;
+}
+
+:root[data-theme="dark"] .d1-wind-leaf-vein {
+  stroke: rgba(186, 128, 30, 0.55);
+}
+
+/* Promote pre-filtered static sea wave strips to cached GPU layers */
+.d1-sea-layer {
+  will-change: transform;
+  contain: layout style paint;
+}
+
+.d1-wind-leaf {
+  will-change: transform, opacity;
+}
+
+@keyframes d1-wind-flow {
+  0% {
+    stroke-dashoffset: 270;
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.9;
+  }
+  82% {
+    opacity: 0.9;
+  }
+  100% {
+    stroke-dashoffset: -120;
+    opacity: 0;
+  }
+}
+
+@keyframes d1-leaf-drift {
+  0% {
+    transform: translate3d(-10px, 0, 0) rotate(var(--d1-leaf-rot, 0deg)) scale(0.86);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.92;
+  }
+  50% {
+    transform: translate3d(175px, var(--d1-leaf-sway, 10px), 0)
+      rotate(calc(var(--d1-leaf-rot, 0deg) + 95deg)) scale(1);
+    opacity: 0.88;
+  }
+  86% {
+    opacity: 0.72;
+  }
+  100% {
+    transform: translate3d(365px, calc(var(--d1-leaf-sway, 10px) * -0.5), 0)
+      rotate(calc(var(--d1-leaf-rot, 0deg) + 190deg)) scale(0.82);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .d1-wind-arc,
+  .d1-wind-leaf {
+    animation: none !important;
+  }
+}
+
+/* ============================================================================
+   Phase 2: Short Invite Codes, Dynamic Notice Update Banner, Calm Sea Postcard
+   ============================================================================ */
+.d1-space-create-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.d1-join-space-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  padding: 11px 14px;
+  border-radius: 16px;
+  border: 0.5px solid var(--art-hairline);
+  background: var(--surface);
+  color: var(--secondary);
+  font-size: 13.5px;
+  font-weight: 540;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease, transform 110ms ease-out;
+}
+
+.d1-join-space-link:active {
+  transform: scale(0.985);
+}
+
+:root[data-theme="dark"] .d1-join-space-link {
+  background: rgba(210, 232, 252, 0.05);
+  border-color: rgba(210, 232, 252, 0.12);
+}
+
+.d1-invite-code-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 16px;
+  border-radius: 20px;
+  background: var(--surface-subtle);
+  border: 0.5px solid var(--art-hairline);
+  text-align: center;
+}
+
+:root[data-theme="dark"] .d1-invite-code-card {
+  background: rgba(154, 198, 240, 0.08);
+  border-color: rgba(154, 198, 240, 0.16);
+}
+
+.d1-invite-code-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--secondary);
+  letter-spacing: 0.04em;
+}
+
+.d1-invite-code-value {
+  font-size: 26px;
+  font-weight: 720;
+  letter-spacing: 0.12em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  user-select: all;
+  -webkit-user-select: all;
+}
+
+.d1-invite-code-hint {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--secondary);
+}
+
+.d1-invite-code-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.d1-invite-code-actions > button {
+  flex: 1 1 120px;
+}
+
+.d1-join-code-field input {
+  text-align: center;
+  font-size: 20px;
+  font-weight: 680;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+}
+
+.d1-join-code-tip {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--secondary);
+}
+
+.d1-notice-update-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 15px;
+  margin-bottom: 14px;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  border: 0.5px solid color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+.d1-notice-update-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.d1-notice-update-copy strong {
+  font-size: 14px;
+  color: var(--text);
+}
+
+.d1-notice-update-copy span {
+  font-size: 12.5px;
+  color: var(--secondary);
+}
+
+.d1-notice-update-link {
+  flex: none;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: var(--d1-btn-bg);
+  color: var(--d1-btn-ink);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.d1-drift-calm-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 22px;
+  background: var(--surface);
+  border: 0.5px solid var(--art-hairline);
+}
+
+:root[data-theme="dark"] .d1-drift-calm-card {
+  background: rgba(168, 204, 240, 0.08);
+  border-color: rgba(168, 204, 240, 0.16);
+}
+
+.d1-drift-calm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.d1-drift-calm-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: var(--surface-subtle);
+  color: var(--secondary);
+}
+
+.d1-drift-calm-close {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--secondary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.d1-drift-calm-body {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.d1-drift-calm-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.d1-drift-calm-copy strong {
+  display: block;
+  font-size: 15.5px;
+  margin-bottom: 6px;
+  color: var(--text);
+}
+
+.d1-drift-calm-copy p {
+  margin: 0;
+  font-size: 13.8px;
+  line-height: 1.68;
+  color: var(--secondary);
+}
+
+.d1-drift-calm-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ============================================================================
+   Phase 3: Personal Memo Search Bar & Lightweight Recurring Todo Controls
+   ============================================================================ */
+.d1-memo-toolbar .d1-memo-tool-actions {
+  gap: 6px;
+}
+
+.d1-memo-toolbar .d1-icon-circle {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+}
+
+.d1-memo-toolbar .segmented {
+  height: 38px;
+}
+
+.d1-memo-toolbar .segmented button {
+  height: 32px;
+  min-height: 32px;
+  font-size: 12.5px;
+}
+
+.d1-memo-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  margin: -4px 0 12px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 0.5px solid var(--art-hairline);
+  color: var(--secondary);
+  transition: border-color 160ms ease, box-shadow 180ms ease;
+}
+
+:root[data-theme="dark"] .d1-memo-search-bar {
+  background: rgba(210, 232, 252, 0.06);
+  border-color: rgba(210, 232, 252, 0.14);
+}
+
+.d1-memo-search-bar:focus-within {
+  border-color: color-mix(in srgb, var(--d1-check-fill) 58%, var(--art-hairline));
+}
+
+.d1-memo-search-bar input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.d1-memo-search-bar input:focus,
+.d1-memo-search-bar input:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+.d1-memo-search-clear {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface-subtle);
+  color: var(--secondary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.d1-repeat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 2px 2px 6px;
+}
+
+.d1-repeat-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 560;
+  color: var(--secondary);
+  white-space: nowrap;
+}
+
+.d1-repeat-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.d1-repeat-chip {
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 0.5px solid var(--art-hairline);
+  background: var(--surface-subtle);
+  color: var(--secondary);
+  font-size: 12px;
+  font-weight: 560;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.d1-repeat-chip.is-active {
+  background: var(--d1-btn-bg-flat);
+  color: var(--d1-btn-ink);
+  border-color: var(--d1-btn-border);
+  font-weight: 640;
+}
+
+.d1-todo-repeat-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 560;
+  vertical-align: 1px;
+  background: var(--surface-subtle);
+  color: var(--secondary);
+  white-space: nowrap;
+}
+
+:root[data-theme="dark"] .d1-todo-repeat-badge {
+  background: rgba(168, 204, 240, 0.12);
+  color: rgba(214, 232, 250, 0.84);
+}
+
+/* ============================================================================
+   Phase 4: Safe Error Boundary, Network Status Banner, Touch Pull-to-Refresh
+   ============================================================================ */
+.d1-error-boundary {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px 18px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.d1-error-boundary-card {
+  width: min(380px, 100%);
+  padding: 26px 22px;
+  border-radius: 26px;
+  background: var(--surface);
+  border: 0.5px solid var(--art-hairline);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.d1-error-boundary-card h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 660;
+}
+
+.d1-error-boundary-card p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.66;
+  color: var(--secondary);
+}
+
+.d1-error-boundary-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.d1-error-boundary-code {
+  font-size: 11.5px;
+  color: var(--secondary);
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
+}
+
+.d1-error-boundary-dev {
+  text-align: left;
+  font-size: 11px;
+  color: var(--danger);
+  margin-top: 6px;
+}
+
+.d1-error-boundary-dev pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 6px 0 0;
+}
+
+.d1-network-banner {
+  position: sticky;
+  top: calc(env(safe-area-inset-top, 0px) + 8px);
+  z-index: 60;
+  margin: 8px auto 0;
+  width: fit-content;
+  max-width: calc(100vw - 32px);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 560;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+}
+
+.d1-network-banner.is-offline {
+  background: color-mix(in srgb, var(--danger) 14%, var(--surface));
+  color: var(--danger);
+  border: 0.5px solid color-mix(in srgb, var(--danger) 30%, transparent);
+}
+
+.d1-network-banner.is-online {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  color: var(--accent);
+  border: 0.5px solid color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.d1-network-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+.d1-ptr-wrap {
+  width: 100%;
+}
+
+.d1-ptr-indicator {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  transition: height 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
+}
+
+.d1-ptr-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 0.5px solid var(--art-hairline);
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--secondary);
+}
+
+.d1-ptr-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.d1-ptr-indicator.is-refreshing .d1-ptr-dot {
+  animation: d1-ptr-pulse 900ms ease-in-out infinite;
+}
+
+@keyframes d1-ptr-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.2);
+  }
+}
+

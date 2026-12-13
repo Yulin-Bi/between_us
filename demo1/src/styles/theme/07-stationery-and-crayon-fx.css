@@ -1,0 +1,1428 @@
+/* ==========================================================================
+   22. ARTISANAL JAPANESE STATIONERY (RECENT LIFE / EMOTION / OFFICIAL NOTICE)
+       & COMPACT HOT-UPDATE NOTICE BANNER IN SETTINGS
+   ========================================================================== */
+
+/* ---- Compact Notice Banner right under ProfileSummaryCard in「我的」 ---- */
+.settings-home .profile-summary-card:has(+ .d1-notice-banner) {
+  margin-bottom: 10px;
+}
+
+.d1-notice-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  margin: 0 0 18px;
+  padding: 8px 12px 8px 10px;
+  border-radius: 15px;
+  background: var(--art-oat-grad);
+  color: var(--art-oat-ink);
+  border: 0.5px solid rgba(136, 110, 74, 0.16);
+  box-shadow:
+    0 1px 2px rgba(24, 42, 32, 0.03),
+    0 6px 16px rgba(106, 82, 54, 0.055);
+  text-decoration: none;
+  transition: transform 110ms ease-out, box-shadow 180ms ease;
+}
+
+.d1-notice-banner:active {
+  transform: scale(0.985);
+}
+
+:root[data-theme="dark"] .d1-notice-banner {
+  border-color: rgba(232, 218, 194, 0.14);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.24);
+}
+
+.d1-notice-banner-icon {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.66);
+  color: inherit;
+  display: grid;
+  place-items: center;
+}
+
+:root[data-theme="dark"] .d1-notice-banner-icon {
+  background: rgba(232, 218, 194, 0.12);
+}
+
+.d1-notice-unread-dot {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--d1-prompt-accent);
+  box-shadow: 0 0 0 2px #f6efe3, var(--d1-prompt-glow);
+}
+
+:root[data-theme="dark"] .d1-notice-unread-dot {
+  background: var(--d1-prompt-accent);
+  box-shadow: 0 0 0 2px #1c2430, var(--d1-prompt-glow);
+}
+
+.d1-notice-banner-tag {
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(106, 82, 54, 0.1);
+  color: inherit;
+  font-size: 11px;
+  font-weight: 660;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+}
+
+:root[data-theme="dark"] .d1-notice-banner-tag {
+  background: rgba(232, 218, 194, 0.14);
+}
+
+.d1-notice-banner-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 560;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.d1-notice-banner > svg:last-child {
+  flex: 0 0 auto;
+  opacity: 0.56;
+}
+
+/* ---- Artisanal Japanese Washi Stationery (.d1-letter-wrap / .d1-letter-sheet) ---- */
+.d1-letter-wrap {
+  position: relative;
+  margin: 14px 0 24px;
+  isolation: isolate;
+  --d1-sheet-back: #e6efe6;
+  --d1-crayon-rim: rgba(154, 198, 174, 0.62);
+  --d1-crayon-rule: rgba(140, 188, 162, 0.52);
+  --d1-crayon-glow: rgba(168, 224, 194, 0.42);
+  --d1-sheet-shadow: rgba(108, 128, 148, 0.09);
+  --d1-sheet-ink: #4f463e;
+  --d1-sheet-muted: #8b8279;
+  --d1-sheet-accent: #7ea892;
+  --d1-sheet-rule: rgba(146, 134, 118, 0.065);
+  --d1-sheet-bg:
+    radial-gradient(66% 42% at 88% 12%, rgba(206, 232, 246, 0.42), transparent 70%),
+    radial-gradient(62% 44% at 14% 88%, rgba(220, 238, 220, 0.44), transparent 70%),
+    radial-gradient(70% 50% at 16% 6%, rgba(255, 249, 238, 0.92), transparent 68%),
+    linear-gradient(166deg, #fffdf8 0%, #f9f3e7 100%);
+}
+
+/* Soft pastel tucked backing sheet peeking beneath */
+.d1-letter-wrap::before {
+  content: "";
+  position: absolute;
+  inset: 6px 4px -6px 7px;
+  border-radius: 24px;
+  background: var(--d1-sheet-back);
+  transform: rotate(0.75deg);
+  transform-origin: 50% 60%;
+  z-index: 0;
+  pointer-events: none;
+  box-shadow: 0 8px 24px var(--d1-sheet-shadow);
+}
+
+/* Cozy luminous moonlit-pastel crayon sketchbook in Dark Mode (unified across all letters) */
+:root[data-theme="dark"] .d1-letter-wrap {
+  --d1-sheet-back: #171d25;
+  --d1-crayon-rim: rgba(162, 208, 242, 0.46);
+  --d1-crayon-rule: rgba(162, 208, 242, 0.38);
+  --d1-crayon-glow: rgba(178, 224, 255, 0.46);
+  --d1-sheet-ink: #eff1f5;
+  --d1-sheet-muted: #a6b2bf;
+  --d1-sheet-accent: #9cc4e4;
+  --d1-sheet-rule: rgba(226, 238, 252, 0.055);
+  --d1-sheet-bg:
+    radial-gradient(72% 52% at 86% 8%, rgba(255, 228, 184, 0.11), transparent 70%),
+    radial-gradient(62% 46% at 16% 92%, rgba(146, 198, 238, 0.1), transparent 70%),
+    linear-gradient(166deg, #202833 0%, #182029 100%);
+}
+
+:root[data-theme="dark"] .d1-letter-wrap::before {
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.34);
+}
+
+.d1-letter-sheet {
+  position: relative;
+  z-index: 1;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: 25px 24px 18px;
+  border-radius: 24px;
+  background: var(--d1-sheet-bg);
+  box-shadow:
+    0 0 0 2.5px rgba(255, 255, 255, 0.72),
+    0 12px 32px var(--d1-sheet-shadow, rgba(112, 102, 138, 0.09));
+  color: var(--d1-sheet-ink);
+  font-family: var(--art-serif);
+  overflow: hidden;
+}
+
+:root[data-theme="dark"] .d1-letter-sheet {
+  box-shadow:
+    0 0 0 1px rgba(255, 250, 240, 0.07),
+    0 16px 38px rgba(0, 0, 0, 0.38);
+}
+
+/* Soft powdery pastel paper-tooth stipple overlay */
+.d1-letter-sheet::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.055;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.92' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23g)'/%3E%3C/svg%3E");
+}
+
+:root[data-theme="dark"] .d1-letter-sheet::before {
+  opacity: 0.07;
+}
+
+/* Fuzzy hand-drawn pastel crayon outer contour */
+.d1-letter-crayon-border {
+  position: absolute;
+  inset: 5px;
+  width: calc(100% - 10px);
+  height: calc(100% - 10px);
+  overflow: visible;
+  pointer-events: none;
+  z-index: 2;
+  color: var(--d1-crayon-rim);
+}
+
+:root[data-theme="dark"] .d1-letter-crayon-border {
+  filter: drop-shadow(0 0 5px var(--d1-crayon-glow));
+}
+
+.d1-letter-head {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 8px;
+}
+
+.d1-letter-crayon-rule {
+  position: relative;
+  z-index: 2;
+  display: block;
+  width: 100%;
+  height: 12px;
+  margin: 0 0 14px;
+  overflow: visible;
+  color: var(--d1-crayon-rule);
+  pointer-events: none;
+}
+
+.d1-letter-crayon-rule.is-foot {
+  margin: 18px 0 8px;
+}
+
+:root[data-theme="dark"] .d1-letter-crayon-rule {
+  filter: drop-shadow(0 0 4px var(--d1-crayon-glow));
+}
+
+.d1-letter-mast {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 6px;
+  min-width: 0;
+}
+
+.d1-letter-eyebrow {
+  font-family: var(--art-serif);
+  font-size: 15px;
+  font-weight: 400;
+  letter-spacing: 0.09em;
+  color: var(--d1-sheet-muted);
+}
+
+.d1-letter-date {
+  font-family: var(--art-serif);
+  font-size: 13.5px;
+  letter-spacing: 0.04em;
+  color: var(--d1-sheet-muted);
+  opacity: 0.86;
+}
+
+.d1-letter-postal {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 62px;
+  height: 62px;
+}
+
+.d1-letter-postal .dogcat-letter-stamp {
+  position: relative;
+  top: auto;
+  right: auto;
+  width: 62px;
+  height: 62px;
+  transform: rotate(3.5deg);
+}
+
+.d1-letter-postal .dogcat-letter-stamp img {
+  filter: drop-shadow(0 2px 5px rgba(108, 92, 118, 0.14));
+}
+
+:root[data-theme="dark"] .d1-letter-postal .dogcat-letter-stamp img {
+  filter: brightness(0.93) sepia(0.1) drop-shadow(0 0 6px rgba(255, 240, 214, 0.24));
+}
+
+.d1-letter-body {
+  position: relative;
+  z-index: 2;
+  flex: 1 0 auto;
+}
+
+.d1-letter-title {
+  margin: 0 0 14px;
+  font-family: var(--art-serif);
+  font-size: 18.5px;
+  font-weight: 500;
+  line-height: 1.44;
+  letter-spacing: 0.015em;
+  color: var(--d1-sheet-ink);
+  overflow-wrap: anywhere;
+}
+
+/* Soft pastel-diary writing guidelines — explicit p typography to override base p rule */
+.d1-letter-prose {
+  font-size: 15px;
+  line-height: 30px;
+  color: var(--d1-sheet-ink);
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0,
+    transparent 29px,
+    var(--d1-sheet-rule) 29px,
+    var(--d1-sheet-rule) 30px
+  );
+  background-position: 0 0;
+  padding-bottom: 2px;
+}
+
+.d1-letter-prose p {
+  font-size: 15px;
+  line-height: 30px;
+  color: var(--d1-sheet-ink);
+  margin: 0 0 30px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.d1-letter-prose p:last-child {
+  margin-bottom: 0;
+}
+
+.d1-letter-link {
+  color: var(--d1-sheet-ink);
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: var(--d1-sheet-accent);
+  text-decoration-thickness: 1.8px;
+  text-underline-offset: 4px;
+}
+
+.d1-letter-foot {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 2px;
+}
+
+.d1-letter-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-bottom: 10px;
+  font-family: var(--art-serif);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--d1-sheet-muted);
+  opacity: 0.88;
+  white-space: nowrap;
+}
+
+.d1-letter-sign {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
+  font-size: 14px;
+  color: var(--d1-sheet-muted);
+  white-space: nowrap;
+}
+
+.d1-letter-sign > span {
+  padding-bottom: 10px;
+}
+
+.d1-letter-sign .mood-sticker {
+  display: block;
+  width: 48px;
+  height: 48px;
+  max-width: 48px;
+  max-height: 48px;
+  object-fit: contain;
+}
+
+:root[data-theme="dark"] .d1-letter-sign .mood-sticker {
+  filter: brightness(0.92) sepia(0.12) drop-shadow(0 0 5px rgba(255, 240, 214, 0.2));
+}
+
+.d1-notices-page {
+  padding-bottom: 24px;
+}
+
+@media (max-width: 350px) {
+  .d1-letter-sheet {
+    padding: 20px 18px 14px;
+  }
+  .d1-letter-title {
+    font-size: 17px;
+  }
+  .d1-letter-postal .dogcat-letter-stamp {
+    width: 54px;
+    height: 54px;
+  }
+}
+
+/* ==========================================================================
+   23. COMPACT TACTILE CALENDAR (LIFE CALENDAR + ALL REUSED DATE PICKER MODALS)
+       - Tight, harmonious vertical rhythm (~315px vs old loose 441px)
+       - Preserves semantic dot colors (.dot-record / .dot-life / .dot-emotion)
+         even when the day is selected!
+       - Single seamless sheet in popup modals (no double card-in-card box)
+   ========================================================================== */
+
+.calendar-sheet {
+  padding: 13px 12px 11px !important;
+  border-radius: 22px !important;
+  margin-bottom: 16px !important;
+  background: var(--surface);
+  border: 0.5px solid var(--art-hairline) !important;
+  box-shadow: var(--art-elevated-shadow) !important;
+}
+
+.calendar-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px !important;
+  padding: 0 2px;
+}
+
+.calendar-toolbar h2 {
+  margin: 0;
+  font-size: 15.5px !important;
+  font-weight: 660;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.calendar-toolbar button {
+  width: 32px !important;
+  height: 32px !important;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--surface-subtle) !important;
+  color: var(--text) !important;
+  display: inline-grid !important;
+  place-items: center;
+  cursor: pointer;
+  transition: transform 100ms ease-out, background 140ms ease;
+}
+
+.calendar-toolbar button:active {
+  transform: scale(0.92);
+}
+
+.calendar-toolbar button svg {
+  width: 16px !important;
+  height: 16px !important;
+}
+
+.calendar-week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+  padding-bottom: 5px;
+  margin-bottom: 4px;
+  border-bottom: 0.5px solid var(--art-hairline);
+}
+
+.calendar-week span {
+  padding: 2px 0 !important;
+  font-size: 11.5px !important;
+  font-weight: 560;
+  color: var(--secondary);
+  opacity: 0.76;
+}
+
+.calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px 3px !important;
+}
+
+.calendar-grid button,
+.calendar-modal .calendar-grid button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 37px !important;
+  min-height: 37px !important;
+  padding: 0 0 5px !important;
+  gap: 0 !important;
+  border-radius: 11px !important;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px !important;
+  font-weight: 500;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    transform 100ms ease-out;
+}
+
+.calendar-grid button:active,
+.calendar-modal .calendar-grid button:active {
+  transform: scale(0.93);
+}
+
+.calendar-grid button[aria-current="date"] {
+  border-color: color-mix(in srgb, var(--d1-check-fill) 55%, transparent) !important;
+  color: var(--accent);
+  font-weight: 660;
+}
+
+.calendar-grid button[aria-pressed="true"],
+.life-calendar .calendar-grid button[aria-pressed="true"],
+.calendar-modal .calendar-grid button[aria-pressed="true"] {
+  background: var(--d1-btn-bg-flat) !important;
+  color: var(--d1-btn-ink) !important;
+  border-color: transparent !important;
+  box-shadow: inset 0 0 0 1px var(--d1-btn-border);
+  font-weight: 660;
+}
+
+.calendar-grid button[aria-pressed="true"] span,
+.calendar-modal .calendar-grid button[aria-pressed="true"] span {
+  color: var(--d1-btn-ink) !important;
+}
+
+.calendar-dots {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px !important;
+  height: 5px !important;
+  min-height: 5px !important;
+  pointer-events: none;
+}
+
+.calendar-dots i,
+.calendar-legend i {
+  width: 5px !important;
+  height: 5px !important;
+}
+
+/* Preserve true semantic colors on dots even when the day is selected! */
+.calendar-grid button[aria-pressed="true"] i.dot-record,
+.calendar-modal .calendar-grid button[aria-pressed="true"] i.dot-record {
+  background: var(--dot-record) !important;
+}
+
+.calendar-grid button[aria-pressed="true"] i.dot-life,
+.calendar-modal .calendar-grid button[aria-pressed="true"] i.dot-life {
+  background: var(--dot-life) !important;
+}
+
+.calendar-grid button[aria-pressed="true"] i.dot-emotion,
+.calendar-modal .calendar-grid button[aria-pressed="true"] i.dot-emotion {
+  background: var(--dot-emotion) !important;
+}
+
+.calendar-legend {
+  margin-top: 9px !important;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--art-hairline);
+  gap: 4px 14px !important;
+  font-size: 11px !important;
+}
+
+/* Unified single-surface popup calendar modal (Memo / Emotion Sea / Heart Cards / DatePicker) */
+.calendar-modal {
+  width: min(100%, 356px) !important;
+  padding: 14px 14px 12px !important;
+  border-radius: 24px !important;
+  background: var(--surface) !important;
+  border: 0.5px solid var(--art-hairline) !important;
+  box-shadow: 0 24px 60px rgba(14, 24, 19, 0.24) !important;
+}
+
+:root[data-theme="dark"] .calendar-modal {
+  box-shadow: 0 26px 64px rgba(0, 0, 0, 0.52) !important;
+}
+
+.calendar-modal-head {
+  margin-bottom: 8px !important;
+  padding: 0 2px;
+}
+
+.calendar-modal-head h3 {
+  font-size: 15px !important;
+  font-weight: 660;
+}
+
+.calendar-modal-close {
+  width: 28px !important;
+  height: 28px !important;
+  border-radius: 50%;
+  background: var(--surface-subtle);
+  color: var(--secondary);
+}
+
+.calendar-modal .calendar-sheet {
+  padding: 4px 0 0 !important;
+  margin-bottom: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+/* ==========================================================================
+   24. CRAYON PICTUREBOOK ANIMATED BUTTON SCENES
+       - Life Calendar (.d1-snow-card): falling crayon snow + accumulated snow
+         drifts with luminous white halo glow in Dark Mode
+       - Emotion Sea (.d1-sea-card): 3-layer flowing crayon pastel waves +
+         seafoam sparkles with moonlit aqua-white glow in Dark Mode
+   ========================================================================== */
+
+.d1-crayon-defs {
+  position: fixed;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* ---- 「生活日历」+「最近生活 / 情绪回顾」Unified Winter-Sky Palette ---- */
+.d1-fused-card.d1-snow-card,
+.d1-fused-card.d1-winter-sky-card {
+  background:
+    radial-gradient(60% 70% at 86% 18%, rgba(255, 255, 255, 0.52), transparent 68%),
+    linear-gradient(156deg, #ecf4fc 0%, #dceaf7 56%, #e4e8f7 100%) !important;
+  color: #2f4a62 !important;
+}
+
+.d1-fused-card.d1-snow-card {
+  min-height: 106px;
+  padding: 15px 18px 20px !important;
+  justify-content: flex-start !important;
+}
+
+:root[data-theme="dark"] .d1-fused-card.d1-snow-card,
+:root[data-theme="dark"] .d1-fused-card.d1-winter-sky-card {
+  background:
+    radial-gradient(56% 72% at 84% 16%, rgba(226, 240, 255, 0.14), transparent 68%),
+    linear-gradient(160deg, #1d2b3a 0%, #162331 58%, #1d293a 100%) !important;
+  color: #ddecf8 !important;
+  border-color: rgba(214, 234, 252, 0.16);
+}
+
+/* Soft winter-night moonlight halo in「最近生活 / 情绪回顾」matching「生活日历」 */
+:root[data-theme="dark"] .d1-fused-card.d1-winter-sky-card:has(.is-sunmoon)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(
+      circle at 22% 24%,
+      rgba(255, 232, 168, 0.16) 0%,
+      transparent 46%
+    ),
+    radial-gradient(
+      ellipse 88% 52% at 50% 100%,
+      rgba(228, 242, 255, 0.15) 0%,
+      transparent 72%
+    );
+}
+
+:root[data-theme="dark"] .d1-fused-card.d1-winter-sky-card:has(.is-cloudstar)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(
+      circle at 74% 26%,
+      rgba(255, 232, 168, 0.15) 0%,
+      transparent 46%
+    ),
+    radial-gradient(
+      ellipse 88% 52% at 50% 100%,
+      rgba(228, 242, 255, 0.15) 0%,
+      transparent 72%
+    );
+}
+
+/* Luminous soft white snow-aura mist rising along bottom in Dark Mode */
+:root[data-theme="dark"] .d1-fused-card.d1-snow-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  background: radial-gradient(
+    ellipse 86% 52% at 62% 100%,
+    rgba(235, 246, 255, 0.24) 0%,
+    rgba(218, 236, 255, 0.09) 46%,
+    transparent 78%
+  );
+}
+
+.d1-fused-card.d1-snow-card .d1-fused-copy {
+  position: relative;
+  z-index: 3;
+  max-width: 72%;
+}
+
+.d1-snow-scene {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+.d1-snow-flakes {
+  position: absolute;
+  inset: -12px 0 10px 0;
+}
+
+.d1-snow-flake {
+  position: absolute;
+  top: -10px;
+  display: block;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 42% 40%,
+    #ffffff 42%,
+    rgba(255, 255, 255, 0.65) 76%,
+    rgba(220, 234, 252, 0) 100%
+  );
+  box-shadow: 0 0 3px rgba(255, 255, 255, 0.85);
+  opacity: 0.92;
+  will-change: transform, opacity;
+  animation: d1-snow-fall linear infinite;
+}
+
+.d1-snow-flake.is-soft {
+  opacity: 0.72;
+}
+
+:root[data-theme="dark"] .d1-snow-flake {
+  background: radial-gradient(
+    circle at 45% 42%,
+    #ffffff 38%,
+    rgba(236, 246, 255, 0.68) 72%,
+    rgba(214, 234, 255, 0) 100%
+  );
+  box-shadow:
+    0 0 7px 2px rgba(238, 248, 255, 0.72),
+    0 0 14px 4px rgba(206, 232, 255, 0.3);
+  opacity: 0.96;
+}
+
+:root[data-theme="dark"] .d1-snow-flake.is-soft {
+  box-shadow: 0 0 6px 1.5px rgba(232, 244, 255, 0.56);
+  opacity: 0.82;
+}
+
+@keyframes d1-snow-fall {
+  0% {
+    transform: translate3d(0, -4px, 0) scale(0.86);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.94;
+  }
+  50% {
+    transform: translate3d(var(--d1-drift, 7px), 48px, 0) scale(1);
+  }
+  84% {
+    opacity: 0.86;
+  }
+  100% {
+    transform: translate3d(calc(var(--d1-drift, 7px) * -0.4), 98px, 0) scale(0.75);
+    opacity: 0;
+  }
+}
+
+.d1-snow-drifts {
+  position: absolute;
+  left: -4px;
+  right: -4px;
+  bottom: -4px;
+  width: calc(100% + 8px);
+  height: 46px;
+  display: block;
+}
+
+.d1-snow-drift-back {
+  fill: rgba(202, 218, 244, 0.68);
+}
+
+.d1-snow-drift-front {
+  fill: #fdfeff;
+}
+
+.d1-snow-crest {
+  stroke: rgba(255, 255, 255, 0.96);
+}
+
+:root[data-theme="dark"] .d1-snow-drifts {
+  filter:
+    drop-shadow(0 -3px 10px rgba(236, 247, 255, 0.44))
+    drop-shadow(0 -1px 3px rgba(255, 255, 255, 0.58));
+}
+
+:root[data-theme="dark"] .d1-snow-drift-back {
+  fill: rgba(176, 206, 238, 0.28);
+}
+
+:root[data-theme="dark"] .d1-snow-drift-front {
+  fill: rgba(232, 243, 253, 0.88);
+}
+
+:root[data-theme="dark"] .d1-snow-crest {
+  stroke: #ffffff;
+}
+
+/* ---- 「情绪海」+「传达心意 / 一起决定」Unified Ocean-Sky Palette ---- */
+.d1-art-door.d1-sea-card,
+.d1-art-door.d1-ocean-sky-card {
+  background:
+    radial-gradient(64% 68% at 86% 18%, rgba(255, 255, 255, 0.55), transparent 68%),
+    linear-gradient(160deg, #f2f7fb 0%, #e4f0f9 54%, #dceaf7 100%) !important;
+  color: #2c4a5d !important;
+}
+
+.d1-art-door.d1-sea-card {
+  min-height: 102px !important;
+  padding: 15px 18px 22px !important;
+}
+
+.d1-art-door.is-wide.d1-sea-card .d1-art-door-badge {
+  margin-top: 8px !important;
+}
+
+:root[data-theme="dark"] .d1-art-door.d1-sea-card,
+:root[data-theme="dark"] .d1-art-door.d1-ocean-sky-card {
+  background:
+    radial-gradient(58% 70% at 82% 16%, rgba(188, 232, 255, 0.14), transparent 68%),
+    linear-gradient(160deg, #182a38 0%, #13222e 58%, #162938 100%) !important;
+  color: #d6ecf6 !important;
+  border-color: rgba(184, 228, 248, 0.16);
+}
+
+/* Unified ocean-moonlight ambient reflection in Dark Mode across all 3 Space cards */
+:root[data-theme="dark"] .d1-art-door.d1-ocean-sky-card:has(.is-sunmoon)::after {
+  background:
+    radial-gradient(
+      circle at 22% 22%,
+      rgba(255, 232, 168, 0.15) 0%,
+      transparent 44%
+    ),
+    radial-gradient(
+      ellipse 92% 54% at 54% 100%,
+      rgba(176, 232, 255, 0.22) 0%,
+      rgba(148, 214, 246, 0.08) 48%,
+      transparent 78%
+    ) !important;
+}
+
+:root[data-theme="dark"] .d1-art-door.d1-ocean-sky-card:has(.is-cloudstar)::after {
+  background:
+    radial-gradient(
+      circle at 74% 24%,
+      rgba(255, 232, 168, 0.14) 0%,
+      transparent 44%
+    ),
+    radial-gradient(
+      ellipse 92% 54% at 54% 100%,
+      rgba(176, 232, 255, 0.22) 0%,
+      rgba(148, 214, 246, 0.08) 48%,
+      transparent 78%
+    ) !important;
+}
+
+/* Subtle bottom reflected sea-glow sheen in Light Mode too */
+.d1-art-door.d1-ocean-sky-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background: radial-gradient(
+    ellipse 86% 44% at 55% 100%,
+    rgba(162, 212, 242, 0.22) 0%,
+    transparent 74%
+  );
+}
+
+:root[data-theme="dark"] .d1-art-door.d1-ocean-sky-card::before {
+  display: none;
+}
+
+/* Override the default golden lantern ::after with luminous moonlight sea glow */
+:root[data-theme="dark"] .d1-art-door.is-wide.d1-sea-card::after {
+  background: radial-gradient(
+    ellipse 88% 54% at 58% 100%,
+    rgba(176, 232, 255, 0.25) 0%,
+    rgba(148, 214, 246, 0.1) 46%,
+    transparent 78%
+  ) !important;
+}
+
+.d1-art-door.d1-sea-card .d1-art-door-copy,
+.d1-art-door.d1-sea-card .d1-art-door-badge {
+  position: relative;
+  z-index: 3;
+}
+
+.d1-sea-scene {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+.d1-sea-layer {
+  position: absolute;
+  left: 0;
+  bottom: -4px;
+  width: 200%;
+  height: 52px;
+  will-change: transform;
+}
+
+.d1-sea-layer svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.d1-sea-layer.is-back {
+  animation: d1-sea-flow-l 16s linear infinite;
+}
+
+.d1-sea-layer.is-mid {
+  animation: d1-sea-flow-r 11.5s linear infinite;
+}
+
+.d1-sea-layer.is-front {
+  animation: d1-sea-flow-l 8.4s linear infinite;
+}
+
+.d1-sea-wave-back {
+  fill: rgba(154, 188, 236, 0.42);
+}
+
+.d1-sea-wave-mid {
+  fill: rgba(116, 188, 238, 0.48);
+}
+
+.d1-sea-wave-front {
+  fill: rgba(164, 216, 240, 0.68);
+}
+
+.d1-sea-foam {
+  stroke: rgba(255, 255, 255, 0.88);
+}
+
+:root[data-theme="dark"] .d1-sea-wave-back {
+  fill: rgba(114, 174, 224, 0.26);
+}
+
+:root[data-theme="dark"] .d1-sea-wave-mid {
+  fill: rgba(102, 192, 236, 0.34);
+}
+
+:root[data-theme="dark"] .d1-sea-wave-front {
+  fill: rgba(146, 218, 244, 0.42);
+}
+
+:root[data-theme="dark"] .d1-sea-layer.is-front {
+  filter:
+    drop-shadow(0 -3px 10px rgba(176, 236, 255, 0.5))
+    drop-shadow(0 -1px 3px rgba(240, 251, 255, 0.62));
+}
+
+:root[data-theme="dark"] .d1-sea-foam {
+  stroke: rgba(232, 248, 255, 0.92);
+}
+
+@keyframes d1-sea-flow-l {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes d1-sea-flow-r {
+  from {
+    transform: translate3d(-50%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.d1-sea-sparkles {
+  position: absolute;
+  inset: 0;
+}
+
+.d1-sea-sparkle {
+  position: absolute;
+  display: block;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.94) 35%,
+    rgba(198, 232, 252, 0.45) 75%,
+    transparent 100%
+  );
+  animation: d1-sea-bob ease-in-out infinite;
+}
+
+:root[data-theme="dark"] .d1-sea-sparkle {
+  background: radial-gradient(
+    circle,
+    #ffffff 36%,
+    rgba(190, 238, 255, 0.65) 74%,
+    transparent 100%
+  );
+  box-shadow:
+    0 0 8px 2px rgba(186, 238, 255, 0.72),
+    0 0 14px 4px rgba(142, 216, 250, 0.34);
+}
+
+@keyframes d1-sea-bob {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(0.84);
+    opacity: 0.45;
+  }
+  50% {
+    transform: translate3d(4px, -7px, 0) scale(1.15);
+    opacity: 0.95;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .d1-snow-flake,
+  .d1-sea-layer,
+  .d1-sea-sparkle,
+  .d1-sun-rays,
+  .d1-sun-svg,
+  .d1-moon-body,
+  .d1-moon-star,
+  .d1-cloud-back,
+  .d1-cloud-front,
+  .d1-cloud-mid,
+  .d1-star-shape,
+  .d1-star-dot {
+    animation: none !important;
+  }
+  .d1-snow-flake {
+    top: 34%;
+    opacity: 0.85;
+  }
+}
+
+/* ---- 「传达心意 / 最近生活」Sun ↔ Moon (Top-Left) & 「一起决定 / 情绪回顾」Clouds ↔ Stars (Top-Right) ---- */
+.d1-fused-card.d1-sky-card {
+  min-height: 126px !important;
+  padding: 14px 15px 14px !important;
+  justify-content: flex-end !important;
+  gap: 0 !important;
+}
+
+.d1-fused-card.d1-sky-card .d1-fused-cta {
+  margin-top: 6px !important;
+}
+
+.d1-art-door.is-pair.d1-sky-card {
+  min-height: 126px !important;
+  padding: 14px 14px 14px !important;
+  justify-content: flex-end !important;
+}
+
+.d1-art-door.is-pair.d1-sky-card .d1-art-door-badge {
+  margin-top: 7px !important;
+}
+
+.d1-sky-card .d1-fused-copy,
+.d1-sky-card .d1-fused-cta,
+.d1-sky-card .d1-art-door-copy,
+.d1-sky-card .d1-art-door-badge {
+  position: relative;
+  z-index: 3;
+}
+
+.d1-sky-scene {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+.d1-sky-day,
+.d1-sky-night {
+  position: absolute;
+  inset: 0;
+  transition: opacity 280ms ease;
+}
+
+.d1-sky-night {
+  opacity: 0;
+}
+
+:root[data-theme="dark"] .d1-sky-day {
+  opacity: 0;
+}
+
+:root[data-theme="dark"] .d1-sky-night {
+  opacity: 1;
+}
+
+/* Plan 1: Sun / Moon high in the top-left sky corner */
+.d1-sun-svg,
+.d1-moon-svg {
+  position: absolute;
+  top: 4px;
+  left: 7px;
+  right: auto;
+  bottom: auto;
+  width: 54px;
+  height: 54px;
+  display: block;
+  overflow: visible;
+}
+
+.d1-art-door.is-pair .d1-sun-svg,
+.d1-art-door.is-pair .d1-moon-svg {
+  top: 4px;
+  left: 7px;
+  right: auto;
+  bottom: auto;
+  width: 52px;
+  height: 52px;
+}
+
+/* Day Crayon Sun */
+.d1-sun-svg {
+  animation: d1-sun-breathe 5.6s ease-in-out infinite;
+  filter: drop-shadow(0 2px 8px rgba(244, 178, 108, 0.24));
+}
+
+.d1-sun-rays {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: d1-sun-spin 42s linear infinite;
+}
+
+.d1-sun-rays line {
+  stroke: #f0ae6b;
+  stroke-width: 3.4;
+  stroke-linecap: round;
+  opacity: 0.85;
+}
+
+.d1-sky-scene.is-fresh .d1-sun-rays line {
+  stroke: #e9b664;
+}
+
+.d1-sun-halo {
+  fill: rgba(255, 252, 244, 0.74);
+}
+
+.d1-sun-core {
+  fill: #f6ba7c;
+}
+
+.d1-sky-scene.is-fresh .d1-sun-core {
+  fill: #f7c772;
+}
+
+.d1-sun-cheek {
+  fill: rgba(255, 246, 214, 0.62);
+}
+
+@keyframes d1-sun-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes d1-sun-breathe {
+  0%,
+  100% {
+    transform: scale(0.97);
+  }
+  50% {
+    transform: scale(1.03);
+  }
+}
+
+/* Night Crayon Crescent Moon + Glowing Halo */
+.d1-moon-svg {
+  filter:
+    drop-shadow(0 0 11px rgba(255, 224, 136, 0.56))
+    drop-shadow(0 0 3.5px rgba(255, 248, 216, 0.7));
+}
+
+.d1-moon-body {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: d1-moon-rock 6.8s ease-in-out infinite;
+}
+
+.d1-moon-crescent {
+  fill: #fce5a2;
+  stroke: rgba(255, 250, 232, 0.52);
+  stroke-width: 1.4;
+}
+
+.d1-moon-star {
+  fill: #fff6d6;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: d1-star-twinkle 4.2s ease-in-out infinite;
+}
+
+.d1-moon-star.is-b {
+  animation-duration: 3.4s;
+  animation-delay: -1.6s;
+}
+
+@keyframes d1-moon-rock {
+  0%,
+  100% {
+    transform: rotate(-3.5deg) translateY(0);
+  }
+  50% {
+    transform: rotate(3.5deg) translateY(-2px);
+  }
+}
+
+/* Plan 1: Dispersed full-canvas panoramic sky clouds & stars (zero clumping!) */
+.d1-cloud-svg,
+.d1-stars-svg,
+.d1-sky-companion-svg,
+.d1-sky-companion-stars {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+}
+
+.d1-star-shape.is-soft,
+.d1-star-dot.is-soft {
+  fill: rgba(255, 246, 218, 0.72);
+}
+
+.d1-sky-companion-stars {
+  filter:
+    drop-shadow(0 0 7px rgba(255, 228, 148, 0.58))
+    drop-shadow(0 0 2px rgba(255, 252, 232, 0.78));
+}
+
+.d1-cloud-mid {
+  animation: d1-cloud-sway-m 9.8s ease-in-out infinite;
+}
+
+.d1-cloud-mid path {
+  fill: rgba(255, 255, 255, 0.56);
+}
+
+@keyframes d1-cloud-sway-m {
+  0%,
+  100% {
+    transform: translate3d(-2px, 1px, 0);
+  }
+  50% {
+    transform: translate3d(4px, -2px, 0);
+  }
+}
+
+/* Day Crayon Fluffy Clouds */
+.d1-cloud-back {
+  animation: d1-cloud-sway-b 11s ease-in-out infinite;
+}
+
+.d1-cloud-back path {
+  fill: rgba(255, 255, 255, 0.68);
+}
+
+.d1-cloud-front {
+  animation: d1-cloud-sway-f 8.6s ease-in-out infinite;
+}
+
+.d1-cloud-shadow {
+  fill: rgba(146, 174, 216, 0.3);
+}
+
+.d1-sky-scene.is-rose .d1-cloud-shadow {
+  fill: rgba(146, 174, 216, 0.32);
+}
+
+.d1-snow-flakes.is-subtle {
+  inset: -10px 0 0 0;
+  opacity: 0.88;
+}
+
+.d1-sea-sparkles.is-sky {
+  opacity: 0.85;
+}
+
+.d1-cloud-fill {
+  fill: #fffefb;
+  stroke: rgba(255, 255, 255, 0.85);
+  stroke-width: 1.5;
+}
+
+@keyframes d1-cloud-sway-b {
+  0%,
+  100% {
+    transform: translate3d(-4px, 0, 0);
+  }
+  50% {
+    transform: translate3d(5px, -2px, 0);
+  }
+}
+
+@keyframes d1-cloud-sway-f {
+  0%,
+  100% {
+    transform: translate3d(3px, 0, 0);
+  }
+  50% {
+    transform: translate3d(-5px, -2.5px, 0);
+  }
+}
+
+/* Night Crayon Twinkling Constellation Stars */
+.d1-stars-svg {
+  filter:
+    drop-shadow(0 0 8px rgba(255, 228, 148, 0.62))
+    drop-shadow(0 0 2.5px rgba(255, 252, 232, 0.82));
+}
+
+.d1-star-shape {
+  fill: #ffefc0;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: d1-star-twinkle 4.4s ease-in-out infinite;
+}
+
+.d1-star-shape.is-sub {
+  fill: #fff6dc;
+  animation-duration: 5.2s;
+  animation-delay: -2.1s;
+}
+
+.d1-star-shape.is-tiny {
+  fill: #ffe8a8;
+  animation-duration: 3.7s;
+  animation-delay: -0.9s;
+}
+
+.d1-star-dot {
+  fill: #fff9e8;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: d1-star-twinkle 3.8s ease-in-out infinite;
+}
+
+.d1-star-dot.is-d1 {
+  animation-delay: -1.3s;
+}
+
+.d1-star-dot.is-d2 {
+  animation-duration: 4.8s;
+  animation-delay: -2.7s;
+}
+
+.d1-star-dot.is-d3 {
+  animation-duration: 3.3s;
+  animation-delay: -0.5s;
+}
+
+@keyframes d1-star-twinkle {
+  0%,
+  100% {
+    transform: scale(0.84);
+    opacity: 0.56;
+  }
+  50% {
+    transform: scale(1.12);
+    opacity: 1;
+  }
+}
+

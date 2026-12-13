@@ -8,7 +8,13 @@ import {
 } from "react-router-dom";
 import React, { Suspense, lazy } from "react";
 import { Provider, useApp } from "./provider";
-/** 调试用错误边界：捕获渲染/分包加载错误并显示刷新按钮，代替空白页。 */
+import { formatErrorCode } from "../lib/native-ux";
+
+/**
+ * 生产安全错误边界：捕获渲染/分包加载错误并展示温和恢复卡。
+ * 生产环境绝不向用户裸露 JS 堆栈或内部报错文本，仅附带简短排查码；
+ * 仅在本地开发环境（DEV）折叠展示调试堆栈。
+ */
 class DebugErrorBoundary extends React.Component<
   {
     children: React.ReactNode;
@@ -23,45 +29,42 @@ class DebugErrorBoundary extends React.Component<
   }
   render() {
     if (this.state.error) {
+      const code = formatErrorCode(this.state.error);
+      const isDev = import.meta.env.DEV;
       return (
-        <div
-          style={{
-            padding: 20,
-            background:
-              "color-mix(in srgb, var(--danger) 12%, var(--surface))",
-            color: "var(--danger)",
-            fontSize: 13,
-            lineHeight: 1.6,
-          }}
-        >
-          <h2 style={{ margin: "0 0 10px" }}>页面加载遇到一点小问题</h2>
-          <p style={{ margin: "0 0 12px" }}>
-            可能是网络波动或刚发布了新版本，点下面刷新即可恢复。
-          </p>
-          <button
-            type="button"
-            onClick={() => window.location.reload()}
-            style={{
-              padding: "8px 16px",
-              borderRadius: 999,
-              border: "1px solid currentColor",
-              background: "transparent",
-              color: "inherit",
-              cursor: "pointer",
-              marginBottom: 12,
-            }}
-          >
-            重新加载
-          </button>
-          <pre style={{ whiteSpace: "pre-wrap", margin: 0 }}>
-            {String(this.state.error?.message)}
-          </pre>
-          <details style={{ marginTop: 10 }}>
-            <summary>堆栈</summary>
-            <pre style={{ whiteSpace: "pre-wrap", fontSize: 11 }}>
-              {this.state.error?.stack}
-            </pre>
-          </details>
+        <div className="d1-error-boundary" role="alert">
+          <div className="d1-error-boundary-card">
+            <h2>页面遇到一点小波动</h2>
+            <p>
+              可能是网络短暂中断或刚刚发布了新版本。刷新一下即可恢复，你的记录都安全保存在云端。
+            </p>
+            <div className="d1-error-boundary-actions">
+              <button
+                type="button"
+                className="button"
+                onClick={() => window.location.reload()}
+              >
+                重新加载
+              </button>
+              <button
+                type="button"
+                className="button outline"
+                onClick={() => {
+                  window.location.assign("/spaces");
+                }}
+              >
+                回到首页
+              </button>
+            </div>
+            <small className="d1-error-boundary-code">参考码：{code}</small>
+            {isDev && (
+              <details className="d1-error-boundary-dev">
+                <summary>开发调试堆栈</summary>
+                <pre>{String(this.state.error?.message)}</pre>
+                <pre>{this.state.error?.stack}</pre>
+              </details>
+            )}
+          </div>
         </div>
       );
     }

@@ -45,6 +45,7 @@ supabase/.temp/
 test-results/
 playwright-report/
 /playwright/.cache/
+tests/e2e-styles/snapshots/
 
 
 # 构建产物

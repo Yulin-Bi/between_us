@@ -145,6 +145,24 @@ export function PersonalHub() {
   const modalDidSwipe = useRef(false);
 
   const [error, setError] = useState("");
+  const [toast, setToast] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchDraft, setSearchDraft] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(searchDraft.trim());
+    }, 240);
+    return () => window.clearTimeout(timer);
+  }, [searchDraft]);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => {
+      setToast((cur) => (cur === msg ? "" : cur));
+    }, 3000);
+  };
 
   const [params, setParams] = useSearchParams();
   const selected = params.get("filter");
@@ -163,6 +181,7 @@ export function PersonalHub() {
   const query = usePersonalItems(filter === "advice" ? "todo" : filter, {
     completed: "all",
     selectedDate: filter === "advice" ? undefined : selectedDate,
+    searchQuery: filter === "advice" ? "" : debouncedSearch,
     enabled: filter !== "advice",
   });
   const personalActiveDays = usePersonalActiveDays(
@@ -524,9 +543,19 @@ export function PersonalHub() {
     if (!target) return;
     setContextMenu(null);
     setError("");
-    void query.toggleCompleted(target.id, target.completed_at).catch((e) => {
-      setError(e instanceof Error ? e.message : "更新失败，请重试");
-    });
+    void query
+      .toggleCompleted(target.id, target.completed_at)
+      .then((res) => {
+        if (res?.spawned) {
+          const nextLabel = res.spawned.due_at
+            ? formatShortDate(res.spawned.due_at)
+            : "下个周期";
+          showToast(`已完成，已为你安排好${nextLabel}的重复待办`);
+        }
+      })
+      .catch((e) => {
+        setError(e instanceof Error ? e.message : "更新失败，请重试");
+      });
   };
 
   const openTodoContextMenu = (
@@ -1015,7 +1044,42 @@ export function PersonalHub() {
                   >
                     今天
                   </button>
-                  {selectedDate && (
+                  {searchOpen && filter !== "advice" && (
+        <div className="d1-memo-search-bar" role="search">
+          <Icon name="search" size={16} />
+          <input
+            type="search"
+            value={searchDraft}
+            autoFocus
+            aria-label="按关键词搜索个人记录"
+            placeholder={
+              filter === "memo" ? "搜索随记关键词…" : "搜索待办关键词…"
+            }
+            onChange={(e) => setSearchDraft(e.target.value)}
+          />
+          {searchDraft && (
+            <button
+              type="button"
+              className="d1-memo-search-clear"
+              aria-label="清除搜索关键词"
+              onClick={() => {
+                setSearchDraft("");
+                setDebouncedSearch("");
+              }}
+            >
+              <Icon name="close" size={14} />
+            </button>
+          )}
+        </div>
+      )}
+
+      {toast && (
+        <p className="d1-drift-toast" role="status">
+          {toast}
+        </p>
+      )}
+
+      {selectedDate && (
                     <button
                       type="button"
                       className="text-action"
@@ -1230,6 +1294,26 @@ export function PersonalHub() {
           ))}
         </div>
         <div className="d1-memo-tool-actions">
+          {filter !== "advice" && (
+            <button
+              type="button"
+              className={`d1-icon-circle${searchOpen || debouncedSearch ? " is-active" : ""}`}
+              aria-label="搜索个人记录"
+              title="搜索记录"
+              aria-expanded={searchOpen}
+              onClick={() => {
+                setSearchOpen((open) => {
+                  if (open && searchDraft) {
+                    setSearchDraft("");
+                    setDebouncedSearch("");
+                  }
+                  return !open;
+                });
+              }}
+            >
+              <Icon name="search" size={18} weight="regular" />
+            </button>
+          )}
           <button
             type="button"
             className={`d1-icon-circle${selectedDate ? " is-active" : ""}`}
@@ -1261,6 +1345,41 @@ export function PersonalHub() {
           </Link>
         </div>
       </div>
+
+      {searchOpen && filter !== "advice" && (
+        <div className="d1-memo-search-bar" role="search">
+          <Icon name="search" size={16} />
+          <input
+            type="search"
+            value={searchDraft}
+            autoFocus
+            aria-label="按关键词搜索个人记录"
+            placeholder={
+              filter === "memo" ? "搜索随记关键词…" : "搜索待办关键词…"
+            }
+            onChange={(e) => setSearchDraft(e.target.value)}
+          />
+          {searchDraft && (
+            <button
+              type="button"
+              className="d1-memo-search-clear"
+              aria-label="清除搜索关键词"
+              onClick={() => {
+                setSearchDraft("");
+                setDebouncedSearch("");
+              }}
+            >
+              <Icon name="close" size={14} />
+            </button>
+          )}
+        </div>
+      )}
+
+      {toast && (
+        <p className="d1-drift-toast" role="status">
+          {toast}
+        </p>
+      )}
 
       {selectedDate && (
         <div className="d1-active-date-pill">
@@ -1343,14 +1462,18 @@ export function PersonalHub() {
         <div className="journal-empty">
           <BrandIllustration name="empty-notes" />
           <h2>
-            {selectedDate
-              ? `${friendlyDateLabel(selectedDate)}没有${filter === "memo" ? "随记" : "待办"}`
-              : "这里还是空的"}
+            {debouncedSearch
+              ? `没有找到包含「${debouncedSearch}」的${filter === "memo" ? "随记" : "待办"}`
+              : selectedDate
+                ? `${friendlyDateLabel(selectedDate)}没有${filter === "memo" ? "随记" : "待办"}`
+                : "这里还是空的"}
           </h2>
           <p>
-            {selectedDate
-              ? "可以点日历切换其他带小圆点的日期。"
-              : "点右上角「＋」开始记下第一件事。"}
+            {debouncedSearch
+              ? "换一个关键词试试，或清空搜索查看全部。"
+              : selectedDate
+                ? "可以点日历切换其他带小圆点的日期。"
+                : "点右上角「＋」开始记下第一件事。"}
           </p>
         </div>
       ) : (

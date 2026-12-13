@@ -17,12 +17,16 @@ import {
   CURRENT_USER_ID,
   formatRelativeTime,
   formatRemainingDuration,
+  PLAZA_COMMENT_MAX,
+  PLAZA_POST_MAX,
   type BottleMood,
   type PlazaPost,
   type PlazaSort,
   type PlazaTab,
 } from "./data";
 import { usePlaza } from "./service";
+import { PullToRefresh } from "../../components/pull-to-refresh";
+import { hapticLight, hapticSelection } from "../../lib/native-ux";
 
 export function PlazaPage() {
   const navigate = useNavigate();
@@ -50,12 +54,16 @@ export function PlazaPage() {
     canPickToday,
     canThrow,
     unreadEchoBottles,
+    plazaActivity,
+    markPlazaActivityRead,
     markEchoesRead,
     createPost,
     deletePost,
     hidePost,
+    reportPost,
     toggleLike,
     addComment,
+    deleteComment,
     throwBottle,
     pickBottle,
   } = usePlaza({ tab, sort });
@@ -152,6 +160,8 @@ export function PlazaPage() {
     const res = await pickBottle();
     if (res.ok) {
       navigate("/plaza/sea");
+    } else if (res.code === "SEA_EMPTY") {
+      navigate("/plaza/sea?calm=1");
     } else if (res.error) {
       showToast(res.error);
     }
@@ -205,6 +215,7 @@ export function PlazaPage() {
     if (busy) return;
     const res = await throwBottle({ mood: throwMood, body: throwBody });
     if (res.ok) {
+      hapticLight();
       setThrowBody("");
       setThrowMood("平静");
       throwDialog.current?.close();
@@ -220,7 +231,8 @@ export function PlazaPage() {
   };
 
   return (
-    <div className="d1-plaza-page">
+    <PullToRefresh onRefresh={refresh}>
+      <div className="d1-plaza-page">
       <div className="d1-page-header">
         <h1>广场</h1>
       </div>
@@ -301,6 +313,34 @@ export function PlazaPage() {
           <span className="d1-plaza-echo-dot" aria-hidden="true" />
           <span className="d1-plaza-echo-text">
             你在回声海扔出的瓶子，收到了 {unreadEchoBottles.length} 句匿名回音
+          </span>
+          <Icon name="next" size={14} />
+        </button>
+      )}
+
+      {/* 广场帖子收到新评论 / 共鸣时的轻提醒条 */}
+      {plazaActivity.totalUnread > 0 && (
+        <button
+          type="button"
+          className="d1-plaza-echo-banner"
+          onClick={() => {
+            const targetId = plazaActivity.latestPostId;
+            void markPlazaActivityRead();
+            setTab("mine");
+            if (targetId && visiblePosts.some((p) => p.id === targetId)) {
+              openDetail(targetId);
+            }
+          }}
+        >
+          <span className="d1-plaza-echo-dot" aria-hidden="true" />
+          <span className="d1-plaza-echo-text">
+            你的广场发言收到了{" "}
+            {plazaActivity.unreadComments > 0
+              ? `${plazaActivity.unreadComments} 条新评论`
+              : `${plazaActivity.unreadLikes} 次新共鸣`}
+            {plazaActivity.unreadComments > 0 && plazaActivity.unreadLikes > 0
+              ? `和 ${plazaActivity.unreadLikes} 次共鸣`
+              : ""}
           </span>
           <Icon name="next" size={14} />
         </button>
@@ -461,7 +501,20 @@ export function PlazaPage() {
                   className="d1-plaza-post-body-btn"
                   onClick={() => openDetail(post.id)}
                 >
-                  <p>{post.body}</p>
+                  <p
+                    className={
+                      post.body.length > 130 ||
+                      post.body.split("\n").length > 5
+                        ? "d1-plaza-post-body-clamped"
+                        : undefined
+                    }
+                  >
+                    {post.body}
+                  </p>
+                  {(post.body.length > 130 ||
+                    post.body.split("\n").length > 5) && (
+                    <span className="d1-plaza-read-more">展开全文</span>
+                  )}
                 </button>
 
                 <div className="d1-plaza-post-foot">
@@ -469,7 +522,10 @@ export function PlazaPage() {
                     type="button"
                     className={`d1-plaza-act${post.likedByMe ? " is-liked" : ""}`}
                     aria-pressed={post.likedByMe}
-                    onClick={() => void toggleLike(post.id)}
+                    onClick={() => {
+                      hapticSelection();
+                      void toggleLike(post.id);
+                    }}
                   >
                     <Icon
                       name="words"
@@ -557,7 +613,7 @@ export function PlazaPage() {
           <div className="d1-plaza-paper-box">
             <textarea
               rows={4}
-              maxLength={300}
+              maxLength={PLAZA_POST_MAX}
               required
               value={composeBody}
               onChange={(e) => setComposeBody(e.target.value)}
@@ -584,7 +640,7 @@ export function PlazaPage() {
                 )}
               </span>
               <span className="d1-plaza-char-count">
-                {composeBody.length}/300
+                {composeBody.length}/{PLAZA_POST_MAX}
               </span>
             </div>
           </div>
@@ -742,6 +798,24 @@ export function PlazaPage() {
                                 <time>
                                   {formatRelativeTime(c.createdAt, now)}
                                 </time>
+                                {cAuthor.isMe && (
+                                  <button
+                                    type="button"
+                                    className="d1-plaza-comment-del"
+                                    aria-label="删除这条评论"
+                                    onClick={async () => {
+                                      const res = await deleteComment(
+                                        activePost.id,
+                                        c.id,
+                                      );
+                                      if (!res.ok && res.error) {
+                                        showToast(res.error);
+                                      }
+                                    }}
+                                  >
+                                    <Icon name="trash" size={13} />
+                                  </button>
+                                )}
                               </div>
                               <p>{c.body}</p>
                             </div>
@@ -768,7 +842,7 @@ export function PlazaPage() {
                   </button>
                   <input
                     type="text"
-                    maxLength={180}
+                    maxLength={PLAZA_COMMENT_MAX}
                     value={commentDraft}
                     onChange={(e) => setCommentDraft(e.target.value)}
                     placeholder={
@@ -831,9 +905,15 @@ export function PlazaPage() {
               type="button"
               className="d1-plaza-report-btn is-danger"
               onClick={async () => {
-                if (menuPostId) await hidePost(menuPostId);
+                const res = menuPostId
+                  ? await reportPost(menuPostId, "inappropriate")
+                  : { ok: false };
                 postMenuDialog.current?.close();
-                showToast("已举报并隐藏该内容，感谢你的反馈");
+                showToast(
+                  res.ok
+                    ? "已记录举报并为你隐藏该内容，感谢维护广场安静"
+                    : (res.error ?? "举报提交失败"),
+                );
               }}
             >
               <Icon name="flag" size={16} />
@@ -920,6 +1000,7 @@ export function PlazaPage() {
         target={previewAvatar}
         onClose={() => setPreviewAvatar(null)}
       />
-    </div>
+      </div>
+    </PullToRefresh>
   );
 }

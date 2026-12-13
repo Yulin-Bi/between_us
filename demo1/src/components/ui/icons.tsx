@@ -43,6 +43,8 @@ import {
   DotsThree,
   Flag,
   HandHeart,
+  MagnifyingGlass,
+  ArrowsClockwise,
   type Icon as PhosphorIcon,
   type IconProps,
 } from "@phosphor-icons/react";
@@ -91,6 +93,8 @@ export const iconMap = {
   more: DotsThree,
   flag: Flag,
   hug: HandHeart,
+  search: MagnifyingGlass,
+  repeat: ArrowsClockwise,
 } satisfies Record<string, PhosphorIcon>;
 export type IconName = keyof typeof iconMap;
 export function Icon({

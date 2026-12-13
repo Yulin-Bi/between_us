@@ -1,5 +1,6 @@
 import { useState, useRef } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { Icon } from "../../components/ui/icons";
 import { BrandIllustration } from "../../components/brand/assets";
 import { AgreementTodoCard } from "../../components/agreement-todo-card";
@@ -13,22 +14,32 @@ import {
   CrayonWindLeafScene,
 } from "../../components/brand/crayon-fx";
 import { kinds, type Space } from "../../lib/domain";
+import { invoke } from "../../lib/api";
 import { useSpaces } from "./service";
 import { RelationshipCover } from "./relationship-cover";
 import { useEmotionCount, useSpaceSummary } from "./summary";
 import { useNegotiationAlerts } from "./negotiation-alerts";
 import { useSpaceAgreements } from "../cards/agreement-page";
+import { formatShortCodeInput, isValidShortCode } from "./invite";
+import { PullToRefresh } from "../../components/pull-to-refresh";
 
 export function Spaces() {
   const { spaces, loading, error, create, refresh } = useSpaces();
+  const navigate = useNavigate();
+  const qc = useQueryClient();
   const dialog = useRef<HTMLDialogElement>(null);
+  const joinDialog = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState("");
   const [type, setType] = useState<Space["type"]>("friend");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
+  const [joinCode, setJoinCode] = useState("");
+  const [joinBusy, setJoinBusy] = useState(false);
+  const [joinFailure, setJoinFailure] = useState("");
 
   return (
-    <div className="spaces-page">
+    <PullToRefresh onRefresh={refresh}>
+      <div className="spaces-page">
       <h1>关系空间</h1>
       <p className="d1-poetic-sub">记录属于我们的一切。</p>
 
@@ -59,25 +70,43 @@ export function Spaces() {
       )}
 
       {!loading && !error && (
-        <button
-          type="button"
-          className="d1-create-space-tile"
-          onClick={() => dialog.current?.showModal()}
-        >
-          <span className="d1-create-space-plus" aria-hidden="true">
-            <Icon name="plus" size={20} weight="bold" />
-          </span>
-          <span>
-            <strong>建立新的关系空间</strong>
-            <small>为重要的人留一个位置</small>
-          </span>
-        </button>
+        <div className="d1-space-create-group">
+          <button
+            type="button"
+            className="d1-create-space-tile"
+            onClick={() => dialog.current?.showModal()}
+          >
+            <span className="d1-create-space-plus" aria-hidden="true">
+              <Icon name="plus" size={20} weight="bold" />
+            </span>
+            <span>
+              <strong>建立新的关系空间</strong>
+              <small>为重要的人留一个位置</small>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className="d1-join-space-link"
+            onClick={() => {
+              setJoinFailure("");
+              joinDialog.current?.showModal();
+            }}
+          >
+            <Icon name="custom" size={15} />
+            <span>已有 8 位邀请码？点此加入对方的空间</span>
+            <Icon name="next" size={14} />
+          </button>
+        </div>
       )}
 
       <dialog
         ref={dialog}
         className="native-sheet d1-cal-sheet"
         aria-labelledby="new-space-title"
+        onClick={(e) => {
+          if (e.target === dialog.current) dialog.current.close();
+        }}
       >
         <div className="d1-grabber" />
         <form
@@ -139,7 +168,79 @@ export function Spaces() {
           <Button disabled={busy}>{busy ? "正在创建…" : "创建空间"}</Button>
         </form>
       </dialog>
-    </div>
+
+      <dialog
+        ref={joinDialog}
+        className="native-sheet d1-cal-sheet"
+        aria-labelledby="join-code-title"
+        onClick={(e) => {
+          if (e.target === joinDialog.current) joinDialog.current.close();
+        }}
+      >
+        <div className="d1-grabber" />
+        <form
+          className="form"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!isValidShortCode(joinCode) || joinBusy) return;
+            setJoinBusy(true);
+            setJoinFailure("");
+            try {
+              const result = await invoke<{ id: string }>("relationships", {
+                action: "accept",
+                code: formatShortCodeInput(joinCode),
+              });
+              setJoinCode("");
+              joinDialog.current?.close();
+              await qc.invalidateQueries({ queryKey: ["spaces"] });
+              navigate("/spaces/" + result.id);
+            } catch (err) {
+              setJoinFailure(err instanceof Error ? err.message : "加入失败，请核对邀请码");
+            } finally {
+              setJoinBusy(false);
+            }
+          }}
+        >
+          <div className="row">
+            <h2 id="join-code-title" className="d1-editorial-title">
+              凭邀请码加入空间
+            </h2>
+            <Button
+              type="button"
+              variant="ghost"
+              className="icon-button"
+              aria-label="关闭"
+              onClick={() => joinDialog.current?.close()}
+            >
+              <Icon name="close" />
+            </Button>
+          </div>
+          <label className="d1-join-code-field">
+            输入对方发来的 8 位邀请码
+            <input
+              autoFocus
+              type="text"
+              inputMode="text"
+              autoCapitalize="characters"
+              autoCorrect="off"
+              spellCheck={false}
+              maxLength={9}
+              placeholder="如 AB2C-9XYZ"
+              value={joinCode}
+              onChange={(e) => setJoinCode(formatShortCodeInput(e.target.value))}
+            />
+          </label>
+          <p className="d1-join-code-tip">
+            加入后可共同交换心意与商量决定；你的私人备忘与情绪记录仍仅自己可见。
+          </p>
+          {joinFailure && <p role="alert">{joinFailure}</p>}
+          <Button disabled={joinBusy || !isValidShortCode(joinCode)}>
+            {joinBusy ? "正在加入…" : "加入这个空间"}
+          </Button>
+        </form>
+      </dialog>
+      </div>
+    </PullToRefresh>
   );
 }
 

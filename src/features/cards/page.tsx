@@ -35,6 +35,7 @@ import {
 } from "../../components/calendar-picker";
 import { dayKey } from "../reviews/dates";
 import { friendlyDateLabel, groupByDate } from "../../lib/date-groups";
+import { PullToRefresh } from "../../components/pull-to-refresh";
 
 const statusNames = (
   status: string,
@@ -317,7 +318,8 @@ export function Cards() {
       : null;
 
   return (
-    <div className="cards-page">
+    <PullToRefresh onRefresh={refresh}>
+      <div className="cards-page">
       <div className="prototype-top">
         <Link className="back" to={"/spaces/" + id}>
           <Icon name="back" size={17} /> {backLabel}
@@ -948,7 +950,8 @@ export function Cards() {
             document.body,
           );
         })()}
-    </div>
+      </div>
+    </PullToRefresh>
   );
 }
 

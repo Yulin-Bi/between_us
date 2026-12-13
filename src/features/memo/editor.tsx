@@ -10,6 +10,7 @@ import {
   usePersonalItem,
   usePersonalItems,
   type PersonalItem,
+  type RepeatRule,
 } from "./service";
 import { Button } from "../../components/ui/button";
 import { Icon } from "../../components/ui/icons";
@@ -67,6 +68,9 @@ function MemoForm({ item }: { item?: PersonalItem }) {
   );
   const [content, setContent] = useState(item?.content ?? "");
   const [due, setDue] = useState(item?.due_at ?? "");
+  const [repeatRule, setRepeatRule] = useState<RepeatRule>(
+    item?.repeat_rule ?? null,
+  );
   const [id] = useState(item?.id ?? crypto.randomUUID());
   const [expectedUpdatedAt] = useState(item?.updated_at);
   const [busy, setBusy] = useState(false);
@@ -125,6 +129,7 @@ function MemoForm({ item }: { item?: PersonalItem }) {
                 kind,
                 content,
                 due_at: kind === "todo" && due ? due : null,
+                repeat_rule: kind === "todo" ? repeatRule : null,
               },
               id,
               expectedUpdatedAt,
@@ -155,6 +160,34 @@ function MemoForm({ item }: { item?: PersonalItem }) {
             }
           />
         </label>
+        {kind === "todo" && (
+          <div className="d1-repeat-row" role="group" aria-label="重复周期">
+            <span className="d1-repeat-label">
+              <Icon name="repeat" size={14} />
+              <span>重复</span>
+            </span>
+            <div className="d1-repeat-chips">
+              {(
+                [
+                  [null, "不重复"],
+                  ["daily", "每天"],
+                  ["weekly", "每周"],
+                ] as const
+              ).map(([rule, label]) => (
+                <button
+                  key={label}
+                  type="button"
+                  className={`d1-repeat-chip${repeatRule === rule ? " is-active" : ""}`}
+                  disabled={busy}
+                  aria-pressed={repeatRule === rule}
+                  onClick={() => setRepeatRule(rule)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <div className="d1-journal-bar">
           <div className="d1-journal-bar-left">
             {kind === "todo" && (

@@ -231,6 +231,20 @@ export function usePlaza() {
     [commit],
   );
 
+  const deleteComment = useCallback(
+    (postId: string, commentId: string) => {
+      commit((prev) => ({
+        ...prev,
+        posts: prev.posts.map((p) =>
+          p.id === postId
+            ? { ...p, comments: p.comments.filter((c) => c.id !== commentId) }
+            : p,
+        ),
+      }));
+    },
+    [commit],
+  );
+
   const today = todayDateKey(now);
   const isCoolingDown =
     state.cooldownUntil !== null && now < state.cooldownUntil;
@@ -499,6 +513,7 @@ export function usePlaza() {
     hidePost,
     toggleLike,
     addComment,
+    deleteComment,
     throwBottle,
     pickBottle,
     releaseActiveBottle,

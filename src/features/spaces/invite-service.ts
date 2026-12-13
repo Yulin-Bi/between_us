@@ -9,6 +9,7 @@ const invitations = z.array(
     expires_at: z.string(),
     used_at: z.string().nullable(),
     revoked_at: z.string().nullable(),
+    short_code: z.string().nullable().optional(),
     status: z.enum(["pending", "accepted", "revoked", "expired"]),
   }),
 );

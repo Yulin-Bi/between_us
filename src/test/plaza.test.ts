@@ -4,6 +4,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const A = "10000000-0000-0000-0000-000000000011";
 const B = "10000000-0000-0000-0000-000000000012";
+const C = "10000000-0000-0000-0000-000000000013";
+const D = "10000000-0000-0000-0000-000000000014";
 
 let db: PGlite;
 
@@ -21,15 +23,15 @@ async function asUser<T = Record<string, unknown>>(
 beforeAll(async () => {
   db = new PGlite();
   await db.exec(
-    `create role anon;create role authenticated;create role service_role bypassrls;create schema auth;create table auth.users(id uuid primary key,raw_user_meta_data jsonb default '{}'::jsonb);create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;grant usage on schema auth to authenticated;grant execute on function auth.uid() to authenticated;insert into auth.users(id) values('${A}'),('${B}');`,
+    `create role anon;create role authenticated;create role service_role bypassrls;create schema auth;create table auth.users(id uuid primary key,raw_user_meta_data jsonb default '{}'::jsonb);create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;grant usage on schema auth to authenticated;grant execute on function auth.uid() to authenticated;insert into auth.users(id) values('${A}'),('${B}'),('${C}'),('${D}');`,
   );
   for (const file of readdirSync("supabase/migrations").sort()) {
     await db.exec(readFileSync("supabase/migrations/" + file, "utf8"));
   }
   await db.exec("reset role");
   await db.query(
-    `insert into public.profiles(id, display_name, avatar) values ($1,'阿白',2),($2,'小夏',5) on conflict(id) do update set display_name = excluded.display_name, avatar = excluded.avatar`,
-    [A, B],
+    `insert into public.profiles(id, display_name, avatar) values ($1,'阿白',2),($2,'小夏',5),($3,'小鹿',3),($4,'小星',4) on conflict(id) do update set display_name = excluded.display_name, avatar = excluded.avatar`,
+    [A, B, C, D],
   );
 }, 30000);
 
@@ -233,16 +235,18 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
   });
 
   it("广场分页上限严格为 20 条，支持最新/最热排序与回声海历史分页", async () => {
+    await db.exec("reset role");
     const createdIds: string[] = [];
     for (let i = 1; i <= 25; i++) {
-      const p = (
-        await asUser<{ r: { id: string } }>(
-          i % 2 === 0 ? B : A,
-          "select public.plaza_create_post($1, false) as r",
-          [`广场分页测试第 ${i} 条`],
+      const row = (
+        await db.query<{ id: string }>(
+          `insert into public.plaza_posts (author_id, body, anonymous, created_at)
+           values ($1, $2, false, now() - (($3::int) * interval '1 minute'))
+           returning id`,
+          [i % 2 === 0 ? B : A, `广场分页测试第 ${i} 条`, 30 - i],
         )
-      ).rows[0].r;
-      createdIds.push(p.id);
+      ).rows[0];
+      createdIds.push(row.id);
     }
 
     // Make post #3 the hottest (1 like by A + 1 like by B + 1 comment = 2*2 + 3 = 7)
@@ -296,11 +300,13 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
     expect(mine.every((x) => x.authorId === "me")).toBe(true);
 
     // Echo Sea history pagination caps drift_get_state at 20 + drift_list_history fetches rest
+    await db.exec("reset role");
     for (let i = 1; i <= 21; i++) {
-      await asUser(A, "select public.drift_throw_bottle($1, $2)", [
-        "平静",
-        `分页漂流瓶 ${i}`,
-      ]);
+      await db.query(
+        `insert into public.drift_bottles (sender_id, sender_alias, mood, body, status, created_at)
+         values ($1, '匿名旅人', '平静', $2, 'floating', now() - (($3::int) * interval '1 minute'))`,
+        [A, `分页漂流瓶 ${i}`, 30 - i],
+      );
     }
     const seaState = (
       await asUser<{
@@ -317,5 +323,155 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
       )
     ).rows[0].r;
     expect(seaPage2.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("风控：发帖/评论/扔瓶限流、评论删除、未读互动摘要与 3 人举报自动折叠", async () => {
+    // 1. Forbidden direct access to moderation/state tables
+    await expect(asUser(C, "select * from public.plaza_reports")).rejects.toThrow();
+    await expect(asUser(C, "select * from public.plaza_user_state")).rejects.toThrow();
+
+    // 2. Post length alignment (max 500) & rate limit (2 posts / 60s)
+    await expect(
+      asUser(C, "select public.plaza_create_post($1, false)", ["字".repeat(501)]),
+    ).rejects.toThrow("INVALID_POST_BODY");
+
+    const p1 = (
+      await asUser<{ r: { id: string } }>(
+        C,
+        "select public.plaza_create_post($1, false) as r",
+        ["风控测试帖 1"],
+      )
+    ).rows[0].r;
+    await asUser(C, "select public.plaza_create_post($1, false)", ["风控测试帖 2"]);
+    await expect(
+      asUser(C, "select public.plaza_create_post($1, false)", ["风控测试帖 3"]),
+    ).rejects.toThrow("RATE_LIMITED_POST");
+
+    // 3. Comment delete (only own) & comment rate limit (5 / 60s) & length (240)
+    await expect(
+      asUser(D, "select public.plaza_add_comment($1, $2, false)", [
+        p1.id,
+        "评".repeat(241),
+      ]),
+    ).rejects.toThrow("INVALID_COMMENT_BODY");
+
+    const c1 = (
+      await asUser<{ r: { id: string } }>(
+        D,
+        "select public.plaza_add_comment($1, $2, false) as r",
+        [p1.id, "评论 1"],
+      )
+    ).rows[0].r;
+    // C cannot delete D's comment
+    await expect(
+      asUser(C, "select public.plaza_delete_comment($1)", [c1.id]),
+    ).rejects.toThrow("FORBIDDEN");
+
+    // D creates 4 more comments (total 5 in 60s) -> 6th fails
+    for (let i = 2; i <= 5; i++) {
+      await asUser(D, "select public.plaza_add_comment($1, $2, false)", [
+        p1.id,
+        `评论 ${i}`,
+      ]);
+    }
+    await expect(
+      asUser(D, "select public.plaza_add_comment($1, $2, false)", [p1.id, "评论 6"]),
+    ).rejects.toThrow("RATE_LIMITED_COMMENT");
+
+    // D deletes own comment c1
+    await asUser(D, "select public.plaza_delete_comment($1)", [c1.id]);
+
+    // 4. Activity summary for C (D commented 4 remaining + B likes)
+    await asUser(B, "select public.plaza_toggle_like($1)", [p1.id]);
+    const actBefore = (
+      await asUser<{
+        r: { unreadComments: number; unreadLikes: number; totalUnread: number; latestPostId: string | null };
+      }>(C, "select public.plaza_get_activity_summary() as r")
+    ).rows[0].r;
+    expect(actBefore.unreadComments).toBe(4);
+    expect(actBefore.unreadLikes).toBe(1);
+    expect(actBefore.totalUnread).toBe(5);
+    expect(actBefore.latestPostId).toBe(p1.id);
+
+    await asUser(C, "select public.plaza_mark_activity_read()");
+    const actAfter = (
+      await asUser<{ r: { totalUnread: number } }>(
+        C,
+        "select public.plaza_get_activity_summary() as r",
+      )
+    ).rows[0].r;
+    expect(actAfter.totalUnread).toBe(0);
+
+    // 5. Report post: 1st & 2nd report hide for reporter only; 3rd distinct reporter auto-hides globally
+    const r1 = (
+      await asUser<{ r: { reported: boolean; autoHidden: boolean } }>(
+        A,
+        "select public.plaza_report_post($1, 'spam') as r",
+        [p1.id],
+      )
+    ).rows[0].r;
+    expect(r1).toEqual({ reported: true, autoHidden: false });
+    // A no longer sees p1, but D still does
+    const feedA = (
+      await asUser<{ r: Array<{ id: string }> }>(
+        A,
+        "select public.plaza_list_posts(20, false, 'latest', 0) as r",
+      )
+    ).rows[0].r;
+    expect(feedA.some((p) => p.id === p1.id)).toBe(false);
+    const feedD1 = (
+      await asUser<{ r: Array<{ id: string }> }>(
+        D,
+        "select public.plaza_list_posts(20, false, 'latest', 0) as r",
+      )
+    ).rows[0].r;
+    expect(feedD1.some((p) => p.id === p1.id)).toBe(true);
+
+    const r2 = (
+      await asUser<{ r: { reported: boolean; autoHidden: boolean } }>(
+        B,
+        "select public.plaza_report_post($1, 'inappropriate') as r",
+        [p1.id],
+      )
+    ).rows[0].r;
+    expect(r2).toEqual({ reported: true, autoHidden: false });
+
+    const r3 = (
+      await asUser<{ r: { reported: boolean; autoHidden: boolean } }>(
+        D,
+        "select public.plaza_report_post($1, 'abuse') as r",
+        [p1.id],
+      )
+    ).rows[0].r;
+    expect(r3).toEqual({ reported: true, autoHidden: true });
+
+    await db.exec("reset role");
+    const reportCnt = (
+      await db.query<{ cnt: string }>(
+        "select count(*)::text as cnt from public.plaza_reports where post_id = $1",
+        [p1.id],
+      )
+    ).rows[0].cnt;
+    expect(reportCnt).toBe("3");
+
+    // Even C's feed / public feed hides globally moderated post
+    const feedPublicAfter = (
+      await asUser<{ r: Array<{ id: string }> }>(
+        C,
+        "select public.plaza_list_posts(20, false, 'latest', 0) as r",
+      )
+    ).rows[0].r;
+    expect(feedPublicAfter.some((p) => p.id === p1.id)).toBe(false);
+
+    // 6. Drift bottle daily throw limit (5 / Shanghai day)
+    for (let i = 1; i <= 5; i++) {
+      await asUser(C, "select public.drift_throw_bottle($1, $2)", [
+        "平静",
+        `当日第 ${i} 只瓶子`,
+      ]);
+    }
+    await expect(
+      asUser(C, "select public.drift_throw_bottle($1, $2)", ["平静", "第 6 只超限"]),
+    ).rejects.toThrow("DAILY_THROW_LIMIT");
   });
 });

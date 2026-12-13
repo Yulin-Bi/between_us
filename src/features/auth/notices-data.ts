@@ -1,5 +1,24 @@
+import { useQuery } from "@tanstack/react-query";
 import type { LetterStampKind } from "../../components/brand/letter-stamp";
 import type { LetterMood } from "../../components/brand/letter-sheet";
+import { supabase } from "../../lib/client";
+
+/**
+ * Current bundled client version used to compare against server `app_notices.min_app_version`.
+ * Bump whenever a new Android APK build is published.
+ */
+export const APP_CLIENT_VERSION = "0.2.0";
+
+export function compareSemver(a: string, b: string): number {
+  const pa = a.split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const pb = b.split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i++) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0) return diff > 0 ? 1 : -1;
+  }
+  return 0;
+}
 
 export type AppNotice = {
   id: string;
@@ -15,6 +34,8 @@ export type AppNotice = {
   signature: string;
   mood: LetterMood;
   stampKind: LetterStampKind;
+  minAppVersion?: string;
+  downloadUrl?: string;
 };
 
 const READ_STORAGE_KEY = "zhijian-read-notices-v1";
@@ -84,4 +105,96 @@ export function markNoticeRead(id: string): void {
   } catch {
     /* ignore */
   }
+}
+
+const VALID_STAMPS = new Set<LetterStampKind>([
+  "welcome",
+  "life",
+  "emotion",
+  "invitation",
+  "note",
+]);
+
+function mapRemoteNotice(row: Record<string, unknown>): AppNotice | null {
+  const id = typeof row.id === "string" ? row.id : "";
+  const title = typeof row.title === "string" ? row.title : "";
+  const bannerText = typeof row.banner_text === "string" ? row.banner_text : "";
+  const date = typeof row.notice_date === "string" ? row.notice_date : "";
+  if (!id || !title || !bannerText || !date) return null;
+  const paragraphs = Array.isArray(row.paragraphs)
+    ? row.paragraphs.filter((p): p is string => typeof p === "string" && p.trim().length > 0)
+    : [];
+  const rawStamp = typeof row.stamp_kind === "string" ? row.stamp_kind : "welcome";
+  const stampKind: LetterStampKind = VALID_STAMPS.has(rawStamp as LetterStampKind)
+    ? (rawStamp as LetterStampKind)
+    : "welcome";
+  return {
+    id,
+    tag: typeof row.tag === "string" && row.tag ? row.tag : "通知",
+    eyebrow: typeof row.eyebrow === "string" && row.eyebrow ? row.eyebrow : "来自知间",
+    bannerText,
+    title,
+    date,
+    paragraphs,
+    email: typeof row.email === "string" && row.email ? row.email : undefined,
+    emailOutro:
+      typeof row.email_outro === "string" && row.email_outro
+        ? row.email_outro
+        : undefined,
+    meta:
+      typeof row.meta === "string" && row.meta
+        ? row.meta
+        : "知间官方公告 · 持续更新",
+    signature:
+      typeof row.signature === "string" && row.signature
+        ? row.signature
+        : "你的狗猫",
+    mood: "自豪",
+    stampKind,
+    minAppVersion:
+      typeof row.min_app_version === "string" && row.min_app_version.trim()
+        ? row.min_app_version.trim()
+        : undefined,
+    downloadUrl:
+      typeof row.download_url === "string" && row.download_url.trim()
+        ? row.download_url.trim()
+        : undefined,
+  };
+}
+
+/**
+ * Fetches active server-driven notices from `public.app_notices` with instant
+ * fallback to bundled `appNotices` when offline or unconfigured.
+ */
+export function useAppNotices(): readonly AppNotice[] {
+  const query = useQuery({
+    queryKey: ["app-notices"],
+    staleTime: 10 * 60_000,
+    retry: 1,
+    placeholderData: appNotices,
+    queryFn: async (): Promise<readonly AppNotice[]> => {
+      if (!supabase) return appNotices;
+      const { data, error } = await supabase
+        .from("app_notices")
+        .select(
+          "id,tag,eyebrow,banner_text,title,notice_date,paragraphs,email,email_outro,meta,signature,mood,stamp_kind,min_app_version,download_url,priority",
+        )
+        .order("priority", { ascending: false })
+        .order("created_at", { ascending: false })
+        .limit(20);
+      if (error || !data || data.length === 0) return appNotices;
+      const mapped = data
+        .map((row) => mapRemoteNotice(row as Record<string, unknown>))
+        .filter((item): item is AppNotice => item !== null);
+      return mapped.length > 0 ? mapped : appNotices;
+    },
+  });
+  return query.data ?? appNotices;
+}
+
+export function isUpdateNoticeRequired(notice: AppNotice): boolean {
+  return (
+    !!notice.minAppVersion &&
+    compareSemver(APP_CLIENT_VERSION, notice.minAppVersion) < 0
+  );
 }
