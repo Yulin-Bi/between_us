@@ -127,6 +127,20 @@ it("keeps peer brief private by default and exposes approved brief only when pee
     brief: "我周日下午比较宽裕，希望一起看个展",
   });
 
+  // Single-RTT bundle RPC returns exact combined negotiation detail & shared peer brief
+  const bundleA = (
+    await db.query<{
+      r: {
+        n: { id: string; topic: string };
+        peerBrief: { peerName: string; shared: boolean; brief: string | null };
+        proposals: unknown[];
+      };
+    }>(`select public.get_negotiation_detail($1) as r`, [nid])
+  ).rows[0].r;
+  expect(bundleA.n.id).toBe(nid);
+  expect(bundleA.peerBrief.shared).toBe(true);
+  expect(bundleA.peerBrief.brief).toBe("我周日下午比较宽裕，希望一起看个展");
+
   // Direct table SELECT remains strictly caller-only
   const directRows = (
     await db.query<{ user_id: string }>(
@@ -138,6 +152,9 @@ it("keeps peer brief private by default and exposes approved brief only when pee
 
   // Outsider C is rejected with FORBIDDEN
   await as(C);
+  await expect(
+    db.query(`select public.get_negotiation_detail($1)`, [nid]),
+  ).rejects.toThrow("FORBIDDEN");
   await expect(
     db.query(`select public.get_peer_shared_brief($1)`, [nid]),
   ).rejects.toThrow("FORBIDDEN");

@@ -167,8 +167,14 @@ class DualDomainMemoryService:
             self._pg_engine = create_async_engine(
                 self._settings.database_url,
                 pool_pre_ping=True,
-                pool_size=5,
-                max_overflow=5,
+                pool_size=4,
+                max_overflow=4,
+                pool_recycle=1800,
+                connect_args={
+                    "server_settings": {
+                        "search_path": "openjiuwen,public,extensions",
+                    }
+                },
             )
             kv_store = DbBasedKVStore(self._pg_engine)
             db_store = DefaultDbStore(self._pg_engine)

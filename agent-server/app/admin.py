@@ -152,6 +152,7 @@ class AdminMonitorService:
                 _normalize_async_db_url(self._settings.database_url),
                 pool_size=3,
                 max_overflow=3,
+                pool_recycle=1800,
                 pool_pre_ping=True,
             )
         return self._engine

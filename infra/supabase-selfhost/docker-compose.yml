@@ -14,7 +14,17 @@ services:
       - -c
       - shared_buffers=256MB
       - -c
-      - work_mem=4MB
+      - effective_cache_size=1536MB
+      - -c
+      - work_mem=16MB
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - effective_io_concurrency=200
+      - -c
+      - autovacuum_vacuum_scale_factor=0.05
+      - -c
+      - autovacuum_analyze_scale_factor=0.02
     environment:
       POSTGRES_HOST: /var/run/postgresql
       PGPORT: 5432
@@ -150,14 +160,11 @@ services:
           "CMD",
           "curl",
           "-sSfL",
-          "--head",
           "-o",
           "/dev/null",
-          "-H",
-          "Authorization: Bearer ${ANON_KEY}",
-          "http://localhost:4000/api/tenants/realtime-dev/health",
+          "http://localhost:4000/healthcheck",
         ]
-      interval: 15s
+      interval: 60s
       timeout: 5s
       retries: 5
     logging:

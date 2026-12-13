@@ -517,94 +517,63 @@ export function Negotiation() {
         : false,
     queryFn: async () => {
       const db = requireClient();
-      const [n, c, p, cv, peerBriefRes] = await Promise.all([
-        db
-          .from("negotiations")
-          .select("id,relationship_id,created_by,topic,status,current_version")
-          .eq("id", id)
-          .single(),
-        db
-          .from("negotiation_contributions")
-          .select(
-            "private_draft,approved_at,revoked_at,consent_version,share_with_peer",
-          )
-          .eq("negotiation_id", id)
-          .eq("user_id", user!)
-          .maybeSingle(),
-        db
-          .from("proposals")
-          .select(
-            "id,version,title,description,rationale_public,tasks_json,status",
-          )
-          .eq("negotiation_id", id)
-          .order("version", { ascending: true }),
-        db
-          .from("contribution_versions")
-          .select("version,brief,created_at")
-          .eq("negotiation_id", id)
-          .eq("user_id", user!)
-          .order("version", { ascending: true }),
-        db.rpc("get_peer_shared_brief", { p_negotiation_id: id }),
-      ]);
-      if (n.error || c.error || p.error) throw Error("读取失败");
-      const parsedN = topicSchema.parse(n.data);
-      const allProposals = z.array(proposalSchema).parse(p.data);
-      const currentProposal =
-        allProposals.find((x) => x.version === parsedN.current_version) ??
-        allProposals[allProposals.length - 1];
-      const votes = allProposals.length
-        ? await db
-            .from("proposal_votes")
-            .select("proposal_id,user_id,decision")
-            .in(
-              "proposal_id",
-              allProposals.map((x) => x.id),
-            )
-        : { data: [], error: null };
-      if (votes.error) throw Error("投票读取失败");
-      const parsedPeerBrief = peerBriefRes.error
-        ? { peerName: "对方", hasSubmitted: false, shared: false, brief: null }
-        : z
+      const { data, error } = await db.rpc("get_negotiation_detail", {
+        p_negotiation_id: id,
+      });
+      if (error || !data) throw Error("读取失败");
+      const raw = z
+        .object({
+          n: topicSchema,
+          c: z
+            .object({
+              private_draft: z.string(),
+              approved_at: z.string().nullable(),
+              revoked_at: z.string().nullable(),
+              consent_version: z.number().nullable(),
+              share_with_peer: z.boolean().optional(),
+            })
+            .nullable(),
+          proposals: z.array(proposalSchema),
+          contributionVersions: z.array(
+            z.object({
+              version: z.number(),
+              brief: z.string(),
+              created_at: z.string(),
+            }),
+          ),
+          votes: z.array(
+            z.object({
+              proposal_id: z.uuid(),
+              user_id: z.uuid(),
+              decision: z.enum(["accept", "reject", "revise"]),
+            }),
+          ),
+          peerBrief: z
             .object({
               peerName: z.string().default("对方"),
               hasSubmitted: z.boolean().default(false),
               shared: z.boolean().default(false),
               brief: z.string().nullable().default(null),
             })
-            .parse(peerBriefRes.data ?? {});
+            .default({
+              peerName: "对方",
+              hasSubmitted: false,
+              shared: false,
+              brief: null,
+            }),
+        })
+        .parse(data);
+      const currentProposal =
+        raw.proposals.find((x) => x.version === raw.n.current_version) ??
+        raw.proposals[raw.proposals.length - 1];
       return {
-        n: parsedN,
-        c: z
-          .object({
-            private_draft: z.string(),
-            approved_at: z.string().nullable(),
-            revoked_at: z.string().nullable(),
-            consent_version: z.number().nullable(),
-            share_with_peer: z.boolean().optional(),
-          })
-          .nullable()
-          .parse(c.data),
-        peerBrief: parsedPeerBrief,
+        n: raw.n,
+        c: raw.c,
+        peerBrief: raw.peerBrief,
         p: currentProposal,
-        allProposals,
-        contributionVersions: z
-          .array(
-            z.object({
-              version: z.number(),
-              brief: z.string(),
-              created_at: z.string(),
-            }),
-          )
-          .parse(cv.data ?? []),
-        votes: z
-          .array(
-            z.object({
-              proposal_id: z.uuid(),
-              user_id: z.uuid(),
-              decision: z.enum(["accept", "reject", "revise"]),
-            }),
-          )
-          .parse(votes.data),
+        allProposals: raw.proposals,
+        contributionVersions: raw.contributionVersions,
+        votes: raw.votes,
       };
     },
   });

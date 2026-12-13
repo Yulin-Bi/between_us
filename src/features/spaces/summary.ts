@@ -1,6 +1,22 @@
 import { useQuery } from "@tanstack/react-query";
+import { z } from "zod";
 import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
+
+const spaceSummarySchema = z.object({
+  members: z.number().int().nonnegative().default(0),
+  open: z.number().int().nonnegative().default(0),
+  received: z.number().int().nonnegative().default(0),
+  upcoming: z
+    .array(z.object({ id: z.string(), title: z.string() }))
+    .default([]),
+  emotionCount: z.number().int().nonnegative().default(0),
+});
+
+/**
+ * 单次 RPC 聚合拉取空间概览（成员数、待完成约定、未回应小邀请、情绪记录数），
+ * 替代原先每张空间卡片 4 次并行 PostgREST 请求并移除对已退役表 shared_tasks 的扫描。
+ */
 export function useSpaceSummary(id: string) {
   const { user } = useApp();
   return useQuery({
@@ -9,63 +25,22 @@ export function useSpaceSummary(id: string) {
     staleTime: 60_000,
     refetchInterval: 60_000,
     queryFn: async () => {
-      const db = requireClient();
-      const [members, tasks, agreements, cards] = await Promise.all([
-        db
-          .from("relationship_members")
-          .select("user_id")
-          .eq("relationship_id", id),
-        db
-          .from("shared_tasks")
-          .select("id,title", { count: "exact" })
-          .eq("relationship_id", id)
-          .eq("status", "open")
-          .order("created_at", { ascending: false })
-          .limit(3),
-        db
-          .from("lightweight_agreements")
-          .select("id,title", { count: "exact" })
-          .eq("relationship_id", id)
-          .or("sender_done.eq.false,recipient_done.eq.false")
-          .order("created_at", { ascending: false })
-          .limit(3),
-        db
-          .from("relationship_wish_cards")
-          .select("id", { count: "exact", head: true })
-          .eq("relationship_id", id)
-          .eq("recipient_id", user!)
-          .eq("status", "sent")
-          .eq("kind", "invitation"),
-      ]);
-      if ([members, tasks, agreements, cards].some((result) => result.error))
-        throw Error("空间概览暂时不可用");
-      return {
-        members: members.data!.length,
-        open: (tasks.count ?? 0) + (agreements.count ?? 0),
-        received: cards.count ?? 0,
-        upcoming: [...tasks.data!, ...agreements.data!].slice(0, 3),
-      };
+      const { data, error } = await requireClient().rpc("get_space_summary", {
+        p_relationship: id,
+      });
+      if (error || !data) throw Error("空间概览暂时不可用");
+      return spaceSummarySchema.parse(data);
     },
   });
 }
+
 /**
- * 只给空间首页用的一条轻量计数：本人在这段关系里的情绪记录条数。
- * 列表页不查询它，避免每个空间卡片都多一次请求。
+ * 本人在该空间的情绪记录条数：直接复用 useSpaceSummary 缓存，零额外请求。
  */
 export function useEmotionCount(id: string) {
-  const { user } = useApp();
-  return useQuery({
-    queryKey: ["emotion-count", user, id],
-    enabled: !!user && !!id,
-    staleTime: 5 * 60_000,
-    queryFn: async () => {
-      const { count, error } = await requireClient()
-        .from("private_notes")
-        .select("id", { count: "exact", head: true })
-        .eq("relationship_id", id)
-        .eq("owner_id", user!);
-      if (error) throw Error("情绪记录数量暂时不可用");
-      return count ?? 0;
-    },
-  });
+  const summary = useSpaceSummary(id);
+  return {
+    ...summary,
+    data: summary.data?.emotionCount,
+  };
 }

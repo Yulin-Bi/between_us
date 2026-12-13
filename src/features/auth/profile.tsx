@@ -16,6 +16,8 @@ import {
   type AvatarCategoryId,
 } from "./avatar-catalog";
 import {
+  NICKNAME_MAX,
+  nicknameCharCount,
   profileSchema as schema,
   fallbackProfile as fallback,
   readProfile,
@@ -135,7 +137,7 @@ export function ProfileEditor() {
           if (saving.current || disabled) return;
           const parsed = schema.safeParse(editable);
           if (!parsed.success) {
-            setMessage("昵称需为 1–24 个字符，请检查后保存。");
+            setMessage(`昵称需为 1–${NICKNAME_MAX} 个字，请检查后保存。`);
             return;
           }
           saving.current = true;
@@ -144,6 +146,22 @@ export function ProfileEditor() {
           const next = parsed.data;
           try {
             const client = requireClient();
+            const check = await client.rpc("check_nickname_available", {
+              p_nickname: next.nickname,
+            });
+            if (!check.error && check.data && check.data.available === false) {
+              const reason = String(check.data.reason ?? "");
+              setMessage(
+                reason === "TAKEN"
+                  ? "这个昵称已经被别人用啦，换一个试试吧。"
+                  : reason === "RESERVED"
+                    ? "这个昵称为系统保留名称，请换一个。"
+                    : reason === "TOO_LONG"
+                      ? `昵称最多 ${NICKNAME_MAX} 个字，请精简后再保存。`
+                      : "请填写有效的昵称。",
+              );
+              return;
+            }
             const { error } = await client.auth.updateUser({
               data: { zhijian_profile: next },
             });
@@ -190,14 +208,14 @@ export function ProfileEditor() {
           <div className="d1-profile-field-head">
             <label htmlFor="d1-profile-nickname">昵称</label>
             <span className="d1-profile-count">
-              {editable.nickname.length}/24
+              {nicknameCharCount(editable.nickname)}/{NICKNAME_MAX}
             </span>
           </div>
           <input
             id="d1-profile-nickname"
             aria-label="昵称"
             required
-            maxLength={24}
+            maxLength={NICKNAME_MAX}
             value={editable.nickname}
             disabled={disabled}
             onChange={(e) =>
