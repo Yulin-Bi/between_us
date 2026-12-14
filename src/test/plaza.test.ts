@@ -1,6 +1,7 @@
 import { PGlite } from "@electric-sql/pglite";
 import { readFileSync, readdirSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { BOTTLE_MOODS } from "../features/plaza/data";
 
 const A = "10000000-0000-0000-0000-000000000011";
 const B = "10000000-0000-0000-0000-000000000012";
@@ -128,7 +129,7 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
     try {
       await new Promise((resolve) => setTimeout(resolve, 15));
       await db.exec("create temporary table started as select clock_timestamp() as mark");
-      await asUser(A, "select public.drift_throw_bottle('开心','时间测试')");
+      await asUser(A, "select public.drift_throw_bottle('肯定','时间测试')");
       await asUser(B, "select public.drift_pick_bottle()");
       await db.exec("reset role");
       expect((await db.query(`select created_at >= mark as thrown, picked_at >= mark as picked,
@@ -145,10 +146,10 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
       await asUser<{ r: { id: string; mood: string } }>(
         A,
         "select public.drift_throw_bottle($1, $2) as r",
-        ["有点累", "连续加班三天，想早点睡"],
+        ["疲倦", "连续加班三天，想早点睡"],
       )
     ).rows[0].r;
-    expect(thrown.mood).toBe("有点累");
+    expect(thrown.mood).toBe("疲倦");
 
     // A cannot pick own bottle -> SEA_EMPTY
     await expect(
@@ -242,7 +243,7 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
 
     // During cooldown B cannot throw or pick
     await expect(
-      asUser(B, "select public.drift_throw_bottle($1, $2)", ["难过", "冷静期内扔瓶"]),
+      asUser(B, "select public.drift_throw_bottle($1, $2)", ["哭泣", "冷静期内扔瓶"]),
     ).rejects.toThrow("COOLDOWN_ACTIVE");
 
     // Lift B's cooldown and verify drift_report_bottle removes abusive bottle without penalty
@@ -615,5 +616,40 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
     await db.exec("reset role");
     await db.query("delete from auth.users where id=$1", [liker]);
     expect((await activity()).post.likes).toBe(0);
+  });
+
+  it("仅支持 15 种全新蜡笔心情贴图，不再接收旧心情值", async () => {
+    expect(BOTTLE_MOODS).toHaveLength(15);
+
+    await db.exec("reset role; begin");
+    try {
+      const tester = (await db.query<{ id: string }>(
+        "insert into auth.users(id) values(gen_random_uuid()) returning id",
+      )).rows[0].id;
+      const thrown = (
+        await asUser<{ r: { mood: string } }>(
+          tester,
+          "select public.drift_throw_bottle($1, $2) as r",
+          ["CPU烧了", "写完最后一行代码"],
+        )
+      ).rows[0].r;
+      expect(thrown.mood).toBe("CPU烧了");
+
+      await db.exec("reset role");
+      for (const mood of BOTTLE_MOODS) {
+        await db.query(
+          "insert into public.drift_bottles(sender_id,sender_alias,mood,body,status) values($1,'测试旅人',$2,'新表情验收','floating')",
+          [tester, mood],
+        );
+      }
+      await expect(
+        db.query(
+          "insert into public.drift_bottles(sender_id,sender_alias,mood,body,status) values($1,'测试旅人','开心','旧表情应被拒绝','floating')",
+          [tester],
+        ),
+      ).rejects.toThrow();
+    } finally {
+      await db.exec("rollback; reset role");
+    }
   });
 });

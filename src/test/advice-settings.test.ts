@@ -120,7 +120,7 @@ it("默认开启：无记录 + 新情绪 → 进入待分析；无情绪 → 不
   await resetBaseline();
   expect(await pending()).toEqual([]);
   await superuser(
-    `insert into public.private_notes(relationship_id,owner_id,content,mood) values('${rid}','${A}','最近有点累','疲惫');`,
+    `insert into public.private_notes(relationship_id,owner_id,content,mood) values('${rid}','${A}','最近有点累','疲倦');`,
   );
   expect(await pending()).toEqual([
     { relationship_id: rid, source_user_id: A },
@@ -130,7 +130,7 @@ it("默认开启：无记录 + 新情绪 → 进入待分析；无情绪 → 不
 it("明确关闭后不再进入待分析", async () => {
   await resetBaseline();
   await superuser(
-    `insert into public.private_notes(relationship_id,owner_id,content,mood) values('${rid}','${A}','最近有点累','疲惫');`,
+    `insert into public.private_notes(relationship_id,owner_id,content,mood) values('${rid}','${A}','最近有点累','疲倦');`,
   );
   await saveSettings(A, [{ relationshipId: rid, enabled: false }]);
   expect(await pending()).toEqual([]);
@@ -139,7 +139,7 @@ it("明确关闭后不再进入待分析", async () => {
 it("24 小时内已分析 → 不进入（每天最多一次）", async () => {
   await resetBaseline();
   await superuser(
-    `insert into public.private_notes(relationship_id,owner_id,content,mood) values('${rid}','${A}','最近有点累','疲惫');`,
+    `insert into public.private_notes(relationship_id,owner_id,content,mood) values('${rid}','${A}','最近有点累','疲倦');`,
   );
   await saveSettings(A, [{ relationshipId: rid, enabled: true }]);
   await superuser(
@@ -271,7 +271,7 @@ it("发布核验：成员、开关、来源全部有效才写入", async () => {
   await resetBaseline();
   await superuser(`delete from public.relationship_advice;`);
   await superuser(
-    `insert into public.private_notes(relationship_id,owner_id,content,mood) values('${rid}','${A}','最近有点累','疲惫');`,
+    `insert into public.private_notes(relationship_id,owner_id,content,mood) values('${rid}','${A}','最近有点累','疲倦');`,
   );
   expect(await publish(A, rid, B)).toBe(true);
   expect(await adviceCount()).toBe("1");
@@ -288,7 +288,7 @@ it("发布核验：关闭/来源删除/成员退出时拒绝且不写入", async
   expect(await publish(A, rid, B)).toBe(false);
   // 有记录，但来源方已退出空间
   await superuser(
-    `insert into public.private_notes(relationship_id,owner_id,content,mood) values('${rid}','${A}','最近有点累','疲惫');
+    `insert into public.private_notes(relationship_id,owner_id,content,mood) values('${rid}','${A}','最近有点累','疲倦');
      delete from public.relationship_members where relationship_id='${rid}' and user_id='${A}';`,
   );
   expect(await publish(A, rid, B)).toBe(false);

@@ -132,13 +132,13 @@ test("个人备忘创建、筛选、勾选完成与 20 条分页", async ({ page
   await expect(page.locator(".d1-memo-card")).toHaveCount(25);
 });
 
-test("情绪海弹窗选 13 种表情、记录保存与跨空间隔离", async ({ page }) => {
+test("情绪海弹窗选 15 种表情、记录保存与跨空间隔离", async ({ page }) => {
   await page.goto("/spaces/garden/emotions");
   await page.getByRole("button", { name: /选择 Mango 表情/ }).click();
   const moodDialog = page.getByRole("dialog", { name: "选择此刻的心情" });
   await expect(moodDialog).toBeVisible();
-  await expect(moodDialog.locator(".d1-mood-modal-grid button")).toHaveCount(13);
-  await moodDialog.getByRole("button", { name: "惊喜", exact: true }).click();
+  await expect(moodDialog.locator(".d1-mood-modal-grid button")).toHaveCount(15);
+  await moodDialog.getByRole("button", { name: "CPU烧了", exact: true }).click();
   await expect(moodDialog).not.toBeVisible();
 
   await page.getByLabel("此刻的想法").fill("今天遇到了很棒的晚霞");

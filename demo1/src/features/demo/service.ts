@@ -27,7 +27,7 @@ const promoSeed: Data = {
       relationship_id: "garden",
       content:
         "你记得我不吃香菜，点外卖的时候会帮我备注。这种小事让人很安心。",
-      mood: "开心",
+      mood: "肯定",
       created_at: "2026-11-01T12:40:00+08:00",
     },
     {
@@ -49,7 +49,7 @@ const promoSeed: Data = {
       id: "demo-note-5",
       relationship_id: "garden",
       content: "连着加了三天班，回家只想躺着。明天想早点睡。",
-      mood: "有点累",
+      mood: "疲倦",
       created_at: "2026-10-24T23:20:00+08:00",
     },
     {
@@ -64,7 +64,7 @@ const promoSeed: Data = {
       id: "demo-note-7",
       relationship_id: "home",
       content: "搬进来第一周，厨房还空着，但已经开始想象一起做饭的样子。",
-      mood: "开心",
+      mood: "肯定",
       created_at: "2026-10-18T19:40:00+08:00",
     },
   ],

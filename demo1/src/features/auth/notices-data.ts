@@ -40,7 +40,7 @@ export const appNotices: readonly AppNotice[] = [
     emailOutro: "如果你有功能反馈或想法，欢迎写信给",
     meta: "知间官方公告 · 持续更新",
     signature: "你的狗猫",
-    mood: "开心",
+    mood: "自豪",
     stampKind: "welcome",
   },
   {

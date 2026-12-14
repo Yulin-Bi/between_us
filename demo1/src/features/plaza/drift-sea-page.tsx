@@ -8,7 +8,6 @@ import {
   BOTTLE_MOODS,
   formatRelativeTime,
   formatRemainingDuration,
-  normalizeBottleMood,
   WARM_SEALS,
   type BottleMood,
   type WarmSeal,
@@ -281,10 +280,7 @@ export function DriftSeaPage() {
               </time>
             </div>
             <span className="d1-drift-mood-stamp" aria-hidden="true">
-              <MoodSticker
-                mood={normalizeBottleMood(state.activeBottle.mood)}
-                decorative
-              />
+              <MoodSticker mood={state.activeBottle.mood} decorative />
             </span>
           </div>
 
@@ -397,7 +393,7 @@ export function DriftSeaPage() {
                   <div className="d1-drift-log-main">
                     <p className="d1-drift-log-body">{b.body}</p>
                     <span className="d1-drift-mood-stamp is-sm" aria-hidden="true">
-                      <MoodSticker mood={normalizeBottleMood(b.mood)} decorative />
+                      <MoodSticker mood={b.mood} decorative />
                     </span>
                   </div>
                   {(b.replyBody || b.replySeal) && (
@@ -432,7 +428,7 @@ export function DriftSeaPage() {
                 <div className="d1-drift-log-main">
                   <p className="d1-drift-log-body">{b.body}</p>
                   <span className="d1-drift-mood-stamp is-sm" aria-hidden="true">
-                    <MoodSticker mood={normalizeBottleMood(b.mood)} decorative />
+                    <MoodSticker mood={b.mood} decorative />
                   </span>
                 </div>
                 {b.echoReply ? (

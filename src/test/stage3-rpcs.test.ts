@@ -56,7 +56,7 @@ it("get_space_summary returns accurate single-RTT counts and enforces membership
   // A writes 2 private notes & sends 1 invitation card to B
   await as(A);
   await db.query(
-    `insert into public.private_notes(relationship_id, owner_id, content, mood) values ($1, $2, '记录一', '平静'), ($1, $2, '记录二', '开心')`,
+    `insert into public.private_notes(relationship_id, owner_id, content, mood) values ($1, $2, '记录一', '平静'), ($1, $2, '记录二', '肯定')`,
     [rel, A],
   );
   await db.query(

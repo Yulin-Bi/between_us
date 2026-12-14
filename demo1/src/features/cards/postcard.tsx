@@ -63,7 +63,7 @@ export function Postcard({
   date?: string;
   preview?: boolean;
   signer?: string;
-  mood?: "开心" | "平静" | "期待" | "想念";
+  mood?: "肯定" | "平静" | "期待" | "想念";
 }) {
   const invite = template !== "words";
   const meta = invite
@@ -138,7 +138,7 @@ export function Postcard({
           )}
         </div>
         <span className="d1-heart-stamp" aria-hidden="true">
-          <MoodSticker mood={mood ?? (invite ? "期待" : "开心")} decorative />
+          <MoodSticker mood={mood ?? (invite ? "期待" : "肯定")} decorative />
         </span>
       </div>
     </article>

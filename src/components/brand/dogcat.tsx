@@ -3,18 +3,20 @@ import type { Space } from "../../lib/domain";
 const root = "/assets/dogcat/";
 export const moods = {
   平静: "calm",
-  开心: "happy",
-  兴奋: "excited",
+  肯定: "approve",
   期待: "expectant",
-  有点累: "tired",
-  难过: "sad",
-  想念: "missing",
-  纠结: "confused",
-  生气: "angry",
-  委屈: "hurt",
-  害羞: "shy",
   自豪: "proud",
-  惊喜: "surprised",
+  耍帅: "cool",
+  想念: "missing",
+  嘲笑: "tease",
+  假笑: "awkward",
+  做错事: "guilty",
+  纠结: "confused",
+  疲倦: "tired",
+  CPU烧了: "overloaded",
+  哭泣: "crying",
+  生气: "angry",
+  愤怒: "furious",
 } as const;
 
 export function MoodSticker({
@@ -25,11 +27,10 @@ export function MoodSticker({
   decorative?: boolean;
 }) {
   const name = moods[mood as keyof typeof moods];
-  // Older or custom mood values remain readable rather than being relabelled.
   return name ? (
     <img
       className="mood-sticker"
-      src={`${root}demo1-doodle/mood-${name}.webp`}
+      src={`${root}crayon-moods/mood-${name}.webp`}
       alt={decorative ? "" : mood}
       title={mood}
       width={80}

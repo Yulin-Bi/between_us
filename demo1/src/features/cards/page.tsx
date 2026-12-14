@@ -511,7 +511,7 @@ export function Cards() {
                         </div>
                         <span className="d1-heart-stamp" aria-hidden="true">
                           <MoodSticker
-                            mood={isMsg ? "开心" : "期待"}
+                            mood={isMsg ? "肯定" : "期待"}
                             decorative
                           />
                         </span>
@@ -651,7 +651,7 @@ export function Cards() {
                       )}
                     </time>
                     <span className="d1-heart-stamp" aria-hidden="true">
-                      <MoodSticker mood={isMsg ? "开心" : "期待"} decorative />
+                      <MoodSticker mood={isMsg ? "肯定" : "期待"} decorative />
                     </span>
                   </footer>
                 </div>
@@ -934,7 +934,7 @@ export function CardComposer() {
   const [content, setContent] = useState("");
   const [when, setWhen] = useState("");
   const [where, setWhere] = useState("");
-  const [seal, setSeal] = useState<"平静" | "开心" | "期待" | "想念">(
+  const [seal, setSeal] = useState<"平静" | "肯定" | "期待" | "想念">(
     invite ? "期待" : "平静",
   );
   const [sealOpen, setSealOpen] = useState(false);
@@ -1168,7 +1168,7 @@ export function CardComposer() {
                 role="listbox"
                 aria-label="邮戳心情"
               >
-                {(["平静", "开心", "期待", "想念"] as const).map((m) => (
+                {(["平静", "肯定", "期待", "想念"] as const).map((m) => (
                   <button
                     key={m}
                     type="button"

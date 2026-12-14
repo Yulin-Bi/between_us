@@ -352,7 +352,7 @@ describe("073 deletion, archive restore, and pgvector hygiene", () => {
       "select public.set_memory_consent('source_memory', true, null, array['private_notes','personal_items'], now() - interval '1 year')",
     );
     await db.query(
-      "insert into public.private_notes(relationship_id,mood,content) values ($1,'tired','queued-note')",
+      "insert into public.private_notes(relationship_id,mood,content) values ($1,'疲倦','queued-note')",
       [rid],
     );
     await root();
@@ -421,7 +421,7 @@ describe("073 deletion, archive restore, and pgvector hygiene", () => {
     const mangoRid = comp.rows[0].rid;
     // Insert a distressing emotion note so uid qualifies for Mango care
     await db.query(
-      "insert into public.private_notes(relationship_id, mood, content) values($1, '有点累', '这周连续加班熬夜感觉有点撑不住了，想休息一下')",
+      "insert into public.private_notes(relationship_id, mood, content) values($1, '疲倦', '这周连续加班熬夜感觉有点撑不住了，想休息一下')",
       [mangoRid],
     );
 
@@ -475,7 +475,7 @@ describe("073 deletion, archive restore, and pgvector hygiene", () => {
     await db.query("update public.relationship_wish_cards set created_at=now()-interval '96 hours' where id=$1", [sentMessage]);
     await db.query(`update private.user_worker_state set last_mango_evaluated_at=now()-interval '4 days' where user_id=$1`, [uid]);
     await asUser(uid);
-    await db.query("insert into public.private_notes(relationship_id,mood,content) values($1,'tired','一条新的关怀候选数据')", [mangoRid]);
+    await db.query("insert into public.private_notes(relationship_id,mood,content) values($1,'疲倦','一条新的关怀候选数据')", [mangoRid]);
     await root();
     const sentInv = await send(await mangoCandidate(), "invitation");
     // Backdate invitation > 72h: because it's still an unanswered 'invitation', user stays blocked

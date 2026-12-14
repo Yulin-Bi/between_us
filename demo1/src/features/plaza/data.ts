@@ -4,16 +4,6 @@ export type BottleMood = keyof typeof moods;
 
 export const BOTTLE_MOODS: BottleMood[] = Object.keys(moods) as BottleMood[];
 
-const LEGACY_BOTTLE_MOOD_MAP: Record<string, BottleMood> = {
-  疲惫: "有点累",
-  迷茫: "纠结",
-};
-
-export function normalizeBottleMood(raw: string): BottleMood {
-  if (raw in moods) return raw as BottleMood;
-  return LEGACY_BOTTLE_MOOD_MAP[raw] ?? "平静";
-}
-
 export type WarmSeal = "拍拍肩" | "抱抱你" | "送片星光";
 
 export const WARM_SEALS: { id: WarmSeal; label: string; hint: string }[] = [
@@ -238,7 +228,7 @@ export function buildInitialPlazaState(now = Date.now()): PlazaStorage {
     seaPool: [
       {
         id: "bottle-sea-1",
-        mood: "有点累",
+        mood: "疲倦",
         body: "连续加班了四天，刚才在地铁玻璃里看见自己的脸，忽然很想找个没人的海边发呆一下午。其实也没有发生什么大事，就是好想被轻轻拍拍肩膀说一句“已经很棒了”。",
         createdAt: h(2),
         status: "floating",
@@ -262,7 +252,7 @@ export function buildInitialPlazaState(now = Date.now()): PlazaStorage {
       },
       {
         id: "bottle-sea-4",
-        mood: "开心",
+        mood: "肯定",
         body: "今天鼓起勇气和暗恋很久的人约了周末去看展，居然立刻答应了！不敢在朋友圈发，偷偷装进瓶子里分享给捞到它的陌生人，分你一半好运气。",
         createdAt: h(4),
         status: "floating",

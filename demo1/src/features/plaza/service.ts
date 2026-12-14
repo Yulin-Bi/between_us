@@ -436,7 +436,7 @@ export function usePlaza() {
     commit((prev, ts) => {
       const baseBottle: DriftBottle = prev.activeBottle ?? {
         id: `expired-demo-${ts}`,
-        mood: "有点累",
+        mood: "疲倦",
         body: "（演示用）这是一只未在 24 小时内得到回应的匿名漂流瓶。",
         createdAt: ts - ONE_DAY_MS - 3600000,
         pickedAt: ts - ONE_DAY_MS - 60000,

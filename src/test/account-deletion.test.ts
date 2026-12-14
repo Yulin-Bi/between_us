@@ -100,7 +100,7 @@ afterAll(async () => {
 
 it("宽限期内完全静默（不分析、不推送、不建回顾任务），撤回即恢复", async () => {
   await superuser(
-    `insert into public.private_notes(relationship_id,owner_id,content,mood) values('${rid}','${A}','有点累','疲惫');`,
+    `insert into public.private_notes(relationship_id,owner_id,content,mood) values('${rid}','${A}','有点累','疲倦');`,
   );
   expect(await pending()).toContainEqual({
     relationship_id: rid,
@@ -160,7 +160,7 @@ it("到期执行：删除本人全部数据，他人数据分毫不动", async (
     delete from public.private_notes where owner_id='${B}';
     insert into public.profiles(id,display_name) values('${A}','A同学'),('${B}','B同学')
       on conflict (id) do update set display_name=excluded.display_name;
-    insert into public.private_notes(relationship_id,owner_id,content,mood) values('${rid}','${A}','A的私人情绪','疲惫');
+    insert into public.private_notes(relationship_id,owner_id,content,mood) values('${rid}','${A}','A的私人情绪','疲倦');
     insert into public.private_notes(relationship_id,owner_id,content,mood) values('${rid}','${B}','B的私人情绪','平静');
     insert into public.relationship_advice_settings(relationship_id,owner_id,enabled) values('${rid}','${A}',true),('${rid}','${B}',true);
     insert into public.relationship_advice(relationship_id,source_user_id,target_user_id,title,advice)

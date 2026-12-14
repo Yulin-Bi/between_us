@@ -410,6 +410,7 @@
   font: inherit;
   font-size: 12px;
   font-weight: 540;
+  white-space: nowrap;
   cursor: pointer;
   transition: transform 110ms ease-out, background 150ms ease, border-color 150ms ease, color 150ms ease;
 }
