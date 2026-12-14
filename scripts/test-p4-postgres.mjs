@@ -207,6 +207,42 @@ try {
     assert.equal(new Set([...first.slice(0, 20), ...next].map((row) => row.id)).size, 41);
     console.log("Native calendar JSON bytes", Buffer.byteLength(JSON.stringify([mine, first])));
   });
+  await test("a picker requesting deletion while waiting for their state row cannot draw", async () => {
+    const picker = randomUUID(), sender = randomUUID(), bottle = randomUUID();
+    await sql(`insert into auth.users(id) values (${lit(picker)}),(${lit(sender)});
+      insert into public.drift_user_state(user_id) values (${lit(picker)});
+      insert into public.drift_bottles(id,sender_id,sender_alias,mood,body)
+      values (${lit(bottle)},${lit(sender)},'海边旅人','平静','测试');`);
+    const held = await hold(`select 1 from public.drift_user_state
+      where user_id=${lit(picker)} for update`);
+    const result = sql(user(picker, "select public.drift_pick_bottle()"), "p4-drift-waiter")
+      .then((value) => ({ value }), (error) => ({ error }));
+    try {
+      await waiting("p4-drift-waiter");
+      await sql(user(picker, "select public.request_account_deletion()"));
+    } finally {
+      await release(held);
+    }
+    const draw = await result;
+    assert.match(String(draw.error), /ACCOUNT_DELETING/);
+    assert.equal(await scalar(`select to_jsonb(status) from public.drift_bottles
+      where id=${lit(bottle)}`), "floating");
+    await sql(user(picker, "select public.withdraw_account_deletion()"));
+  });
+  await test("two concurrent draws skip locked bottles and select distinct IDs", async () => {
+    const a = randomUUID(), b = randomUUID(), sender = randomUUID();
+    await sql(`insert into auth.users(id) values (${lit(a)}),(${lit(b)}),(${lit(sender)});
+      insert into public.drift_bottles(sender_id,sender_alias,mood,body)
+      select ${lit(sender)},'海边旅人','平静','测试' from generate_series(1,2);`);
+    const held = await hold(actor(a) + "select public.drift_pick_bottle()");
+    try {
+      await sql(user(b, "set local lock_timeout='2s';select public.drift_pick_bottle()"));
+    } finally {
+      await release(held);
+    }
+    assert.deepEqual(await scalar(`select jsonb_build_array(count(distinct id),count(distinct picker_id))
+      from public.drift_bottles where status='pending' and picker_id in (${lit(a)},${lit(b)})`), [2, 2]);
+  });
   await test("a third distinct report counts the second report committed while waiting", async () => {
     const { a, b } = await fixture();
     const c = randomUUID(), d = randomUUID(), post = randomUUID();

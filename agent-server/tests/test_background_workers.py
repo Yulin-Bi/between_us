@@ -605,6 +605,52 @@ async def test_worker_does_not_dispatch_invalid_inputs() -> None:
 
 
 @pytest.mark.asyncio
+async def test_extraction_continues_past_obsolete_pages_before_the_next_scheduler_tick() -> None:
+    claims = [{"skipped": 32}] * 4 + [{"id": "event", "token": "lease"}, None]
+    calls = []
+
+    class Backlog:
+        async def rpc_as_admin(self, name, params):
+            calls.append(name)
+            if name == "claim_extraction_job":
+                return claims.pop(0)
+            assert params["p_event"] == "event" and params["p_token"] == "lease"
+            if name == "extraction_job_context":
+                return {"scope": "shared", "job_kind": "extract", "root_id": "card",
+                        "records": [{"source_id": "card", "content": "synthetic"}]}
+            assert name == "finish_extraction_job" and params["p_plan"]["type"] == "shared_fact"
+            return True
+
+    settings = Settings(_env_file=None)
+    worker = BackgroundWorkerOrchestrator(
+        settings, Backlog(), DualDomainMemoryService(settings), None, None, None, None
+    )
+    await worker._drain("extract")
+    assert not claims
+    assert calls == ["claim_extraction_job"] * 5 + [
+        "extraction_job_context", "finish_extraction_job", "claim_extraction_job"
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tail", [None, {"skipped": 0}, {"skipped": False}, {"skipped": "1"}])
+async def test_extraction_tail_yields_without_reporting_a_completed_job(tail) -> None:
+    claims = [{"skipped": 32}, tail]
+
+    class Tail:
+        async def rpc_as_admin(self, name, params):
+            assert name == "claim_extraction_job"
+            return claims.pop(0)
+
+    settings = Settings(_env_file=None)
+    worker = BackgroundWorkerOrchestrator(
+        settings, Tail(), DualDomainMemoryService(settings), None, None, None, None
+    )
+    result = await worker.run_memory_cycle(part="extract")
+    assert not claims and result["shared_jobs_done"] == 0 and result["shared_batches_skipped"] == 1
+
+
+@pytest.mark.asyncio
 async def test_cross_source_budget_continues_past_failed_page_and_short_tail() -> None:
     pages = [list(range(15)), [15], [16]]
     committed = []

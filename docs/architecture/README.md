@@ -1,6 +1,6 @@
 # 知间 · 系统架构
 
-2026-12-15 核对，数据库迁移到 129。本文描述正式 Web、Android 客户端与香港后端。部署和恢复步骤见[运维手册](../operations/DEPLOYMENT_AND_OPS.md)。
+2026-12-15 核对，数据库迁移到 132。本文描述正式 Web、Android 客户端与香港后端。部署和恢复步骤见[运维手册](../operations/DEPLOYMENT_AND_OPS.md)。
 
 ## 总体拓扑
 
@@ -95,7 +95,7 @@ between_project_tokyo/
 
 ## 数据库结构与迁移
 
-截至迁移 129，正式库的 `public` 有 33 张业务实体表，`private` 有 39 张，合计 72 张。统计不含视图、认证表、框架独立 schema。此时[迁移目录](../../supabase/migrations)有 125 个 SQL 文件，129 是最新编号。升级时按目标环境的已应用记录和文件名排序核对，不能按文件数量推算版本。
+截至迁移 132，正式库的 `public` 有 33 张业务实体表，`private` 有 40 张，合计 73 张。新增的 `private.memory_outbox_sweep` 只记录一轮扫描的下一位置和终点，最多一行。统计不含视图、认证表、框架独立 schema。此时[迁移目录](../../supabase/migrations)有 128 个 SQL 文件，132 是最新编号。升级时按目标环境的已应用记录和文件名排序核对，不能按文件数量推算版本。
 
 | 迁移 | 现行行为与验证重点 |
 | --- | --- |
@@ -111,6 +111,9 @@ between_project_tokyo/
 | [12 月 15 日头像](../../supabase/migrations/202612150126_past_limited_avatars.sql) | 个人资料记录已解锁的限定头像，显示名最多 24 个字符。与前一天的 126 文件不同，已发放的授权无需重跑。 |
 | [128](../../supabase/migrations/202612150128_space_card_reads.sql) | `space_directory` 合并空间与徽标，`space_member_profiles` 合并成员和资料。心意卡 `wish_card_page` 首屏在同一快照返回列表和待回应数，按时间及 ID 继续翻页。保留旧客户端接口。 |
 | [129](../../supabase/migrations/202612150129_calendar_reads.sql) | 生活日历按北京时间汇总月标记，选中日每页展示 20 条。备忘、情绪、心意卡与建议使用 `calendar_active_days`。生活日历优先采用待办截止日，备忘筛选同时标记创建日和截止日。 |
+| [130](../../supabase/migrations/202612150130_drift_pick.sql) | 捞漂流瓶只对编号做随机排序，注销名单按次读取，保留跳过已锁行与每日限制。取得个人状态锁后再次检查注销申请。 |
+| [131](../../supabase/migrations/202612150131_personal_edit_work.sql) | 编辑有效个人事项且遗忘版本未变时，跳过无关的共享提取。无直接依赖时略过空的递归遍历，仍保留互斥、已引用内容失效及画像更新。 |
+| [132](../../supabase/migrations/202612150132_memory_queue_work.sql) | 后台按创建时间和编号分批复核共享任务，每页最多 32 条。领取与过期租约回收各自设限。跨批释放锁，逐次重新检查来源和授权。 |
 
 ## 后台任务与大模型调用
 

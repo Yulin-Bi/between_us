@@ -199,6 +199,7 @@ class BackgroundWorkerOrchestrator:
             "deletions_due": 0,
             "deletions_done": 0,
             "shared_jobs_done": 0,
+            "shared_batches_skipped": 0,
             "vector_synced": 0,
             "vector_unchanged": 0,
             "vector_pruned": 0,
@@ -266,6 +267,13 @@ class BackgroundWorkerOrchestrator:
             for _ in range(3):
                 try:
                     claimed = await self._supabase.rpc_as_admin("claim_extraction_job", {})
+                    # An obsolete page was retired in its own transaction. Let the
+                    # next call take a new lock and recheck the next source.
+                    if isinstance(claimed, dict) and set(claimed) == {"skipped"}:
+                        if type(claimed["skipped"]) is int and claimed["skipped"] > 0:
+                            stats["shared_batches_skipped"] += 1
+                            continue
+                        break
                     if not isinstance(claimed, dict) or not claimed.get("id"):
                         break
                     params = {"p_event": claimed["id"], "p_token": claimed["token"]}
@@ -886,7 +894,8 @@ class BackgroundWorkerOrchestrator:
                 result = await self._lane(name)
             full = (
                 (name == "vectors" and result.get("claimed", 0) == 32)
-                or (name == "extract" and result.get("shared_jobs_done", 0) == 3)
+                or (name == "extract" and
+                    result.get("shared_jobs_done", 0) + result.get("shared_batches_skipped", 0) == 3)
                 or (name == "deletion" and result.get("deleted", 0) == 5)
                 or (name == "cross_source"
                     and (result.get("batches_completed", 0) or result.get("batches_deferred", 0))
