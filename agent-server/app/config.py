@@ -53,6 +53,7 @@ class Settings(BaseSettings):
 
     # Background autonomous workers (memory consolidation + pgvector sync + recap + advice + Mango care)
     enable_background_workers: bool = True
+    memory_wake_enabled: bool = True
     worker_interval_minutes: int = 60
     worker_admin_secret: str = ""
 

@@ -33,7 +33,8 @@ beforeAll(async () => {
     await db.exec(sql(file));
     if (
       file === "202612150132_memory_queue_work.sql" ||
-      file === "202612150134_memory_worker_due.sql"
+      file === "202612150134_memory_worker_due.sql" ||
+      file === "202612150135_memory_wake.sql"
     )
       await db.exec(sql(file));
   }
@@ -86,8 +87,70 @@ async function card() {
   return id;
 }
 
+it("coalesces committed shared inserts without sending source details", async () => {
+  await db.exec("rollback");
+  const notices: string[] = [];
+  const stop = await db.listen("zhijian_memory_work", (payload) => {
+    notices.push(payload);
+  });
+  try {
+    await db.exec("begin");
+    await stale(1, 3);
+    await db.exec("rollback");
+    expect(notices).toEqual([]);
+    await db.exec("begin");
+    await stale(1, 3);
+    await stale(4, 5);
+    expect(notices).toEqual([]);
+    // Leave the test database clean after the real COMMIT.
+    await db.exec(
+      "delete from private.memory_outbox where generation_key in ('1','2','3','4','5'); commit",
+    );
+    await db.exec("select 1");
+    expect(notices).toEqual([""]);
+  } finally {
+    await stop();
+    await db.exec("begin");
+  }
+});
+
+it("wakes on a new vector and a replacement ticket but not a lease", async () => {
+  await db.exec("rollback");
+  const notices: string[] = [];
+  const stop = await db.listen("zhijian_memory_work", (payload) => {
+    notices.push(payload);
+  });
+  const id = crypto.randomUUID();
+  try {
+    await db.query(
+      `insert into private.memory_units(id,scope_type,owner_id,memory_type,content,confirmation_state,authorization_snapshot)
+       values ($1,'personal',$2,'goal','synthetic','confirmed','{}')`,
+      [id, owner],
+    );
+    expect(notices).toEqual([""]);
+    await value("public.claim_vector_changes(null,1)");
+    expect(notices).toEqual([""]);
+    await db.query(
+      `update private.vector_changes set available_at=clock_timestamp(),
+       ticket=gen_random_uuid() where memory_id=$1`,
+      [id],
+    );
+    expect(notices).toEqual(["", ""]);
+  } finally {
+    await stop();
+    await db.query("delete from private.memory_units where id=$1", [id]);
+    await db.exec("begin");
+  }
+});
+
 it("exposes only the two queue flags to service workers without evaluating advice", async () => {
   for (const role of ["anon", "authenticated", "service_role"]) {
+    expect(
+      await value("has_function_privilege($1,$2,'execute')", [
+        role,
+        "private.notify_memory_work()",
+      ]),
+    ).toBe(false);
     for (const rpc of ["memory_worker_due", "worker_due"]) {
       expect(
         await value("has_function_privilege($1,$2,'execute')", [

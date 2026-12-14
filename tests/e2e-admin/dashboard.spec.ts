@@ -35,7 +35,10 @@ const overview = {
       save: { samples: 3, p50Ms: 9, p95Ms: 26 },
     },
   },
-  scheduler: { enabled: true, heartbeatMinutes: 60, lastSuccessCst: now },
+  scheduler: {
+    enabled: true, heartbeatMinutes: 60, lastSuccessCst: now,
+    memoryWake: { listening: true, notifications: 731, earlyPolls: 14, disconnects: 0 },
+  },
   database: {
     connected: true,
     activity: { messagesTotal: 305 },
@@ -232,6 +235,8 @@ test("shows capacity warnings and preserves unknown traffic measurements", async
   await expect(page.locator("#provider-kv")).toContainText("732 / 9");
   await expect(page.locator("#provider-kv")).toContainText("18 / 7");
   await expect(page.locator("#worker-summary-kv")).toContainText("待处理到期向量变更");
+  await expect(page.locator("#worker-summary-kv")).toContainText("监听中 · 定时轮询兜底");
+  await expect(page.locator("#worker-summary-kv")).toContainText("731 / 14");
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
   expect(pageErrors).toEqual([]);
 });

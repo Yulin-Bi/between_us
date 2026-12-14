@@ -66,6 +66,9 @@ def test_admin_overview_enforces_secret():
         assert body["database"]["connected"] is False
         assert "llm" in body["providers"]
         assert "embedding" in body["providers"]
+        assert body["scheduler"]["memoryWake"] == {
+            "listening": False, "notifications": 0, "earlyPolls": 0, "disconnects": 0,
+        }
         calls = body["embeddingCalls"]
         assert set(calls) == {
             "requests", "documents", "queries", "rateLimited", "retries", "cooldownBlocked",

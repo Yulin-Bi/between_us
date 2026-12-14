@@ -1226,9 +1226,12 @@
 
     function renderQueueSummary(data, db) {
       const scheduler = data.scheduler, waiting = db.queues?.waiting;
+      const wake = scheduler?.memoryWake;
       const changes = db.queues?.portraitChanges, worker = db.queues?.workerState;
       $("worker-summary-kv").innerHTML = kvHtml([
         ["最近成功心跳", scheduler?.enabled === false ? "调度已关闭" : esc(scheduler?.lastSuccessCst ? shortTime(scheduler.lastSuccessCst) : "暂无记录")],
+        ["记忆队列唤醒", !scheduler?.enabled || !wake ? "—" : (wake.listening ? "监听中 · 定时轮询兜底" : "仅定时轮询")],
+        ["收到通知 / 提前检查 · 启动以来", wake ? `${count(wake.notifications)} / ${count(wake.earlyPolls)}` : "—"],
         ...Object.entries(QUEUES).map(([key, label]) => {
           const row = waiting?.[key];
           const elapsed = minutesSince(row?.oldestCst, data.system?.serverTimeCst);

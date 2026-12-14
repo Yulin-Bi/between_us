@@ -1058,6 +1058,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             force_refresh_balance=refreshBalance,
             last_scheduler_success_at=rt.worker_orchestrator.last_scheduler_success_at,
         )
+        data["scheduler"]["memoryWake"] = rt.worker_orchestrator.memory_wake.snapshot()
         return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
 
     @app.get("/v1/admin/users")

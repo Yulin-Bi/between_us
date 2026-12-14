@@ -125,6 +125,7 @@ from app.agents.recap_engine import CrossDomainRecapEngine
 from app.auth import SupabaseBridge
 from app.config import Settings
 from app.llm import embedding_batch_size
+from app.workers.memory_wake import MemoryWake
 from app.memory.consolidation import MemoryConsolidationService
 from app.memory.dual_domain import DualDomainMemoryService
 
@@ -154,6 +155,7 @@ class BackgroundWorkerOrchestrator:
         self._recap = recap
         self._advice = advice
         self._mango_care = mango_care
+        self.memory_wake = MemoryWake()
         self._scheduler_task: asyncio.Task[None] | None = None
         self.last_scheduler_success_at: datetime | None = None
         self._lock = asyncio.Lock()
@@ -925,6 +927,19 @@ class BackgroundWorkerOrchestrator:
             await asyncio.sleep(0.05 if name == "extract" else 0.15)
 
     async def _schedule(self) -> None:
+        listener = None
+        if self._settings.memory_wake_enabled and self._settings.database_url:
+            listener = asyncio.create_task(
+                self.memory_wake.listen(self._settings.database_url), name="memory-listener"
+            )
+        try:
+            await self._poll_queues(use_hints=listener is not None)
+        finally:
+            if listener is not None:
+                listener.cancel()
+                await asyncio.gather(listener, return_exceptions=True)
+
+    async def _poll_queues(self, *, use_hints: bool) -> None:
         await asyncio.sleep(15)
         loop = asyncio.get_running_loop()
         interval = max(5, self._settings.worker_interval_minutes) * 60
@@ -955,6 +970,9 @@ class BackgroundWorkerOrchestrator:
                     # Keep advice and review scans on their original cadence.
                     general = loop.time() >= general_at
                     probe = "worker_due" if general else "memory_worker_due"
+                    # Clear before the snapshot. A commit during the RPC must
+                    # still interrupt the next idle wait.
+                    self.memory_wake.signal.clear()
                     due = await self._supabase.rpc_as_admin(probe, {})
                     now = loop.time()
                     # Only PostgreSQL consumers acknowledge database tickets.
@@ -990,7 +1008,11 @@ class BackgroundWorkerOrchestrator:
                 except Exception as exc:
                     delay = _GENERAL_POLL_SECONDS
                     logger.warning("Worker scheduler tick failed (%s)", type(exc).__name__)
-                await asyncio.sleep(delay)
+                # Keep busy batches intact and never shorten an error backoff.
+                if use_hints and _BUSY_POLL_SECONDS < delay <= _IDLE_POLL_SECONDS:
+                    await self.memory_wake.wait_idle(delay)
+                else:
+                    await asyncio.sleep(delay)
         finally:
             for task in pending.values():
                 task.cancel()
