@@ -3,16 +3,5 @@
 @import "./foundation/base.css";
 @import "./components/brand.css";
 @import "./features/auth.css";
-@import "./features/negotiation.css";
-@import "./features/settings.css";
-@import "./features/reviews.css";
 @import "./components/controls.css";
-@import "./features/spaces.css";
-@import "./features/cards.css";
-@import "./features/journal.css";
-@import "./features/memo.css";
-@import "./features/assistant.css";
-@import "./features/memory.css";
-@import "./demo1-art.css";
-/* 信纸用的文楷字体体积大（104 KB / 89 个 @font-face），
-   只由 src/features/reviews/letter-font.ts 按需加载，不进全局关键 CSS。 */
+@import "./theme/00-shared.css";

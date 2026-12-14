@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import { useSpaces } from "../spaces/service";
+import { useRealtimeActive } from "../../lib/realtime-active";
 import {
   useInfiniteQuery,
   useQuery,
@@ -53,8 +54,9 @@ export function stateTone(status: string) {
 function useRefresh(scope: string, detail = false) {
   const { user } = useApp();
   const client = useQueryClient();
+  const active = useRealtimeActive();
   useEffect(() => {
-    if (!supabase || !detail || !user) return;
+    if (!active || !supabase || !detail || !user) return;
     let timer: number | undefined;
     const refresh = () => {
       window.clearTimeout(timer);
@@ -86,7 +88,7 @@ function useRefresh(scope: string, detail = false) {
       void supabase?.removeChannel(channel);
       window.removeEventListener("online", refresh);
     };
-  }, [scope, client, detail, user]);
+  }, [active, scope, client, detail, user]);
   return async (body: Record<string, unknown>) => {
     const result = await invoke("negotiation", body, user);
     void client.invalidateQueries({ queryKey: ["space-summary", user] });

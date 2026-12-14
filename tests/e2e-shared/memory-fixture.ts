@@ -217,11 +217,25 @@ async function fixture(page: Page, portrait: typeof personal = personal) {
           updated_at: null,
         },
       ];
-    if (path === "space_cards")
+    if (path === "space_card_list")
       data = {
-        [space]: { members: 2, received: 1, open: 1, peerAvatar: 1, alerts: 0, emotionCount: notes.length },
+        [space]: { members: 2, received: 1, open: 1, peerAvatar: 1, alerts: 0 },
         [solo]: { members: 1, received: 0, open: 0, peerAvatar: null, alerts: 0 },
       };
+    if (path === "space_home") {
+      const id = req.postDataJSON().p_relationship;
+      data = [solo, space].includes(id) ? {
+        members: id === solo ? 1 : 2,
+        received: id === solo ? 0 : 1,
+        open: null,
+        peerAvatar: id === solo ? null : 1,
+        alerts: 0,
+        emotionCount: id === solo ? 0 : notes.length,
+        items: [],
+        clock: "1",
+      } : null;
+    }
+    if (path === "agenda_clock") data = "1";
     if (path === "relationships")
       data = [
         { id: space, name: "一起慢慢走的日子", type: "partner" },

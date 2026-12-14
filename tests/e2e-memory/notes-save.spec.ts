@@ -25,21 +25,21 @@ test("情绪海提交时继续输入，保留新草稿，返回空间立即刷�
     revision: 1,
   };
   await page.route(
-    "http://127.0.0.1:54321/rest/v1/rpc/space_cards",
+    "http://127.0.0.1:54321/rest/v1/rpc/space_home",
     (route) => {
       if (route.request().method() !== "POST") return route.fallback();
       summaryCalls++;
       return route.fulfill({
         headers,
         json: {
-          [space]: {
-            members: 2,
-            received: 0,
-            open: 0,
-            peerAvatar: 1,
-            alerts: 0,
-            emotionCount: Number(saved),
-          },
+          members: 2,
+          received: 0,
+          open: null,
+          peerAvatar: 1,
+          alerts: 0,
+          emotionCount: Number(saved),
+          items: [],
+          clock: "1",
         },
       });
     },

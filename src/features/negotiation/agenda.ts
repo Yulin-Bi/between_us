@@ -1,20 +1,28 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { requireClient } from "../../lib/api";
 import { forOwner } from "../../lib/session-boundary";
 import { supabase } from "../../lib/client";
+import { useRealtimeActive } from "../../lib/realtime-active";
 
 // Infinite queries replay every loaded cursor on invalidation. Check only the
 // space revision and the next deadline unless the underlying data changed.
 export function useAgendaClock(
   user: string | null,
   space: string,
-  family: "topics" | "agreements",
+  family: "topics" | "agreements" | "home",
   clock: string | null | undefined,
 ) {
   const client = useQueryClient();
+  const active = useRealtimeActive();
+  const revision = useRef(clock);
+  const ready = !!clock;
+  // Keep the existing channel when a write advances this space's revision.
   useEffect(() => {
-    if (!user || !space || !clock || !supabase) return;
+    revision.current = clock;
+  }, [clock]);
+  useEffect(() => {
+    if (!active || !user || !space || !ready || !supabase) return;
     const db = requireClient();
     const queryKey =
       family === "topics"
@@ -43,9 +51,18 @@ export function useAgendaClock(
             p_relationship: space,
           }),
         );
-        if (disposed || result.error || result.data === clock) return;
+        if (disposed || result.error || result.data === revision.current) return;
         if (!result.data) {
-          await client.resetQueries({ queryKey });
+          await Promise.all([
+            client.resetQueries({ queryKey }),
+            client.resetQueries({
+              queryKey: ["space-summary", user, "home", space],
+            }),
+            client.invalidateQueries({ queryKey: ["spaces", user] }),
+            client.invalidateQueries({
+              queryKey: ["space-summary", user, "cards"],
+            }),
+          ]);
           return;
         }
         await client.invalidateQueries({ queryKey }, { cancelRefetch: false });
@@ -60,22 +77,34 @@ export function useAgendaClock(
         }
       }
     };
-    const channel = supabase
-      .channel("agenda-" + family + "-" + space)
-      .on(
+    const channel = supabase.channel("agenda-" + family + "-" + space).on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "negotiations",
+        filter: "relationship_id=eq." + space,
+      },
+      schedule,
+    );
+    if (family !== "topics") {
+      channel.on(
         "postgres_changes",
         {
           event: "*",
           schema: "public",
-          table: "negotiations",
+          table: "lightweight_agreements",
           filter: "relationship_id=eq." + space,
         },
         schedule,
-      )
-      .subscribe((status) => {
-        if (status === "SUBSCRIBED") schedule();
-      });
-    const tick = window.setInterval(schedule, 60_000);
+      );
+    }
+    channel.subscribe((status) => {
+      if (status === "SUBSCRIBED") schedule();
+    });
+    // The home query already receives the clock with its periodic badge refresh.
+    const tick =
+      family === "home" ? undefined : window.setInterval(schedule, 60_000);
     window.addEventListener("online", schedule);
     document.addEventListener("visibilitychange", schedule);
     return () => {
@@ -86,5 +115,5 @@ export function useAgendaClock(
       document.removeEventListener("visibilitychange", schedule);
       void supabase?.removeChannel(channel);
     };
-  }, [user, space, family, clock, client]);
+  }, [active, user, space, family, ready, client]);
 }

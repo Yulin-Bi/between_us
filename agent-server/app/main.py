@@ -10,6 +10,7 @@ import logging
 import re
 import secrets
 from contextlib import aclosing, asynccontextmanager
+from time import monotonic
 from typing import Annotated, Any, AsyncIterator, Literal, Union
 from uuid import UUID
 
@@ -29,6 +30,7 @@ from app.agents.neutral_mediator import NeutralMediatorEngine
 from app.agents.personal_assistant import PersonalAssistantEngine
 from app.agents.recap_engine import CrossDomainRecapEngine
 from app.auth import SupabaseBridge, SupabaseRpcError, extract_bearer_token
+from app.chat_metrics import ChatTiming
 from app.config import Settings, get_settings
 from app.memory.consolidation import MemoryConsolidationService
 from app.memory.dual_domain import DualDomainMemoryService
@@ -255,6 +257,7 @@ class AppRuntime:
 
 _CHAT_BUDGET_SECONDS = 80.0
 _CHAT_SEND_TIMEOUT_SECONDS = 10.0
+_CHAT_PROGRESS_MS = 600
 
 
 class _ChatResponse(StreamingResponse):
@@ -377,6 +380,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
 
     @app.post("/v1/personal-agent")
     async def personal_agent(body: PersonalChatRequest, request: Request) -> StreamingResponse:
+        timing = ChatTiming()
         deadline = asyncio.get_running_loop().time() + _CHAT_BUDGET_SECONDS
         if body.consent is not True:
             raise HTTPException(
@@ -401,6 +405,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         )
 
         lease_token = claim.get("token") if claim.get("claimed") else None
+        timing.claim_ms = timing.elapsed_ms()
         lease = {"p_owner": user.user_id, "p_request": req_id, "p_token": lease_token}
         settled = not bool(lease_token)
 
@@ -415,16 +420,25 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                     await rt.supabase.rpc_as_admin("fail_chat_request", {**lease, "p_code": code})
                     settled = True
                 except Exception:
-                    logger.warning("Could not release chat request %s", req_id)
+                    logger.warning("Could not release chat request")
+
+        async def close_response() -> None:
+            # Called once even on a failed header write. Replays and polls
+            # did not generate an answer, so never enter the timing window.
+            await release()
+            if lease_token:
+                timing.record()
 
         async def generate(mode: str) -> AsyncIterator[str]:
             nonlocal settled
+            context_started = monotonic()
             ctx = await rt.supabase.rpc_as_admin("chat_request_context", lease)
+            timing.context_ms = timing.elapsed_ms(context_started)
             history = ctx.get("history") or []
             confirmed_memories = ctx.get("confirmed_memories") or []
             buffered = mode == "buffered"
             # An earlier answer may itself depend on a revocable source.
-            if not buffered and (history or confirmed_memories):
+            if not buffered and (ctx.get("mode") == "buffered" or history or confirmed_memories):
                 buffered = True
                 yield _sse_frame({"type": "mode", "mode": "buffered"})
 
@@ -441,6 +455,8 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             )
             result = None
             streamed_any = False
+            progress_sent = False
+            generation_started = monotonic()
             stream_fn = getattr(rt.personal_engine, "stream_turn", None)
             if callable(stream_fn):
                 async with aclosing(stream_fn(**params)) as events:
@@ -448,24 +464,43 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                         ev_type = ev.get("type")
                         if ev_type == "status":
                             # Each live tool enqueues status before its first read.
+                            progress_sent = False
                             if not buffered:
                                 if streamed_any:
                                     yield _sse_frame({"type": "reset"})
                                     streamed_any = False
+                                    timing.first_answer_ms = None
                                 buffered = True
                                 yield _sse_frame({"type": "mode", "mode": "buffered"})
                             if ev.get("text"):
                                 yield _sse_frame({"type": "status", "text": ev["text"]})
                         elif ev_type == "reset" and not buffered:
                             streamed_any = False
+                            timing.first_answer_ms = None
                             yield _sse_frame({"type": "reset"})
-                        elif ev_type == "delta" and ev.get("text") and not buffered:
+                        elif ev_type == "delta" and ev.get("text"):
+                            visible = bool(ev["text"].strip())
+                            if visible and timing.first_model_text_ms is None:
+                                timing.first_model_text_ms = timing.elapsed_ms()
+                            if buffered:
+                                # Never send draft text or metadata before the
+                                # database rechecks every revocable dependency.
+                                if visible and not progress_sent and timing.elapsed_ms() >= _CHAT_PROGRESS_MS:
+                                    progress_sent = True
+                                    yield _sse_frame({"type": "status", "text": "正在整理回复…"})
+                                continue
+                            if not streamed_any and not visible:
+                                continue
                             streamed_any = True
                             yield _sse_frame({"type": "delta", "text": ev["text"]})
+                            # Resumed only after the ASGI write succeeded.
+                            if visible and timing.first_answer_ms is None:
+                                timing.first_answer_ms = timing.elapsed_ms()
                         elif ev_type == "result":
                             result = ev["result"]
             else:
                 result = await rt.personal_engine.run_turn(**params)
+            timing.generation_ms = timing.elapsed_ms(generation_started)
             if result is None:
                 raise RuntimeError("MODEL_UNAVAILABLE: empty assistant result")
 
@@ -478,18 +513,23 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                     "privacyAudit": result.privacy_audit,
                     "contextStats": result.context_stats,
                 }
+            save_started = monotonic()
             saved = await rt.supabase.rpc_as_admin(
                 "finish_chat_request",
                 {**lease, "p_message": body.message.strip(), "p_answer": result.answer, "p_metadata": metadata},
             )
             if not isinstance(saved, dict) or saved.get("status") != "completed":
                 raise RuntimeError("Chat result is unavailable")
+            timing.save_ms = timing.elapsed_ms(save_started)
             settled = True
+            # The client handles gradual reveal. A single committed frame
+            # avoids per-24-character writes and puts the answer ahead of metadata.
+            timing.buffered = not streamed_any
+            if not streamed_any:
+                yield _sse_frame({"type": "delta", "text": saved["answer"]})
+                timing.first_answer_ms = timing.elapsed_ms()
             if metadata:
                 yield _sse_frame({"type": "insight", **metadata})
-            if not streamed_any:
-                for idx in range(0, len(saved["answer"]), 24):
-                    yield _sse_frame({"type": "delta", "text": saved["answer"][idx : idx + 24]})
             yield _sse_frame(done_frame(saved))
 
         def done_frame(saved: dict[str, Any]) -> dict[str, Any]:
@@ -500,7 +540,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             }
 
         async def event_stream() -> AsyncIterator[str]:
-            mode = claim.get("mode") or "stream"
+            mode = "stream" if claim.get("mode") == "stream" else "buffered"
             try:
                 yield _sse_frame({"type": "mode", "mode": mode})
                 if not lease_token:
@@ -522,16 +562,18 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                         if frame is None:
                             break
                         yield frame
+                timing.outcome = "completed"
             except Exception as exc:
+                timing.outcome = "failed"
                 code = exc.code if isinstance(exc, SupabaseRpcError) else "MODEL_UNAVAILABLE"
-                logger.warning("Chat request %s failed (%s)", req_id, code)
+                logger.warning("Chat request failed (%s)", code)
                 await release(code)
                 yield _sse_frame({"type": "error", "code": code})
             finally:
                 await release()
 
         return _ChatResponse(
-            event_stream(), release=release,
+            event_stream(), release=close_response,
             media_type="text/event-stream; charset=utf-8",
             headers={
                 "Cache-Control": "no-cache, no-transform",

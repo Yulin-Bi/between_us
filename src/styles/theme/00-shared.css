@@ -1,0 +1,314 @@
+/* Shared tokens, page backdrop and controls for every route. */
+
+:root {
+  --art-serif: "LXGW WenKai Lite", "Songti SC", "STSong", "Noto Serif CJK SC", Georgia, serif;
+  --art-hairline: rgba(34, 51, 41, 0.085);
+  --art-glass: rgba(251, 250, 246, 0.78);
+  --art-glass-border: rgba(255, 255, 255, 0.74);
+  --art-sage-grad: linear-gradient(140deg, #edf5ec 0%, #dfece0 100%);
+  --art-rose-grad: linear-gradient(140deg, #f9f0ea 0%, #f1e2da 100%);
+  --art-blue-grad: linear-gradient(140deg, #edf3f6 0%, #dfe9ee 100%);
+  --art-oat-grad: linear-gradient(140deg, #f8f2e7 0%, #efe5d5 100%);
+  --art-sage-ink: #274f3b;
+  --art-rose-ink: #6b3f33;
+  --art-blue-ink: #2d4e5d;
+  --art-oat-ink: #6a5236;
+  --art-elevated-shadow:
+    0 1px 2px rgba(24, 42, 32, 0.035),
+    0 10px 28px rgba(24, 42, 32, 0.048);
+  --art-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --d1-stack-veil-bg: rgba(34, 51, 41, 0.075);
+  --d1-cb-idle: rgba(34, 51, 41, 0.11);
+  /* Unified Apple Tinted Botanical Sage primary control palette */
+  --d1-btn-bg: linear-gradient(180deg, #e2f1e7 0%, #d4e8db 100%);
+  --d1-btn-bg-flat: #daebe0;
+  --d1-btn-ink: #244e3a;
+  --d1-btn-border: rgba(36, 78, 58, 0.14);
+  --d1-btn-shadow:
+    0 2px 8px rgba(36, 78, 58, 0.075),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  --d1-check-fill: #64957a;
+}
+
+:root[data-theme="dark"] {
+  /* Plan A + 方案 2 — Moonlit Obsidian Charcoal × Starry Mist Blue (月夜星海蓝):
+     calm deep obsidian charcoal ground with serene moonlit-blue accents & surfaces,
+     forming「日间清新植物绿 × 夜间静谧星海蓝」day/night duality */
+  --bg: #121519;
+  --surface: #1b2027;
+  --surface-elevated: #222933;
+  --surface-subtle: #161b21;
+  --text: #eef1f5;
+  --secondary: #9ea8b4;
+  --placeholder: #727c88;
+  --accent: #9cc4e4;
+  --on-accent: #0f1c29;
+  --line: rgba(226, 236, 248, 0.1);
+  --line-strong: rgba(226, 236, 248, 0.2);
+  --line-soft: rgba(226, 236, 248, 0.08);
+  --tint: #1f2d3c;
+  --control-sage: #203040;
+  --surface-mist: rgba(20, 26, 33, 0.84);
+  --surface-sage: rgba(146, 194, 232, 0.15);
+  --surface-sage-ink: #cfe5f8;
+  --switch-bg: #36414d;
+  --switch-border: #4a5968;
+  --switch-checked: #76a9d2;
+  --switch-track: #36414d;
+  --art-dark-plate: #e2e8f0;
+  --art-hairline: rgba(224, 236, 248, 0.09);
+  --art-glass: rgba(20, 25, 32, 0.82);
+  --art-glass-border: rgba(214, 234, 252, 0.12);
+  --art-sage-grad: linear-gradient(150deg, #1c2a38 0%, #15212d 100%);
+  --art-rose-grad: linear-gradient(148deg, #2d2226 0%, #231a1e 100%);
+  --art-blue-grad: linear-gradient(150deg, #1d2b3a 0%, #162331 100%);
+  --art-oat-grad: linear-gradient(148deg, #29251f 0%, #201d18 100%);
+  --art-sage-ink: #d4e8f8;
+  --art-rose-ink: #f2d5cb;
+  --art-blue-ink: #d2e6f6;
+  --art-oat-ink: #eadcc4;
+  --art-elevated-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.03),
+    0 8px 24px rgba(0, 0, 0, 0.36);
+  --d1-stack-veil-bg: rgba(8, 11, 16, 0.42);
+  --d1-cb-idle: rgba(226, 236, 248, 0.17);
+  /* Soft luminous moonlit mist-blue primary controls */
+  --d1-btn-bg: linear-gradient(180deg, #2b445c 0%, #21364a 100%);
+  --d1-btn-bg-flat: #253b50;
+  --d1-btn-ink: #dfeffd;
+  --d1-btn-border: rgba(168, 212, 246, 0.25);
+  --d1-btn-shadow:
+    0 4px 14px rgba(0, 0, 0, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --d1-check-fill: #7ab0db;
+  --bg-ambient:
+    radial-gradient(
+      110% 50% at 14% 0%,
+      rgba(92, 142, 192, 0.14) 0%,
+      transparent 56%
+    ),
+    radial-gradient(
+      90% 42% at 88% 6%,
+      rgba(156, 130, 118, 0.055) 0%,
+      transparent 52%
+    );
+  --theme-bg: #1c2a38;
+  --theme-ink: #d4e8f8;
+}
+
+/* Mobile-native feel baseline */
+html {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior: none;
+}
+
+body {
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(115% 48% at 10% 0%, rgba(223, 237, 223, 0.62) 0%, transparent 56%),
+    radial-gradient(95% 42% at 92% 4%, rgba(244, 229, 222, 0.46) 0%, transparent 52%);
+  background-attachment: fixed;
+}
+
+:root[data-theme="dark"] body {
+  background-image:
+    radial-gradient(110% 44% at 15% 0%, rgba(124, 174, 220, 0.1) 0%, transparent 56%),
+    radial-gradient(90% 40% at 88% 4%, rgba(180, 152, 136, 0.05) 0%, transparent 52%);
+}
+
+/* Subtle artisanal paper-grain veil (barely perceptible warmth) */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.025;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+button,
+a,
+[role="button"] {
+  touch-action: manipulation;
+}
+
+button,
+[role="button"] {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Optical typography rhythm + poetic serif accents on signature titles */
+.app-main h1 {
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+}
+
+.welcome h1 {
+  font-family: inherit;
+  font-weight: 700;
+  letter-spacing: -0.022em;
+}
+
+.primary,
+.button.primary,
+.button:not(.ghost):not(.outline):not(.danger) {
+  background: var(--d1-btn-bg);
+  color: var(--d1-btn-ink);
+  border: 1px solid var(--d1-btn-border);
+  box-shadow: var(--d1-btn-shadow);
+}
+
+/* Soften secondary outline buttons so they harmonize with misty-sage primary */
+.button.outline,
+.app-main .button.outline,
+.d1-step-btn-row .button.outline {
+  background: var(--surface-subtle);
+  color: var(--text);
+  border: 0.5px solid var(--art-hairline);
+  outline: none;
+  box-shadow: none;
+}
+
+.button.outline:focus-visible,
+.app-main .button.outline:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+:root[data-theme="dark"] .button.outline,
+:root[data-theme="dark"] .app-main .button.outline,
+:root[data-theme="dark"] .d1-step-btn-row .button.outline {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  border-color: rgba(236, 242, 236, 0.14);
+  outline: none;
+}
+
+.d1-crayon-defs {
+  position: fixed;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.native-sheet::backdrop {
+  background: rgba(14, 22, 28, 0.48);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+}
+
+:root[data-theme="dark"] .native-sheet::backdrop {
+  background: rgba(4, 8, 14, 0.74);
+  backdrop-filter: blur(20px) saturate(135%);
+  -webkit-backdrop-filter: blur(20px) saturate(135%);
+}
+
+/* Prevent system font inflation in Android WebView. */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+.d1-error-boundary {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px 18px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.d1-error-boundary-card {
+  width: min(380px, 100%);
+  padding: 26px 22px;
+  border-radius: 26px;
+  background: var(--surface);
+  border: 0.5px solid var(--art-hairline);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.d1-error-boundary-card h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 660;
+}
+
+.d1-error-boundary-card p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.66;
+  color: var(--secondary);
+}
+
+.d1-error-boundary-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.d1-error-boundary-code {
+  font-size: 11.5px;
+  color: var(--secondary);
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
+}
+
+.d1-error-boundary-dev {
+  text-align: left;
+  font-size: 11px;
+  color: var(--danger);
+  margin-top: 6px;
+}
+
+.d1-error-boundary-dev pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 6px 0 0;
+}
+
+.d1-network-banner {
+  position: sticky;
+  top: calc(env(safe-area-inset-top, 0px) + 8px);
+  z-index: 60;
+  margin: 8px auto 0;
+  width: fit-content;
+  max-width: calc(100vw - 32px);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 560;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+}
+
+.d1-network-banner.is-offline {
+  background: color-mix(in srgb, var(--danger) 14%, var(--surface));
+  color: var(--danger);
+  border: 0.5px solid color-mix(in srgb, var(--danger) 30%, transparent);
+}
+
+.d1-network-banner.is-online {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  color: var(--accent);
+  border: 0.5px solid color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.d1-network-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}

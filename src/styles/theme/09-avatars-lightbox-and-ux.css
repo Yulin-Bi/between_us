@@ -908,27 +908,9 @@
   -webkit-backdrop-filter: blur(20px) saturate(135%);
 }
 
-.native-sheet::backdrop {
-  background: rgba(14, 22, 28, 0.48);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
-}
-
-:root[data-theme="dark"] .native-sheet::backdrop {
-  background: rgba(4, 8, 14, 0.74);
-  backdrop-filter: blur(20px) saturate(135%);
-  -webkit-backdrop-filter: blur(20px) saturate(135%);
-}
-
 .d1-avatar-tab {
   white-space: nowrap;
   flex-shrink: 0;
-}
-
-/* Android WebView safe-area protection on overlays & prevent system font inflation */
-html {
-  -webkit-text-size-adjust: 100%;
-  text-size-adjust: 100%;
 }
 
 .d1-notice-modal-backdrop,
@@ -1675,108 +1657,8 @@ html {
 }
 
 /* ============================================================================
-   Phase 4: Safe Error Boundary, Network Status Banner, Touch Pull-to-Refresh
+   Touch Pull-to-Refresh
    ============================================================================ */
-.d1-error-boundary {
-  min-height: 100dvh;
-  display: grid;
-  place-items: center;
-  padding: 24px 18px;
-  background: var(--bg);
-  color: var(--text);
-}
-
-.d1-error-boundary-card {
-  width: min(380px, 100%);
-  padding: 26px 22px;
-  border-radius: 26px;
-  background: var(--surface);
-  border: 0.5px solid var(--art-hairline);
-  text-align: center;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.d1-error-boundary-card h2 {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 660;
-}
-
-.d1-error-boundary-card p {
-  margin: 0;
-  font-size: 14px;
-  line-height: 1.66;
-  color: var(--secondary);
-}
-
-.d1-error-boundary-actions {
-  display: flex;
-  justify-content: center;
-  gap: 10px;
-  margin-top: 4px;
-}
-
-.d1-error-boundary-code {
-  font-size: 11.5px;
-  color: var(--secondary);
-  opacity: 0.72;
-  font-variant-numeric: tabular-nums;
-}
-
-.d1-error-boundary-dev {
-  text-align: left;
-  font-size: 11px;
-  color: var(--danger);
-  margin-top: 6px;
-}
-
-.d1-error-boundary-dev pre {
-  white-space: pre-wrap;
-  word-break: break-word;
-  margin: 6px 0 0;
-}
-
-.d1-network-banner {
-  position: sticky;
-  top: calc(env(safe-area-inset-top, 0px) + 8px);
-  z-index: 60;
-  margin: 8px auto 0;
-  width: fit-content;
-  max-width: calc(100vw - 32px);
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 14px;
-  border-radius: 999px;
-  font-size: 12.5px;
-  font-weight: 560;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
-}
-
-.d1-network-banner.is-offline {
-  background: color-mix(in srgb, var(--danger) 14%, var(--surface));
-  color: var(--danger);
-  border: 0.5px solid color-mix(in srgb, var(--danger) 30%, transparent);
-}
-
-.d1-network-banner.is-online {
-  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
-  color: var(--accent);
-  border: 0.5px solid color-mix(in srgb, var(--accent) 30%, transparent);
-}
-
-.d1-network-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: currentColor;
-  flex: none;
-}
-
 .d1-ptr-wrap {
   width: 100%;
 }

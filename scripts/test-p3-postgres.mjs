@@ -252,6 +252,59 @@ try {
       .join("\n"),
   );
   if (!legacyDaily) {
+    const auth = (uid) =>
+      `set local role authenticated;set local "request.jwt.claim.sub"=${lit(uid)};`;
+    const memo = (id) =>
+      `insert into public.personal_items(id,kind,content) values(${lit(id)},'memo','new record')`;
+    const note = (f, id) =>
+      `select public.create_private_note(${lit(f.owner)},${lit(id)},${lit(f.rid)},'note','fine')`;
+    const observe = (task) => task.then((value) => ({ value }), (error) => ({ error }));
+    await test("fresh notes allow a different owner to write but serialize same-owner retries", async () => {
+      const f = await fixture(), id = randomUUID(), item = randomUUID();
+      const p = await held(auth(f.owner) + note(f, id));
+      let retry;
+      try {
+        await sql(user(f.peer, `set local lock_timeout='2s';${memo(item)}`));
+        await sql("set lock_timeout='2s';select public.verify_confirmed_memory_versions('[]')");
+        retry = observe(sql(user(f.owner, note(f, id)), "p3-same-owner"));
+        await locked("p3-same-owner");
+      } finally {
+        await release(p);
+      }
+      assert.equal(JSON.parse((await retry).value).revision, 1);
+      assert.equal(await scalar(`select to_jsonb(count(*)) from private.source_revisions
+        where source_id in (${lit(id)},${lit(item)}) and revision=1 and not deleted`), 2);
+    });
+    await test("personal inserts wait for membership revocation and then fail closed", async () => {
+      const f = await fixture(), id = randomUUID();
+      const p = await held(`delete from public.relationship_members where relationship_id=${lit(f.rid)}
+        and user_id=${lit(f.owner)}`);
+      const insert = observe(sql(user(f.owner, note(f, id)), "p3-waiting-note"));
+      try {
+        await locked("p3-waiting-note");
+      } finally {
+        await release(p);
+      }
+      assert.match((await insert).error?.message ?? "", /row-level security|FORBIDDEN/);
+      assert.equal(await scalar(`select to_jsonb(count(*)) from private.source_revisions
+        where source_id=${lit(id)}`), 0);
+    });
+    await test("an edit waits for an independent insert and both personal identity fences still apply", async () => {
+      const f = await fixture(), item = await source(f);
+      const p = await held(auth(f.peer) + memo(randomUUID()));
+      const edit = observe(sql(user(f.owner, `update public.personal_items set content='edited'
+        where id=${lit(item)}`), "p3-gated-edit"));
+      try {
+        await locked("p3-gated-edit");
+      } finally {
+        await release(p);
+      }
+      assert.ifError((await edit).error);
+      assert.equal(await scalar(`select to_jsonb(revision) from public.personal_items where id=${lit(item)}`), 2);
+      await assert.rejects(sql(user(f.owner, `set local "request.headers"='{"x-expected-user-id":"${f.peer}"}';${memo(randomUUID())}`)), /ACCOUNT_CHANGED/);
+      await sql(`insert into private.account_deletion_fences(user_id) values(${lit(f.owner)})`);
+      await assert.rejects(sql(user(f.owner, note(f, randomUUID()))), /DELETION_IN_PROGRESS/);
+    });
     await test("archive waits for a vector write and prunes its committed row", async () => {
       const f = await fixture();
       await source(f, "synthetic evidence for a concurrent vector write");

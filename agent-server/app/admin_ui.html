@@ -726,6 +726,18 @@
           </section>
         </div>
 
+        <section class="card" id="chat-timing-detail">
+          <div class="card-hd"><h2>私人助手响应耗时</h2><span class="sub" id="chat-timing-summary"></span></div>
+          <p class="sub">仅计算本进程新生成并完成发送的回复耗时。流式回复边生成边发送，缓冲回复先通过校验和保存。失败和中断仅计次数。</p>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="私人助手响应耗时">
+            <table>
+              <thead><tr><th>阶段</th><th class="num">流式中位数 / P95</th><th class="num">样本</th><th class="num">缓冲中位数 / P95</th><th class="num">样本</th></tr></thead>
+              <tbody id="chat-timing-tbody"></tbody>
+            </table>
+          </div>
+          <p class="sub">时间单位为毫秒。首段和总耗时从服务端开始处理请求算起，其他行显示各阶段用时。正文以服务端成功写出为准，不含设备显示时间。未收到模型文本块的回复不计入模型首段。</p>
+        </section>
+
         <section class="card" id="backup-detail" data-scroll-anchor>
           <div class="card-hd"><h2>备份与恢复</h2></div>
           <div id="backup-kv"></div>
@@ -1160,6 +1172,27 @@
         ["余额查询时间", esc(data.providers?.cachedAtCst?.replace(/ CST$/, ""))],
         ["向量模型", emb.model ? `${esc(emb.model)} · ${qty(emb.dim, "维")}` : "待确认"],
       ]);
+      renderChatTimings(data.chatTimings);
+    }
+
+    function renderChatTimings(timing) {
+      const summary = $("chat-timing-summary"), body = $("chat-timing-tbody");
+      summary.textContent = timing
+        ? `近 ${count(timing.windowMinutes)} 分钟 · 流式 ${count(timing.stream?.completed)} · 缓冲 ${count(timing.buffered?.completed)} · 失败 ${count(timing.failed)} · 中断 ${count(timing.cancelled)}`
+        : "";
+      if (!timing?.stream?.completed && !timing?.buffered?.completed) {
+        body.innerHTML = `<tr><td colspan="5" class="empty-row">${timing ? "暂无完成的回复" : "当前服务未提供耗时统计"}</td></tr>`;
+        return;
+      }
+      const stages = [
+        ["claim", "验证身份并领取请求"], ["context", "读取上下文"],
+        ["firstModelText", "收到模型首段"], ["firstAnswer", "发出正文首段"],
+        ["generation", "生成回复（含工具调用）"], ["save", "校验并保存"], ["total", "请求总耗时"],
+      ];
+      const cells = (row) => `<td class="num">${row?.samples ? `${count(row.p50Ms)} / ${count(row.p95Ms)}` : "—"}</td><td class="num">${count(row?.samples)}</td>`;
+      body.innerHTML = stages.map(([key, label]) =>
+        `<tr><td>${label}</td>${cells(timing.stream?.[key])}${cells(timing.buffered?.[key])}</tr>`
+      ).join("");
     }
 
     function renderQueueSummary(data, db) {

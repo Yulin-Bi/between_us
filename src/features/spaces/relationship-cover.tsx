@@ -4,7 +4,7 @@ import { kinds, type Space } from "../../lib/domain";
 import { useRelationshipTheme } from "./theme";
 import { useProfile } from "../auth/profile";
 import { avatarCatalog } from "../auth/avatar-catalog";
-import type { useSpaceCards } from "./summary";
+import type { SpaceBadge } from "./summary";
 
 const sceneFile: Record<Space["type"], string> = {
   partner: "/assets/dogcat/dogcat-v15/spaces/dogcat-partner.webp",
@@ -17,18 +17,21 @@ const sceneFile: Record<Space["type"], string> = {
 
 export function RelationshipCover({
   space,
-  cards,
+  card,
+  loading = false,
+  failed = false,
   detail = false,
 }: {
   space: Space;
-  cards: ReturnType<typeof useSpaceCards>;
+  card?: SpaceBadge | null;
+  loading?: boolean;
+  failed?: boolean;
   detail?: boolean;
   variant?: "featured" | "compact";
 }) {
   const isCompanion = !!space.is_companion;
   const { theme } = useRelationshipTheme(space.id, space.type);
   const profile = useProfile().data;
-  const card = cards.data?.[space.id];
   const needsInvite = !space.pairing_locked && !isCompanion && card?.members === 1;
   const waitingCards = card?.received ?? 0;
   const openAgreements = card?.open ?? 0;
@@ -40,13 +43,13 @@ export function RelationshipCover({
     label: string;
     to: string;
     alert?: boolean;
-  } = cards.error || (!cards.isLoading && !card)
+  } = failed || (!loading && !card)
     ? {
         icon: "info",
         label: "进入空间查看最新动态",
         to: basePath,
       }
-    : cards.isLoading
+    : loading
       ? {
           icon: "waves",
           label: "读取中…",

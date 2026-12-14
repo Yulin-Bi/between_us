@@ -19,6 +19,7 @@ import httpx
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
+from app.chat_metrics import chat_metrics
 from app.config import Settings
 from app.model_metrics import model_metrics
 
@@ -1240,6 +1241,7 @@ class AdminMonitorService:
             "system": system,
             "providers": providers,
             "modelCalls": model_metrics(),
+            "chatTimings": chat_metrics(),
             "scheduler": {
                 "enabled": self._settings.enable_background_workers,
                 "heartbeatMinutes": self._settings.worker_interval_minutes,

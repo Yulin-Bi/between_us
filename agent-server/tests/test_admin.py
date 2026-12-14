@@ -66,6 +66,8 @@ def test_admin_overview_enforces_secret():
         assert body["database"]["connected"] is False
         assert "llm" in body["providers"]
         assert "embedding" in body["providers"]
+        assert body["chatTimings"]["windowMinutes"] == 60
+        assert set(body["chatTimings"]["buffered"]["firstAnswer"]) == {"samples", "p50Ms", "p95Ms"}
 
 
 def test_admin_overview_returns_503_when_secret_unset():

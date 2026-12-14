@@ -9,6 +9,37 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it("keeps the committed answer and later tool metadata in a single buffered response", async () => {
+  const answer = "已校验的回复".repeat(200);
+  const toolCalls = [{ tool: "read_my_memos", count: 1 }];
+  const events = [
+    { type: "mode", mode: "buffered" },
+    { type: "status", text: "正在整理回复…" },
+    { type: "delta", text: answer },
+    { type: "insight", toolCalls },
+    { type: "done", threadId: "t", answer },
+  ];
+  const onDelta = vi.fn();
+  const onInsight = vi.fn();
+  const result = await executeChatRequest(
+    { requestId: "r", relationshipId: "s", message: "fixture" },
+    {
+      status: vi.fn(),
+      send: async () =>
+        new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")),
+    },
+    new AbortController().signal,
+    onDelta,
+    vi.fn(),
+    onInsight,
+    undefined,
+    "new",
+  );
+  expect(onDelta).toHaveBeenCalledExactlyOnceWith(answer);
+  expect(onInsight).toHaveBeenCalledOnce();
+  expect(result).toMatchObject({ answer, insight: { toolCalls } });
+});
+
 it.each([false, true])(
   "a late tool switches the UI to buffered delivery with partial text = %s",
   async (partial) => {

@@ -6,51 +6,31 @@ import { Icon } from "../../components/ui/icons";
 import { Capacitor } from "@capacitor/core";
 import { nativeAuthRedirect } from "../../lib/native-links";
 import { authErrorMessage, authIsRateLimited } from "../../lib/auth-errors";
-/**
- * 登录 / 注册 / 重置共用同一个首屏画面。
- * 亮暗两套图都留在 DOM 里由 CSS 切换，但都标 `loading="lazy"`：
- * 被 `display:none` 隐藏的那张不会下载，只有当前主题的那张真正请求。
- */
+import { useDarkAppearance } from "./appearance";
+
 function AuthArtScene() {
+  const dark = useDarkAppearance();
+  const logo = dark ? "dark" : "light";
+  const scene = dark ? "night" : "day";
   return (
     <div className="auth-artscene">
       <span className="auth-brand">
         <img
-          className="auth-logo-light"
-          src="/assets/brand/logo/logo-horizontal-light.webp"
+          className={"auth-logo-" + logo}
+          src={"/assets/brand/logo/logo-horizontal-" + logo + ".webp"}
           alt="知间 between us"
           width={400}
           height={171}
-          loading="lazy"
-          decoding="async"
-        />
-        <img
-          className="auth-logo-dark"
-          src="/assets/brand/logo/logo-horizontal-dark.webp"
-          alt=""
-          aria-hidden="true"
-          width={400}
-          height={171}
-          loading="lazy"
           decoding="async"
         />
       </span>
       <img
-        className="auth-scene-day"
-        src="/assets/dogcat/scenes/auth-scene-day.webp"
+        className={"auth-scene-" + scene}
+        src={"/assets/dogcat/scenes/auth-scene-" + scene + ".webp"}
         alt=""
         width={1200}
         height={800}
-        loading="lazy"
-        decoding="async"
-      />
-      <img
-        className="auth-scene-night"
-        src="/assets/dogcat/scenes/auth-scene-night.webp"
-        alt=""
-        width={1200}
-        height={800}
-        loading="lazy"
+        fetchPriority="high"
         decoding="async"
       />
     </div>

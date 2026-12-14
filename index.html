@@ -34,17 +34,37 @@
     <title>知间 · 关系协作助手</title>
     <script>
       (function () {
+        var t;
         try {
-          var t = localStorage.getItem("zhijian-appearance");
-          if (t !== "light" && t !== "dark") {
-            t = matchMedia("(prefers-color-scheme: dark)").matches
-              ? "dark"
-              : "light";
-          }
-          document.documentElement.dataset.theme = t;
-          var m = document.querySelector('meta[name="theme-color"]');
-          if (m) m.setAttribute("content", t === "dark" ? "#11161f" : "#f8f7f2");
+          t = localStorage.getItem("zhijian-appearance");
         } catch (e) {}
+        if (t !== "light" && t !== "dark") {
+          t = matchMedia("(prefers-color-scheme: dark)").matches
+            ? "dark"
+            : "light";
+        }
+        document.documentElement.dataset.theme = t;
+        var m = document.querySelector('meta[name="theme-color"]');
+        if (m) m.setAttribute("content", t === "dark" ? "#11161f" : "#f8f7f2");
+
+        // Only a preload hint. The router still resolves the actual session.
+        var path = location.pathname;
+        if (path === "/") {
+          try {
+            if (Object.keys(localStorage).some(function (key) {
+              return /^sb-.+-auth-token$/.test(key);
+            })) return;
+          } catch (e) {
+            return;
+          }
+        } else if (!/^\/(welcome|login|register|reset)$/.test(path)) return;
+        var scene = document.createElement("link");
+        scene.rel = "preload";
+        scene.as = "image";
+        scene.href = "/assets/dogcat/scenes/auth-scene-" +
+          (t === "dark" ? "night" : "day") + ".webp";
+        scene.fetchPriority = "high";
+        document.head.appendChild(scene);
       })();
     </script>
     <style>

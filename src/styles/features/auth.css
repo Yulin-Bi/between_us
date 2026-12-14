@@ -369,43 +369,6 @@
   max-width: none;
   object-fit: contain;
 }
-.auth-frame .welcome .auth-artscene .auth-brand .auth-logo-dark {
-  display: none;
-}
-:root[data-theme="dark"]
-  .auth-frame
-  .welcome
-  .auth-artscene
-  .auth-brand
-  .auth-logo-light {
-  display: none;
-}
-:root[data-theme="dark"]
-  .auth-frame
-  .welcome
-  .auth-artscene
-  .auth-brand
-  .auth-logo-dark {
-  display: block;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"])
-    .auth-frame
-    .welcome
-    .auth-artscene
-    .auth-brand
-    .auth-logo-light {
-    display: none;
-  }
-  :root:not([data-theme="light"])
-    .auth-frame
-    .welcome
-    .auth-artscene
-    .auth-brand
-    .auth-logo-dark {
-    display: block;
-  }
-}
 .auth-frame .welcome .auth-artscene .dogcat-scene {
   display: block;
   width: 100%;
@@ -432,9 +395,7 @@
   border-radius: 0;
   background: transparent;
 }
-.auth-frame .welcome .auth-artscene .auth-scene-night {
-  display: none;
-}
+.auth-frame .welcome .auth-artscene .auth-scene-night,
 .auth-frame .welcome .auth-artscene .auth-scene-day {
   position: absolute;
   inset: 0;
@@ -445,39 +406,6 @@
   max-height: none;
   object-fit: cover;
   object-position: center center;
-}
-.auth-frame .welcome .auth-artscene .auth-scene-night {
-  position: absolute;
-  inset: 0;
-  margin: 0;
-  width: 100%;
-  max-width: none;
-  height: 100%;
-  max-height: none;
-  object-fit: cover;
-  object-position: center center;
-}
-:root[data-theme="dark"] .auth-frame .welcome .auth-artscene .auth-scene-day {
-  display: none;
-}
-:root[data-theme="dark"] .auth-frame .welcome .auth-artscene .auth-scene-night {
-  display: block;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"])
-    .auth-frame
-    .welcome
-    .auth-artscene
-    .auth-scene-day {
-    display: none;
-  }
-  :root:not([data-theme="light"])
-    .auth-frame
-    .welcome
-    .auth-artscene
-    .auth-scene-night {
-    display: block;
-  }
 }
 .auth-frame .welcome .auth-artscene::after {
   content: "";

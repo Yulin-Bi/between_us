@@ -1,32 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { z } from "zod";
-import { enqueueAgreementWrite } from "./agreement-queue";
+import { agreementSchema, useAgreementToggle } from "./agreement";
 import { useApp } from "../../app/provider";
-import { requireClient, invoke } from "../../lib/api";
+import { requireClient } from "../../lib/api";
 import { useAgendaClock } from "../negotiation/agenda";
 import { useSpaces } from "../spaces/service";
 import { BrandIllustration } from "../../components/brand/assets";
 import { Loading } from "../../components/ui/loading";
 import { Icon } from "../../components/ui/icons";
-import {
-  AgreementTodoCard,
-  type AgreementRowItem,
-} from "../../components/agreement-todo-card";
+import { AgreementTodoCard } from "../../components/agreement-todo-card";
 
 const PAGE_SIZE = 20;
-
-const agreementSchema = z.object({
-  id: z.uuid(),
-  title: z.string(),
-  origin: z.enum(["card", "negotiation"]),
-  created_at: z.string(),
-  mine: z.boolean().nullable(),
-  peer: z.boolean().nullable(),
-  done: z.boolean(),
-  card_id: z.uuid().nullable(),
-});
 
 const pageSchema = z.object({
   items: z.array(agreementSchema),
@@ -45,8 +31,7 @@ export function useSpaceAgreements(
   filter: AgreementFilter = "ongoing",
 ) {
   const { user } = useApp();
-  const cache = useQueryClient();
-  const [error, setError] = useState("");
+  const { toggle, error } = useAgreementToggle(relationshipId);
 
   const query = useInfiniteQuery({
     queryKey: ["agreements-page", user, relationshipId, filter],
@@ -98,46 +83,6 @@ export function useSpaceAgreements(
     done: 0,
     negotiation: 0,
   };
-  const toggle = useCallback(
-    async (item: AgreementRowItem) => {
-      if (!user || item.origin !== "card" || !item.card_id || item.mine === null)
-        return false;
-      setError("");
-      const key = [user, relationshipId, item.origin, item.id].join(":");
-      return enqueueAgreementWrite(
-        key,
-        async () => {
-          // Recheck on dequeue: an older click may be waiting behind a slow write.
-          const session = (await requireClient().auth.getSession()).data
-            .session;
-          if (session?.user.id !== user)
-            throw Error("账号已切换，请重新打开约定。");
-          await invoke(
-            "wish-cards",
-            {
-              action: "complete",
-              cardId: item.card_id,
-              done: !item.mine,
-            },
-            user,
-          );
-        },
-        async (failure) => {
-          setError(failure ? "更新未确认，已重新读取约定。请核对后重试。" : "");
-          // Refresh all three tabs, including one opened while the write was in flight.
-          void cache.invalidateQueries({ queryKey: ["space-summary", user] });
-          void cache.invalidateQueries({ queryKey: ["shared-memory", user] });
-          void cache.invalidateQueries({
-            queryKey: ["shared-memory-overview", user],
-          });
-          await cache.invalidateQueries({
-            queryKey: ["agreements-page", user, relationshipId],
-          });
-        },
-      );
-    },
-    [cache, relationshipId, user],
-  );
   return {
     allItems,
     counts,
@@ -438,7 +383,7 @@ export function AgreementsPage() {
 
       {!loading && !queryError && visible.length > 0 && (
         <AgreementTodoCard
-          key={filter}
+          key={id + ":" + filter}
           heading={headingLabel}
           countLabel={
             filter === "negotiation" ? `共 ${counts.negotiation} 项` : undefined

@@ -777,9 +777,6 @@
    Replaces heavy dark-green slabs with luminous Apple-tinted botanical sage
    (#DAEBE0 / #244E3A light; #345242 / #DCF2E2 dark) across all 25 routes.
    ========================================================================== */
-.primary,
-.button.primary,
-.button:not(.ghost):not(.outline):not(.danger),
 .d1-journal-composer .button.d1-journal-save:not(:disabled),
 .d1-invite-decision-stack button.d1-decision-accept,
 .d1-step-link-btn,
@@ -808,32 +805,6 @@
   color: rgba(236, 242, 236, 0.42);
   border-color: transparent;
   box-shadow: none;
-}
-
-/* Soften secondary outline buttons so they harmonize with misty-sage primary */
-.button.outline,
-.app-main .button.outline,
-.d1-step-btn-row .button.outline {
-  background: var(--surface-subtle);
-  color: var(--text);
-  border: 0.5px solid var(--art-hairline);
-  outline: none;
-  box-shadow: none;
-}
-
-.button.outline:focus-visible,
-.app-main .button.outline:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-:root[data-theme="dark"] .button.outline,
-:root[data-theme="dark"] .app-main .button.outline,
-:root[data-theme="dark"] .d1-step-btn-row .button.outline {
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text);
-  border-color: rgba(236, 242, 236, 0.14);
-  outline: none;
 }
 
 /* Segmented tabs & memory filter tabs */

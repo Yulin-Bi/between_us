@@ -75,11 +75,17 @@ import { Layout } from "../components/app-shell";
 import { ConfirmationProvider } from "../components/confirmation";
 import { Loading } from "../components/ui/loading";
 import { CrayonSvgDefs } from "../components/brand/crayon-fx";
-import { PreferenceOnboarding } from "../features/memory/preference-onboarding";
+import { PasswordReset, Welcome } from "../features/auth/public-auth";
 
-const Welcome = lazy(() =>
-  import("../features/auth/public-auth").then((m) => ({ default: m.Welcome })),
-);
+// Guard mounts this sibling of the active page only after session recovery.
+// The same Suspense boundary waits for the stylesheet before revealing either.
+const MemberOnboarding = lazy(async () => {
+  const [onboarding] = await Promise.all([
+    import("../features/memory/preference-onboarding"),
+    import("../styles/member.css"),
+  ]);
+  return { default: onboarding.PreferenceOnboarding };
+});
 const Spaces = lazy(() =>
   import("../features/spaces/hub").then((m) => ({ default: m.Spaces })),
 );
@@ -102,9 +108,6 @@ const SpaceHome = lazy(() =>
 );
 const Notes = lazy(() =>
   import("../features/notes/page").then((m) => ({ default: m.Notes })),
-);
-const PasswordReset = lazy(() =>
-  import("../features/auth/public-auth").then((m) => ({ default: m.PasswordReset })),
 );
 const PrivacyPage = lazy(() =>
   import("../features/auth/pages").then((m) => ({ default: m.PrivacyPage })),
@@ -205,7 +208,7 @@ function Guard() {
   ) : user ? (
     <>
       <Outlet />
-      <PreferenceOnboarding />
+      <MemberOnboarding />
     </>
   ) : (
     <Navigate

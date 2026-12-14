@@ -20,6 +20,21 @@ const overview = {
   },
   providers: { llm: { model: "deepseek-flash", balance: { status: "available", balances: [{ currency: "CNY", total: "42.68" }] } } },
   modelCalls: { calls: 12, failed: 0, failureRate: 0, windowMinutes: 60 },
+  chatTimings: {
+    windowMinutes: 60, failed: 1, cancelled: 2,
+    stream: {
+      completed: 5,
+      firstModelText: { samples: 5, p50Ms: 220, p95Ms: 365 },
+      firstAnswer: { samples: 5, p50Ms: 235, p95Ms: 380 },
+      save: { samples: 5, p50Ms: 8, p95Ms: 25 },
+    },
+    buffered: {
+      completed: 3,
+      firstModelText: { samples: 0, p50Ms: null, p95Ms: null },
+      firstAnswer: { samples: 3, p50Ms: 780, p95Ms: 950 },
+      save: { samples: 3, p50Ms: 9, p95Ms: 26 },
+    },
+  },
   scheduler: { enabled: true, heartbeatMinutes: 60, lastSuccessCst: now },
   database: {
     connected: true,
@@ -34,7 +49,7 @@ const overview = {
 };
 
 async function openDashboard(page: Page) {
-  const control = { snapshotFailed: false, databaseDown: false, probesDown: false, jobsView: "", queueMode: "visible" };
+  const control = { snapshotFailed: false, databaseDown: false, probesDown: false, jobsView: "", queueMode: "visible", timings: "available" };
   const writes: boolean[] = [];
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -51,6 +66,10 @@ async function openDashboard(page: Page) {
     }
     if (url.pathname === "/v1/admin/overview") {
       if (control.snapshotFailed) return route.fulfill({ status: 503, json: { code: "fixture-down" } });
+      if (control.timings === "missing") return route.fulfill({ json: { ...overview, chatTimings: undefined } });
+      if (control.timings === "empty") return route.fulfill({ json: {
+        ...overview, chatTimings: { ...overview.chatTimings, stream: { completed: 0 }, buffered: { completed: 0 } },
+      } });
       if (control.queueMode === "limited") {
         const queues = { waiting: {}, portraitChanges: null, adviceJobs: null, workerState: null };
         return route.fulfill({ json: { ...overview, database: { ...overview.database, queues } } });
@@ -163,6 +182,26 @@ test("distinguishes a missing queue report and restricted access from empty queu
   await page.getByRole("button", { name: "刷新数据" }).click();
   await expect(page.getByText("部分队列统计不可用", { exact: true })).toBeVisible();
   await expect(page.locator("#badge-jobs")).toBeEmpty();
+  expect(pageErrors).toEqual([]);
+});
+
+test("reports streamed and committed timings separately and never invents missing model latency", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  const { control, pageErrors } = await openDashboard(page);
+  await page.getByRole("button", { name: "基础设施", exact: true }).click();
+  const panel = page.locator("#chat-timing-detail");
+  await expect(panel).toContainText("流式 5 · 缓冲 3 · 失败 1 · 中断 2");
+  const model = panel.getByRole("row", { name: /收到模型首段/ });
+  await expect(model.locator("td")).toHaveText(["收到模型首段", "220 / 365", "5", "—", "0"]);
+  const answer = panel.getByRole("row", { name: /发出正文首段/ });
+  await expect(answer.locator("td")).toHaveText(["发出正文首段", "235 / 380", "5", "780 / 950", "3"]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
+  control.timings = "empty";
+  await page.getByRole("button", { name: "刷新数据" }).click();
+  await expect(panel).toContainText("暂无完成的回复");
+  control.timings = "missing";
+  await page.getByRole("button", { name: "刷新数据" }).click();
+  await expect(panel).toContainText("当前服务未提供耗时统计");
   expect(pageErrors).toEqual([]);
 });
 

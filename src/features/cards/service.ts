@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
+import { onRealtimeJoin, useRealtimeActive } from "../../lib/realtime-active";
 import {
   useInfiniteQuery,
   useQuery,
@@ -96,6 +97,8 @@ export function useCards(
   const { user } = useApp();
   const client = useQueryClient();
   const baseKey = ["cards", user, id];
+  const active = useRealtimeActive();
+  const paused = useRef(false);
   const queryKey = ["cards", user, id, filter, selectedDate ?? ""];
   const query = useInfiniteQuery({
     queryKey,
@@ -154,6 +157,24 @@ export function useCards(
   });
   useEffect(() => {
     if (!supabase || !user) return;
+    if (!active) {
+      paused.current = true;
+      return;
+    }
+    const resumed = paused.current;
+    paused.current = false;
+    let disposed = false;
+    const refresh = () => {
+      if (disposed) return;
+      for (const key of ["cards", "cards-days", "cards-waiting", "agreements-page"]) {
+        void client.invalidateQueries({ queryKey: [key, user, id] });
+      }
+      for (const key of ["space-summary", "shared-memory", "shared-memory-overview"]) {
+        void client.invalidateQueries({ queryKey: [key, user] });
+      }
+      void client.invalidateQueries({ queryKey: ["light-agreements"] });
+    };
+    const onJoin = onRealtimeJoin(resumed, refresh);
     const channel = supabase
       .channel("wish-" + id)
       .on(
@@ -164,26 +185,15 @@ export function useCards(
           table: "relationship_wish_cards",
           filter: `relationship_id=eq.${id}`,
         },
-        () => {
-          void client.invalidateQueries({ queryKey: ["cards"] });
-          void client.invalidateQueries({ queryKey: ["space-summary", user] });
-          void client.invalidateQueries({
-            queryKey: ["agreements-page", user, id],
-          });
-          void client.invalidateQueries({ queryKey: ["cards-days"] });
-          void client.invalidateQueries({ queryKey: ["cards-waiting"] });
-          void client.invalidateQueries({ queryKey: ["light-agreements"] });
-          void client.invalidateQueries({ queryKey: ["shared-memory"] });
-          void client.invalidateQueries({
-            queryKey: ["shared-memory-overview"],
-          });
-        },
+        refresh,
       )
-      .subscribe();
+      .subscribe(onJoin.status);
     return () => {
+      disposed = true;
+      onJoin.dispose();
       void supabase?.removeChannel(channel);
     };
-  }, [id, user, client]);
+  }, [active, id, user, client]);
   return {
     cards: query.data?.pages.flatMap((page) => page.items) ?? [],
     waitingCount: waitingQuery.data,

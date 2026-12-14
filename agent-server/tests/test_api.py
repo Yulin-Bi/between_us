@@ -117,7 +117,8 @@ class FakeStreamingPersonalEngine:
 
 
 @pytest.mark.asyncio
-async def test_streaming_personal_agent_emits_status_reset_and_live_deltas() -> None:
+async def test_streaming_personal_agent_emits_status_reset_and_live_deltas(monkeypatch) -> None:
+    monkeypatch.setattr("app.main._CHAT_PROGRESS_MS", 0)
     settings = Settings()
     fake_sb = FakeSupabaseBridge()
     runtime = AppRuntime(
@@ -153,12 +154,15 @@ async def test_streaming_personal_agent_emits_status_reset_and_live_deltas() -> 
                 "reset",
                 "mode",
                 "status",
-                "insight",
+                "status",
                 "delta",
+                "insight",
                 "done",
             ]
             assert frames[3]["mode"] == "buffered"
             assert frames[4]["text"] == "正在查阅近期备忘…"
+            assert frames[5]["text"] == "正在整理回复…"
+            assert frames[6]["text"] == frames[-1]["answer"]
             assert frames[-1]["answer"] == "今晚十点半去散步哦。"
             assert len(fake_sb.saved_metadata) == 1
 

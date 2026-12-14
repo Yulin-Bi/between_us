@@ -1,11 +1,3 @@
-/* Modularized theme stylesheet manifest (exact cascade order preserved).
-   Edit partials under ./theme/ and run `npm run sync:styles` to mirror to demo1. */
-@import "./theme/01-base-art-and-chat.css";
-@import "./theme/02-surfaces-and-controls.css";
-@import "./theme/03-memo-and-todos.css";
-@import "./theme/04-spaces-doors-and-mood.css";
-@import "./theme/05-negotiation-and-heart-mail.css";
-@import "./theme/06-memory-and-privacy.css";
-@import "./theme/07-stationery-and-crayon-fx.css";
-@import "./theme/08-plaza-and-drift-sea.css";
-@import "./theme/09-avatars-lightbox-and-ux.css";
+/* Demo uses both parts. Production loads member styles after sign-in. */
+@import "./theme/00-shared.css";
+@import "./theme/member.css";

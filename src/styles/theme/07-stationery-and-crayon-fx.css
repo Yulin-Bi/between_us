@@ -639,14 +639,6 @@
          seafoam sparkles with moonlit aqua-white glow in Dark Mode
    ========================================================================== */
 
-.d1-crayon-defs {
-  position: fixed;
-  width: 0;
-  height: 0;
-  overflow: hidden;
-  pointer-events: none;
-}
-
 /* ---- 「生活日历」+「最近生活 / 情绪回顾」Unified Winter-Sky Palette ---- */
 .d1-fused-card.d1-snow-card,
 .d1-fused-card.d1-winter-sky-card {

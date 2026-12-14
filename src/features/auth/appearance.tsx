@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Icon } from "../../components/ui/icons";
 import { syncNativeStatusBar } from "../../lib/native-ux";
 type Theme = "light" | "dark";
@@ -7,23 +7,29 @@ const themeColor: Record<Theme, string> = {
   light: "#f8f7f2",
   dark: "#11161f",
 };
-function syncThemeColor(theme: Theme) {
+let preference: Theme | null = null;
+const listeners = new Set<() => void>();
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+export function useDarkAppearance() {
+  return useSyncExternalStore(
+    subscribe,
+    () => document.documentElement.dataset.theme === "dark",
+  );
+}
+function applyTheme(theme: Theme) {
+  document.documentElement.dataset.theme = theme;
   document
     .querySelector('meta[name="theme-color"]')
     ?.setAttribute("content", themeColor[theme]);
   void syncNativeStatusBar(theme);
+  listeners.forEach((listener) => listener());
 }
 export function ThemeSetting() {
-  const [dark, setDark] = useState(() =>
-    document.documentElement.dataset.theme
-      ? document.documentElement.dataset.theme === "dark"
-      : matchMedia("(prefers-color-scheme: dark)").matches,
-  );
+  const dark = useDarkAppearance();
   const [error, setError] = useState("");
-  useEffect(() => {
-    document.documentElement.dataset.theme = dark ? "dark" : "light";
-    syncThemeColor(dark ? "dark" : "light");
-  }, [dark]);
   return (
     <>
       <div className="theme-setting">
@@ -41,13 +47,10 @@ export function ThemeSetting() {
             aria-label="夜间模式"
             checked={dark}
             onChange={(e) => {
-              const value = e.target.checked;
-              setDark(value);
+              preference = e.target.checked ? "dark" : "light";
+              applyTheme(preference);
               try {
-                localStorage.setItem(
-                  "zhijian-appearance",
-                  value ? "dark" : "light",
-                );
+                localStorage.setItem("zhijian-appearance", preference);
                 setError("");
               } catch {
                 setError("当前浏览器无法保存外观偏好。");
@@ -61,16 +64,15 @@ export function ThemeSetting() {
   );
 }
 export function restoreAppearance() {
-  let stored: Theme | null = null;
   try {
     const value = localStorage.getItem("zhijian-appearance");
-    if (value === "light" || value === "dark") stored = value;
+    if (value === "light" || value === "dark") preference = value;
   } catch {
     /* System appearance remains available. */
   }
   const media = matchMedia("(prefers-color-scheme: dark)");
-  const current = (): Theme => stored ?? (media.matches ? "dark" : "light");
-  syncThemeColor(current());
-  if (stored) document.documentElement.dataset.theme = stored;
-  media.addEventListener("change", () => syncThemeColor(current()));
+  applyTheme(preference ?? (media.matches ? "dark" : "light"));
+  media.addEventListener("change", () => {
+    if (!preference) applyTheme(media.matches ? "dark" : "light");
+  });
 }

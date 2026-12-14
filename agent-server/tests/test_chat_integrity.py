@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import json
+from collections import deque
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
@@ -12,7 +13,7 @@ import pytest
 from fastapi import HTTPException
 from starlette.requests import ClientDisconnect
 
-from app import auth, main
+from app import auth, chat_metrics, main
 from app.agents import personal_assistant as assistant
 from app.auth import AuthUser, SupabaseBridge, SupabaseRpcError
 from app.config import Settings
@@ -28,14 +29,14 @@ def settings():
     )
 
 
-def setup_chat(stream, *, history=None, reject=False):
+def setup_chat(stream, *, history=None, reject=False, context_mode="stream"):
     owner, rid, lease = (str(uuid4()) for _ in range(3))
     calls = []
 
     async def admin(name, params):
         calls.append((name, params))
         if name == "chat_request_context":
-            return {"history": history or [], "confirmed_memories": []}
+            return {"history": history or [], "confirmed_memories": [], "mode": context_mode}
         if name == "finish_chat_request":
             if reject:
                 raise SupabaseRpcError("STALE_CONTEXT", "stale", 409)
@@ -63,8 +64,90 @@ async def post(app, body):
         return [json.loads(s[6:]) for s in response.text.splitlines() if s.startswith("data: ")]
 
 
+@pytest.fixture
+def timings(monkeypatch):
+    monkeypatch.setattr(chat_metrics, "_samples", deque())
+    return chat_metrics.chat_metrics
+
+
+@pytest.mark.parametrize("path", ["stream", "history", "tool", "context_guard", "unspecified", "single", "whitespace"])
+async def test_chat_timings_distinguish_live_and_committed_output(path, timings, monkeypatch):
+    now = 100.0
+    monkeypatch.setattr(main, "monotonic", lambda: now)
+    monkeypatch.setattr(chat_metrics, "monotonic", lambda: now)
+    approved = "approved answer " * 100
+    private = "draft to discard"
+
+    async def stream(**kwargs):
+        nonlocal now
+        now += 0.020
+        yield {"type": "delta", "text": " "}
+        if path == "tool":
+            yield {"type": "delta", "text": "preamble"}
+            yield {"type": "status", "text": "reading"}
+        if path != "whitespace":
+            yield {"type": "delta", "text": approved if path == "stream" else private}
+        now += 0.080
+        yield {"type": "result", "result": assistant.PersonalChatResult(answer=approved)}
+
+    history = [{"role": "user", "content": "old"}] if path == "history" else []
+    app, body, calls = setup_chat(
+        stream, history=history, context_mode="buffered" if path == "context_guard" else "stream",
+    )
+    rt = app.state.runtime
+    if path == "single":
+        rt.personal_engine = SimpleNamespace(run_turn=AsyncMock(
+            return_value=assistant.PersonalChatResult(answer=approved),
+        ))
+    if path == "unspecified":
+        rt.supabase.rpc_as_user.return_value.pop("mode")
+    admin = rt.supabase.rpc_as_admin
+
+    async def delayed_admin(name, params):
+        nonlocal now
+        now += 0.010 if name == "chat_request_context" else 0.030
+        return await admin(name, params)
+
+    rt.supabase.rpc_as_admin = delayed_admin
+    frames = await post(app, body)
+    assert frames[-1]["type"] == "done"
+    assert [name for name, params in calls] == ["chat_request_context", "finish_chat_request"]
+    assert private not in repr(frames)
+    assert "正在整理回复" not in repr(frames)
+    if path == "tool":
+        frames = frames[frames.index({"type": "reset"}) + 1:]
+    assert [f["text"] for f in frames if f["type"] == "delta"] == [approved]
+    report = timings()
+    live = path == "stream"
+    row = report["stream" if live else "buffered"]
+    assert row["completed"] == 1
+    assert report["buffered" if live else "stream"]["completed"] == 0
+    assert row["claim"]["p50Ms"] == 0
+    assert row["context"]["p50Ms"] == 10
+    assert row["firstModelText"]["p50Ms"] == (None if path in ("single", "whitespace") else 30)
+    assert row["firstAnswer"]["p50Ms"] == (30 if live else 40 if path == "single" else 140)
+    assert row["save"]["p50Ms"] == 30
+    assert row["generation"]["p50Ms"] == (0 if path == "single" else 100)
+    assert row["total"]["p50Ms"] == (40 if path == "single" else 140)
+    for value in (approved, private, body["requestId"], body["relationshipId"], body["message"]):
+        assert value not in repr(chat_metrics._samples)
+        assert value not in repr(report)
+
+
+@pytest.mark.parametrize("status", ["completed", "running"])
+async def test_replays_and_pending_requests_do_not_generate_samples(status, timings):
+    app, body, calls = setup_chat(None)
+    app.state.runtime.supabase.rpc_as_user.return_value = {
+        "claimed": False, "status": status, "threadId": "t", "answer": "existing",
+        "userMessageId": "q", "assistantMessageId": "a",
+    }
+    frames = await post(app, body)
+    assert frames[-1]["type"] == ("done" if status == "completed" else "pending")
+    assert not calls and not chat_metrics._samples
+
+
 @pytest.mark.parametrize("prior", [True, False])
-async def test_live_tool_and_history_are_buffered_until_commit(prior):
+async def test_live_tool_and_history_are_buffered_until_commit(prior, timings):
     async def stream(**kwargs):
         assert kwargs["lease_token"] and kwargs["request_id"]
         if not prior:
@@ -79,12 +162,18 @@ async def test_live_tool_and_history_are_buffered_until_commit(prior):
     assert not any(f["type"] in {"delta", "done", "insight"} for f in frames)
     assert frames[-1]["code"] == "STALE_CONTEXT"
     assert calls[-1][1]["p_code"] == "STALE_CONTEXT"
+    assert timings()["failed"] == 1
+    assert timings()["buffered"]["firstAnswer"]["samples"] == 0
+    assert "synthetic sensitive answer" not in repr(frames)
 
 
-@pytest.mark.parametrize("cut", ["headers", "mode", "delta", "done", "stalled"])
-async def test_asgi_send_disconnect_finalizes_only_a_running_lease(cut, monkeypatch):
+@pytest.mark.parametrize("cut", ["headers", "mode", "delta", "done", "stalled", None])
+async def test_asgi_send_times_successful_writes_and_finalizes_only_a_running_lease(cut, monkeypatch, timings):
     if cut == "stalled":
         monkeypatch.setattr(main, "_CHAT_SEND_TIMEOUT_SECONDS", 0.05)
+    now = 100.0
+    monkeypatch.setattr(main, "monotonic", lambda: now)
+    monkeypatch.setattr(chat_metrics, "monotonic", lambda: now)
     closed = asyncio.Event()
 
     async def stream(**kwargs):
@@ -105,6 +194,7 @@ async def test_asgi_send_disconnect_finalizes_only_a_running_lease(cut, monkeypa
     seen = []
 
     async def send(message):
+        nonlocal now
         if message["type"] == "http.response.start":
             event = "headers"
         elif message.get("body"):
@@ -112,6 +202,8 @@ async def test_asgi_send_disconnect_finalizes_only_a_running_lease(cut, monkeypa
         else:
             return
         seen.append(event)
+        if event == "delta":
+            now += 0.025
         if cut == "stalled" and event == "delta":
             await asyncio.Event().wait()
         if event == cut:
@@ -121,7 +213,15 @@ async def test_asgi_send_disconnect_finalizes_only_a_running_lease(cut, monkeypa
         await asyncio.wait_for(app(scope, incoming.get, send), 3)
     except (ClientDisconnect, OSError):
         pass
+    if cut is None:
+        assert seen[-1] == "done"
+        assert timings()["stream"]["firstAnswer"]["p50Ms"] == 25
+        assert timings()["cancelled"] == 0
+        assert not any(name == "fail_chat_request" for name, _ in calls)
+        return
     assert ("delta" if cut == "stalled" else cut) in seen
+    assert timings()["cancelled"] == 1
+    assert timings()["stream"]["completed"] == 0
     failures = [p for name, p in calls if name == "fail_chat_request"]
     if cut == "done":
         assert not failures and closed.is_set()
