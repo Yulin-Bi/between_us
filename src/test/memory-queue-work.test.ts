@@ -31,7 +31,11 @@ beforeAll(async () => {
   `);
   for (const file of readdirSync("supabase/migrations").sort()) {
     await db.exec(sql(file));
-    if (file === "202612150132_memory_queue_work.sql") await db.exec(sql(file));
+    if (
+      file === "202612150132_memory_queue_work.sql" ||
+      file === "202612150134_memory_worker_due.sql"
+    )
+      await db.exec(sql(file));
   }
   await db.exec(`
     insert into auth.users(id) values('${owner}'),('${peer}');
@@ -81,6 +85,59 @@ async function card() {
   );
   return id;
 }
+
+it("exposes only the two queue flags to service workers without evaluating advice", async () => {
+  for (const role of ["anon", "authenticated", "service_role"]) {
+    for (const rpc of ["memory_worker_due", "worker_due"]) {
+      expect(
+        await value("has_function_privilege($1,$2,'execute')", [
+          role,
+          "public." + rpc + "()",
+        ]),
+      ).toBe(role === "service_role");
+    }
+  }
+  await db.exec(`
+    create or replace function private.next_advice_candidate(p_limit integer,t timestamptz)
+    returns table(subject uuid,space_id uuid,recipient uuid,since_at timestamptz,window_at timestamptz,
+      events bigint[],sources jsonb) language plpgsql stable as $sentinel$
+    begin raise exception 'unexpected advice scan'; end $sentinel$;
+    set local role service_role;
+  `);
+  expect(await value("public.memory_worker_due()")).toEqual({
+    extract: false,
+    vectors: false,
+  });
+  await expect(value("public.worker_due()")).rejects.toThrow(
+    "unexpected advice scan",
+  );
+});
+
+it("keeps both polls in sync for deferred work, live leases and expired leases", async () => {
+  async function check(extract: boolean, vectors: boolean) {
+    const expected = { extract, vectors };
+    expect(await value("public.memory_worker_due()")).toEqual(expected);
+    expect(await value("public.worker_due()")).toMatchObject(expected);
+  }
+  await card();
+  await check(true, false);
+  await db.exec(`
+    update private.memory_outbox set retry_at=now()+interval '1 hour';
+    insert into private.memory_units(scope_type,owner_id,memory_type,content,confirmation_state,authorization_snapshot)
+      values ('personal','${owner}','goal','synthetic','confirmed','{}');
+  `);
+  await check(false, true);
+  await db.exec(`
+    update private.vector_changes set available_at=now()+interval '1 hour';
+    update private.memory_outbox set retry_at=now(),attempts=3;
+  `);
+  await check(false, false);
+  await db.exec("update private.memory_outbox set attempts=0");
+  expect(await claim()).toMatchObject({ id: expect.any(String) });
+  await check(false, false);
+  await db.exec("update private.memory_outbox set lease_until=now()");
+  await check(true, false);
+});
 
 it("keeps sweep state private even for a role that bypasses RLS", async () => {
   expect(

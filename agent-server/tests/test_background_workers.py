@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 import json
 from types import SimpleNamespace
@@ -16,6 +17,7 @@ from app.main import AppRuntime, create_app
 from app.memory.consolidation import ConsolidationResult
 from app.memory.dual_domain import DualDomainMemoryService
 from app.memory.pgvector_adapter import InMemoryBaseVectorStore
+from app.workers import background
 from app.workers.background import (
     BEIJING_TZ,
     BackgroundWorkerOrchestrator,
@@ -602,6 +604,110 @@ async def test_worker_does_not_dispatch_invalid_inputs() -> None:
     assert not any(name in {"finish_review_job", "publish_evolved_relationship_advice",
                             "finish_cross_source_memory_batch", "vector_ledger_page"}
                    for name, _ in sb.calls)
+
+
+class _SchedulerClock:
+    """Only the worker sees this clock. The event loop still runs real tasks."""
+
+    def __init__(self, stop: int) -> None:
+        self.now = 0
+        self.stop = stop
+
+    def get_running_loop(self):
+        return SimpleNamespace(time=lambda: self.now)
+
+    def timeout_at(self, deadline):
+        return asyncio.timeout(deadline - self.now)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(asyncio, name)
+
+    async def sleep(self, seconds):
+        await asyncio.sleep(0)
+        if self.now >= self.stop:
+            raise asyncio.CancelledError
+        self.now += seconds
+
+
+@pytest.mark.asyncio
+async def test_scheduler_follows_queue_work_without_accelerating_other_lanes(monkeypatch) -> None:
+    clock = _SchedulerClock(65)
+    monkeypatch.setattr(background, "asyncio", clock)
+    polls = []
+    calls = []
+    stopped = asyncio.Event()
+
+    class Due:
+        async def rpc_as_admin(self, name, params):
+            if name == "set_review_runtime_ready":
+                return True
+            polls.append((name, clock.now))
+            due = {"extract": clock.now < 55, "vectors": 17 <= clock.now < 55}
+            if name == "worker_due":
+                due.update(advice=True, deletion=True, recap=True)
+            return due
+
+    async def drain(name):
+        calls.append((name, clock.now))
+        if name == "extract":
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+
+    worker = BackgroundWorkerOrchestrator(
+        Settings(_env_file=None), Due(),
+        SimpleNamespace(vector_backend="pgvector"), None, None, None, None,
+    )
+    monkeypatch.setattr(worker, "_drain", drain)
+    with pytest.raises(asyncio.CancelledError):
+        await worker._schedule()
+    assert polls == [
+        ("worker_due" if when in (15, 55) else "memory_worker_due", when)
+        for when in [*range(15, 56, 2), 65]
+    ]
+    assert [when for name, when in calls if name == "extract"] == [15]
+    assert stopped.is_set()
+    assert [when for name, when in calls if name == "vectors"] == list(range(17, 55, 2))
+    for lane in ("advice", "deletion", "recap"):
+        assert [when for name, when in calls if name == lane] == [15, 55]
+    for lane in ("maintenance", "cross_source"):
+        assert [when for name, when in calls if name == lane] == [15]
+
+
+@pytest.mark.asyncio
+async def test_scheduler_backs_off_probe_and_failed_claim_independently(monkeypatch) -> None:
+    clock = _SchedulerClock(95)
+    monkeypatch.setattr(background, "asyncio", clock)
+    polls, claims, vectors = [], [], []
+
+    class Failing:
+        async def rpc_as_admin(self, name, params):
+            if name == "set_review_runtime_ready":
+                return True
+            if name == "claim_extraction_job":
+                claims.append(clock.now)
+                raise TimeoutError
+            if name == "claim_vector_changes":
+                vectors.append(clock.now)
+                return []
+            if name == "worker_lease":
+                return False
+            assert name == ("worker_due" if clock.now in (15, 55, 95) else "memory_worker_due")
+            polls.append(clock.now)
+            if len(polls) == 1:
+                raise TimeoutError
+            return {"extract": True, "vectors": True}
+
+    worker = BackgroundWorkerOrchestrator(
+        Settings(_env_file=None), Failing(), SimpleNamespace(vector_backend="pgvector"),
+        None, None, None, None,
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await worker._schedule()
+    assert polls == [15, *range(55, 96, 2)]
+    assert claims == [55, 95]
+    assert vectors == list(range(55, 96, 2))
 
 
 @pytest.mark.asyncio

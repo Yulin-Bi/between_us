@@ -43,6 +43,7 @@ _READ_ONLY_RPCS = {
     "get_my_ace_playbook",
     "vector_ledger_page",
     "worker_due",
+    "memory_worker_due",
     "list_cross_source_candidates",
     "list_mango_care_candidates",
     "verify_relationship_membership",

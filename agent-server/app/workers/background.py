@@ -34,6 +34,10 @@ from typing import Any
 
 BEIJING_TZ = timezone(timedelta(hours=8))
 _WS_RE = re.compile(r"\s+")
+_QUEUE_LANES = ("extract", "vectors")
+_IDLE_POLL_SECONDS = 10
+_BUSY_POLL_SECONDS = 2
+_GENERAL_POLL_SECONDS = 40
 
 
 def evaluate_recap_record_gate(
@@ -313,6 +317,10 @@ class BackgroundWorkerOrchestrator:
                             "fail_extraction_job", {**params, "p_code": "MODEL_UNAVAILABLE"}
                         )
                 except Exception as exc:
+                    if part == "extract":
+                        # The scheduler backs off this lane on transport/claim errors.
+                        # Manual all-in-one cycles still continue to vector sync.
+                        raise
                     logger.warning("claim_extraction_job loop error: %s", exc)
                     break
 
@@ -905,29 +913,40 @@ class BackgroundWorkerOrchestrator:
             )
             if not full or asyncio.get_running_loop().time() >= deadline:
                 break
-            await asyncio.sleep(0.15)
+            # Extraction commits each deterministic fact in its own RPC. Keep
+            # yielding between pages without pacing it like an embedding call.
+            await asyncio.sleep(0.05 if name == "extract" else 0.15)
 
     async def _schedule(self) -> None:
         await asyncio.sleep(15)
         loop = asyncio.get_running_loop()
         interval = max(5, self._settings.worker_interval_minutes) * 60
         pending: dict[str, asyncio.Task[None]] = {}
-        maintenance_at = mango_at = 0.0
+        general_at = maintenance_at = mango_at = 0.0
+        retry_at: dict[str, float] = {}
+
         async def run(name: str) -> None:
             try:
                 await self._drain(name)
             except Exception as exc:
+                if name in _QUEUE_LANES:
+                    retry_at[name] = loop.time() + _GENERAL_POLL_SECONDS
                 logger.warning("Worker %s failed (%s)", name, type(exc).__name__)
+
         try:
             while True:
+                delay = _IDLE_POLL_SECONDS
                 try:
+                    # Keep advice and review scans on their original cadence.
+                    general = loop.time() >= general_at
+                    probe = "worker_due" if general else "memory_worker_due"
+                    due = await self._supabase.rpc_as_admin(probe, {})
                     now = loop.time()
-                    due = await self._supabase.rpc_as_admin("worker_due", {})
                     # Only PostgreSQL consumers acknowledge database tickets.
                     # An in-memory store is refreshed on its own periodic clock.
                     if self._memory.vector_backend != "pgvector":
                         due["vectors"] = False
-                    if now >= maintenance_at:
+                    if general and now >= maintenance_at:
                         logger.info("Advice oldest_pending_seconds=%s", due.get("advice_oldest_pending_seconds"))
                         if await self._mark_review_runtime_ready():
                             self.last_scheduler_success_at = datetime.now(timezone.utc)
@@ -936,15 +955,27 @@ class BackgroundWorkerOrchestrator:
                         if self._memory.vector_backend == "in_memory_vector":
                             due["vectors"] = True
                         maintenance_at = now + interval
-                    if now >= mango_at and is_beijing_mango_window(self._settings.mango_care_window_hour_set):
+                    if general and now >= mango_at and is_beijing_mango_window(self._settings.mango_care_window_hour_set):
                         due["mango"] = True
                         mango_at = now + 300
+                    # An extraction can create a vector ticket just after this
+                    # snapshot. Follow up soon, without accelerating other jobs.
                     for name in ("deletion", "advice", "recap", "extract", "vectors", "maintenance", "cross_source", "mango"):
-                        if due.get(name) and (name not in pending or pending[name].done()):
+                        if not due.get(name) or now < retry_at.get(name, 0):
+                            continue
+                        if name in _QUEUE_LANES:
+                            delay = _BUSY_POLL_SECONDS
+                        elif not general:
+                            continue
+                        if name not in pending or pending[name].done():
                             pending[name] = asyncio.create_task(run(name), name="worker-" + name)
+                    if general:
+                        general_at = now + _GENERAL_POLL_SECONDS
+                    delay = max(_BUSY_POLL_SECONDS, min(delay, general_at - now))
                 except Exception as exc:
+                    delay = _GENERAL_POLL_SECONDS
                     logger.warning("Worker scheduler tick failed (%s)", type(exc).__name__)
-                await asyncio.sleep(40)
+                await asyncio.sleep(delay)
         finally:
             for task in pending.values():
                 task.cancel()
