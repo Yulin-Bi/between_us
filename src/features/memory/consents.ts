@@ -1,7 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useApp } from "../../app/provider";
+import { forOwner } from "../../lib/session-boundary";
 import { requireClient } from "../../lib/api";
 export type MemoryConsent = {
+  version: number;
   purpose: string;
   relationship_id: string | null;
   enabled: boolean;
@@ -15,7 +17,8 @@ export function useMemoryConsents() {
     queryKey: ["memory-consents", user],
     enabled: !!user,
     queryFn: async () => {
-      const result = await requireClient().rpc("list_memory_consents");
+      const db = requireClient();
+      const result = await forOwner(db, user, db.rpc("list_memory_consents"));
       if (result.error) throw result.error;
       return result.data;
     },

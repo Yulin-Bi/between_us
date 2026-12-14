@@ -45,6 +45,8 @@ export interface DriftBottle {
   mood: BottleMood;
   body: string;
   createdAt: number;
+  /** 仅待回应的瓶子携带本次拾取编号。 */
+  pickId?: string;
   /** 本人捞起的时间 */
   pickedAt?: number;
   /** 必须在 24 小时内回应的截止时间戳 */
@@ -58,6 +60,10 @@ export interface DriftBottle {
   status: "floating" | "pending" | "replied" | "expired";
   /** 匿名标识 */
   alias: string;
+}
+
+export function pickupKey(owner: string | null, bottle: DriftBottle | null) {
+  return owner && bottle?.pickId ? [owner, bottle.id, bottle.pickId].join("/") : "";
 }
 
 export interface ThrownBottle {
@@ -77,11 +83,8 @@ export interface ThrownBottle {
 
 export interface DriftSeaState {
   activeBottle: DriftBottle | null;
-  pickedHistory: DriftBottle[];
-  thrownBottles: ThrownBottle[];
-  pickedHasMore: boolean;
-  thrownHasMore: boolean;
-  poolCount: number;
+  unreadEchoCount: number;
+  latestEcho: { id: string; body: string } | null;
   lastPickDate: string | null;
   todayKey: string;
   cooldownUntil: number | null;

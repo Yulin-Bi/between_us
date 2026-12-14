@@ -29,11 +29,7 @@ function formatShortDueLabel(day: string, today: string) {
   const tm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(today);
   if (tm) {
     const targetDate = new Date(y, mo - 1, d);
-    const todayDate = new Date(
-      Number(tm[1]),
-      Number(tm[2]) - 1,
-      Number(tm[3]),
-    );
+    const todayDate = new Date(Number(tm[1]), Number(tm[2]) - 1, Number(tm[3]));
     const diff = Math.round(
       (targetDate.getTime() - todayDate.getTime()) / 86_400_000,
     );
@@ -45,9 +41,19 @@ function formatShortDueLabel(day: string, today: string) {
 
 export function MemoEditor() {
   const { itemId } = useParams();
+  return <MemoEditorSession key={itemId ?? "new"} itemId={itemId} />;
+}
+
+function MemoEditorSession({ itemId }: { itemId?: string }) {
   const item = usePersonalItem(itemId);
-  if (itemId && item.isLoading) return <Loading label="正在读取记录" />;
-  if (itemId && !item.data)
+  // Keep the form mounted across refreshes, including a successful null read.
+  // The route key and the account provider clear it on navigation/account change.
+  const [initial, setInitial] = useState(item.data);
+  if (!initial && item.data) setInitial(item.data);
+  const original = initial ?? item.data;
+  if (itemId && !original && item.isLoading)
+    return <Loading label="正在读取记录" />;
+  if (itemId && !original)
     return (
       <div role="alert">
         记录不存在或暂时无法读取。
@@ -61,19 +67,34 @@ export function MemoEditor() {
       {item.isRefetchError && (
         <div role="alert" className="quiet-note">
           未能刷新记录，当前草稿已保留。
-          <button className="text-action" type="button" disabled={item.isFetching}
-            onClick={() => void item.refetch()}>重新读取</button>
+          <button
+            className="text-action"
+            type="button"
+            disabled={item.isFetching}
+            onClick={() => void item.refetch()}
+          >
+            重新读取
+          </button>
         </div>
       )}
-      <MemoForm key={itemId ?? "new"} item={item.data ?? undefined} />
+      <MemoForm
+        item={original ?? undefined}
+        deleted={!!itemId && item.data === null}
+      />
     </>
   );
 }
 
-function MemoForm({ item }: { item?: PersonalItem }) {
+function MemoForm({
+  item,
+  deleted,
+}: {
+  item?: PersonalItem;
+  deleted: boolean;
+}) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
-  const query = usePersonalItems("all");
+  const query = usePersonalItems("all", { enabled: false });
   const [kind, setKind] = useState<"memo" | "todo">(
     item?.kind ?? (params.get("kind") === "memo" ? "memo" : "todo"),
   );
@@ -82,8 +103,10 @@ function MemoForm({ item }: { item?: PersonalItem }) {
   const [repeatRule, setRepeatRule] = useState<RepeatRule>(
     item?.repeat_rule ?? null,
   );
-  const [id] = useState(item?.id ?? crypto.randomUUID());
-  const [expectedUpdatedAt] = useState(item?.updated_at);
+  const [newId] = useState(() => crypto.randomUUID());
+  const [saveCopy, setSaveCopy] = useState(false);
+  const editing = saveCopy ? undefined : item;
+  const needsChoice = deleted && !saveCopy;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const today = dayKey(new Date());
@@ -108,7 +131,25 @@ function MemoForm({ item }: { item?: PersonalItem }) {
           <Icon name="back" size={17} /> 个人备忘
         </Link>
       </div>
-      <h1 className="d1-agreements-title">{item ? "修改记录" : "新建记录"}</h1>
+      <h1 className="d1-agreements-title">
+        {editing ? "修改记录" : "新建记录"}
+      </h1>
+      {needsChoice && (
+        <div role="alert" className="quiet-note">
+          这条记录已在别处删除。草稿仍在，可以另存为新记录。
+          <button
+            type="button"
+            className="text-action"
+            disabled={busy}
+            onClick={() => {
+              setSaveCopy(true);
+              setError("");
+            }}
+          >
+            另存为新记录
+          </button>
+        </div>
+      )}
 
       <div
         className="segmented d1-editor-segment"
@@ -132,6 +173,7 @@ function MemoForm({ item }: { item?: PersonalItem }) {
         className="d1-journal-composer d1-memo-composer"
         onSubmit={async (e) => {
           e.preventDefault();
+          if (busy || needsChoice) return;
           setBusy(true);
           setError("");
           try {
@@ -142,8 +184,8 @@ function MemoForm({ item }: { item?: PersonalItem }) {
                 due_at: kind === "todo" && due ? due : null,
                 repeat_rule: kind === "todo" ? repeatRule : null,
               },
-              id,
-              expectedUpdatedAt,
+              editing?.id ?? newId,
+              editing?.updated_at,
             );
             navigate("/memo?filter=" + kind);
           } catch (e) {
@@ -250,9 +292,9 @@ function MemoForm({ item }: { item?: PersonalItem }) {
           <div className="d1-journal-bar-right">
             <Button
               className="d1-journal-save"
-              disabled={busy || !content.trim() || overLimit}
+              disabled={busy || needsChoice || !content.trim() || overLimit}
             >
-              {busy ? "保存中…" : item ? "保存修改" : "保存"}
+              {busy ? "保存中…" : editing ? "保存修改" : "保存"}
             </Button>
           </div>
         </div>

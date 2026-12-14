@@ -78,6 +78,8 @@ test.beforeEach(async ({ page }) => {
       topic: "周末怎样留一点相处的时间？",
       status: "COLLECTING",
       current_version: 1,
+      created_at: stamp,
+      expires_at: "2099-01-01T00:00:00Z",
     };
     const user = {
       id: owner,
@@ -89,12 +91,23 @@ test.beforeEach(async ({ page }) => {
     if (name === "user") data = user;
     else if (name === "review_runtime") data = { ready: true };
     else if (name === "deletion_requests") data = null;
-    else if (name === "negotiations")
-      data = url.searchParams.has("id") ? topic : [topic];
-    else if (name === "negotiation_contributions")
-      data = url.searchParams.get("select")?.includes("private_draft")
-        ? null
-        : [];
+    else if (name === "list_negotiation_topics")
+      data = { items: [topic], attention: topic, pendingCount: 1, clock: "1" };
+    else if (name === "get_negotiation_detail")
+      data = {
+        n: { ...topic, retry_required: false, attempt_count: 0, shareable: true },
+        c: null,
+        proposals: [], contributionVersions: [], votes: [],
+      };
+    else if (name === "agenda_clock") data = "1";
+    else if (name === "list_relationship_agreements")
+      data = { items: [], counts: { ongoing: 0, done: 0, negotiation: 0 }, clock: "1" };
+    else if (name === "drift_get_state")
+      data = {
+        activeBottle: null, unreadEchoCount: 0, latestEcho: null,
+        lastPickDate: null, todayKey: stamp.slice(0, 10), cooldownUntil: null,
+      };
+    else if (name === "plaza_get_activity_summary") data = {};
     else if (name === "chat_threads_page") data = [];
     else if (name === "ai_permissions")
       data = ["memo", "emotion"].map((scope) => ({
@@ -113,6 +126,7 @@ test.beforeEach(async ({ page }) => {
           sender_id: peer,
           recipient_id: owner,
           kind: "message",
+          revision: 1,
           public_content: "谢谢你认真听我说话，这段陪伴对我很重要。",
           status: "sent",
           created_at: stamp,

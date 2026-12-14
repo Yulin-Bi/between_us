@@ -26,6 +26,7 @@ import { TodoDayCard, type TodoDayItem } from "../../components/todo-day-card";
 import { usePlaza } from "../plaza/service";
 import { dayKey } from "../reviews/dates";
 import { requireClient } from "../../lib/api";
+import { sessionGuard } from "../../lib/session-boundary";
 import {
   beijingDateKey,
   friendlyDateLabel,
@@ -42,6 +43,7 @@ type StackNotice = {
   primaryLabel: string;
   secondaryLabel: string;
   todoId?: string;
+  echoId?: string;
   adviceId?: string;
 };
 
@@ -89,7 +91,7 @@ export function PersonalHub() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { user } = useApp();
-  const { unreadEchoBottles, markEchoesRead } = usePlaza({
+  const { latestEcho, markEchoesRead } = usePlaza({
     includePosts: false,
   });
 
@@ -112,7 +114,7 @@ export function PersonalHub() {
 
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(new Set());
   const [activeIndex, setActiveIndex] = useState(0);
-  const [detailOpen, setDetailOpen] = useState(false);
+  const [detailId, setDetailId] = useState<string>();
 
   const [stackDragX, setStackDragX] = useState(0);
   const [stackDragging, setStackDragging] = useState(false);
@@ -209,10 +211,12 @@ export function PersonalHub() {
   };
 
   const handleDeleteRecord = async (id: string, title: string) => {
+    const active = sessionGuard(user);
     if (!(await confirm("删除后无法恢复。", title))) return;
+    if (!active()) return;
     setError("");
     void query.remove(id).catch(() => {
-      setError("删除失败，已恢复记录，请重试。");
+      setError("删除失败，请重试。");
     });
   };
 
@@ -233,26 +237,26 @@ export function PersonalHub() {
       todoId: d.id,
     });
   }
-  if (unreadEchoBottles.length > 0 && !dismissedIds.has("echo:sea")) {
-    const latestEcho = unreadEchoBottles[0];
+  if (latestEcho && !dismissedIds.has("echo:" + latestEcho.id)) {
     stackNotices.push({
-      id: "echo:sea",
+      id: "echo:" + latestEcho.id,
+      echoId: latestEcho.id,
       kind: "echo",
       tone: "sage",
       source: "来自回声海 · 匿名回音",
       title: "你扔进海里的漂流瓶，收到了一句回音",
       body:
-        latestEcho.echoReply?.body ??
+        latestEcho.body ??
         "有一位路过的旅人捡起了你的漂流瓶并留下了温柔回应。",
       primaryLabel: "去看看回音",
       secondaryLabel: "知道了",
     });
   }
   for (const a of (unread.data?.pages.flatMap((page) => page.items) ?? []).filter(
-    (x) => !x.is_read && !x.accepted && !dismissedIds.has(x.id),
+    (x) => !x.is_read && !x.accepted && !dismissedIds.has("advice:" + x.id),
   )) {
     stackNotices.push({
-      id: a.id,
+      id: "advice:" + a.id,
       kind: "advice",
       tone: "rose",
       source: `来自 ${spaceName(a.relationship_id)}`,
@@ -277,8 +281,13 @@ export function PersonalHub() {
   }
 
   const totalNotices = stackNotices.length;
-  const safeIndex =
-    totalNotices > 0 ? Math.min(activeIndex, totalNotices - 1) : 0;
+  // Other sources can insert or remove cards while a dialog is open. Never
+  // repurpose an action button under an in-progress tap or keyboard press.
+  const detailIndex = stackNotices.findIndex((notice) => notice.id === detailId);
+  const detailOpen = detailIndex >= 0;
+  const safeIndex = detailOpen ? detailIndex : Math.max(0, Math.min(activeIndex, totalNotices - 1));
+  const previousId = stackNotices[safeIndex - 1]?.id;
+  const nextId = stackNotices[safeIndex + 1]?.id;
 
   const { hasNextPage: hasMoreUnread, isFetching: fetchingUnread,
     isError: unreadError, fetchNextPage: fetchUnread } = unread;
@@ -288,22 +297,19 @@ export function PersonalHub() {
   }, [hasMoreUnread, fetchingUnread, unreadError, totalNotices, safeIndex, fetchUnread]);
 
   useEffect(() => {
-    if (totalNotices === 0 && detailOpen) setDetailOpen(false);
-  }, [totalNotices, detailOpen]);
+    if (detailId && !detailOpen) setDetailId(undefined);
+  }, [detailId, detailOpen]);
 
   useEffect(() => {
     if (!detailOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setDetailOpen(false);
-      else if (e.key === "ArrowRight" && totalNotices > 1) {
-        setActiveIndex((prev) => Math.min(prev + 1, totalNotices - 1));
-      } else if (e.key === "ArrowLeft" && totalNotices > 1) {
-        setActiveIndex((prev) => Math.max(prev - 1, 0));
-      }
+      if (e.key === "Escape") setDetailId(undefined);
+      else if (e.key === "ArrowRight" && nextId) setDetailId(nextId);
+      else if (e.key === "ArrowLeft" && previousId) setDetailId(previousId);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [detailOpen, totalNotices]);
+  }, [detailOpen, previousId, nextId]);
 
   useEffect(() => {
     if (!calOpen) return;
@@ -432,9 +438,9 @@ export function PersonalHub() {
     setModalDragX(0);
     if (modalDidSwipe.current) {
       if ((dx <= -44 || projectedDx <= -115) && safeIndex < totalNotices - 1) {
-        setActiveIndex(safeIndex + 1);
+        setDetailId(nextId);
       } else if ((dx >= 44 || projectedDx >= 115) && safeIndex > 0) {
-        setActiveIndex(safeIndex - 1);
+        setDetailId(previousId);
       }
     }
   };
@@ -443,7 +449,7 @@ export function PersonalHub() {
     setDismissedIds((prev) => new Set(prev).add(id));
     if (adviceId) {
       setError("");
-      void (accept ? acceptAdvice(adviceId) : markAdviceRead(adviceId))
+      void (accept ? acceptAdvice(user, adviceId) : markAdviceRead(user, adviceId))
         .then(() =>
           queryClient.invalidateQueries({ queryKey: ["relationship-advice", user] }),
         )
@@ -453,7 +459,7 @@ export function PersonalHub() {
             next.delete(id);
             return next;
           });
-          setDetailOpen(false);
+          setDetailId((current) => current === id ? undefined : current);
           setError(accept ? "收入建议失败，请重试。" : "标记已读失败，请重试。");
         });
     }
@@ -463,15 +469,14 @@ export function PersonalHub() {
     setError("");
     if (notice.kind === "due" && notice.todoId) {
       const todoId = notice.todoId;
-      dismissNotice(notice.id);
+      setDetailId(undefined);
       void query.toggleCompleted(todoId, null).catch(() => {
         setError("待办完成失败，请稍后重试。");
       });
     } else if (notice.kind === "advice" && notice.adviceId) {
       dismissNotice(notice.id, notice.adviceId, true);
     } else if (notice.kind === "echo") {
-      void markEchoesRead();
-      setDetailOpen(false);
+      setDetailId(undefined);
       navigate("/plaza/sea?tab=thrown");
     } else if (notice.kind === "welcome") {
       hideWelcome();
@@ -492,13 +497,15 @@ export function PersonalHub() {
 
   const handleSecondaryNotice = (notice: StackNotice) => {
     if (notice.kind === "due" && notice.todoId) {
-      setDetailOpen(false);
+      setDetailId(undefined);
       navigate("/memo/edit/" + notice.todoId);
       return;
     }
-    if (notice.kind === "echo") {
-      void markEchoesRead();
-      dismissNotice(notice.id);
+    if (notice.kind === "echo" && notice.echoId) {
+      setDetailId(undefined);
+      void markEchoesRead([notice.echoId])
+        .then(() => dismissNotice(notice.id))
+        .catch(() => setError("回音已读状态同步失败，请重试。"));
       return;
     }
     if (notice.kind === "welcome") hideWelcome();
@@ -893,7 +900,7 @@ export function PersonalHub() {
             onClick={(e) => {
               if (e.target === e.currentTarget && noticeBackdropDownRef.current) {
                 noticeBackdropDownRef.current = false;
-                setDetailOpen(false);
+                setDetailId(undefined);
               }
             }}
           >
@@ -923,7 +930,7 @@ export function PersonalHub() {
                   type="button"
                   className="d1-notice-modal-close"
                   aria-label="关闭通知详情"
-                  onClick={() => setDetailOpen(false)}
+                  onClick={() => setDetailId(undefined)}
                 >
                   ×
                 </button>
@@ -961,7 +968,7 @@ export function PersonalHub() {
                 ))}
               </div>
 
-              <div className="d1-modal-actions-bar">
+              <div key={currentNotice.id} className="d1-modal-actions-bar">
                 <Button onClick={() => handlePrimaryNotice(currentNotice)}>
                   {currentNotice.primaryLabel}
                 </Button>
@@ -994,7 +1001,7 @@ export function PersonalHub() {
                       type="button"
                       aria-label="上一条提醒"
                       disabled={safeIndex === 0}
-                      onClick={() => setActiveIndex(Math.max(0, safeIndex - 1))}
+                      onClick={() => setDetailId(previousId)}
                     >
                       <Icon name="back" size={12} />
                     </button>
@@ -1005,11 +1012,7 @@ export function PersonalHub() {
                       type="button"
                       aria-label="下一条提醒"
                       disabled={safeIndex === totalNotices - 1}
-                      onClick={() =>
-                        setActiveIndex(
-                          Math.min(totalNotices - 1, safeIndex + 1),
-                        )
-                      }
+                      onClick={() => setDetailId(nextId)}
                     >
                       <Icon name="next" size={12} />
                     </button>
@@ -1229,7 +1232,7 @@ export function PersonalHub() {
                       ? () => {
                           if (Date.now() - stackLastSwipeAt.current < 260) return;
                           noticeBackdropDownRef.current = false;
-                          setDetailOpen(true);
+                          setDetailId(notice.id);
                         }
                       : undefined
                   }
@@ -1239,7 +1242,7 @@ export function PersonalHub() {
                           if (e.key === "Enter" || e.key === " ") {
                             e.preventDefault();
                             noticeBackdropDownRef.current = false;
-                            setDetailOpen(true);
+                            setDetailId(notice.id);
                           }
                         }
                       : undefined

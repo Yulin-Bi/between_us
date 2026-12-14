@@ -4,7 +4,8 @@ import { Link, useParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { FeatureRow } from "../../components/page-primitives";
 import { renameRelationship, useSpaces, useSpaceMembers } from "./service";
-import { useAdviceSettings, saveAdviceSetting } from "../insights/advice";
+import { settingsError } from "../../lib/setting-changes";
+import { useAdviceSettings, saveAdviceSettings } from "../insights/advice";
 import { useApp } from "../../app/provider";
 import { avatarCatalog } from "../auth/avatar-catalog";
 import { Button } from "../../components/ui/button";
@@ -38,7 +39,7 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
   const [nameBusy, setNameBusy] = useState(false);
   const [nameError, setNameError] = useState(false);
   const [adviceBusy, setAdviceBusy] = useState(false);
-  const [adviceError, setAdviceError] = useState(false);
+  const [adviceError, setAdviceError] = useState("");
   const renameBackdropDownRef = useRef(false);
 
   useEffect(() => {
@@ -57,17 +58,19 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
     setRenameOpen(true);
   };
 
-  const adviceOn =
-    (advice.data ?? []).find((s) => s.relationship_id === id)?.enabled ?? true;
+  const currentAdvice = advice.data?.find((s) => s.relationship_id === id);
+  const adviceOn = currentAdvice?.enabled ?? true;
   const toggleAdvice = async (enabled: boolean) => {
     setAdviceBusy(true);
-    setAdviceError(false);
+    setAdviceError("");
     try {
-      await saveAdviceSetting(id, enabled);
-      await queryClient.invalidateQueries({ queryKey: ["advice-settings"] });
-    } catch {
-      setAdviceError(true);
+      await saveAdviceSettings(user, [{
+        relationship_id: id, enabled, expected_version: currentAdvice?.version ?? 0,
+      }]);
+    } catch (e) {
+      setAdviceError(settingsError(e));
     } finally {
+      await queryClient.invalidateQueries({ queryKey: ["advice-settings", user] });
       setAdviceBusy(false);
     }
   };
@@ -231,14 +234,14 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
               <label className="permission-row">
                 <span>
                   <strong>关系建议</strong>
-                  <small>结合此空间情绪与可用的确认偏好</small>
+                  <small>结合此空间的情绪记录提供建议</small>
                 </span>
                 <input
                   type="checkbox"
                   role="switch"
                   aria-label="此空间的关系建议"
                   checked={adviceOn}
-                  disabled={adviceBusy || advice.isLoading}
+                  disabled={adviceBusy || advice.isLoading || advice.isError}
                   onChange={(e) => void toggleAdvice(e.target.checked)}
                 />
               </label>
@@ -250,7 +253,8 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
               description="私人分析与关系建议分别管理"
             />
           </div>
-          {adviceError && <p role="alert">建议设置保存失败，请重试。</p>}
+          {advice.isError && <button onClick={() => void advice.refetch()}>建议设置读取失败，点击重试</button>}
+          {adviceError && <p role="alert">{adviceError}</p>}
           {!isCompanion && <Leave id={id} />}
         </>
       )}

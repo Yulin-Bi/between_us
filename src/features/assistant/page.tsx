@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { forOwner, sessionGuard } from "../../lib/session-boundary";
 import {
   useInfiniteQuery,
   useQueryClient,
@@ -14,6 +15,7 @@ import { Icon } from "../../components/ui/icons";
 import { BrandIllustration } from "../../components/brand/assets";
 import { Loading } from "../../components/ui/loading";
 import { compareMessages } from "./message-order";
+import { refreshChatPage, type ChatPage } from "./chat/refresh-page";
 import {
   useChatStream,
   type ChatFinish,
@@ -111,85 +113,101 @@ export function Assistant() {
   }, []);
 
   const threadsKey = ["chat-threads", user, id];
+  type ThreadCursor = Pick<ChatThread, "thread_id" | "created_at">;
+  const threadCursor = ({
+    created_at,
+    thread_id,
+  }: ChatThread): ThreadCursor => ({ created_at, thread_id });
+  const loadThreads = async (before?: ThreadCursor) => {
+    const items = await listChatThreads(user, id, before ?? null);
+    const nextCursor =
+      items.length < 30 ? undefined : threadCursor(items[items.length - 1]);
+    return { items, nextCursor };
+  };
   const threadsQuery = useInfiniteQuery({
     queryKey: threadsKey,
-    initialPageParam: null as Pick<ChatThread, "thread_id" | "created_at"> | null,
-    queryFn: ({ pageParam }) => listChatThreads(id, pageParam),
-    getNextPageParam: (page) => {
-      if (page.length < 30) return;
-      const { created_at, thread_id } = page[page.length - 1];
-      return { created_at, thread_id };
-    },
+    initialPageParam: undefined as ThreadCursor | undefined,
+    queryFn: ({ pageParam }) => loadThreads(pageParam),
+    getNextPageParam: (page) => page.nextCursor,
     enabled: !!user && !!id,
   });
-  const threads = threadsQuery.data?.pages.flat() ?? [];
+  const refreshThreads = (thread?: string) =>
+    refreshChatPage(
+      client,
+      threadsKey,
+      loadThreads,
+      (row) => row.thread_id,
+      threadCursor,
+      thread,
+    );
+  const threads = threadsQuery.data?.pages.flatMap((page) => page.items) ?? [];
   const activeThreadId =
     selectedThreadId === null
       ? undefined
       : (selectedThreadId ?? threads[0]?.thread_id);
   const CHAT_PAGE_SIZE = 20;
   type MessageCursor = Pick<HistoryMessage, "created_at" | "id">;
-  type MessagePage = { items: HistoryMessage[]; nextCursor?: MessageCursor };
+  type MessagePage = ChatPage<HistoryMessage, MessageCursor>;
   const messagesKey = ["chat-messages", user, id, activeThreadId ?? "new"];
-  const messagesQuery = useInfiniteQuery<
-    MessagePage,
-    Error,
-    InfiniteData<MessagePage>,
-    (string | null | undefined)[],
-    MessageCursor | undefined
-  >({
+  const messageCursor = ({
+    created_at,
+    id,
+  }: HistoryMessage): MessageCursor => ({ created_at, id });
+  const loadMessages = async (
+    threadId: string,
+    pageParam?: MessageCursor,
+  ): Promise<MessagePage> => {
+    let req = requireClient()
+      .from("agent_messages")
+      .select("id,role,content,created_at,metadata")
+      .eq("thread_id", threadId)
+      .eq("owner_id", user!)
+      .eq("relationship_id", id)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(CHAT_PAGE_SIZE + 1);
+    if (pageParam) {
+      const { created_at, id } = pageParam;
+      req = req.lte("created_at", created_at).or(
+        `created_at.lt.${created_at},and(created_at.eq.${created_at},id.lt.${id})`,
+      );
+    }
+    const { data, error } = await forOwner(requireClient(), user, req);
+    if (error) throw error;
+    const parsed = z
+      .array(
+        z.object({
+          id: z.uuid(),
+          role: z.enum(["user", "assistant"]),
+          content: z.string(),
+          created_at: z.string(),
+          metadata: z.unknown().optional(),
+        }),
+      )
+      .parse(data)
+      .map((row) => ({
+        id: row.id,
+        role: row.role,
+        content: row.content,
+        created_at: row.created_at,
+        insight:
+          row.role === "assistant" ? parseChatInsight(row.metadata) : undefined,
+      }));
+    const slice = parsed.slice(0, CHAT_PAGE_SIZE);
+    const oldest = slice[slice.length - 1];
+    return {
+      items: slice,
+      nextCursor:
+        parsed.length > CHAT_PAGE_SIZE && oldest
+          ? { created_at: oldest.created_at, id: oldest.id }
+          : undefined,
+    };
+  };
+  const messagesQuery = useInfiniteQuery({
     queryKey: messagesKey,
     enabled: !!user && !!activeThreadId,
-    initialPageParam: undefined,
-    queryFn: async ({ pageParam }) => {
-      let req = requireClient()
-        .from("agent_messages")
-        .select("id,role,content,created_at,metadata")
-        .eq("thread_id", activeThreadId!)
-        .eq("owner_id", user!)
-        .eq("relationship_id", id)
-        .order("created_at", { ascending: false })
-        .order("id", { ascending: false })
-        .limit(CHAT_PAGE_SIZE + 1);
-      if (pageParam) {
-        const { created_at, id } = pageParam;
-        req = req.or(
-          `created_at.lt.${created_at},and(created_at.eq.${created_at},id.lt.${id})`,
-        );
-      }
-      const { data, error } = await req;
-      if (error) throw error;
-      const parsed = z
-        .array(
-          z.object({
-            id: z.uuid(),
-            role: z.enum(["user", "assistant"]),
-            content: z.string(),
-            created_at: z.string(),
-            metadata: z.unknown().optional(),
-          }),
-        )
-        .parse(data)
-        .map((row) => ({
-          id: row.id,
-          role: row.role,
-          content: row.content,
-          created_at: row.created_at,
-          insight:
-            row.role === "assistant"
-              ? parseChatInsight(row.metadata)
-              : undefined,
-        }));
-      const slice = parsed.slice(0, CHAT_PAGE_SIZE);
-      const oldest = slice[slice.length - 1];
-      return {
-        items: slice,
-        nextCursor:
-          parsed.length > CHAT_PAGE_SIZE && oldest
-            ? { created_at: oldest.created_at, id: oldest.id }
-            : undefined,
-      };
-    },
+    initialPageParam: undefined as MessageCursor | undefined,
+    queryFn: ({ pageParam }) => loadMessages(activeThreadId!, pageParam),
     getNextPageParam: (page) => page.nextCursor,
   });
   const messages = (() => {
@@ -219,6 +237,7 @@ export function Assistant() {
       const captured = result.insight;
       setInsightsByMessageId((prev) => ({ ...prev, [assistantId]: captured }));
     }
+    void client.cancelQueries({ queryKey: targetKey, exact: true });
     client.setQueryData<InfiniteData<MessagePage>>(targetKey, (previous) => {
       const pages = previous?.pages ?? [{ items: [], nextCursor: undefined }];
       const pageParams = previous?.pageParams ?? [undefined];
@@ -262,8 +281,14 @@ export function Assistant() {
         ? `回复完成 · 查阅${summaryParts.join("、")}`
         : "回复完成";
     flashBanner("done", doneLabel, 2000);
-    void client.invalidateQueries({ queryKey: targetKey });
-    void client.invalidateQueries({ queryKey: threadsKey });
+    void refreshChatPage(
+      client,
+      targetKey,
+      (cursor) => loadMessages(result.threadId, cursor),
+      (row) => row.id,
+      messageCursor,
+    );
+    void refreshThreads(result.threadId);
   };
 
   const stream = useChatStream({
@@ -315,15 +340,17 @@ export function Assistant() {
 
   const removeThread = async (threadId: string) => {
     if (stream.busy || deletingId || deletingAll) return;
+    const current = sessionGuard(user);
     const ok = await confirm(
       "这段对话和其中所有消息都会被删除，且无法恢复。",
       "删除这段对话？",
     );
-    if (!ok) return;
+    if (!ok || !current()) return;
     setDeletingId(threadId);
     setHistoryError("");
     try {
-      await deleteChatThread(id, threadId);
+      await deleteChatThread(user, id, threadId);
+      if (!current()) return;
       const remaining = threads.filter((item) => item.thread_id !== threadId);
       if (activeThreadId === threadId) {
         stream.reset();
@@ -333,7 +360,27 @@ export function Assistant() {
       client.removeQueries({
         queryKey: ["chat-messages", user, id, threadId],
       });
-      await client.invalidateQueries({ queryKey: threadsKey });
+      const sibling = threadsQuery.data?.pages
+        .find((page) =>
+          page.items.some((thread) => thread.thread_id === threadId),
+        )
+        ?.items.find((thread) => thread.thread_id !== threadId);
+      await client.cancelQueries({ queryKey: threadsKey, exact: true });
+      if (!current()) return;
+      client.setQueryData<InfiniteData<ChatPage<ChatThread, ThreadCursor>>>(
+        threadsKey,
+        (data) =>
+          data && {
+            ...data,
+            pages: data.pages.map((page) => ({
+              ...page,
+              items: page.items.filter(
+                (thread) => thread.thread_id !== threadId,
+              ),
+            })),
+          },
+      );
+      await refreshThreads(sibling?.thread_id);
     } catch (error) {
       setHistoryError(readableError(error, "删除失败，请稍后重试"));
     } finally {
@@ -343,20 +390,28 @@ export function Assistant() {
 
   const removeAll = async () => {
     if (stream.busy || deletingId || deletingAll || !threads.length) return;
+    const current = sessionGuard(user);
     const ok = await confirm(
       "所有会话和消息都会删除，且无法恢复。",
       "删除全部会话？",
     );
-    if (!ok) return;
+    if (!ok || !current()) return;
     setDeletingAll(true);
     setHistoryError("");
     try {
-      await deleteAllChatThreads(id);
+      await deleteAllChatThreads(user, id);
+      if (!current()) return;
       stream.reset();
       setMessage("");
       setSelectedThreadId(null);
       client.removeQueries({ queryKey: ["chat-messages", user, id] });
-      await client.invalidateQueries({ queryKey: threadsKey });
+      await client.cancelQueries({ queryKey: threadsKey, exact: true });
+      if (!current()) return;
+      client.setQueryData(threadsKey, {
+        pages: [{ items: [] }],
+        pageParams: [undefined],
+      });
+      await refreshThreads();
       setHistoryOpen(false);
     } catch (error) {
       setHistoryError(readableError(error, "删除失败，请稍后重试"));

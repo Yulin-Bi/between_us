@@ -1,6 +1,7 @@
 import { PGlite } from "@electric-sql/pglite";
 import { readdirSync, readFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { changeMemory } from "./consent-fixtures";
 
 let db: PGlite;
 const owner = crypto.randomUUID(),
@@ -138,7 +139,7 @@ it("only the caller can read the live tool source and a subsequent edit rejects 
     "update public.personal_items set content='changed' where id=$1",
     [id],
   );
-  await read(req, "personal_items");
+  await expect(read(req, "personal_items")).rejects.toThrow("STALE_CONTEXT");
   await expect(finish(req)).rejects.toThrow("STALE_CONTEXT");
 });
 
@@ -234,7 +235,7 @@ it("persists drafts with the turn, atomically resolves each action once and trac
   ).toBe(1);
   await as(peer);
   await db.query("select public.wish_card_action('reply',$1)", [
-    { cardId: card.id, decision: "accepted" },
+    { cardId: card.id, decision: "accepted", expectedRevision: 1 },
   ]);
   const readReq = await claim();
   expect(await read(readReq, "lightweight_agreements")).toMatchObject([
@@ -262,4 +263,242 @@ it("rejects revoked leases before tool reads and denies old independent metadata
       req.id,
     ]),
   ).rejects.toThrow("permission denied");
+});
+
+it("fences a delayed POST only when an ID-only recovery is still missing", async () => {
+  const missing = crypto.randomUUID();
+  await db.exec("reset role; delete from private.ai_usage");
+  await as(owner);
+  const recover = (id: string) =>
+    value("select public.recover_chat_request($1,$2) v", [id, rid]);
+  const begin = (id: string) =>
+    value("select public.begin_chat_request($1,$2,null,'fixture') v", [
+      id,
+      rid,
+    ]);
+  expect(await recover(missing)).toMatchObject({ status: "cancelled" });
+  expect(await begin(missing)).toMatchObject({
+    status: "cancelled",
+    claimed: false,
+  });
+  const active = crypto.randomUUID();
+  const claim = (await begin(active)) as { token: string };
+  expect(await recover(active)).toMatchObject({ status: "running" });
+  await finish({ id: active, token: claim.token });
+  await as(owner);
+  expect(await recover(active)).toMatchObject({ status: "completed" });
+  await db.exec("reset role");
+  expect(await value("select sum(calls)::int v from private.ai_usage")).toBe(1);
+});
+
+it("serializes turns per thread, replays the same claim and allows other threads", async () => {
+  const a = await finish(await claim());
+  const b = await finish(await claim());
+  const first = await claim(a.threadId);
+  const begin = (id: string, thread: string) =>
+    value<{ token?: string }>(
+      "select public.begin_chat_request($1,$2,$3,'fixture') v",
+      [id, rid, thread],
+    );
+  expect(await begin(first.id, a.threadId)).toMatchObject({
+    claimed: false,
+    status: "running",
+  });
+  const conflict = crypto.randomUUID();
+  expect(await begin(conflict, a.threadId)).toMatchObject({
+    claimed: false,
+    status: "failed",
+    code: "THREAD_BUSY",
+  });
+  await db.exec("reset role");
+  expect(await value("select sum(calls)::int v from private.ai_usage")).toBe(1);
+  await finish(await claim(b.threadId));
+  await finish(first);
+  await as(owner);
+  expect(await begin(conflict, a.threadId)).toMatchObject({
+    claimed: false,
+    code: "THREAD_BUSY",
+  });
+  const newer = await claim(a.threadId);
+  await db.exec("reset role");
+  expect(
+    await value(
+      "select jsonb_array_length(public.chat_request_context($1,$2,$3)->'history') v",
+      [owner, newer.id, newer.token],
+    ),
+  ).toBe(4);
+  await finish(newer);
+});
+
+it("clearing a space also fences its first turn but leaves other spaces and owners alone", async () => {
+  const existing = await finish(await claim());
+  const active = await claim(existing.threadId);
+  const first = await claim();
+  const other = await value<string>("select public.ensure_companion_space() v");
+  await db.exec("reset role; delete from private.ai_usage");
+  const otherId = crypto.randomUUID(),
+    peerId = crypto.randomUUID();
+  await as(owner);
+  const otherToken = await value<string>(
+    "select public.begin_chat_request($1,$2,null,'fixture')->>'token' v",
+    [otherId, other],
+  );
+  await as(peer);
+  const peerToken = await value<string>(
+    "select public.begin_chat_request($1,$2,null,'fixture')->>'token' v",
+    [peerId, rid],
+  );
+  await as(owner);
+  await db.query("select public.delete_all_chat_threads($1)", [rid]);
+  await expect(finish(first)).rejects.toThrow(/FORBIDDEN|STALE_CONTEXT/);
+  await expect(finish(active)).rejects.toThrow(/FORBIDDEN|STALE_CONTEXT/);
+  await finish({ id: otherId, token: otherToken });
+  expect(
+    await value(
+      "select public.finish_chat_request($1,$2,$3,'fixture','answer')->>'status' v",
+      [peer, peerId, peerToken],
+    ),
+  ).toBe("completed");
+  await db.exec("reset role");
+  expect(
+    await value(
+      "select count(*)::int v from public.agent_messages where owner_id=$1 and relationship_id=$2",
+      [owner, rid],
+    ),
+  ).toBe(0);
+});
+
+it("only actual recall hits attach portrait dependencies to a turn and its drafts", async () => {
+  await as(owner);
+  await changeMemory(db, null, {
+    sources: { personal_items: true, private_notes: true },
+  });
+  await db.exec(
+    "insert into public.personal_items(kind,content) select 'memo','Synthetic evening stretching habit '||n from generate_series(1,3)n",
+  );
+  await db.exec("reset role");
+  const batch = await value<{
+    source_refs: unknown;
+    existing_memory_refs: unknown;
+    checkpoint: unknown;
+  }>(
+    "select x v from jsonb_array_elements(public.list_cross_source_candidates(72,15,3,60,6)) x where x->>'user_id'=$1",
+    [owner],
+  );
+  await db.query(
+    "select public.finish_cross_source_memory_batch($1,$2,$3,$4,$5)",
+    [
+      owner,
+      JSON.stringify([
+        {
+          memory_type: "habit_pattern",
+          content: "You like to stretch in the evening",
+        },
+      ]),
+      JSON.stringify(batch.source_refs),
+      JSON.stringify(batch.existing_memory_refs),
+      JSON.stringify(batch.checkpoint),
+    ],
+  );
+  const mid = await value<string>(
+    "select id v from private.memory_units where owner_id=$1 and confirmation_state='candidate' limit 1",
+    [owner],
+  );
+  await as(owner);
+  await db.query("select public.manage_memory($1,'confirm')", [mid]);
+  const draftActions = [
+    { title: "walk", kind: "todo", requires_confirmation: true },
+  ];
+  const arithmetic = await finish(await claim(), { draftActions });
+  const actual = await finish(await claim(), {
+    draftActions,
+    recalledMemories: [{ id: mid }],
+  });
+  await expect(
+    finish(await claim(), { recalledMemories: [{ id: crypto.randomUUID() }] }),
+  ).rejects.toThrow("STALE_CONTEXT");
+  await db.exec("reset role");
+  const refs = (id: string) =>
+    value(
+      "select count(*)::int v from private.context_dependencies where artifact_id=$1 and dependency_kind='memory'",
+      [id],
+    );
+  expect(await refs(arithmetic.assistantMessageId)).toBe(0);
+  expect(await refs(actual.assistantMessageId)).toBe(1);
+  await as(owner);
+  await db.query("select public.manage_memory($1,'archive')", [mid]);
+  await expect(
+    db.query("select public.resolve_agent_draft($1,0,'todo')", [
+      actual.assistantMessageId,
+    ]),
+  ).rejects.toThrow("STALE_CONTEXT");
+  await db.query("select public.resolve_agent_draft($1,0,'todo')", [
+    arithmetic.assistantMessageId,
+  ]);
+  const history = async (thread: string) => {
+    const q = await claim(thread);
+    await db.exec("reset role");
+    return value(
+      "select jsonb_array_length(public.chat_request_context($1,$2,$3)->'history') v",
+      [owner, q.id, q.token],
+    );
+  };
+  expect(await history(arithmetic.threadId)).toBe(2);
+  expect(await history(actual.threadId)).toBe(1);
+});
+
+it("cleans deleted graphs in bounded batches without breaking live references or recovery keys", async () => {
+  const req = await claim();
+  const first = await finish(req);
+  const second = await finish(await claim(first.threadId));
+  const external = await finish(await claim());
+  await db.exec("reset role");
+  // Simulate a dependency across threads through an already disabled node.
+  // The invalidation must continue past that node into the other thread.
+  await db.query(
+    "update private.context_artifacts set context_allowed=false where artifact_id=$1",
+    [second.assistantMessageId],
+  );
+  await db.query(
+    `insert into private.context_dependencies
+      (artifact_kind,artifact_id,dependency_kind,dependency_table,dependency_id)
+      values('agent_message',$1,'artifact','agent_message',$2)`,
+    [external.assistantMessageId, second.assistantMessageId],
+  );
+  const remove = async (id: string) => {
+    await as(owner);
+    expect(await value("select public.delete_chat_thread($1,$2) v", [rid, id])).toBe(true);
+    await db.exec("reset role");
+  };
+  const ids = [first, second, external].map((turn) => turn.assistantMessageId);
+  const counts = () => value(
+    `select jsonb_build_array(count(*),count(*) filter(where context_allowed)) v
+     from private.context_artifacts where artifact_id=any($1::uuid[])`, [ids],
+  );
+  await remove(first.threadId);
+  expect(await counts()).toEqual([3, 0]);
+  await db.exec("select public.purge_memory_batch(500)");
+  expect(await counts()).toEqual([3, 0]);
+  await remove(external.threadId);
+  // Even an absent, disabled message is protected while a snapshot needs it.
+  const snapshot = await value<string>(
+    `insert into private.chat_input_snapshots
+      (owner_id,relationship_id,history_ids,membership_epoch,processing_epoch)
+      values($1,$2,array[$3]::uuid[],0,0) returning id v`,
+    [owner, rid, external.assistantMessageId],
+  );
+  await db.exec("select public.purge_memory_batch(500)");
+  expect(await counts()).toEqual([3, 0]);
+  await db.query("update private.chat_input_snapshots set expires_at=now()-interval '8 days' where id=$1", [snapshot]);
+  for (let batch = 0; batch < 8; batch++) {
+    const n = await value<number>("select private.prune_deleted_chat_context(1) v");
+    expect(n).toBeLessThanOrEqual(1);
+    if (!n) break;
+  }
+  expect(await counts()).toEqual([0, 0]);
+  await as(owner);
+  expect(await value("select public.recover_chat_request($1,$2) v", [req.id, rid]))
+    .toMatchObject({ status: "unavailable" });
+  expect(await value("select public.begin_chat_request($1,$2,null,'fixture') v", [req.id, rid]))
+    .toMatchObject({ status: "unavailable", claimed: false });
 });

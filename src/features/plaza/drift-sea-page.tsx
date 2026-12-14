@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { useVisibleReceipts } from "./use-visible-receipts";
 import { Link, useSearchParams } from "react-router-dom";
 import { Icon } from "../../components/ui/icons";
 import { Button } from "../../components/ui/button";
@@ -10,9 +11,11 @@ import {
   formatRelativeTime,
   formatRemainingDuration,
   WARM_SEALS,
+  pickupKey,
   type BottleMood,
   type WarmSeal,
 } from "./data";
+import { useApp } from "../../app/provider";
 import { usePlaza } from "./service";
 import { hapticLight } from "../../lib/native-ux";
 
@@ -20,6 +23,7 @@ export function DriftSeaPage() {
   const [params, setParams] = useSearchParams();
   const initialTab = params.get("tab") === "thrown" ? "thrown" : "picked";
 
+  const [historyTab, setHistoryTab] = useState<"picked" | "thrown">(initialTab);
   const {
     state,
     driftLoading,
@@ -37,18 +41,35 @@ export function DriftSeaPage() {
     pickedToday,
     canPickToday,
     canThrow,
-    unreadEchoBottles,
+    unreadEchoCount,
+    historyLoading,
     markEchoesRead,
     throwBottle,
     pickBottle,
     releaseActiveBottle,
     reportActiveBottle,
     replyActiveBottle,
-  } = usePlaza({ includePosts: false });
+  } = usePlaza({ includePosts: false, history: historyTab });
 
-  const [historyTab, setHistoryTab] = useState<"picked" | "thrown">(initialTab);
-  const [replyDraft, setReplyDraft] = useState("");
-  const [replySeal, setReplySeal] = useState<WarmSeal | undefined>(undefined);
+  // Never copy private text into a new pickup. Derive the visible draft
+  // synchronously so a refetch cannot briefly render the previous recipient.
+  const { user } = useApp();
+  const target = pickupKey(user, state.activeBottle);
+  type Draft = { body: string; seal?: WarmSeal };
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const { body: replyDraft, seal: replySeal } = drafts[target] ?? { body: "" };
+  const editDraft = (change: Partial<Draft>) => {
+    if (!target) return;
+    setDrafts((prev) => ({
+      ...prev,
+      [target]: { ...(prev[target] ?? { body: "" }), ...change },
+    }));
+  };
+  const clearDraft = () => setDrafts((prev) => {
+    const next = { ...prev };
+    delete next[target];
+    return next;
+  });
   const [toast, setToast] = useState("");
   const [throwMood, setThrowMood] = useState<BottleMood>("平静");
   const [throwBody, setThrowBody] = useState("");
@@ -62,11 +83,12 @@ export function DriftSeaPage() {
   const reportDialog = useRef<HTMLDialogElement>(null);
   const replyCardRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (historyTab === "thrown" && unreadEchoBottles.length > 0) {
-      void markEchoesRead();
-    }
-  }, [historyTab, unreadEchoBottles.length, markEchoesRead]);
+  const historyRef = useRef<HTMLElement>(null);
+  const receipts = useVisibleReceipts(
+    historyRef, historyTab === "thrown" ? user ?? undefined : undefined,
+    state.thrownBottles.filter((b) => b.echoReply?.unread).map((b) => b.id).join(","),
+    markEchoesRead,
+  );
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -113,8 +135,6 @@ export function DriftSeaPage() {
     if (res.ok) {
       hapticLight();
       setCalmSeaOpen(false);
-      setReplySeal(undefined);
-      setReplyDraft("");
       showToast("捞到了一只漂流瓶，请在 24 小时内送出回音。");
       window.setTimeout(() => {
         replyCardRef.current?.scrollIntoView({
@@ -134,8 +154,7 @@ export function DriftSeaPage() {
     if (busy) return;
     const res = await replyActiveBottle({ body: replyDraft, seal: replySeal });
     if (res.ok) {
-      setReplyDraft("");
-      setReplySeal(undefined);
+      clearDraft();
       showToast("你的匿名回音已装回瓶中，顺着海浪漂走啦。");
     } else if (res.error) {
       showToast(res.error);
@@ -146,8 +165,7 @@ export function DriftSeaPage() {
     if (busy) return;
     const res = await releaseActiveBottle();
     if (res.ok) {
-      setReplyDraft("");
-      setReplySeal(undefined);
+      clearDraft();
       showToast("已将这只瓶子轻轻放回海里，今日捞瓶机会已退还。");
     } else if (res.error) {
       showToast(res.error);
@@ -325,7 +343,7 @@ export function DriftSeaPage() {
 
       {/* 当前已捞起、等待 24h 内回应的匿名漂流瓶 */}
       {hasPendingReply && state.activeBottle && (
-        <section ref={replyCardRef} className="d1-drift-active-card">
+        <section key={target} ref={replyCardRef} className="d1-drift-active-card">
           <div className="d1-drift-active-head">
             <span className="d1-drift-anon-badge">
               <Icon name="anonymous" size={13} />
@@ -373,9 +391,10 @@ export function DriftSeaPage() {
                 key={s.id}
                 type="button"
                 className={`d1-drift-seal-chip${replySeal === s.id ? " is-active" : ""}`}
+                disabled={busy}
                 aria-pressed={replySeal === s.id}
                 onClick={() =>
-                  setReplySeal((cur) => (cur === s.id ? undefined : s.id))
+                  editDraft({ seal: replySeal === s.id ? undefined : s.id })
                 }
               >
                 <Icon
@@ -401,7 +420,8 @@ export function DriftSeaPage() {
               rows={3}
               maxLength={240}
               value={replyDraft}
-              onChange={(e) => setReplyDraft(e.target.value)}
+              disabled={busy}
+              onChange={(e) => editDraft({ body: e.target.value })}
               placeholder="写一句真诚、温和的匿名回音，送回海里…"
               aria-label="回应漂流瓶"
             />
@@ -431,7 +451,7 @@ export function DriftSeaPage() {
       )}
 
       {/* 漂流记录：我捞到的 / 我扔出的 */}
-      <section className="d1-drift-history">
+      <section ref={historyRef} className="d1-drift-history">
         <div className="d1-drift-history-head">
           <div className="segmented" role="tablist" aria-label="漂流记录筛选">
             <button
@@ -444,7 +464,7 @@ export function DriftSeaPage() {
                 setParams({}, { replace: true });
               }}
             >
-              我捞到的 ({state.pickedHistory.length})
+              我捞到的
             </button>
             <button
               type="button"
@@ -456,15 +476,21 @@ export function DriftSeaPage() {
                 setParams({ tab: "thrown" }, { replace: true });
               }}
             >
-              我扔出的 ({state.thrownBottles.length})
-              {unreadEchoBottles.length > 0 && (
+              我扔出的
+              {unreadEchoCount > 0 && (
                 <i className="d1-drift-tab-dot" aria-label="有新回音" />
               )}
             </button>
           </div>
         </div>
 
-        {historyTab === "picked" ? (
+        {receipts.failed && (
+          <p role="alert">
+            回音已读状态同步失败，提醒已保留。
+            <button className="text-action" type="button" onClick={() => void receipts.retry()}>重试</button>
+          </p>
+        )}
+        {historyLoading ? <Loading label="正在读取漂流记录" /> : historyTab === "picked" ? (
           state.pickedHistory.length === 0 ? (
             <p className="d1-plaza-empty">
               还没有捞过漂流瓶，今天可以先捞一只听听远方的心声。
@@ -513,7 +539,7 @@ export function DriftSeaPage() {
                     type="button"
                     variant="ghost"
                     disabled={loadingMoreDrift}
-                    onClick={() => void loadMoreDriftHistory("picked")}
+                    onClick={() => void loadMoreDriftHistory()}
                   >
                     {loadingMoreDrift ? "正在加载…" : "加载更多记录"}
                   </Button>
@@ -557,7 +583,7 @@ export function DriftSeaPage() {
                         </em>
                       )}
                     </div>
-                    <p>{b.echoReply.body}</p>
+                    <p data-receipt={b.echoReply.unread ? b.id : undefined}>{b.echoReply.body}</p>
                   </div>
                 ) : (
                   <p className="d1-drift-floating-hint">
@@ -572,7 +598,7 @@ export function DriftSeaPage() {
                   type="button"
                   variant="ghost"
                   disabled={loadingMoreDrift}
-                  onClick={() => void loadMoreDriftHistory("thrown")}
+                  onClick={() => void loadMoreDriftHistory()}
                 >
                   {loadingMoreDrift ? "正在加载…" : "加载更多记录"}
                 </Button>
@@ -655,6 +681,7 @@ export function DriftSeaPage() {
 
       {/* 漂流瓶安全举报弹窗 */}
       <dialog
+        key={"report-" + target}
         ref={reportDialog}
         className="native-sheet d1-cal-sheet d1-plaza-sheet"
         aria-labelledby="bottle-report-title"
@@ -684,8 +711,10 @@ export function DriftSeaPage() {
               className="d1-plaza-report-btn is-danger"
               disabled={busy}
               onClick={async () => {
+                const dialog = reportDialog.current;
                 const res = await reportActiveBottle();
-                reportDialog.current?.close();
+                dialog?.close();
+                if (res.ok) clearDraft();
                 showToast(
                   res.ok
                     ? "已举报并移出该漂流瓶，感谢你守护回声海的安静。"

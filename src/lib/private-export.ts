@@ -7,36 +7,117 @@ type DocumentPicker = {
 };
 const picker = registerPlugin<DocumentPicker>("PrivateExport");
 
+const MAX_CHUNK = 64 * 1024;
+
+function paged(value: unknown): value is AsyncIterable<readonly unknown[]> {
+  return (
+    typeof value === "object" && value !== null && Symbol.asyncIterator in value
+  );
+}
+
+async function* jsonFragments(fields: Record<string, unknown>) {
+  yield "{";
+  let first = true;
+  for (const [key, value] of Object.entries(fields)) {
+    yield (first ? "" : ",") + JSON.stringify(key) + ":";
+    first = false;
+    if (paged(value)) {
+      yield "[";
+      let comma = "";
+      for await (const batch of value) {
+        for (const row of batch) {
+          yield comma + JSON.stringify(row);
+          comma = ",";
+        }
+      }
+      yield "]";
+    } else {
+      yield JSON.stringify(value) ?? "null";
+    }
+  }
+}
+
+// Keep native bridge messages bounded and finish with a single closing brace.
+// Even when the JSON length is a multiple of MAX_CHUNK there is a final message.
+export async function* exportJsonChunks(fields: Record<string, unknown>) {
+  let buffer = "";
+  for await (const part of jsonFragments(fields)) {
+    buffer += part;
+    while (buffer.length >= MAX_CHUNK) {
+      const end = /[\uD800-\uDBFF]/.test(buffer[MAX_CHUNK - 1])
+        ? MAX_CHUNK - 1
+        : MAX_CHUNK;
+      yield { chunk: buffer.slice(0, end), last: false };
+      buffer = buffer.slice(end);
+    }
+  }
+  yield { chunk: buffer + "}", last: true };
+}
+
+// The cursor column must be unique within one owner and immutable.
+// This prevents OFFSET drift without promising a cross-table snapshot.
+export async function* exportPages(
+  key: string,
+  read: (
+    after: string | undefined,
+    count: number,
+  ) => Promise<readonly Record<string, unknown>[]>,
+) {
+  const size = 500;
+  let after: string | undefined;
+  while (true) {
+    const rows = await read(after, size);
+    if (!rows.length) return;
+    const cursor = rows[rows.length - 1][key];
+    if (typeof cursor !== "string" || cursor === after)
+      throw Error("导出游标无效");
+    yield rows;
+    if (rows.length < size) return;
+    after = cursor;
+  }
+}
+
 export async function savePrivateExport(
-  payload: object,
+  payload: Record<string, unknown>,
   isCurrent: () => boolean = () => true,
+  signal?: AbortSignal,
 ): Promise<"saved" | "cancelled" | "requested"> {
   const check = () => {
+    if (signal?.aborted) throw Error("已取消导出。");
     if (!isCurrent()) throw Error("账号已变更，请重新导出。");
   };
   check();
-  const json = JSON.stringify(payload, null, 2);
   if (Capacitor.getPlatform() === "android") {
     const selected = await picker.choose();
     if ("cancelled" in selected) return "cancelled";
     const { ticket } = selected;
+    // Abort the native copy even if the bridge is still waiting for the last
+    // write to finish. A second abort must never target a future export.
+    let cleanup: Promise<void> | undefined;
+    const stop = () => (cleanup ??= picker.abort({ ticket }).catch(() => {}));
+    signal?.addEventListener("abort", stop, { once: true });
     try {
-      // Keep each bridge message bounded even for large histories. Never split
-      // a surrogate pair between messages.
-      for (let offset = 0; offset < json.length; ) {
+      check();
+      for await (const part of exportJsonChunks(payload)) {
         check();
-        let end = Math.min(offset + 64 * 1024, json.length);
-        if (end < json.length && /[\uD800-\uDBFF]/.test(json[end - 1])) end--;
-        await picker.write({ ticket, chunk: json.slice(offset, end), last: end === json.length });
-        offset = end;
+        await picker.write({ ticket, ...part });
       }
       return "saved";
     } catch (error) {
-      await picker.abort({ ticket }).catch(() => {});
+      await stop();
       throw error;
+    } finally {
+      signal?.removeEventListener("abort", stop);
     }
   }
-  const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+  const parts: Blob[] = [];
+  for await (const { chunk } of exportJsonChunks(payload)) {
+    check();
+    parts.push(new Blob([chunk]));
+  }
+  const url = URL.createObjectURL(
+    new Blob(parts, { type: "application/json" }),
+  );
   const a = document.createElement("a");
   try {
     a.href = url;

@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -43,6 +44,23 @@ class FakeUpdateCheckerAllRedundant:
 
     async def check(self, *, new_memories, old_memories, base_chat_model, retries=2):
         return []
+
+
+@pytest.mark.asyncio
+async def test_revocation_between_extraction_and_comparison_prevents_second_dispatch() -> None:
+    checker = AsyncMock()
+    service = MemoryConsolidationService(
+        Settings(_env_file=None), llm_override=FakeConsolidationLLM(), checker_override=checker
+    )
+    check = AsyncMock(return_value=False)
+    with pytest.raises(PermissionError, match="STALE_CONTEXT"):
+        await service.consolidate(
+            memos=[{"content": "连续三天加班赶项目"}],
+            existing_memories=[{"id": "old_1", "content": "工作忙的时候容易累"}],
+            before_comparison=check,
+        )
+    check.assert_awaited_once()
+    checker.check.assert_not_awaited()
 
 
 @pytest.mark.asyncio

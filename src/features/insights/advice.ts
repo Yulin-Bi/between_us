@@ -1,12 +1,14 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { useApp } from "../../app/provider";
+import { forOwner } from "../../lib/session-boundary";
 import { requireClient } from "../../lib/api";
 import { beijingDateKey, beijingDayRangeUtc, beijingMonthRangeUtc } from "../../lib/date-groups";
 const settingsSchema = z.array(
   z.object({
     relationship_id: z.string(),
     enabled: z.boolean(),
+    version: z.number().int(),
   }),
 );
 export type AdviceSetting = z.infer<typeof settingsSchema>[number];
@@ -19,7 +21,7 @@ export function useAdviceSettings() {
     queryFn: async () => {
       const { data, error } = await requireClient()
         .from("relationship_advice_settings")
-        .select("relationship_id,enabled")
+        .select("relationship_id,enabled,version")
         .eq("owner_id", user!);
       if (error) throw Error("设置读取失败");
       return settingsSchema.parse(data);
@@ -27,26 +29,16 @@ export function useAdviceSettings() {
   });
 }
 export async function saveAdviceSettings(
-  items: {
-    relationshipId: string;
-    enabled: boolean;
-  }[],
+  owner: string | null,
+  changes: { relationship_id: string; enabled: boolean; expected_version: number }[],
 ) {
-  // P0-02：直接传数组（jsonb 参数）；此前 JSON.stringify 会把数组变成字符串标量，
-  // RPC 内部 jsonb_array_elements 报错，且错误被吞掉导致 UI 假装保存成功。
-  const { error } = await requireClient().rpc("set_advice_settings", { items });
-  if (error) throw Error("设置保存失败");
-}
-/** 空间设置页的单空间开关：只改这一个空间，不影响其他空间的设置和每日水位。 */
-export async function saveAdviceSetting(
-  relationshipId: string,
-  enabled: boolean,
-) {
-  const { error } = await requireClient().rpc("set_advice_setting", {
-    p_relationship: relationshipId,
-    p_enabled: enabled,
-  });
-  if (error) throw Error("设置保存失败");
+  if (!changes.length) return;
+  const db = requireClient();
+  const { error } = await forOwner(db, owner, db.rpc("apply_advice_settings", {
+    p_owner: owner,
+    p_changes: changes,
+  }));
+  if (error) throw error;
 }
 const adviceSchema = z.array(
   z.object({
@@ -137,12 +129,14 @@ export function useAdviceActiveDays(month: string, enabled: boolean) {
     },
   });
 }
-export async function markAdviceRead(adviceId: string) {
-  const { error } = await requireClient().rpc("mark_advice_read", { advice_id: adviceId });
+export async function markAdviceRead(owner: string | null, adviceId: string) {
+  const db = requireClient();
+  const { error } = await forOwner(db, owner, db.rpc("mark_advice_read", { advice_id: adviceId }));
   if (error) throw Error("标记已读失败，请重试。");
 }
 /** 用户点「加入建议」：标记 accepted，出现在空间建议 tab。 */
-export async function acceptAdvice(adviceId: string) {
-  const { error } = await requireClient().rpc("accept_advice", { advice_id: adviceId });
+export async function acceptAdvice(owner: string | null, adviceId: string) {
+  const db = requireClient();
+  const { error } = await forOwner(db, owner, db.rpc("accept_advice", { advice_id: adviceId }));
   if (error) throw Error("收入建议失败，请重试。");
 }

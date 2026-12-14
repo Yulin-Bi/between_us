@@ -2,21 +2,24 @@ import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "../../components/ui/button";
 import { Icon } from "../../components/ui/icons";
+import { useApp } from "../../app/provider";
+import { forOwner } from "../../lib/session-boundary";
+import {
+  changedSpaces,
+  settingsError,
+  type SettingSnapshot,
+} from "../../lib/setting-changes";
 import { requireClient } from "../../lib/api";
 import { useSpaces } from "../spaces/service";
 import { useMemoryConsents } from "./consents";
-const sharedSources = [
-  "relationship_wish_cards",
-  "lightweight_agreements",
-  "proposals",
-];
 export function SharedMemorySetting() {
+  const { user } = useApp();
   const query = useMemoryConsents(),
     spaces = useSpaces(),
     cache = useQueryClient();
   const dialog = useRef<HTMLDialogElement>(null),
-    lock = useRef(false),
-    baseline = useRef<Set<string>>(new Set());
+    lock = useRef(false);
+  const [baseline, setBaseline] = useState<SettingSnapshot>(new Map());
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
@@ -39,7 +42,14 @@ export function SharedMemorySetting() {
       return;
     }
     setSelected(new Set(enabled));
-    baseline.current = new Set(enabled);
+    setBaseline(
+      new Map(
+        relationshipSpaces.map(({ id }) => [
+          id,
+          { enabled: enabled.has(id), version: consents.get(id)?.version ?? 0 },
+        ]),
+      ),
+    );
     setError("");
     dialog.current?.showModal();
   };
@@ -48,36 +58,37 @@ export function SharedMemorySetting() {
     lock.current = true;
     setBusy(true);
     setError("");
-    let saved = 0;
+    const changes = changedSpaces(baseline, selected);
     try {
-      for (const space of relationshipSpaces) {
-        const on = selected.has(space.id);
-        if (on === baseline.current.has(space.id)) continue;
-        if (on === enabled.has(space.id)) continue;
-        const current = consents.get(space.id);
-        const result = await requireClient().rpc("set_memory_consent", {
-          p_purpose: "space_memory",
-          p_enabled: on,
-          p_relationship: space.id,
-          p_sources: on
-            ? sharedSources
-            : (current?.source_tables ?? sharedSources),
-          p_since: null,
-        });
-        if (result.error) throw result.error;
-        saved++;
+      if (changes.length) {
+        const db = requireClient();
+        const { error } = await forOwner(
+          db,
+          user,
+          db.rpc("apply_memory_consents", {
+            p_owner: user,
+            p_changes: changes.map((change) => ({
+              scope: "space_memory",
+              ...change,
+            })),
+          }),
+        );
+        if (error) throw error;
       }
       dialog.current?.close();
-    } catch {
-      setError(
-        saved ? "部分空间已保存，其余设置失败，请重试。" : "设置失败，请重试。",
-      );
+    } catch (e) {
+      if ((e as Error)?.message === "SETTINGS_CONFLICT")
+        dialog.current?.close();
+      setError(settingsError(e));
     } finally {
-      await Promise.all([
-        cache.invalidateQueries({ queryKey: ["memory-consents"] }),
-        cache.invalidateQueries({ queryKey: ["shared-memory"] }),
-        cache.invalidateQueries({ queryKey: ["shared-memory-overview"] }),
-      ]);
+      if (changes.length)
+        await Promise.all([
+          cache.invalidateQueries({ queryKey: ["memory-consents", user] }),
+          cache.invalidateQueries({ queryKey: ["shared-memory", user] }),
+          cache.invalidateQueries({
+            queryKey: ["shared-memory-overview", user],
+          }),
+        ]);
       setBusy(false);
       lock.current = false;
     }
@@ -102,6 +113,7 @@ export function SharedMemorySetting() {
         </span>
         <Icon name="next" size={16} />
       </button>
+      {error && <p role="alert">{error}</p>}
       <dialog
         className="native-sheet d1-cal-sheet"
         aria-labelledby="shared-memory-setting-title"
@@ -120,7 +132,8 @@ export function SharedMemorySetting() {
           </p>
           {relationshipSpaces.length === 0 ? (
             <p className="tiny-label">
-              当前还没有双人关系空间；内置「Mango 猫狗」陪伴空间不参与双人共同记忆。
+              当前还没有双人关系空间；内置「Mango
+              猫狗」陪伴空间不参与双人共同记忆。
             </p>
           ) : (
             <div className="d1-group">
@@ -133,7 +146,7 @@ export function SharedMemorySetting() {
                     type="checkbox"
                     role="switch"
                     aria-label={space.name}
-                    disabled={busy}
+                    disabled={busy || !baseline.has(space.id)}
                     checked={selected.has(space.id)}
                     onChange={(e) => {
                       const next = new Set(selected);

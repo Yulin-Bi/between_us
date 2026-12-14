@@ -86,21 +86,41 @@ test('invitation status and revoke action survive reload without storing the tok
   expect(await page.evaluate(()=>Object.values(localStorage).some(value=>value.includes('a'.repeat(64))))).toBe(false);
 });
 
-for (const scenario of ["memo", "deletion"] as const) {
+for (const scenario of ["memo", "deletion", "profile"] as const) {
   test("account switch clears " + scenario + " before any write", async ({ page, context }) => {
     const otherId="50000000-0000-4000-8000-000000000099";
     const exp=Math.floor(Date.now()/1000)+3600;
     const user={id:otherId,aud:"authenticated",role:"authenticated",email:"switched@example.test",
-      user_metadata:{},app_metadata:{provider:"email"},created_at:new Date().toISOString()};
+      user_metadata:{zhijian_profile:{nickname:"乙昵称",avatar:1}},app_metadata:{provider:"email"},created_at:new Date().toISOString()};
     const token=[{alg:"HS256",typ:"JWT"},{sub:otherId,exp,role:"authenticated"},"fixture"]
       .map(part=>Buffer.from(JSON.stringify(part)).toString("base64url")).join(".");
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => {release=resolve;});
+    let checked=false;
+    if(scenario==="profile"){
+      await page.route("**/rest/v1/rpc/check_nickname_available",async route=>{
+        if(route.request().method()!=="POST") return route.fallback();
+        checked=true;
+        await pending;
+        await route.fulfill({json:{available:true}});
+      });
+      await page.route("**/auth/v1/user",r=>r.request().headers().authorization==="Bearer "+token
+        ? r.fulfill({json:user}) : r.fallback());
+    }
     const writes:string[]=[];
     page.on("request",r=>{
+      if(r.method()==="PUT" && r.url().endsWith("/auth/v1/user")) writes.push(r.url());
       if(r.method()==="POST" && /\/(personal_items|request_account_deletion)(\?|$)/.test(r.url())) writes.push(r.url());
     });
-    await page.goto(scenario==="memo"?"/memo/new":"/settings/privacy");
+    await page.goto(scenario==="memo"?"/memo/new":scenario==="profile"?"/settings/profile":"/settings/privacy");
     const input=page.getByLabel("个人记录内容");
-    if(scenario==="memo")await input.fill("仅属于第一个账号的草稿");
+    const nick = page.getByLabel("昵称",{exact:true});
+    if(scenario==="profile"){
+      await expect(nick).toHaveValue("保留昵称");
+      await nick.fill("甲更新");
+      await page.getByRole("button",{name:"保存资料",exact:true}).click();
+      await expect.poll(()=>checked).toBe(true);
+    } else if(scenario==="memo")await input.fill("仅属于第一个账号的草稿");
     else {
       await page.getByText("删除私人数据并注销").click();
       await expect(page.getByRole("dialog")).toBeVisible();
@@ -120,7 +140,14 @@ for (const scenario of ["memo", "deletion"] as const) {
     await tab.getByRole("button",{name:"登录",exact:true}).click();
     await expect(tab).toHaveURL(/\/spaces$/);
     await page.bringToFront();
-    if(scenario==="memo")await expect(input).toHaveValue("");
+    if(scenario==="profile"){
+      await expect(nick).toHaveValue("乙昵称");
+      const checkedResponse = page.waitForResponse("**/rest/v1/rpc/check_nickname_available");
+      release();
+      await (await checkedResponse).finished();
+      await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+      await expect(nick).toHaveValue("乙昵称");
+    } else if(scenario==="memo")await expect(input).toHaveValue("");
     else await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(writes).toEqual([]);
   });

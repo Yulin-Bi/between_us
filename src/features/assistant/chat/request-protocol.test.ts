@@ -272,6 +272,10 @@ it("pending storage is owner/space isolated and contains no message or answer bo
   expect(values.get(pendingKey("A", "space"))).not.toContain(
     "synthetic message",
   );
+  values.set(pendingKey("A", "space"), JSON.stringify({ ...request, threadId: "t", answer: "old" }));
+  expect(readPending(storage, "A", "space")).toEqual({
+    requestId: "request", relationshipId: "space", threadId: "t",
+  });
 });
 it("handles live status, pre-tool reset, streaming deltas, and insight frames", async () => {
   let output = "";
@@ -308,3 +312,49 @@ it("handles live status, pre-tool reset, streaming deltas, and insight frames", 
     { tool: "read_my_memos", count: 1 },
   ]);
 });
+
+it.each([
+  ["stream", 22000, 30000],
+  ["buffered", 65000, 70000],
+] as const)(
+  "keeps a running %s turn alive past the first-body probe",
+  async (mode, probeAt, finishAt) => {
+    let earlyAbort = false;
+    const db = backend(
+      async (_request, signal) =>
+        new Response(
+          new ReadableStream({
+            start(c) {
+              const encode = (event: object) =>
+                new TextEncoder().encode(frame(event));
+              c.enqueue(encode({ type: "mode", mode }));
+              setTimeout(() => {
+                earlyAbort = signal.aborted;
+                if (!earlyAbort) {
+                  c.enqueue(encode({ type: "done", ...result }));
+                  c.close();
+                }
+              }, finishAt);
+            },
+          }),
+        ),
+      [{ status: "running" }],
+    );
+    const run = executeChatRequest(
+      request,
+      db,
+      new AbortController().signal,
+      () => {},
+      () => {},
+      undefined,
+      undefined,
+      "new",
+    );
+    await vi.advanceTimersByTimeAsync(probeAt + 1);
+    expect(db.status).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(finishAt - probeAt);
+    expect(earlyAbort).toBe(false);
+    await expect(run).resolves.toMatchObject({ answer: result.answer });
+    expect(db.send).toHaveBeenCalledTimes(1);
+  },
+);

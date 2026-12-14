@@ -1,3 +1,4 @@
+import { changeAdvice } from "./consent-fixtures";
 import { PGlite } from "@electric-sql/pglite";
 import { readFileSync, readdirSync } from "node:fs";
 import { beforeAll, afterAll, beforeEach, it, expect } from "vitest";
@@ -17,7 +18,7 @@ async function v<T = unknown>(sql: string, params: unknown[] = []) {
 }
 async function consent(on = true, user = a) {
   await as(user);
-  await v("select public.set_advice_setting($1,$2) v", [rid, on]);
+  await changeAdvice(db, rid, on);
   await root();
 }
 async function notes(count = 3, space = rid, owner = a, multiDay = true) {
@@ -126,14 +127,14 @@ it("one default-on advice switch controls both paths without an additional conse
     await v("select private.advice_subject_allowed($1,$2) v", [a, rid]),
   ).toBe(true);
   await as(a);
-  await v("select public.set_advice_setting($1,false) v", [rid]);
+  await changeAdvice(db, rid, false);
   await root();
   expect(
     await v("select private.advice_subject_allowed($1,$2) v", [a, rid]),
   ).toBe(false);
   await as(c);
   await expect(
-    v("select public.set_memory_consent('cross_user_advice',true,$1,array['private_notes']) v", [rid]),
+    changeAdvice(db, rid, true),
   ).rejects.toThrow("FORBIDDEN");
   await consent();
   expect(
@@ -180,22 +181,29 @@ it("the same window applies with or without preferences", async () => {
   await root();
   expect(await v("select public.claim_advice_job() v")).toBeNull();
 });
-it("private stage contains only this space emotions and confirmed questionnaire entries", async () => {
+it("keeps both questionnaires outside the cross-user suggestion prompt", async () => {
   await ready();
   await notes(3, other, a);
   await notes(3, rid, b);
   // b keeps notes in this space, but its advice switch is off so the claim
   // deterministically picks a source that has questionnaire entries.
   await consent(false, b);
+  await db.query(
+    "insert into private.profile_entries(owner_id,field,value) values($1,'care','绝密接收方答案')",
+    [b],
+  );
   const j = (await claim())!;
   const input = await context(j);
   expect(Object.keys(input).sort()).toEqual([
-    "confirmed_preferences",
     "emotions",
     "recipient_tone",
   ]);
   expect(input.emotions).toHaveLength(3);
-  expect(input.confirmed_preferences).toHaveLength(2);
+  expect(JSON.stringify(input)).not.toMatch(/绝密接收方答案|虚构秘密目标|听我说完/);
+  expect(await v(
+    "select m.items v from private.advice_input_snapshots s join private.memory_context_snapshots m on m.id=s.memory_snapshot where s.id=$1",
+    [j.id],
+  )).toEqual([]);
   expect(JSON.stringify(input)).not.toContain(a);
   expect(JSON.stringify(input)).not.toContain(rid);
   expect(await v("select public.advice_job_context($1,$2) v",[j.id,j.token])).toEqual(input);
@@ -205,6 +213,26 @@ it("private stage contains only this space emotions and confirmed questionnaire 
       j.token,
     ]),
   ).rejects.toThrow(/does not exist/);
+});
+it("requires a live, complete snapshot again before sending a draft or rewrite", async () => {
+  await ready();
+  const j = (await claim())!;
+  const canDispatch = () => v("select public.check_advice_dispatch($1,$2) v", [j.id, j.token]);
+  expect(await canDispatch()).toBe(false);
+  await context(j);
+  await db.query("select public.advice_job_enrichment($1,$2)", [j.id, j.token]);
+  expect(await canDispatch()).toBe(true);
+  await consent(false);
+  expect(await canDispatch()).toBe(false);
+  await as(b);
+  await expect(canDispatch()).rejects.toMatchObject({ code: "42501" });
+});
+it("rejects a partially retired lease instead of consuming a shorter input", async () => {
+  await ready();
+  await notes(2);
+  const j = (await claim())!;
+  await db.query("update private.advice_source_events set processed_at=now() where id=(select event_ids[1] from private.advice_jobs where id=$1)", [j.id]);
+  await expect(context(j)).rejects.toThrow("STALE_CONTEXT");
 });
 it("renders only a template, records private dependencies and publishes only a rounded window time", async () => {
   const j = await prepared();
@@ -224,7 +252,7 @@ it("renders only a template, records private dependencies and publishes only a r
       "select count(*)::int v from private.context_dependencies where artifact_id=$1 and dependency_kind='memory'",
       [row.id],
     ),
-  ).toBe(2);
+  ).toBe(0);
   await as(a);
   expect(
     (await db.query("select * from public.relationship_advice")).rows,
@@ -268,8 +296,6 @@ it("null result consumes the checked batch and window, emits no reverse-state ou
 it.each([
   "withdraw",
   "reopen",
-  "profile_off",
-  "preference_edit",
   "source_edit",
   "source_delete",
   "old_switch",
@@ -282,15 +308,7 @@ it.each([
   if (kind === "withdraw" || kind === "reopen") {
     await consent(false);
     if (kind === "reopen") await consent();
-  } else if (kind === "profile_off") {
-    await as(a);
-    await v("select public.set_personal_preference_analysis(false) v");
-  } else if (kind === "preference_edit")
-    await db.query(
-      "update private.profile_entries set value='changed' where owner_id=$1",
-      [a],
-    );
-  else if (kind === "source_edit")
+  } else if (kind === "source_edit")
     await db.query(
       "update public.private_notes set content='changed' where owner_id=$1",
       [a],
@@ -299,7 +317,7 @@ it.each([
     await db.query("delete from public.private_notes where owner_id=$1", [a]);
   else if (kind === "old_switch") {
     await as(a);
-    await v("select public.set_advice_setting($1,false) v", [rid]);
+    await changeAdvice(db, rid, false);
   } else if (kind === "membership")
     await db.query(
       "delete from public.relationship_members where relationship_id=$1 and user_id=$2",
@@ -456,9 +474,9 @@ it("retired enhancement grants neither block advice nor appear as a second contr
   );
   expect(rows.find((x) => x.purpose === "cross_user_advice")).toBeUndefined();
 });
-it("cross_user_advice consent routing only flips the existing switch and creates no second consent", async () => {
+it("advice patch only flips the existing switch and creates no second consent", async () => {
   await as(a);
-  await v("select public.set_memory_consent('cross_user_advice',false,$1,array['private_notes']) v", [rid]);
+  await changeAdvice(db, rid, false);
   await root();
   expect(
     await v(
@@ -467,10 +485,7 @@ it("cross_user_advice consent routing only flips the existing switch and creates
     ),
   ).toBe(false);
   await as(a);
-  await v(
-    "select public.set_memory_consent('cross_user_advice',true,$1,array['private_notes']) v",
-    [rid],
-  );
+  await changeAdvice(db, rid, true);
   await root();
   expect(
     await v("select private.advice_subject_allowed($1,$2) v", [a, rid]),
@@ -482,11 +497,19 @@ it("cross_user_advice consent routing only flips the existing switch and creates
     ),
   ).toBe(0);
 });
-it("without usable preferences the same task publishes with an empty preference context", async () => {
+it("changes to an unused questionnaire cannot invalidate an in-flight suggestion", async () => {
+  const j = await prepared();
+  await db.query("update private.profile_entries set value='changed' where owner_id=$1",[a]);
+  await as(a);
+  await v("select public.set_personal_preference_analysis(false) v");
+  await root();
+  expect(await finish(j)).toBe(true);
+});
+it("a missing questionnaire is never added to the prompt", async () => {
   await ready();
   await db.query("delete from private.profile_entries where owner_id=$1", [a]);
   const j=(await claim())!;expect(j).toBeTruthy();
-  expect((await context(j)).confirmed_preferences).toEqual([]);
+  expect(await context(j)).not.toHaveProperty("confirmed_preferences");
   expect(await finish(j)).toBe(true);
   await consent(false);
   expect(await v("select public.claim_advice_job() v")).toBeNull();
@@ -496,12 +519,43 @@ it.each(['missing','disabled'])("%s preference permission changes context only, 
   if(mode==='missing') await db.query("delete from private.memory_consents where owner_id=$1 and purpose='profile_memory'",[a]);
   else {await as(a);await v("select public.set_personal_preference_analysis(false) v");await root();}
   const j=(await claim())!;expect(j).toBeTruthy();
-  expect((await context(j)).confirmed_preferences).toEqual([]);
+  expect(await context(j)).not.toHaveProperty("confirmed_preferences");
   expect(await finish(j)).toBe(true);
 });
+it.each([49,50,51])("selects the only second-day event among %i events",async count=>{
+  await ready();
+  await db.query("update private.advice_source_events set processed_at=now() where owner_id=$1",[a]);
+  await notes(count-2,rid,a,false);
+  expect(await claim()).toBeNull();
+  const tail = await notes(2);
+  expect(await v("select public.worker_due()->'advice' v")).toBe(true);
+  const j=(await claim())!;
+  expect((await context(j)).emotions).toHaveLength(10);
+  expect(await v("select $2::uuid=any(array(select source_id from private.advice_source_events e join private.advice_jobs j on e.id=any(j.event_ids) where j.id=$1)) v",[j.id,tail[1]])).toBe(true);
+});
+it("retries only leased events and acknowledges exactly the ten inputs of an evolved suggestion",async()=>{
+  await ready();
+  await notes(10);
+  const failed=(await claim())!;
+  await context(failed);
+  await db.query("select public.fail_advice_job($1,$2)",[failed.id,failed.token]);
+  expect(await v("select count(*)::int v from private.advice_source_events where owner_id=$1 and attempts=1 and processed_at is null",[a])).toBe(10);
+  // The three remaining records are available, but are below the retry time
+  // of the original ten. Put all thirteen back on one synthetic clock.
+  await db.query("update private.advice_source_events set retry_at=now()-interval '1 second' where owner_id=$1",[a]);
+  const retried=(await claim())!;
+  expect((await context(retried)).emotions).toHaveLength(10);
+  const params=[retried.id,retried.token];
+  await db.query("select public.advice_job_enrichment($1,$2)",params);
+  expect(await v("select public.publish_evolved_relationship_advice($1,$2,'give_space','短暂休息','今晚留一点时间给彼此。','{}') v",params)).toBe(true);
+  expect(await v(`select bool_and((e.processed_at is not null)=(e.id=any(j.event_ids))) v
+    from private.advice_source_events e join private.advice_jobs j on j.owner_id=e.owner_id
+    where j.id=$1 and e.event_type='upsert'`,[retried.id])).toBe(true);
+  expect(await v("select count(*)::int v from private.advice_source_events where owner_id=$1 and processed_at is null",[a])).toBe(3);
+});
 it("one protocol preserves unprocessed pages and checked no-output commits",async()=>{
-  await ready();await notes(50);
-  const j=(await claim())!;expect((await context(j)).emotions).toHaveLength(50);
+  await ready();await notes(10);
+  const j=(await claim())!;expect((await context(j)).emotions).toHaveLength(10);
   expect(await finish(j,{shouldSuggest:false,action:'none',tone:'gentle'})).toBe(false);
   expect(await v("select count(*)::int v from private.advice_source_events where owner_id=$1 and processed_at is null and event_type='upsert'",[a])).toBe(3);
   expect(await claim()).toBeNull();

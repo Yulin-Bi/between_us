@@ -8,6 +8,8 @@ import { NoteConflictError, useNoteActiveDays, useNotes } from "./service";
 import { useSpaces } from "../spaces/service";
 import { Button } from "../../components/ui/button";
 import { useConfirm } from "../../components/confirmation";
+import { useApp } from "../../app/provider";
+import { sessionGuard } from "../../lib/session-boundary";
 import { useAIPermissions } from "../insights/service";
 import { recordLength, RECORD_LIMIT } from "../../lib/record-content";
 import { Loading } from "../../components/ui/loading";
@@ -21,8 +23,16 @@ import { dayKey } from "../reviews/dates";
 import { friendlyDateLabel, groupByDate } from "../../lib/date-groups";
 
 export function Notes() {
-  const confirm = useConfirm();
   const { id = "" } = useParams();
+  return <SpaceNotes key={id} id={id} />;
+}
+
+function SpaceNotes({ id }: { id: string }) {
+  const confirm = useConfirm();
+  const { user } = useApp();
+  const retry = useRef<{ content: string; mood: string; id: string } | null>(
+    null,
+  );
   const validId =
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
   const permissions = useAIPermissions();
@@ -135,17 +145,21 @@ export function Notes() {
       },
       onDelete: () => {
         void (async () => {
+          const active = sessionGuard(user);
           if (
             await confirm(
               "删除记录不代表回收已经生成的回顾。",
               "删除这篇情绪记录？",
             )
           ) {
+            if (!active()) return;
             try {
               await remove(note.id);
-              setDraft((current) => current.edit?.id === note.id
-                ? { content: "", mood: "平静" }
-                : current);
+              setDraft((current) =>
+                current.edit?.id === note.id
+                  ? { content: "", mood: "平静" }
+                  : current,
+              );
             } catch {
               setError("删除失败，请重试");
             }
@@ -182,7 +196,20 @@ export function Notes() {
           if (busy) return;
           setBusy(true);
           try {
-            const revision = await save({ content, mood }, edit);
+            // A lost response must not turn the same retry into another note.
+            // An acknowledged save (even with identical text) starts a new action.
+            if (
+              !edit &&
+              (retry.current?.content !== content ||
+                retry.current?.mood !== mood)
+            )
+              retry.current = { content, mood, id: crypto.randomUUID() };
+            const revision = await save(
+              { content, mood },
+              edit,
+              retry.current?.id,
+            );
+            if (!edit) retry.current = null;
             setDraft((current) => {
               if (current === draft) return { content: "", mood };
               // Edits typed during this write should build on the version just saved.
@@ -192,7 +219,11 @@ export function Notes() {
             });
             setError("");
           } catch (e) {
-            setError(e instanceof NoteConflictError ? e.message : "保存失败，请检查内容和所属空间。");
+            setError(
+              e instanceof NoteConflictError
+                ? e.message
+                : "保存失败，请检查内容和所属空间。",
+            );
           } finally {
             setBusy(false);
           }

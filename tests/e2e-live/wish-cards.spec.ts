@@ -83,16 +83,16 @@ test("真实意愿卡：双方确认、撤回失效、第三人隔离与 Realtim
     expect(hidden.error).toBeNull();
     expect(hidden.data).toEqual([]);
     const selfReply = await agentPost(clients[0], "wish-cards", {
-      action: "reply", cardId, decision: "accepted",
+      action: "reply", expectedRevision: 1, cardId, decision: "accepted",
     });
     expect([400, 403, 409]).toContain(selfReply.status);
     await call(1, "wish-cards", {
-      action: "reply",
+      action: "reply", expectedRevision: 1,
       cardId,
       decision: "accepted",
     });
     await call(1, "wish-cards", {
-      action: "reply",
+      action: "reply", expectedRevision: 1,
       cardId,
       decision: "accepted",
     });
@@ -113,13 +113,13 @@ test("真实意愿卡：双方确认、撤回失效、第三人隔离与 Realtim
       const id = crypto.randomUUID();
       await call(0, "wish-cards", { ...send, requestId: id });
       if (decision === "withdrawn") {
-        await call(0, "wish-cards", { action: "withdraw", cardId: id });
+        await call(0, "wish-cards", { action: "withdraw", expectedRevision: 1, cardId: id });
         const withdrawn = await agentPost(clients[1], "wish-cards", {
-          action: "reply", cardId: id, decision: "accepted",
+          action: "reply", expectedRevision: 1, cardId: id, decision: "accepted",
         });
         expect([400, 403, 409]).toContain(withdrawn.status);
       } else
-        await call(1, "wish-cards", { action: "reply", cardId: id, decision });
+        await call(1, "wish-cards", { action: "reply", expectedRevision: 1, cardId: id, decision });
       const agreements = await clients[0]
         .from("lightweight_agreements")
         .select("id")

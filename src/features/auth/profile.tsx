@@ -22,6 +22,7 @@ import {
   fallbackProfile as fallback,
   readProfile,
 } from "./profile-data";
+import { forOwner, ownerSession } from "../../lib/session-boundary";
 import { authErrorMessage } from "../../lib/auth-errors";
 
 export function useProfile() {
@@ -32,8 +33,11 @@ export function useProfile() {
     staleTime: 5 * 60_000,
     retry: false,
     queryFn: async () => {
-      const { data, error } = await requireClient().auth.getUser();
-      if (error) throw error;
+      const client = requireClient();
+      const { current, token } = await ownerSession(client, user);
+      const { data, error } = await client.auth.getUser(token);
+      if (error || !current() || data.user.id !== user)
+        throw error ?? Error("账号已切换。");
       return {
         ...readProfile(data.user.user_metadata.zhijian_profile),
         email: data.user.email ?? "",
@@ -80,7 +84,8 @@ export function ProfileEditor() {
   const query = useProfile();
   const profile = query.data ?? fallback;
   const editable = draft ?? profile;
-  const activeCategoryId = selectedCategory ?? categoryOfAvatar(editable.avatar);
+  const activeCategoryId =
+    selectedCategory ?? categoryOfAvatar(editable.avatar);
   const activeCategory =
     avatarCategories.find((cat) => cat.id === activeCategoryId) ??
     avatarCategories[0];
@@ -146,9 +151,16 @@ export function ProfileEditor() {
           const next = parsed.data;
           try {
             const client = requireClient();
-            const check = await client.rpc("check_nickname_available", {
-              p_nickname: next.nickname,
-            });
+            const { current, token } = await ownerSession(client, user);
+            if (!current()) return;
+            const check = await forOwner(
+              client,
+              user,
+              client.rpc("check_nickname_available", {
+                p_nickname: next.nickname,
+              }),
+            );
+            if (!current()) return;
             if (!check.error && check.data && check.data.available === false) {
               const reason = String(check.data.reason ?? "");
               setMessage(
@@ -162,27 +174,52 @@ export function ProfileEditor() {
               );
               return;
             }
-            const { error } = await client.auth.updateUser({
-              data: { zhijian_profile: next },
-            });
-            if (error) {
-              if (
-                error.status !== 0 &&
-                !/network|fetch|timeout/i.test(error.message)
-              )
+            // updateUser() resolves the current account under a later auth lock.
+            // Use the captured token instead and never write back an old session.
+            try {
+              const response = await fetch(
+                new URL("/auth/v1/user", import.meta.env.VITE_SUPABASE_URL),
+                {
+                  method: "PUT",
+                  headers: {
+                    "Content-Type": "application/json",
+                    apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+                    Authorization: "Bearer " + token,
+                  },
+                  body: JSON.stringify({ data: { zhijian_profile: next } }),
+                },
+              );
+              if (!current()) return;
+              if (!response.ok) {
+                const body = await response.json().catch(() => ({}));
+                throw {
+                  status: response.status,
+                  message: body.msg ?? body.message ?? "",
+                  code: body.code,
+                };
+              }
+              if ((await response.json()).id !== user)
+                throw Error("账号已切换。");
+            } catch (error) {
+              if (!current()) return;
+              if (!(error instanceof TypeError || error instanceof SyntaxError))
                 throw error;
-              const { data, error: readError } = await client.auth.getUser();
+              const { data, error: readError } =
+                await client.auth.getUser(token);
+              if (!current()) return;
               const saved = schema.safeParse(
                 data.user?.user_metadata.zhijian_profile,
               );
               if (
                 readError ||
+                data.user?.id !== user ||
                 !saved.success ||
                 saved.data.nickname !== next.nickname ||
                 saved.data.avatar !== next.avatar
               )
                 throw error;
             }
+            if (!current()) return;
             cache.setQueryData(["account-profile", user], {
               ...next,
               email:

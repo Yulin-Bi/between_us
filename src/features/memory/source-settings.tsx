@@ -1,6 +1,9 @@
 import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useConfirm } from "../../components/confirmation";
+import { settingsError } from "../../lib/setting-changes";
+import { useApp } from "../../app/provider";
+import { forOwner, sessionGuard } from "../../lib/session-boundary";
 import { requireClient } from "../../lib/api";
 import { useMemoryConsents } from "./consents";
 import { PreferenceAnalysisSetting } from "./analysis-setting";
@@ -10,15 +13,15 @@ export function SourceAnalysisSettings() {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const lock = useRef(false);
+  const { user } = useApp();
   const query = useMemoryConsents();
   const current = query.data?.find((c) => c.purpose === "source_memory");
   const toggle = async (source: string, on: boolean) => {
     if (lock.current) return;
     lock.current = true;
+    let submitted = false;
     try {
-      const sources = new Set(current?.enabled ? current.source_tables : []);
-      if (on) sources.add(source);
-      else sources.delete(source);
+      const active = sessionGuard(user);
       if (
         !(await confirm(
           on
@@ -28,23 +31,34 @@ export function SourceAnalysisSettings() {
         ))
       )
         return;
+      if (!active()) return;
+      submitted = true;
       setBusy(true);
       setError("");
-      const result = await requireClient().rpc("set_memory_consent", {
-        p_purpose: "source_memory",
-        p_enabled: sources.size > 0,
-        p_relationship: null,
-        p_sources: [...sources],
-        p_since: null,
-      });
+      const db = requireClient();
+      const result = await forOwner(
+        db,
+        user,
+        db.rpc("apply_memory_consents", {
+          p_owner: user,
+          p_changes: [
+            {
+              scope: "source_memory",
+              expected_version: current?.version ?? 0,
+              sources: { [source]: on },
+            },
+          ],
+        }),
+      );
       if (result.error) throw result.error;
-      await Promise.all([
-        cache.invalidateQueries({ queryKey: ["memory-consents"] }),
-        cache.invalidateQueries({ queryKey: ["personal-memory"] }),
-      ]);
-    } catch {
-      setError("设置失败，请重试。");
+    } catch (e) {
+      setError(settingsError(e));
     } finally {
+      if (submitted)
+        await Promise.all([
+          cache.invalidateQueries({ queryKey: ["memory-consents", user] }),
+          cache.invalidateQueries({ queryKey: ["personal-memory", user] }),
+        ]);
       lock.current = false;
       setBusy(false);
     }

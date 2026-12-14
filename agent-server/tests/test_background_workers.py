@@ -145,6 +145,7 @@ class FakeWorkerSupabase:
         if fn_name == "finish_review_job":
             return None
         if fn_name == "claim_advice_job":
+            assert params["p_limit"] == 10
             if self._advice_claimed:
                 return None
             self._advice_claimed = True
@@ -160,6 +161,8 @@ class FakeWorkerSupabase:
                 "shared_memories": ["晚饭后喜欢散步二十分钟"],
                 "recent_feedback": [{"feedback": "helpful", "reason": None}],
             }
+        if fn_name == "check_advice_dispatch":
+            return params == {"p_job": "adv-1", "p_token": "tok-adv-1"}
         if fn_name == "publish_evolved_relationship_advice":
             return True
         if fn_name == "list_mango_care_candidates":
@@ -168,11 +171,18 @@ class FakeWorkerSupabase:
                     "user_id": "u-1",
                     "relationship_id": "r-mango",
                     "source_watermark": "2026-12-09T09:00:00Z",
-                    "recent_emotions": [{"mood": "有点累", "content": "连续加班有点累"}],
-                    "open_todos": [{"content": "赶项目交付"}],
-                    "recent_chat": [],
+                    "source_refs": [{"id": "note-1", "revision": 1}],
                 }
             ]
+        if fn_name == "read_mango_care_candidate":
+            return {
+                "relationship_id": "r-mango",
+                "source_watermark": "2026-12-09T09:00:00Z",
+                "source_refs": [{"id": "note-1", "revision": 1}],
+                "recent_emotions": [{"mood": "有点累", "content": "连续加班有点累"}],
+                "open_todos": [{"content": "赶项目交付"}],
+                "recent_chat": [],
+            }
         if fn_name == "send_mango_care_card":
             return "card-uuid-1"
         if fn_name == "mark_mango_care_evaluated":
@@ -302,6 +312,7 @@ async def test_background_orchestrator_and_internal_admin_endpoint() -> None:
 
     class FakeConsolidation:
         async def consolidate(self, **kwargs) -> ConsolidationResult:
+            assert await kwargs["before_comparison"]() is True
             item = {
                 "temp_id": "new_1",
                 "memory_type": "habit_pattern",
@@ -332,8 +343,11 @@ async def test_background_orchestrator_and_internal_admin_endpoint() -> None:
 
     class FakeAdvice:
         async def generate_advice(self, **kwargs) -> AdviceGenerationResult:
+            assert await kwargs["before_dispatch"]() is True
+            assert kwargs["private_note_texts"] == ["加班有点累"]
             advice_calls.append(kwargs)
             return AdviceGenerationResult(
+                privacy_audit={"passed": True},
                 advice={
                     "should_suggest": True,
                     "category": "offer_company",
@@ -407,6 +421,8 @@ async def test_background_orchestrator_and_internal_admin_endpoint() -> None:
             # Verify advice enrichment (shared_memories + applied_rule_ids persisted)
             assert len(advice_calls) == 1
             assert advice_calls[0]["relationship_id"] == "r-1"
+            assert "recipient_preferences" not in advice_calls[0]
+            assert "简短温暖" not in str(advice_calls[0])
             assert advice_calls[0]["shared_memories"] == ["晚饭后喜欢散步二十分钟"]
             assert "有帮助" in advice_calls[0]["recent_feedback_summary"]
             pub_call = next(
@@ -424,6 +440,41 @@ async def test_background_orchestrator_and_internal_admin_endpoint() -> None:
     mango_off = await orch.run_mango_care_cycle(force=False, now=daytime_cst)
     assert mango_off["skipped_reason"] == "outside_care_window"
     assert mango_off["evaluated"] == 0
+
+
+@pytest.mark.asyncio
+async def test_mango_queued_user_revokes_before_inference() -> None:
+    tickets = [{"user_id": uid, "relationship_id": "space-" + uid, "source_watermark": "watermark",
+                "source_refs": [{"id": uid, "revision": 1}]} for uid in ("A", "B")]
+    evaluated, marked = [], []
+
+    async def rpc(name, payload):
+        if name == "list_mango_care_candidates":
+            return tickets
+        uid = payload["p_owner"]
+        if name == "read_mango_care_candidate":
+            # During A's model call, B revoked consent.
+            if uid == "B" and evaluated:
+                return None
+            return {"recent_emotions": [{"content": uid}]}
+        if name == "mark_mango_care_evaluated":
+            marked.append((uid, payload["p_source_refs"]))
+            return True
+        raise AssertionError(name)
+
+    async def evaluate(**kw):
+        evaluated.append(kw["recent_emotions"][0]["content"])
+        return SimpleNamespace(should_send=False)
+
+    worker = SimpleNamespace(
+        _settings=SimpleNamespace(llm_configured=True, mango_care_cooldown_hours=72,
+                                  mango_care_eval_cooldown_hours=24),
+        _supabase=SimpleNamespace(rpc_as_admin=rpc),
+        _mango_care=SimpleNamespace(evaluate=evaluate),
+    )
+    result = await BackgroundWorkerOrchestrator.run_mango_care_cycle(worker, force=True)
+    assert evaluated == ["A"] and result["evaluated"] == 1
+    assert marked == [("A", tickets[0]["source_refs"])]
 
 
 @pytest.mark.asyncio

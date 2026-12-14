@@ -147,6 +147,20 @@ async function fixture(
             ]
           : [],
       );
+    if (path === "/rest/v1/rpc/recover_chat_request") {
+      const req = route.request();
+      expect(req.headers()["x-expected-user-id"]).toBe(uid);
+      expect(req.headers().authorization).toBe(`Bearer ${token}`);
+      expect(req.postDataJSON()).toEqual({
+        p_request: "50000000-0000-4000-8000-000000000006",
+        p_relationship: rid,
+      });
+      if (saved) return json(result);
+      if (mode === "failed") return json({ status: "failed" });
+      if (mode === "stopped") return json({ status: "running" });
+      // An absent ID is reserved as cancelled in the same transaction.
+      return json({ status: "cancelled", code: "CANCELLED" });
+    }
     if (path === "/rest/v1/rpc/chat_request_status")
       return json(
         saved

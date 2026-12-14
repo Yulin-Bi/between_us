@@ -29,7 +29,7 @@ from openjiuwen.extensions.context_evolver import ACEMemory, JSONFileConnector
 
 from app.config import Settings
 from app.llm import build_llm
-from app.rails.privacy_firewall import audit_private_disclosure
+from app.rails.privacy_firewall import audit_private_disclosure, normalize_for_leak_check
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +51,7 @@ _DEFAULT_ACE_RULES: list[tuple[str, str]] = [
 ]
 
 _ADVICE_SYSTEM_PROMPT = """你是「知间（between us）」里的隐私守护型关系关怀助手。
-你的任务：根据触发方授权使用的抽象情绪趋势信号、接收方偏好、关系共同记忆，以及本关系持续进化沉淀的「ACE 策略手册」，判断此刻是否适合给接收方发送一条低压力的关系关心建议；如果适合，生成一条自然、贴心、完全不泄露触发方私密原文的具体建议。
+你的任务是根据触发方授权的情绪趋势、接收方近期反馈、关系共同记忆和本关系的「ACE 策略手册」，判断此刻是否适合给接收方发送低压力的关心建议。不得猜测、引用或转述任何一方的私人问卷或私密事件。
 
 【绝对隐私红线与策略优先级】
 1. 严禁引用或泄露触发方私密情绪笔记里的任何原句（连续 8 字以上相似即违规）。
@@ -273,18 +273,22 @@ class SelfEvolvingAdviceEngine:
         *,
         relationship_id: str,
         sender_private_signals: list[str],
-        recipient_preferences: list[str] | None = None,
+        private_note_texts: list[str] | None = None,
+        before_dispatch: Callable[[], Awaitable[bool]] | None = None,
         shared_memories: list[str] | None = None,
         recent_feedback_summary: str = "",
     ) -> AdviceGenerationResult:
+        # The database leases precisely these events. Never acknowledge a
+        # larger page after silently trimming it in the model prompt.
+        if not 1 <= len(sender_private_signals) <= 10:
+            raise ValueError("INVALID_ADVICE_BATCH")
         ws = self.workspace_id(relationship_id)
         active_rules = self._store.rank_rules(await self._load_rules_async(relationship_id), limit=8)
 
         # Build privacy-conscious input: LLM sees signals to infer care need,
         # but output MUST pass strict verbatim + attribution firewall against sender_private_signals.
         payload_in = {
-            "sender_recent_context_for_abstraction_only": sender_private_signals[:10],
-            "recipient_preferences": (recipient_preferences or [])[:6],
+            "sender_recent_context_for_abstraction_only": sender_private_signals,
             "shared_memories": (shared_memories or [])[:6],
             "recent_feedback_summary": recent_feedback_summary,
             "ace_playbook_rules": [
@@ -303,20 +307,35 @@ class SelfEvolvingAdviceEngine:
             + json.dumps(payload_in, ensure_ascii=False, indent=2)
         )
 
-        parsed = await self._invoke_json(_ADVICE_SYSTEM_PROMPT, user_msg, temperature=0.45)
+        async def draft(prompt: str, temperature: float) -> dict[str, Any]:
+            if before_dispatch is not None and await before_dispatch() is not True:
+                raise PermissionError("STALE_CONTEXT")
+            return await self._invoke_json(prompt, user_msg, temperature=temperature)
+
+        def audit_draft(result: dict[str, Any]):
+            blob = f"{result['title']}\n{result['suggestion']}\n{result['why_now']}"
+            audit = audit_private_disclosure(
+                blob, sender_private_signals, window_size=8, block_attribution=True,
+            )
+            # A mood prefix can make a short note look longer than the
+            # quote window. Also check its entire normalized text separately.
+            public = normalize_for_leak_check(blob)
+            if audit.passed and any(
+                4 <= len(note) < 8 and note in public
+                for note in map(normalize_for_leak_check, private_note_texts or sender_private_signals)
+            ):
+                audit.passed = False
+                audit.violations.append("VERBATIM_QUOTE_LEAK")
+            return audit
+
+        parsed = await draft(_ADVICE_SYSTEM_PROMPT, 0.45)
         advice = DynamicAdvicePayload.model_validate(parsed).model_dump()
 
         rewrote = False
         audit_passed = True
         violations: list[str] = []
-        if advice["should_suggest"] and advice["suggestion"]:
-            blob = f"{advice['title']}\n{advice['suggestion']}\n{advice['why_now']}"
-            audit = audit_private_disclosure(
-                blob,
-                sender_private_signals,
-                window_size=8,
-                block_attribution=True,
-            )
+        if advice["should_suggest"]:
+            audit = audit_draft(advice)
             audit_passed = audit.passed
             violations = audit.violations
             if not audit.passed:
@@ -326,15 +345,9 @@ class SelfEvolvingAdviceEngine:
                     + f"\n\n【隐私重审指令】上一版触发违规：{', '.join(audit.violations)}。"
                     "请完全重写为面向接收方的中性、温暖、简短小建议，绝不出现触发方原文或「对方提到/抱怨」。"
                 )
-                parsed2 = await self._invoke_json(retry_sys, user_msg, temperature=0.25)
+                parsed2 = await draft(retry_sys, 0.25)
                 advice = DynamicAdvicePayload.model_validate(parsed2).model_dump()
-                blob2 = f"{advice['title']}\n{advice['suggestion']}\n{advice['why_now']}"
-                audit2 = audit_private_disclosure(
-                    blob2,
-                    sender_private_signals,
-                    window_size=8,
-                    block_attribution=True,
-                )
+                audit2 = audit_draft(advice)
                 audit_passed = audit2.passed
                 violations = audit2.violations
                 if not audit_passed:

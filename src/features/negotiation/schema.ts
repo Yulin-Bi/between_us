@@ -33,14 +33,19 @@ const proposalSchema = z.object({
 });
 
 export const negotiationDetailSchema = z.object({
-  n: topicSchema.extend({ retry_required: z.boolean() }),
+  n: topicSchema.extend({
+    retry_required: z.boolean(),
+    attempt_count: z.number().int().nonnegative(),
+    shareable: z.boolean(),
+  }),
   c: z
     .object({
       private_draft: z.string(),
       approved_at: z.string().nullable(),
       revoked_at: z.string().nullable(),
       consent_version: z.number().nullable(),
-      share_with_peer: z.boolean().optional(),
+      share_with_peer: z.boolean(),
+      brief_revision: z.uuid(),
     })
     .nullable(),
   proposals: z.array(proposalSchema),
@@ -72,3 +77,11 @@ export const negotiationDetailSchema = z.object({
       brief: null,
     }),
 });
+
+export function currentProposalOf(
+  detail: z.infer<typeof negotiationDetailSchema>,
+) {
+  return detail.proposals.find(
+    (p) => p.version === detail.n.current_version && p.status !== "invalidated",
+  );
+}

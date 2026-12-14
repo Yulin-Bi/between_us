@@ -21,6 +21,7 @@ class FakeSupabaseBridge:
     def __init__(self) -> None:
         self.saved_metadata: list[dict] = []
         self.user_rpcs: list[tuple[str, dict]] = []
+        self.admin_rpcs: list[tuple[str, dict]] = []
 
     async def verify_jwt(self, access_token: str, *, fresh: bool = False) -> AuthUser:
         return AuthUser(user_id="10000000-0000-0000-0000-000000000001", access_token=access_token)
@@ -37,6 +38,7 @@ class FakeSupabaseBridge:
         return {"ok": True}
 
     async def rpc_as_admin(self, fn_name: str, params: dict):
+        self.admin_rpcs.append((fn_name, params))
         if fn_name == "chat_request_context":
             return {
                 "history": [],
@@ -228,6 +230,45 @@ async def test_health_and_sse_personal_agent_and_negotiation_endpoints() -> None
             ]
             assert neg_data["result"]["privacy_risk_flag"] is False
             assert neg_data["_agentMeta"]["privacyAudit"]["passed"] is True
+
+
+@pytest.mark.asyncio
+async def test_negotiation_and_invitation_revisions_survive_the_http_boundary() -> None:
+    settings = Settings()
+    bridge = FakeSupabaseBridge()
+    runtime = AppRuntime(
+        settings,
+        supabase=bridge,  # type: ignore[arg-type]
+        memory=DualDomainMemoryService(settings),
+        personal_engine=FakePersonalEngine(),  # type: ignore[arg-type]
+        mediator_engine=FakeMediatorEngine(),  # type: ignore[arg-type]
+    )
+    app = create_app(runtime_override=runtime)
+    headers = {"Authorization": "Bearer fake-jwt"}
+    negotiation = {"negotiationId": str(uuid.uuid4()), "version": 2}
+    revision = str(uuid.uuid4())
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test", headers=headers) as client:
+            approval = {
+                **negotiation, "action": "approve", "brief": "synthetic",
+                "briefRevision": revision, "consent": True, "shareWithPeer": True,
+            }
+            assert (await client.post("/v1/negotiation", json=approval)).status_code == 200
+            assert bridge.user_rpcs[-1][1]["payload"]["briefRevision"] == revision
+            assert bridge.user_rpcs[-1][1]["payload"]["shareWithPeer"] is True
+            for expected in (0, 2):
+                generate = {**negotiation, "action": "generate", "requestId": str(uuid.uuid4())}
+                if expected:
+                    generate["expectedAttempts"] = expected
+                assert (await client.post("/v1/negotiation", json=generate)).status_code == 200
+                assert bridge.admin_rpcs[-2][0] == "start_negotiation_generation"
+                assert bridge.admin_rpcs[-2][1]["expected_attempts"] == expected
+                assert "expected_attempts" not in bridge.admin_rpcs[-1][1]
+            invitation = {"action": "reply", "cardId": str(uuid.uuid4()), "decision": "accepted"}
+            assert (await client.post("/v1/wish-cards", json=invitation)).status_code == 422
+            invitation["expectedRevision"] = 3
+            assert (await client.post("/v1/wish-cards", json=invitation)).status_code == 200
+            assert bridge.user_rpcs[-1][1]["payload"]["expectedRevision"] == 3
 
 
 @pytest.mark.asyncio

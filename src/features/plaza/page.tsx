@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
+import { useVisibleReceipts } from "./use-visible-receipts";
 import { useNavigate } from "react-router-dom";
 import { Icon } from "../../components/ui/icons";
 import { Button } from "../../components/ui/button";
@@ -53,10 +54,9 @@ export function PlazaPage() {
     pickedToday,
     canPickToday,
     canThrow,
-    unreadEchoBottles,
+    unreadEchoCount,
     plazaActivity,
     markPlazaActivityRead,
-    markEchoesRead,
     createPost,
     deletePost,
     hidePost,
@@ -70,8 +70,7 @@ export function PlazaPage() {
 
   const [activePostId, setActivePostId] = useState<string | null>(null);
   const [activityId, setActivityId] = useState<string>();
-  const [readError, setReadError] = useState(false);
-  const acknowledged = useRef<string | null>(null);
+  const commentVersion = useRef(0);
   const [menuPostId, setMenuPostId] = useState<string | null>(null);
   const [composeBody, setComposeBody] = useState("");
   const [composeAnonymous, setComposeAnonymous] = useState(false);
@@ -104,15 +103,17 @@ export function PlazaPage() {
 
   const replies = usePlazaComments(activePost?.id);
   const comments = replies.data?.pages.flat().reverse() ?? [];
-  const through = target.data?.through;
-  useEffect(() => {
-    if (!activityId || !through || !replies.isSuccess || !detailDialog.current?.open ||
-        acknowledged.current === activityId) return;
-    acknowledged.current = activityId;
-    void markPlazaActivityRead(activityId, through).catch(() => {
-      if (acknowledged.current === activityId) setReadError(true);
-    });
-  }, [activityId, through, replies.isSuccess, markPlazaActivityRead]);
+  const markVisible = useCallback(async (ids: string[]) => {
+    if (!activityId) return;
+    const comments = ids.filter((id) => id.startsWith("c:")).map((id) => id.slice(2));
+    const likes = ids.filter((id) => id.startsWith("l:")).map((id) => id.slice(2));
+    await markPlazaActivityRead(activityId, comments, likes);
+  }, [activityId, markPlazaActivityRead]);
+  const likeReceipts = target.data?.likeIds.map((id) => "l:" + id).join(",");
+  const receipts = useVisibleReceipts(
+    detailDialog, replies.isSuccess && target.isSuccess ? activityId : undefined,
+    [likeReceipts, ...comments.map((c) => c.id)].join(","), markVisible,
+  );
 
   const bottleState = isCoolingDown
     ? "cooldown"
@@ -130,8 +131,7 @@ export function PlazaPage() {
 
   const openDetail = (postId: string, activity = false) => {
     setActivityId(activity ? postId : undefined);
-    acknowledged.current = null;
-    setReadError(false);
+    commentVersion.current++;
     setActivePostId(postId);
     setCommentDraft("");
     setCommentAnonymous(false);
@@ -217,12 +217,13 @@ export function PlazaPage() {
   const handleCommentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activePost || !commentDraft.trim() || busy) return;
+    const submitted = commentVersion.current;
     const res = await addComment(activePost.id, {
       body: commentDraft,
       anonymous: commentAnonymous,
     });
     if (res.ok) {
-      setCommentDraft("");
+      if (submitted === commentVersion.current) setCommentDraft("");
     } else if (res.error) {
       showToast(res.error);
     }
@@ -319,18 +320,17 @@ export function PlazaPage() {
       </section>
 
       {/* 收到漂流瓶回音时的温柔轻提醒条 */}
-      {unreadEchoBottles.length > 0 && (
+      {unreadEchoCount > 0 && (
         <button
           type="button"
           className="d1-plaza-echo-banner"
           onClick={() => {
-            void markEchoesRead();
             navigate("/plaza/sea?tab=thrown");
           }}
         >
           <span className="d1-plaza-echo-dot" aria-hidden="true" />
           <span className="d1-plaza-echo-text">
-            你在回声海扔出的瓶子，收到了 {unreadEchoBottles.length} 句匿名回音
+            你在回声海扔出的瓶子，收到了 {unreadEchoCount} 句匿名回音
           </span>
           <Icon name="next" size={14} />
         </button>
@@ -691,7 +691,7 @@ export function PlazaPage() {
         onClose={() => {
           setActivePostId(null);
           setActivityId(undefined);
-          acknowledged.current = null;
+          commentVersion.current++;
         }}
         className="native-sheet d1-cal-sheet d1-plaza-detail-sheet"
         aria-labelledby="plaza-detail-title"
@@ -729,18 +729,10 @@ export function PlazaPage() {
                 </div>
 
                 <div className="d1-plaza-detail-scroll">
-                    {readError && (
+                    {receipts.failed && (
                       <p role="alert">
                         标记已读失败，提醒已保留。
-                        <button className="text-action" type="button" onClick={async () => {
-                          if (!activityId || !through) return;
-                          setReadError(false);
-                          try {
-                            await markPlazaActivityRead(activityId, through);
-                          } catch {
-                            if (acknowledged.current === activityId) setReadError(true);
-                          }
-                        }}>重试</button>
+                        <button className="text-action" type="button" onClick={() => void receipts.retry()}>重试</button>
                       </p>
                     )}
                   <div className="d1-plaza-post-head">
@@ -794,7 +786,7 @@ export function PlazaPage() {
                         size={16}
                         weight={activePost.likedByMe ? "fill" : "regular"}
                       />
-                      <span>{activePost.likes} 人共鸣</span>
+                      <span data-receipt={likeReceipts || undefined}>{activePost.likes} 人共鸣</span>
                     </button>
                     <span className="d1-plaza-comment-count">
                       评论 {activePost.commentCount}
@@ -873,7 +865,7 @@ export function PlazaPage() {
                                   </button>
                                 )}
                               </div>
-                              <p>{c.body}</p>
+                              <p data-receipt={cAuthor.isMe ? undefined : "c:" + c.id}>{c.body}</p>
                             </div>
                           </div>
                         );
@@ -900,7 +892,10 @@ export function PlazaPage() {
                     type="text"
                     maxLength={PLAZA_COMMENT_MAX}
                     value={commentDraft}
-                    onChange={(e) => setCommentDraft(e.target.value)}
+                    onChange={(e) => {
+                      commentVersion.current++;
+                      setCommentDraft(e.target.value);
+                    }}
                     placeholder={
                       commentAnonymous
                         ? "以匿名旅人身份评论…"

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Awaitable, Callable, Literal
 
 from pydantic import BaseModel, Field
 
@@ -107,6 +107,7 @@ class MemoryConsolidationService:
         emotions: list[dict[str, Any]] | None = None,
         chat_messages: list[dict[str, Any]] | None = None,
         existing_memories: list[dict[str, Any]] | None = None,
+        before_comparison: Callable[[], Awaitable[bool]] | None = None,
     ) -> ConsolidationResult:
         sources = {
             "memos": (memos or [])[:20],
@@ -175,6 +176,10 @@ class MemoryConsolidationService:
         checker_ran = False
 
         if new_map and existing_map:
+            # Comparison is another model dispatch after a potentially long
+            # extraction. The original grants may have been revoked meanwhile.
+            if before_comparison is not None and await before_comparison() is not True:
+                raise PermissionError("STALE_CONTEXT")
             checker_ran = True
             raw_actions = await self._checker.check(
                 new_memories=new_map,

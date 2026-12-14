@@ -234,18 +234,14 @@ async function fixture(page: Page, portrait: typeof personal = personal) {
         { id: owner, display_name: "测试者", avatar: 0 },
         { id: peer, display_name: "同伴", avatar: 0 },
       ];
+    if (path === "create_private_note") {
+      const {p_id, p_content, p_mood, p_relationship} = req.postDataJSON();
+      const note = {id:p_id, content:p_content, mood:p_mood, relationship_id:p_relationship,
+        revision:1, created_at:stamp};
+      notes.push(note);
+      return route.fulfill({status:200,headers,json:note});
+    }
     if (path === "private_notes") {
-      if (req.method() === "POST") {
-        const note = {
-          ...req.postDataJSON(),
-          id: source,
-          relationship_id: space,
-          revision: 1,
-          created_at: stamp,
-        };
-        notes.push(note);
-        return route.fulfill({ status: 201, headers, json: note });
-      }
       if (req.method() === "DELETE") notes = [];
       if (req.method() === "HEAD")
         return route.fulfill({

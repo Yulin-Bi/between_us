@@ -17,6 +17,7 @@ const AGENT_SERVER_ROUTES: Record<string, string> = {
 export async function invoke<T>(
   fn: string,
   body: Record<string, unknown>,
+  expectedOwner?: string | null,
 ): Promise<T> {
   if (!supabase) throw Error("尚未配置后端");
   const agentPath = AGENT_SERVER_ROUTES[fn];
@@ -26,6 +27,8 @@ export async function invoke<T>(
   }
   const session = (await supabase.auth.getSession()).data.session;
   if (!session) throw Error("登录已过期，请重新登录。");
+  if (expectedOwner !== undefined && session.user.id !== expectedOwner)
+    throw Error("账号已切换，请重新操作。");
   const response = await fetch(agentEndpoint, {
     method: "POST",
     headers: {

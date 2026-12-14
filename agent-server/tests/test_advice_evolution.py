@@ -1,5 +1,6 @@
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -16,6 +17,60 @@ class FakeAdviceLLM:
         idx = min(self.calls, len(self._responses) - 1)
         self.calls += 1
         return SimpleNamespace(parser_content=self._responses[idx], content="")
+
+
+@pytest.mark.asyncio
+async def test_advice_refuses_to_silently_truncate_a_larger_lease(tmp_path: Path) -> None:
+    llm = FakeAdviceLLM([])
+    engine = SelfEvolvingAdviceEngine(Settings(), playbook_dir=tmp_path, llm_override=llm)
+    with pytest.raises(ValueError, match="INVALID_ADVICE_BATCH"):
+        await engine.generate_advice(
+            relationship_id="r", sender_private_signals=[f"signal {n}" for n in range(13)]
+        )
+    assert llm.calls == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("allowed", [[False], [True, False], [True, True]])
+async def test_short_mood_prefixed_note_and_revocation_before_rewrite(tmp_path: Path, allowed) -> None:
+    leaked = {
+        "should_suggest": True,
+        "category": "give_space",
+        "title": "换个时间",
+        "suggestion": "他周五去复诊，近期先别打扰。",
+    }
+    llm = FakeAdviceLLM([leaked, leaked])
+    engine = SelfEvolvingAdviceEngine(Settings(_env_file=None), playbook_dir=tmp_path, llm_override=llm)
+    check = AsyncMock(side_effect=allowed)
+    expected = "ADVICE_PRIVACY_BLOCKED" if all(allowed) else "STALE_CONTEXT"
+    with pytest.raises(PermissionError, match=expected):
+        await engine.generate_advice(
+            relationship_id="r",
+            sender_private_signals=["担心焦虑: 周五去复诊"],
+            private_note_texts=["周五去复诊"],
+            before_dispatch=check,
+        )
+    assert llm.calls == sum(allowed)
+    assert check.await_count == len(allowed)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["title", "suggestion", "why_now"])
+async def test_private_context_blocks_both_drafts(tmp_path: Path, field: str) -> None:
+    signal = "今晚在家门口见到了十年前的朋友"
+    draft = {
+        "should_suggest": True,
+        "category": "give_space",
+        "title": "一声问候",
+        "suggestion": "可以先轻声问一句今天过得怎么样，然后留一点安静的空间。",
+        "why_now": "近期可以选择不打扰的表达方式。",
+    }
+    draft[field] = signal
+    llm = FakeAdviceLLM([draft, draft])
+    engine = SelfEvolvingAdviceEngine(Settings(), playbook_dir=tmp_path, llm_override=llm)
+    with pytest.raises(PermissionError, match="ADVICE_PRIVACY_BLOCKED"):
+        await engine.generate_advice(relationship_id="r", sender_private_signals=[signal])
+    assert llm.calls == 2
 
 
 @pytest.mark.asyncio
@@ -56,7 +111,6 @@ async def test_advice_auto_redacts_private_leak_and_evolves_ace_playbook(tmp_pat
     gen = await engine.generate_advice(
         relationship_id=rel_id,
         sender_private_signals=["连续五天加班到凌晨快撑不住了，真的好想请假"],
-        recipient_preferences=["喜欢简短直接的建议"],
         shared_memories=["晚上十点后尽量不安排复杂沟通"],
     )
     assert fake_llm.calls == 2

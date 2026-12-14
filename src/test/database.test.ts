@@ -110,7 +110,8 @@ describe("PostgreSQL 实际 RLS / A B C", () => {
       );
   });
   it("邀请哈希和审计对客户端完全关闭", async () => {
-    for (const table of ["relationship_invites", "audit_events"])
+    expect((await as(A, "select to_regclass('public.audit_events') as audit, to_regclass('public.private_insights') as legacy")).rows).toEqual([{audit:null,legacy:null}]);
+    for (const table of ["relationship_invites"])
       for (const verb of [
         `select * from public.${table}`,
         `delete from public.${table}`,

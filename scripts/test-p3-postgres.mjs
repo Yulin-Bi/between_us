@@ -95,7 +95,7 @@ async function fixture(shared = false, reset = true) {
     await sql(
       user(
         uid,
-        `select public.set_memory_consent(${lit(shared ? "space_memory" : "source_memory")},true,${shared ? lit(rid) : "null"},${shared ? "array['relationship_wish_cards']" : "array['personal_items']"},'2000-01-01')`,
+        `reset role;select public.set_memory_consent(${lit(shared ? "space_memory" : "source_memory")},true,${shared ? lit(rid) : "null"},${shared ? "array['relationship_wish_cards']" : "array['personal_items']"},'2000-01-01')`,
       ),
     );
   return { owner, peer, rid, shared };
@@ -296,7 +296,7 @@ try {
     await test(`daily ${revoke ? "withdrawal" : "source edit"} wins over a waiting multi-candidate commit`, async () => {
       const f = await dailyPrepared();
       const mutation = revoke
-        ? `set local role authenticated;set local "request.jwt.claim.sub"=${lit(f.owner)};select public.set_memory_consent('source_memory',false,null,array['personal_items'])`
+        ? `set local role authenticated;set local "request.jwt.claim.sub"=${lit(f.owner)};select public.apply_memory_consents(auth.uid(), jsonb_build_array(jsonb_build_object('scope','source_memory','expected_version',(select c->'version' from jsonb_array_elements(public.list_memory_consents()) c where c->>'purpose'='source_memory'),'sources',jsonb_build_object('personal_items',false))))`
         : `update public.personal_items set content='edited during daily model' where id=${lit(f.source)}`;
       const p = await held(mutation);
       const pending = sql(
@@ -373,7 +373,7 @@ try {
     const f = await prepared();
     await loses(
       f,
-      `set local role authenticated;set local "request.jwt.claim.sub"=${lit(f.owner)};select public.set_memory_consent('source_memory',false,null,array['personal_items'])`,
+      `set local role authenticated;set local "request.jwt.claim.sub"=${lit(f.owner)};select public.apply_memory_consents(auth.uid(), jsonb_build_array(jsonb_build_object('scope','source_memory','expected_version',(select c->'version' from jsonb_array_elements(public.list_memory_consents()) c where c->>'purpose'='source_memory'),'sources',jsonb_build_object('personal_items',false))))`,
     );
   });
   await test("source edit wins over a waiting extraction commit", async () => {
@@ -465,7 +465,7 @@ try {
     const f = await prepared(true);
     await loses(
       f,
-      `set local role authenticated;set local "request.jwt.claim.sub"=${lit(f.peer)};select public.set_memory_consent('space_memory',false,${lit(f.rid)},array['relationship_wish_cards'])`,
+      `set local role authenticated;set local "request.jwt.claim.sub"=${lit(f.peer)};select public.apply_memory_consents(auth.uid(), jsonb_build_array(jsonb_build_object('scope','space_memory','relationship_id',${lit(f.rid)},'expected_version',(select c->'version' from jsonb_array_elements(public.list_memory_consents()) c where c->>'purpose'='space_memory' and c->>'relationship_id'=${lit(f.rid)}),'enabled',false)))`,
     );
   });
   await test("simultaneous claims coalesce same-scope changes without losing evidence", async () => {

@@ -1,3 +1,4 @@
+import { changeMemory, seedMemoryConsent } from "./consent-fixtures";
 import { PGlite } from "@electric-sql/pglite";
 import { readFileSync, readdirSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -30,7 +31,7 @@ type MemoryBatch = {
   chat_messages: unknown[];
   source_refs: { table: string; id: string; revision: number }[];
   existing_memory_refs: { id: string; version: number }[];
-  checkpoint: { has_more: boolean };
+  checkpoint: { has_more: boolean; inputs_hash: string; pending_through: string | null };
 };
 
 async function memoryBatch(uid: string, minItems = 3) {
@@ -222,8 +223,7 @@ describe("073 deletion, archive restore, and pgvector hygiene", () => {
     const rid = created.rows[0].res.id;
 
     // Enable ONLY private_notes for source_memory (personal_items NOT enabled!)
-    await db.query(
-      "select public.set_memory_consent('source_memory', true, null, array['private_notes'], now() - interval '1 hour')",
+    await seedMemoryConsent(db, "select public.set_memory_consent('source_memory', true, null, array['private_notes'], now() - interval '1 hour')",
     );
 
     // Insert 1 unauthorized memo + 3 authorized emotion notes
@@ -254,7 +254,10 @@ describe("073 deletion, archive restore, and pgvector hygiene", () => {
     await expect(finishMemoryBatch(mine!)).rejects.toThrow("STALE_CONTEXT");
     await expect(finishMemoryBatch({ ...mine!, source_refs: [] })).rejects.toThrow("STALE_CONTEXT");
     const remaining = await memoryBatch(uid, 1);
-    expect(remaining!.checkpoint).toEqual(mine!.checkpoint);
+    const {inputs_hash: oldHash, ...oldProgress} = mine!.checkpoint;
+    const {inputs_hash: newHash, ...newProgress} = remaining!.checkpoint;
+    expect(newProgress).toEqual(oldProgress);
+    expect(newHash).not.toBe(oldHash);
     expect(remaining!.emotions).toHaveLength(2);
     const first = { content: "喜欢用写日记的方式梳理每天的情绪" };
     expect(await finishMemoryBatch(remaining!, [first])).toBe(1);
@@ -324,6 +327,9 @@ describe("073 deletion, archive restore, and pgvector hygiene", () => {
     const first = (await memoryBatch(uid))!;
     expect(first.source_refs).toHaveLength(15);
     expect(first.checkpoint.has_more).toBe(true);
+    await expect(finishMemoryBatch({
+      ...first, checkpoint: { ...first.checkpoint, has_more: false, pending_through: null },
+    })).rejects.toThrow("STALE_CONTEXT");
     expect(await finishMemoryBatch(first)).toBe(0);
     const tail = (await memoryBatch(uid))!;
     expect(tail.source_refs).toHaveLength(1);
@@ -331,6 +337,78 @@ describe("073 deletion, archive restore, and pgvector hygiene", () => {
     await expect(finishMemoryBatch(first)).rejects.toThrow("STALE_CONTEXT");
     expect(await finishMemoryBatch(tail)).toBe(0);
     expect(await memoryBatch(uid, 1)).toBeUndefined();
+  });
+
+  it("keeps queued care content out of tickets and rechecks consent before inference and skip", async () => {
+    const uid = await createUser();
+    await asUser(uid);
+    const rid = (
+      await db.query<{ rid: string }>(
+        "select public.ensure_companion_space() as rid",
+      )
+    ).rows[0].rid;
+    await seedMemoryConsent(
+      db,
+      "select public.set_memory_consent('source_memory', true, null, array['private_notes','personal_items'], now() - interval '1 year')",
+    );
+    await db.query(
+      "insert into public.private_notes(relationship_id,mood,content) values ($1,'tired','queued-note')",
+      [rid],
+    );
+    await root();
+    await db.query(
+      "insert into public.personal_items(owner_id,kind,content,created_at) values($1,'todo','expired-task',now()-interval '120 days')",
+      [uid],
+    );
+    const tickets = (
+      await db.query<{
+        items: {
+          user_id: string;
+          source_watermark: string;
+          source_refs: unknown[];
+        }[];
+      }>("select public.list_mango_care_candidates(72,24,30) items")
+    ).rows[0].items;
+    const ticket = tickets.find((x) => x.user_id === uid)!;
+    expect(ticket).toBeDefined();
+    expect(ticket).not.toHaveProperty("recent_emotions");
+    expect(ticket).not.toHaveProperty("open_todos");
+    expect(ticket.source_refs).toHaveLength(1);
+    const params = [
+      uid,
+      rid,
+      ticket.source_watermark,
+      JSON.stringify(ticket.source_refs),
+    ];
+    const read = async () =>
+      (
+        await db.query<{ data: unknown }>(
+          "select public.read_mango_care_candidate($1,$2,$3,$4::jsonb) data",
+          params,
+        )
+      ).rows[0].data;
+    expect(await read()).toMatchObject({
+      recent_emotions: [{ content: "queued-note" }],
+      open_todos: [],
+    });
+    await asUser(uid);
+    await changeMemory(db, null, {
+      sources: { private_notes: false, personal_items: false },
+    });
+    await root();
+    expect(await read()).toBeNull();
+    const skip = await db.query<{ ok: boolean }>(
+      "select public.mark_mango_care_evaluated($1,$2,$3,$4::jsonb) ok",
+      params,
+    );
+    expect(skip.rows[0].ok).toBe(false);
+    await asUser(uid);
+    await seedMemoryConsent(
+      db,
+      "select public.set_memory_consent('source_memory', true, null, array['private_notes','personal_items'], now() - interval '1 year')",
+    );
+    await root();
+    expect(await read()).toBeNull();
   });
 
   it("075 P1-3/4/5/6: Mango message cooldown vs invitation gate, send-time auth check, vector version verify, and feedback claim dedup", async () => {
@@ -371,18 +449,21 @@ describe("073 deletion, archive restore, and pgvector hygiene", () => {
 
     // Disable source_memory mid-flight -> send_mango_care_card MUST reject with STALE_CONTEXT
     await asUser(uid);
-    await db.query("select public.set_memory_consent('source_memory', false, null, '{}'::text[], null)");
+    await changeMemory(db, null, { sources: { private_notes: false, personal_items: false } });
     await root();
     await expect(send(myMango)).rejects.toThrow("STALE_CONTEXT");
 
     // Re-enable source_memory with backdated since_at and send an invitation -> now unanswered invitation blocks future care!
     await asUser(uid);
-    await db.query(
-      "select public.set_memory_consent('source_memory', true, null, array['private_notes','personal_items'], now() - interval '1 hour')",
+    await seedMemoryConsent(db, "select public.set_memory_consent('source_memory', true, null, array['private_notes','personal_items'], now() - interval '1 hour')",
     );
     await root();
     await expect(send(myMango)).rejects.toThrow("STALE_CONTEXT");
     const validMango = await mangoCandidate();
+    const wrongTime = new Date(Date.parse(validMango.source_watermark) + 1000).toISOString();
+    await expect(send({ ...validMango, source_watermark: wrongTime })).rejects.toThrow("STALE_CONTEXT");
+    await expect(send({ ...validMango, source_refs: [...validMango.source_refs, ...validMango.source_refs] }))
+      .rejects.toThrow("STALE_CONTEXT");
     const sentMessage = await send(validMango);
     expect(await send(validMango)).toBe(sentMessage);
     const newerWatermark = new Date(Date.parse(validMango.source_watermark) + 1000).toISOString();

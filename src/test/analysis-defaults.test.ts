@@ -1,3 +1,4 @@
+import { changeMemory } from "./consent-fixtures";
 import { PGlite } from "@electric-sql/pglite";
 import { readFileSync, readdirSync } from "node:fs";
 import { beforeAll, afterAll, it, expect } from "vitest";
@@ -38,10 +39,12 @@ async function pair() {
 }
 async function sourceSetting(uid: string, sources: string[]) {
   await as(uid);
-  await v(
-    "select public.set_memory_consent('source_memory',true,null,$1::text[]) v",
-    [sources],
-  );
+  await changeMemory(db, null, {
+    sources: {
+      private_notes: sources.includes("private_notes"),
+      personal_items: sources.includes("personal_items"),
+    },
+  });
   await root();
 }
 async function sourceStarts(uid: string) {
@@ -262,10 +265,7 @@ it("a changed default membership starts fresh and cannot reuse old shared source
 it("explicitly disabled space memory is never re-enabled by membership defaults", async () => {
   const f = await pair();
   await as(f.a);
-  await v(
-    "select public.set_memory_consent('space_memory',false,$1,array['relationship_wish_cards']) v",
-    [f.rid],
-  );
+  await changeMemory(db, f.rid, { enabled: false });
   await root();
   await db.query(
     "delete from public.relationship_members where relationship_id=$1 and user_id=$2",
@@ -285,10 +285,7 @@ it("explicitly disabled space memory is never re-enabled by membership defaults"
 it("explicit shared grants remain stale on a membership change until owner renewal", async () => {
   const f = await pair();
   await as(f.a);
-  await v(
-    "select public.set_memory_consent('space_memory',true,$1,array['relationship_wish_cards']) v",
-    [f.rid],
-  );
+  await changeMemory(db, f.rid, { enabled: true });
   await root();
   await db.query(
     "delete from public.relationship_members where relationship_id=$1 and user_id=$2",
@@ -363,4 +360,140 @@ it("default initializers are private and cannot be used to overwrite another own
   await expect(
     v("select private.seed_space_analysis_defaults($1) v", [existingSpace]),
   ).rejects.toThrow();
+});
+
+it("binds consent batches to the actor and refuses stale source edits and stale spaces atomically", async () => {
+  const { a, b, rid } = await pair();
+  await as(a);
+  const another = await v<{ id: string }>(
+    'select public.relationship_action(\'create\',\'{"name":"synthetic","type":"friend"}\') v',
+  );
+  const get = async () =>
+    v<
+      {
+        version: number;
+        relationship_id: string | null;
+        purpose: string;
+        source_tables: string[];
+        enabled: boolean;
+      }[]
+    >("select public.list_memory_consents() v");
+  const initial = await get();
+  const change = (owner: string, edit: unknown[]) =>
+    db.query("select public.apply_memory_consents($1,$2::jsonb)", [
+      owner,
+      JSON.stringify(edit),
+    ]);
+  const source = {
+    scope: "source_memory",
+    expected_version: initial.find((c) => c.purpose === "source_memory")!
+      .version,
+  };
+  await change(a, [{ ...source, sources: { private_notes: false } }]);
+  await expect(
+    change(a, [{ ...source, sources: { personal_items: false } }]),
+  ).rejects.toThrow("SETTINGS_CONFLICT");
+  expect(
+    (await get()).find((c) => c.purpose === "source_memory")!.source_tables,
+  ).toEqual(["personal_items"]);
+  const spaces = [rid, another.id].map((relationship_id) => ({
+    scope: "space_memory",
+    relationship_id,
+    enabled: false,
+    expected_version: initial.find(
+      (c) =>
+        c.purpose === "space_memory" && c.relationship_id === relationship_id,
+    )!.version,
+  }));
+  await change(a, [spaces[1]]);
+  await expect(change(a, spaces)).rejects.toThrow("SETTINGS_CONFLICT");
+  expect(
+    (await get()).find(
+      (c) => c.purpose === "space_memory" && c.relationship_id === rid,
+    )?.enabled,
+  ).toBe(true);
+  await as(b);
+  await expect(change(a, [spaces[0]])).rejects.toThrow("ACCOUNT_CHANGED");
+  await expect(
+    db.query("select public.set_memory_consent('space_memory',false,$1)", [
+      rid,
+    ]),
+  ).rejects.toThrow("permission denied");
+  expect(
+    (await get()).find(
+      (c) => c.purpose === "space_memory" && c.relationship_id === rid,
+    )?.enabled,
+  ).toBe(true);
+});
+
+it("preserves omitted advice settings, rejects stale re-enables, and leaves worker timestamps intact", async () => {
+  const { a, rid } = await pair();
+  await as(a);
+  const another = await v<{ id: string }>(
+    'select public.relationship_action(\'create\',\'{"name":"synthetic","type":"friend"}\') v',
+  );
+  const patch = (
+    relationship_id: string,
+    enabled: boolean,
+    expected_version: number,
+  ) =>
+    db.query("select public.apply_advice_settings(auth.uid(),$1)", [
+      JSON.stringify([{ relationship_id, enabled, expected_version }]),
+    ]);
+  await patch(rid, false, 0);
+  await root();
+  await db.query(
+    "update public.relationship_advice_settings set last_analyzed_at='2026-01-01' where owner_id=$1 and relationship_id=$2",
+    [a, rid],
+  );
+  await as(a);
+  await patch(another.id, false, 0);
+  await expect(patch(rid, true, 0)).rejects.toThrow("SETTINGS_CONFLICT");
+  await expect(
+    db.query("select public.set_advice_settings('[]')"),
+  ).rejects.toThrow("permission denied");
+  expect(
+    await v(
+      "select count(*)::int v from public.relationship_advice_settings where not enabled",
+    ),
+  ).toBe(2);
+  await patch(rid, true, 1);
+  expect(
+    await v(
+      "select enabled and version=2 and last_analyzed_at='2026-01-01' v from public.relationship_advice_settings where relationship_id=$1",
+      [rid],
+    ),
+  ).toBe(true);
+});
+
+it("retrying a committed note does not generate another note or another source event", async () => {
+  const { a, b, rid } = await pair();
+  const id = crypto.randomUUID();
+  const create = (owner: string, noteId: string, content = "synthetic") =>
+    v<{ id: string; revision: number }>(
+      "select public.create_private_note($1,$2,$3,$4,'fine') v",
+      [owner, noteId, rid, content],
+    );
+  await as(a);
+  const first = await create(a, id);
+  expect(await create(a, id)).toEqual(first);
+  expect(first).toMatchObject({ id, revision: 1 });
+  await expect(create(a, id, "changed")).rejects.toThrow("NOTE_CONFLICT");
+  await expect(create(b, id)).rejects.toThrow("ACCOUNT_CHANGED");
+  expect((await create(a, crypto.randomUUID())).id).not.toBe(id);
+  await root();
+  expect(
+    await v(
+      "select count(*)::int v from private.advice_source_events where source_id=$1",
+      [id],
+    ),
+  ).toBe(1);
+  await as(a);
+  await db.query(
+    "update public.private_notes set content='newer' where id=$1",
+    [id],
+  );
+  await expect(create(a, id)).rejects.toThrow("NOTE_CONFLICT");
+  await db.query("delete from public.private_notes where id=$1", [id]);
+  await expect(create(a, id)).rejects.toThrow("SOURCE_ID_RETIRED");
 });

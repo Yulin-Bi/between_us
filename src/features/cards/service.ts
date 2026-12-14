@@ -19,6 +19,7 @@ export const wishSchema = z.object({
   relationship_id: z.string(),
   sender_id: z.string(),
   recipient_id: z.string(),
+  revision: z.number().int().positive(),
   public_content: z.string().min(1).max(600),
   updated_at: z.string().optional(),
   adjustment_round: z.string().nullable().optional(),
@@ -104,7 +105,7 @@ export function useCards(
       let req = requireClient()
         .from("relationship_wish_cards")
         .select(
-          "id,relationship_id,sender_id,recipient_id,public_content,status,kind,created_at,updated_at,adjustment_round",
+          "id,relationship_id,sender_id,recipient_id,public_content,revision,status,kind,created_at,updated_at,adjustment_round",
         )
         .eq("relationship_id", id)
         .order("created_at", { ascending: false })
@@ -204,15 +205,19 @@ export function useCards(
     ) => {
       if (!confirm) throw Error("请先确认共享内容");
       const text = wishContent.parse(content);
-      await invoke("wish-cards", {
-        action: "send",
-        relationshipId: id,
-        requestId,
-        content: text,
-        confirm: true,
-        kind,
-        ...source,
-      });
+      await invoke(
+        "wish-cards",
+        {
+          action: "send",
+          relationshipId: id,
+          requestId,
+          content: text,
+          confirm: true,
+          kind,
+          ...source,
+        },
+        user,
+      );
       void client.invalidateQueries({ queryKey: baseKey });
       void client.invalidateQueries({ queryKey: ["cards-days", user, id] });
       void client.invalidateQueries({ queryKey: ["cards-waiting", user, id] });
@@ -224,6 +229,7 @@ export function useCards(
     },
     action: async (
       cardId: string,
+      expectedRevision: number,
       action: "reply" | "withdraw" | "respond" | "repropose" | "delete",
       decision?: string,
       content?: string,
@@ -282,21 +288,30 @@ export function useCards(
       }
 
       try {
-        await invoke("wish-cards", {
-          action,
-          cardId,
-          ...(decision ? { decision } : {}),
-          ...(content
-            ? action === "reply"
-              ? { note: content }
-              : { content }
-            : {}),
-        });
+        await invoke(
+          "wish-cards",
+          {
+            action,
+            cardId,
+            expectedRevision,
+            ...(decision ? { decision } : {}),
+            ...(content
+              ? action === "reply"
+                ? { note: content }
+                : { content }
+              : {}),
+          },
+          user,
+        );
       } catch (err) {
         for (const [k, data] of prevCards) client.setQueryData(k, data);
         if (prevWaiting !== undefined) {
           client.setQueryData(["cards-waiting", user, id], prevWaiting);
         }
+        void client.invalidateQueries({ queryKey: baseKey });
+        void client.invalidateQueries({
+          queryKey: ["cards-waiting", user, id],
+        });
         throw err;
       }
       void client.invalidateQueries({ queryKey: baseKey });

@@ -141,7 +141,10 @@ export function Cards() {
   const myProfile = useProfile().data;
 
   const [replyCard, setReplyCard] = useState<string | null>(null);
-  const [detailCardId, setDetailCardId] = useState<string | null>(null);
+  const [opened, setOpened] = useState<{ id: string; revision: number } | null>(
+    null,
+  );
+  const detailCardId = opened?.id;
   const [reviseCard, setReviseCard] = useState<string | null>(null);
   const [reviseWhen, setReviseWhen] = useState("");
   const [reviseWhere, setReviseWhere] = useState("");
@@ -161,7 +164,7 @@ export function Cards() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setCalOpen(false);
-        setDetailCardId(null);
+        setOpened(null);
         setReviseCard(null);
         setReproposeCard(null);
       }
@@ -171,7 +174,7 @@ export function Cards() {
   }, [calOpen, detailCardId]);
 
   const closeDetailModal = () => {
-    setDetailCardId(null);
+    setOpened(null);
     setReviseCard(null);
     setReproposeCard(null);
     setReviseWhen("");
@@ -184,6 +187,8 @@ export function Cards() {
   const detailCard = detailCardId
     ? (cards.find((x) => x.id === detailCardId) ?? null)
     : null;
+  const changed =
+    opened && detailCard && detailCard.revision !== opened.revision;
   const visible = cards;
   const cardGroups = groupByDate(visible);
   const waiting = waitingCount ?? 0;
@@ -195,6 +200,10 @@ export function Cards() {
     content?: string,
   ) => {
     const card = cards.find((c) => c.id === cardId);
+    if (!card || (opened?.id === cardId && card.revision !== opened.revision)) {
+      setFailure("邀请内容已更新，请重新查看后操作。");
+      return;
+    }
     if (
       name === "withdraw" &&
       !(await confirm(
@@ -216,7 +225,7 @@ export function Cards() {
     setBusy(true);
     setFailure("");
     try {
-      await action(cardId, name, decision, content);
+      await action(cardId, card.revision, name, decision, content);
     } catch (e) {
       setFailure(e instanceof Error ? e.message : "操作失败");
     } finally {
@@ -321,580 +330,468 @@ export function Cards() {
   return (
     <PullToRefresh onRefresh={refresh}>
       <div className="cards-page">
-      <div className="prototype-top">
-        <Link className="back" to={"/spaces/" + id}>
-          <Icon name="back" size={17} /> {backLabel}
-        </Link>
-      </div>
-      <h1 className="d1-agreements-title">传达心意</h1>
-
-      <CardChoices id={id} />
-
-      {!!waiting && (
-        <p className="inbox-pulse">
-          <Icon name="cards" size={17} />
-          {waiting} 张邀请等你回应
-        </p>
-      )}
-      {waitingError && (
-        <p role="alert">
-          {waitingError.message}
-          <button
-            type="button"
-            className="text-action"
-            onClick={() => void retryWaitingCount()}
-          >
-            重试
-          </button>
-        </p>
-      )}
-
-      <div className="section-heading">
-        <h2>往来的心意</h2>
-        <small>
-          {hasNextPage ? `已加载 ${visible.length} 张` : `${visible.length} 张卡片`}
-        </small>
-      </div>
-      <div className="d1-memo-toolbar">
-        <div className="segmented" aria-label="筛选意愿卡">
-          {[
-            ["received", "收到"],
-            ["sent", "发出"],
-            ["all", "全部"],
-          ].map(([key, label]) => (
-            <button
-              key={key}
-              aria-pressed={filter === key}
-              onClick={() => setFilter(key)}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="prototype-top">
+          <Link className="back" to={"/spaces/" + id}>
+            <Icon name="back" size={17} /> {backLabel}
+          </Link>
         </div>
-        <div className="d1-memo-tool-actions">
-          <button
-            type="button"
-            className={`d1-icon-circle${selectedDate ? " is-active" : ""}`}
-            aria-label="选择日期"
-            title="选择日期"
-            onClick={openCalendar}
-          >
-            <Icon name="calendar" size={20} weight="regular" />
-          </button>
-        </div>
-      </div>
+        <h1 className="d1-agreements-title">传达心意</h1>
 
-      {selectedDate && (
-        <div className="d1-active-date-pill">
-          <Icon name="calendar" size={14} />
-          <span>{friendlyDateLabel(selectedDate)}</span>
-          <button
-            type="button"
-            aria-label="清除日期筛选"
-            onClick={() => setSelectedDate(undefined)}
-          >
-            ×
-          </button>
-        </div>
-      )}
-      {calendarModal}
+        <CardChoices id={id} />
 
-      {loading && <Loading label="正在读取意愿卡" />}
-      {error && (
-        <p role="alert">
-          意愿卡暂时无法加载。
-          <button className="text-action" onClick={() => void refresh()}>
-            重新加载
-          </button>
-        </p>
-      )}
-      {failure && <p role="alert">{failure}</p>}
-
-      {!loading && !error && !visible.length && (
-        <div className="empty">
-          <BrandIllustration name="wish-card" />
-          <h3>
-            {selectedDate
-              ? `${friendlyDateLabel(selectedDate)}没有心意卡`
-              : filter === "received"
-                ? "还没有收到卡片"
-                : filter === "sent"
-                  ? "还没有发出卡片"
-                  : "这里还没有心意卡"}
-          </h3>
-          <p>
-            {selectedDate
-              ? "可以切换其他有小圆点的日期，或查看全部。"
-              : isCompanion
-                ? "给 Mango 说句心里话，或约一件放松的小事。"
-                : "说句心里话，或邀请对方一起做件小事。"}
+        {!!waiting && (
+          <p className="inbox-pulse">
+            <Icon name="cards" size={17} />
+            {waiting} 张邀请等你回应
           </p>
-        </div>
-      )}
-
-      <div className="d1-heart-list">
-        {cardGroups.map((group) => (
-          <section className="date-group-section" key={group.key}>
-            <div className="date-group-heading">
-              <span>{group.label}</span>
-            </div>
-            <div className="d1-heart-group-items">
-              {group.items.map((c) => {
-                const isMine = c.sender_id === user;
-                const isMsg = c.kind === "message";
-                const meta = isMsg
-                  ? { text: c.public_content, when: "", where: "" }
-                  : splitInviteMeta(c.public_content);
-                const waitingMe = !isMsg && c.status === "sent" && !isMine;
-                const statusLabel = statusNames(c.status, isMine, c.kind);
-                return (
-                  <article
-                    className={`d1-heart-card ${isMsg ? "is-message" : "is-invite"} is-tappable`}
-                    key={c.id}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`查看${isMine ? "我发出的" : signerOf(c) + "发来的"}${isMsg ? "心里话" : "小邀请"}详情`}
-                    onClick={() => {
-                      setReplyCard(null);
-                      setDetailCardId(c.id);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        setReplyCard(null);
-                        setDetailCardId(c.id);
-                      }
-                    }}
-                  >
-                    <header className="d1-heart-head">
-                      <span className="d1-heart-from">
-                        <Icon name={isMine ? "send" : "cards"} size={13} />
-                        <span>
-                          {isMine ? "我发出" : signerOf(c)} ·{" "}
-                          {isMsg ? "心里话" : "小邀请"}
-                        </span>
-                      </span>
-                      <div className="d1-heart-head-right">
-                        {!isMsg && c.status === "accepted" ? (
-                          <Link
-                            className="d1-heart-status is-agreed"
-                            to={`/spaces/${id}/tasks`}
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <Icon name="check" size={11} />
-                            已成约定
-                          </Link>
-                        ) : (
-                          statusLabel && (
-                            <span
-                              className={`d1-heart-status${waitingMe ? " is-waiting" : ""}`}
-                            >
-                              {statusLabel}
-                            </span>
-                          )
-                        )}
-                        {isMsg && c.status !== "withdrawn" && (
-                          <CardReplyAction
-                            cardId={c.id}
-                            isRecipient={c.recipient_id === user}
-                            busy={busy}
-                            open={replyCard === c.id}
-                            onClick={() => setReplyCard(c.id)}
-                          />
-                        )}
-                        {isMine && c.status === "sent" && (
-                          <button
-                            type="button"
-                            className="wish-header-action"
-                            disabled={busy}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void act(c.id, "withdraw");
-                            }}
-                          >
-                            撤回
-                          </button>
-                        )}
-                        {isMine && isMsg && c.status === "withdrawn" && (
-                          <button
-                            type="button"
-                            className="wish-header-action"
-                            disabled={busy}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void act(c.id, "delete");
-                            }}
-                          >
-                            删除
-                          </button>
-                        )}
-                      </div>
-                    </header>
-
-                    {isMsg && c.status === "withdrawn" ? (
-                      <p className="d1-heart-withdrawn">这句心里话已撤回</p>
-                    ) : (
-                      <div className="d1-heart-main">
-                        <div className="d1-heart-copy">
-                          <p className="d1-heart-text is-clamped">
-                            {meta.text}
-                          </p>
-                          {!isMsg && (meta.when || meta.where) && (
-                            <div className="d1-heart-meta-tags">
-                              {meta.when && (
-                                <span className="d1-heart-meta-tag">
-                                  <Icon name="calendar" size={12} />
-                                  {formatWhen(meta.when)}
-                                </span>
-                              )}
-                              {meta.where && (
-                                <span className="d1-heart-meta-tag">
-                                  <svg
-                                    width="12"
-                                    height="12"
-                                    viewBox="0 0 24 24"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    strokeWidth="2"
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    aria-hidden="true"
-                                  >
-                                    <path d="M12 21s-6-5.6-6-10.5a6 6 0 1 1 12 0C18 15.4 12 21 12 21Z" />
-                                    <circle cx="12" cy="10.5" r="2.2" />
-                                  </svg>
-                                  {meta.where}
-                                </span>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                        <span className="d1-heart-stamp" aria-hidden="true">
-                          <MoodSticker
-                            mood={isMsg ? "开心" : "期待"}
-                            decorative
-                          />
-                        </span>
-                      </div>
-                    )}
-
-                    {c.status === "revise" && isMine && (
-                      <ReviseSuggestion
-                        cardId={c.id}
-                        recipientId={c.recipient_id}
-                        round={c.adjustment_round}
-                        updatedAt={c.updated_at}
-                      />
-                    )}
-
-                    {c.status === "revise" && c.recipient_id === user && (
-                      <div className="wish-reply-display">
-                        <p>等待对方更新邀请</p>
-                      </div>
-                    )}
-
-                    {isMsg && c.status !== "withdrawn" && (
-                      <CardReply
-                        cardId={c.id}
-                        isRecipient={c.recipient_id === user}
-                        open={replyCard === c.id}
-                        onClose={() => setReplyCard(null)}
-                        busy={busy}
-                        onSend={async (content) => {
-                          await act(c.id, "respond", undefined, content);
-                        }}
-                      />
-                    )}
-                  </article>
-                );
-              })}
-            </div>
-          </section>
-        ))}
-      </div>
-
-      {hasNextPage && (
-        <div className="list-load-more">
-          <Button
-            variant="outline"
-            disabled={isFetchingNextPage}
-            onClick={() => void fetchNextPage()}
-          >
-            {isFetchingNextPage ? "正在加载…" : "加载更早的卡片"}
-          </Button>
-        </div>
-      )}
-
-      {detailCard &&
-        typeof document !== "undefined" &&
-        (() => {
-          const isMine = detailCard.sender_id === user;
-          const isMsg = detailCard.kind === "message";
-          const meta = isMsg
-            ? { text: detailCard.public_content, when: "", where: "" }
-            : splitInviteMeta(detailCard.public_content);
-          const waitingMe = !isMsg && detailCard.status === "sent" && !isMine;
-          const statusLabel = statusNames(
-            detailCard.status,
-            isMine,
-            detailCard.kind,
-          );
-          return createPortal(
-            <div
-              className="calendar-modal-backdrop"
-              role="presentation"
-              onClick={(e) => {
-                if (e.target === e.currentTarget) closeDetailModal();
-              }}
+        )}
+        {waitingError && (
+          <p role="alert">
+            {waitingError.message}
+            <button
+              type="button"
+              className="text-action"
+              onClick={() => void retryWaitingCount()}
             >
-              <div
-                className="calendar-modal d1-card-detail-modal"
-                role="dialog"
-                aria-modal="true"
-                aria-label={isMsg ? "心里话详情" : "小邀请详情"}
+              重试
+            </button>
+          </p>
+        )}
+
+        <div className="section-heading">
+          <h2>往来的心意</h2>
+          <small>
+            {hasNextPage
+              ? `已加载 ${visible.length} 张`
+              : `${visible.length} 张卡片`}
+          </small>
+        </div>
+        <div className="d1-memo-toolbar">
+          <div className="segmented" aria-label="筛选意愿卡">
+            {[
+              ["received", "收到"],
+              ["sent", "发出"],
+              ["all", "全部"],
+            ].map(([key, label]) => (
+              <button
+                key={key}
+                aria-pressed={filter === key}
+                onClick={() => setFilter(key)}
               >
-                <header className="calendar-modal-head">
-                  <div className="d1-card-detail-meta">
-                    <span className="d1-card-detail-from">
-                      {isMine ? "我发出" : signerOf(detailCard)} ·{" "}
-                      {isMsg ? "心里话" : "小邀请"}
-                    </span>
-                    {statusLabel && (
-                      <span
-                        className={`d1-heart-status${waitingMe ? " is-waiting" : !isMsg && detailCard.status === "accepted" ? " is-agreed" : ""}`}
-                      >
-                        {statusLabel}
-                      </span>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    className="calendar-modal-close"
-                    aria-label="关闭详情"
-                    onClick={closeDetailModal}
-                  >
-                    ×
-                  </button>
-                </header>
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="d1-memo-tool-actions">
+            <button
+              type="button"
+              className={`d1-icon-circle${selectedDate ? " is-active" : ""}`}
+              aria-label="选择日期"
+              title="选择日期"
+              onClick={openCalendar}
+            >
+              <Icon name="calendar" size={20} weight="regular" />
+            </button>
+          </div>
+        </div>
 
-                <div
-                  className={`d1-card-detail-sheet ${isMsg ? "is-message" : "is-invite"}`}
-                >
-                  <div className="d1-card-detail-scroll">
-                    {isMsg && detailCard.status === "withdrawn" ? (
-                      <p className="d1-heart-withdrawn">这句心里话已撤回</p>
-                    ) : (
-                      <p className="d1-card-detail-body">{meta.text}</p>
-                    )}
-                  </div>
+        {selectedDate && (
+          <div className="d1-active-date-pill">
+            <Icon name="calendar" size={14} />
+            <span>{friendlyDateLabel(selectedDate)}</span>
+            <button
+              type="button"
+              aria-label="清除日期筛选"
+              onClick={() => setSelectedDate(undefined)}
+            >
+              ×
+            </button>
+          </div>
+        )}
+        {calendarModal}
 
-                  {!isMsg && (meta.when || meta.where) && (
-                    <div className="d1-heart-meta-tags">
-                      {meta.when && (
-                        <span className="d1-heart-meta-tag">
-                          <Icon name="calendar" size={12} />
-                          {formatWhen(meta.when)}
-                        </span>
-                      )}
-                      {meta.where && (
-                        <span className="d1-heart-meta-tag">
-                          <svg
-                            width="12"
-                            height="12"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            aria-hidden="true"
-                          >
-                            <path d="M12 21s-6-5.6-6-10.5a6 6 0 1 1 12 0C18 15.4 12 21 12 21Z" />
-                            <circle cx="12" cy="10.5" r="2.2" />
-                          </svg>
-                          {meta.where}
-                        </span>
-                      )}
-                    </div>
-                  )}
+        {loading && <Loading label="正在读取意愿卡" />}
+        {error && (
+          <p role="alert">
+            意愿卡暂时无法加载。
+            <button className="text-action" onClick={() => void refresh()}>
+              重新加载
+            </button>
+          </p>
+        )}
+        {failure && <p role="alert">{failure}</p>}
 
-                  <footer className="d1-card-detail-sign">
-                    <time dateTime={detailCard.created_at}>
-                      {new Date(detailCard.created_at).toLocaleDateString(
-                        "zh-CN",
-                      )}
-                    </time>
-                    <span className="d1-heart-stamp" aria-hidden="true">
-                      <MoodSticker
-                        mood={isMsg ? "开心" : "期待"}
-                        decorative
-                      />
-                    </span>
-                  </footer>
-                </div>
+        {!loading && !error && !visible.length && (
+          <div className="empty">
+            <BrandIllustration name="wish-card" />
+            <h3>
+              {selectedDate
+                ? `${friendlyDateLabel(selectedDate)}没有心意卡`
+                : filter === "received"
+                  ? "还没有收到卡片"
+                  : filter === "sent"
+                    ? "还没有发出卡片"
+                    : "这里还没有心意卡"}
+            </h3>
+            <p>
+              {selectedDate
+                ? "可以切换其他有小圆点的日期，或查看全部。"
+                : isCompanion
+                  ? "给 Mango 说句心里话，或约一件放松的小事。"
+                  : "说句心里话，或邀请对方一起做件小事。"}
+            </p>
+          </div>
+        )}
 
-                {waitingMe &&
-                  (reviseCard === detailCard.id ? (
-                    <form
-                      className="wish-revise-form d1-card-detail-form"
-                      onSubmit={async (e) => {
-                        e.preventDefault();
-                        const note = [
-                          reviseWhen.trim() && `时间：${reviseWhen.trim()}`,
-                          reviseWhere.trim() && `地点：${reviseWhere.trim()}`,
-                        ]
-                          .filter(Boolean)
-                          .join("\n");
-                        await act(
-                          detailCard.id,
-                          "reply",
-                          "revise",
-                          note || undefined,
-                        );
-                        closeDetailModal();
+        <div className="d1-heart-list">
+          {cardGroups.map((group) => (
+            <section className="date-group-section" key={group.key}>
+              <div className="date-group-heading">
+                <span>{group.label}</span>
+              </div>
+              <div className="d1-heart-group-items">
+                {group.items.map((c) => {
+                  const isMine = c.sender_id === user;
+                  const isMsg = c.kind === "message";
+                  const meta = isMsg
+                    ? { text: c.public_content, when: "", where: "" }
+                    : splitInviteMeta(c.public_content);
+                  const waitingMe = !isMsg && c.status === "sent" && !isMine;
+                  const statusLabel = statusNames(c.status, isMine, c.kind);
+                  return (
+                    <article
+                      className={`d1-heart-card ${isMsg ? "is-message" : "is-invite"} is-tappable`}
+                      key={c.id}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`查看${isMine ? "我发出的" : signerOf(c) + "发来的"}${isMsg ? "心里话" : "小邀请"}详情`}
+                      onClick={() => {
+                        setReplyCard(null);
+                        setOpened({ id: c.id, revision: c.revision });
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setReplyCard(null);
+                          setOpened({ id: c.id, revision: c.revision });
+                        }
                       }}
                     >
-                      <div className="compose-meta-grid">
-                        <label>
-                          时间
-                          <TimePicker
-                            value={reviseWhen}
-                            onChange={setReviseWhen}
-                          />
-                        </label>
-                        <label>
-                          地点
-                          <input
-                            maxLength={80}
-                            value={reviseWhere}
-                            onChange={(e) => setReviseWhere(e.target.value)}
-                            placeholder="例如：市中心咖啡馆"
-                          />
-                        </label>
-                      </div>
-                      <div className="d1-heart-actions">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          className="d1-heart-btn-sub"
-                          disabled={busy}
-                          onClick={() => setReviseCard(null)}
-                        >
-                          返回
-                        </Button>
-                        <Button
-                          className="d1-heart-btn-primary"
-                          disabled={busy}
-                        >
-                          提出调整
-                        </Button>
-                      </div>
-                    </form>
-                  ) : (
-                    <div className="d1-invite-decision-stack">
-                      <button
-                        type="button"
-                        className="d1-decision-accept"
-                        disabled={busy}
-                        onClick={async () => {
-                          await act(detailCard.id, "reply", "accepted");
-                          closeDetailModal();
-                        }}
-                      >
-                        <Icon name="check" size={16} />
-                        <span>接受邀请</span>
-                      </button>
-                      <div className="d1-decision-secondary-row">
-                        <button
-                          type="button"
-                          className="d1-decision-adjust"
-                          disabled={busy}
-                          onClick={() => setReviseCard(detailCard.id)}
-                        >
-                          <Icon name="calendar" size={15} />
-                          <span>调整一下</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="d1-decision-decline"
-                          disabled={busy}
-                          onClick={async () => {
-                            await act(detailCard.id, "reply", "declined");
-                            closeDetailModal();
+                      <header className="d1-heart-head">
+                        <span className="d1-heart-from">
+                          <Icon name={isMine ? "send" : "cards"} size={13} />
+                          <span>
+                            {isMine ? "我发出" : signerOf(c)} ·{" "}
+                            {isMsg ? "心里话" : "小邀请"}
+                          </span>
+                        </span>
+                        <div className="d1-heart-head-right">
+                          {!isMsg && c.status === "accepted" ? (
+                            <Link
+                              className="d1-heart-status is-agreed"
+                              to={`/spaces/${id}/tasks`}
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <Icon name="check" size={11} />
+                              已成约定
+                            </Link>
+                          ) : (
+                            statusLabel && (
+                              <span
+                                className={`d1-heart-status${waitingMe ? " is-waiting" : ""}`}
+                              >
+                                {statusLabel}
+                              </span>
+                            )
+                          )}
+                          {isMsg && c.status !== "withdrawn" && (
+                            <CardReplyAction
+                              cardId={c.id}
+                              isRecipient={c.recipient_id === user}
+                              busy={busy}
+                              open={replyCard === c.id}
+                              onClick={() => setReplyCard(c.id)}
+                            />
+                          )}
+                          {isMine && c.status === "sent" && (
+                            <button
+                              type="button"
+                              className="wish-header-action"
+                              disabled={busy}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void act(c.id, "withdraw");
+                              }}
+                            >
+                              撤回
+                            </button>
+                          )}
+                          {isMine && isMsg && c.status === "withdrawn" && (
+                            <button
+                              type="button"
+                              className="wish-header-action"
+                              disabled={busy}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void act(c.id, "delete");
+                              }}
+                            >
+                              删除
+                            </button>
+                          )}
+                        </div>
+                      </header>
+
+                      {isMsg && c.status === "withdrawn" ? (
+                        <p className="d1-heart-withdrawn">这句心里话已撤回</p>
+                      ) : (
+                        <div className="d1-heart-main">
+                          <div className="d1-heart-copy">
+                            <p className="d1-heart-text is-clamped">
+                              {meta.text}
+                            </p>
+                            {!isMsg && (meta.when || meta.where) && (
+                              <div className="d1-heart-meta-tags">
+                                {meta.when && (
+                                  <span className="d1-heart-meta-tag">
+                                    <Icon name="calendar" size={12} />
+                                    {formatWhen(meta.when)}
+                                  </span>
+                                )}
+                                {meta.where && (
+                                  <span className="d1-heart-meta-tag">
+                                    <svg
+                                      width="12"
+                                      height="12"
+                                      viewBox="0 0 24 24"
+                                      fill="none"
+                                      stroke="currentColor"
+                                      strokeWidth="2"
+                                      strokeLinecap="round"
+                                      strokeLinejoin="round"
+                                      aria-hidden="true"
+                                    >
+                                      <path d="M12 21s-6-5.6-6-10.5a6 6 0 1 1 12 0C18 15.4 12 21 12 21Z" />
+                                      <circle cx="12" cy="10.5" r="2.2" />
+                                    </svg>
+                                    {meta.where}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                          <span className="d1-heart-stamp" aria-hidden="true">
+                            <MoodSticker
+                              mood={isMsg ? "开心" : "期待"}
+                              decorative
+                            />
+                          </span>
+                        </div>
+                      )}
+
+                      {c.status === "revise" && isMine && (
+                        <ReviseSuggestion
+                          cardId={c.id}
+                          recipientId={c.recipient_id}
+                          round={c.adjustment_round}
+                          updatedAt={c.updated_at}
+                        />
+                      )}
+
+                      {c.status === "revise" && c.recipient_id === user && (
+                        <div className="wish-reply-display">
+                          <p>等待对方更新邀请</p>
+                        </div>
+                      )}
+
+                      {isMsg && c.status !== "withdrawn" && (
+                        <CardReply
+                          cardId={c.id}
+                          isRecipient={c.recipient_id === user}
+                          open={replyCard === c.id}
+                          onClose={() => setReplyCard(null)}
+                          busy={busy}
+                          onSend={async (content) => {
+                            await act(c.id, "respond", undefined, content);
                           }}
+                        />
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
+        </div>
+
+        {hasNextPage && (
+          <div className="list-load-more">
+            <Button
+              variant="outline"
+              disabled={isFetchingNextPage}
+              onClick={() => void fetchNextPage()}
+            >
+              {isFetchingNextPage ? "正在加载…" : "加载更早的卡片"}
+            </Button>
+          </div>
+        )}
+
+        {changed && (
+          <p role="alert">
+            邀请已更新，请关闭后重新查看。
+            <button
+              type="button"
+              className="text-action"
+              onClick={closeDetailModal}
+            >
+              关闭
+            </button>
+          </p>
+        )}
+        {detailCard &&
+          !changed &&
+          typeof document !== "undefined" &&
+          (() => {
+            const isMine = detailCard.sender_id === user;
+            const isMsg = detailCard.kind === "message";
+            const meta = isMsg
+              ? { text: detailCard.public_content, when: "", where: "" }
+              : splitInviteMeta(detailCard.public_content);
+            const waitingMe = !isMsg && detailCard.status === "sent" && !isMine;
+            const statusLabel = statusNames(
+              detailCard.status,
+              isMine,
+              detailCard.kind,
+            );
+            return createPortal(
+              <div
+                className="calendar-modal-backdrop"
+                role="presentation"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget) closeDetailModal();
+                }}
+              >
+                <div
+                  className="calendar-modal d1-card-detail-modal"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label={isMsg ? "心里话详情" : "小邀请详情"}
+                >
+                  <header className="calendar-modal-head">
+                    <div className="d1-card-detail-meta">
+                      <span className="d1-card-detail-from">
+                        {isMine ? "我发出" : signerOf(detailCard)} ·{" "}
+                        {isMsg ? "心里话" : "小邀请"}
+                      </span>
+                      {statusLabel && (
+                        <span
+                          className={`d1-heart-status${waitingMe ? " is-waiting" : !isMsg && detailCard.status === "accepted" ? " is-agreed" : ""}`}
                         >
-                          <span>先婉拒</span>
-                        </button>
-                      </div>
+                          {statusLabel}
+                        </span>
+                      )}
                     </div>
-                  ))}
+                    <button
+                      type="button"
+                      className="calendar-modal-close"
+                      aria-label="关闭详情"
+                      onClick={closeDetailModal}
+                    >
+                      ×
+                    </button>
+                  </header>
 
-                {!isMsg && detailCard.status === "accepted" && (
-                  <Link
-                    className="d1-step-link-btn d1-card-detail-agree"
-                    to={`/spaces/${id}/tasks`}
-                    onClick={closeDetailModal}
+                  <div
+                    className={`d1-card-detail-sheet ${isMsg ? "is-message" : "is-invite"}`}
                   >
-                    <span>查看这项共同约定</span>
-                    <Icon name="next" size={16} />
-                  </Link>
-                )}
+                    <div className="d1-card-detail-scroll">
+                      {isMsg && detailCard.status === "withdrawn" ? (
+                        <p className="d1-heart-withdrawn">这句心里话已撤回</p>
+                      ) : (
+                        <p className="d1-card-detail-body">{meta.text}</p>
+                      )}
+                    </div>
 
-                {detailCard.status === "revise" && isMine && (
-                  <div className="d1-card-detail-form">
-                    <ReviseSuggestion
-                      cardId={detailCard.id}
-                      recipientId={detailCard.recipient_id}
-                      round={detailCard.adjustment_round}
-                      updatedAt={detailCard.updated_at}
-                    />
-                    {reproposeCard === detailCard.id ? (
+                    {!isMsg && (meta.when || meta.where) && (
+                      <div className="d1-heart-meta-tags">
+                        {meta.when && (
+                          <span className="d1-heart-meta-tag">
+                            <Icon name="calendar" size={12} />
+                            {formatWhen(meta.when)}
+                          </span>
+                        )}
+                        {meta.where && (
+                          <span className="d1-heart-meta-tag">
+                            <svg
+                              width="12"
+                              height="12"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              aria-hidden="true"
+                            >
+                              <path d="M12 21s-6-5.6-6-10.5a6 6 0 1 1 12 0C18 15.4 12 21 12 21Z" />
+                              <circle cx="12" cy="10.5" r="2.2" />
+                            </svg>
+                            {meta.where}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    <footer className="d1-card-detail-sign">
+                      <time dateTime={detailCard.created_at}>
+                        {new Date(detailCard.created_at).toLocaleDateString(
+                          "zh-CN",
+                        )}
+                      </time>
+                      <span className="d1-heart-stamp" aria-hidden="true">
+                        <MoodSticker
+                          mood={isMsg ? "开心" : "期待"}
+                          decorative
+                        />
+                      </span>
+                    </footer>
+                  </div>
+
+                  {waitingMe &&
+                    (reviseCard === detailCard.id ? (
                       <form
-                        className="wish-revise-form"
+                        className="wish-revise-form d1-card-detail-form"
                         onSubmit={async (e) => {
                           e.preventDefault();
-                          if (!reproposeContent.trim()) return;
-                          const combined = [
-                            reproposeContent.trim(),
-                            reproposeWhen.trim() &&
-                              `时间：${reproposeWhen.trim()}`,
-                            reproposeWhere.trim() &&
-                              `地点：${reproposeWhere.trim()}`,
+                          const note = [
+                            reviseWhen.trim() && `时间：${reviseWhen.trim()}`,
+                            reviseWhere.trim() && `地点：${reviseWhere.trim()}`,
                           ]
                             .filter(Boolean)
                             .join("\n");
                           await act(
                             detailCard.id,
-                            "repropose",
-                            undefined,
-                            combined,
+                            "reply",
+                            "revise",
+                            note || undefined,
                           );
                           closeDetailModal();
                         }}
                       >
-                        <textarea
-                          maxLength={600}
-                          autoFocus
-                          value={reproposeContent}
-                          onChange={(e) => setReproposeContent(e.target.value)}
-                          placeholder="调整后的邀请内容……"
-                        />
                         <div className="compose-meta-grid">
                           <label>
                             时间
                             <TimePicker
-                              value={reproposeWhen}
-                              onChange={setReproposeWhen}
+                              value={reviseWhen}
+                              onChange={setReviseWhen}
                             />
                           </label>
                           <label>
                             地点
                             <input
                               maxLength={80}
-                              value={reproposeWhere}
-                              onChange={(e) =>
-                                setReproposeWhere(e.target.value)
-                              }
+                              value={reviseWhere}
+                              onChange={(e) => setReviseWhere(e.target.value)}
                               placeholder="例如：市中心咖啡馆"
                             />
                           </label>
@@ -905,56 +802,190 @@ export function Cards() {
                             variant="outline"
                             className="d1-heart-btn-sub"
                             disabled={busy}
-                            onClick={() => setReproposeCard(null)}
+                            onClick={() => setReviseCard(null)}
                           >
                             返回
                           </Button>
                           <Button
                             className="d1-heart-btn-primary"
-                            disabled={busy || !reproposeContent.trim()}
+                            disabled={busy}
                           >
-                            重新发出
+                            提出调整
                           </Button>
                         </div>
                       </form>
                     ) : (
-                      <Button
-                        variant="outline"
-                        className="d1-heart-btn-sub"
-                        style={{ width: "100%", marginTop: 10 }}
-                        disabled={busy}
-                        onClick={() => {
-                          setReproposeCard(detailCard.id);
-                          setReproposeContent(meta.text);
-                          setReproposeWhen(meta.when);
-                          setReproposeWhere(meta.where);
-                        }}
-                      >
-                        调整并重新发出
-                      </Button>
-                    )}
-                  </div>
-                )}
+                      <div className="d1-invite-decision-stack">
+                        <button
+                          type="button"
+                          className="d1-decision-accept"
+                          disabled={busy}
+                          onClick={async () => {
+                            await act(detailCard.id, "reply", "accepted");
+                            closeDetailModal();
+                          }}
+                        >
+                          <Icon name="check" size={16} />
+                          <span>接受邀请</span>
+                        </button>
+                        <div className="d1-decision-secondary-row">
+                          <button
+                            type="button"
+                            className="d1-decision-adjust"
+                            disabled={busy}
+                            onClick={() => setReviseCard(detailCard.id)}
+                          >
+                            <Icon name="calendar" size={15} />
+                            <span>调整一下</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="d1-decision-decline"
+                            disabled={busy}
+                            onClick={async () => {
+                              await act(detailCard.id, "reply", "declined");
+                              closeDetailModal();
+                            }}
+                          >
+                            <span>先婉拒</span>
+                          </button>
+                        </div>
+                      </div>
+                    ))}
 
-                {isMsg && detailCard.status !== "withdrawn" && (
-                  <div className="d1-card-detail-reply">
-                    <CardReply
-                      cardId={detailCard.id}
-                      isRecipient={detailCard.recipient_id === user}
-                      open={detailCard.recipient_id === user}
-                      onClose={() => {}}
-                      busy={busy}
-                      onSend={async (content) => {
-                        await act(detailCard.id, "respond", undefined, content);
-                      }}
-                    />
-                  </div>
-                )}
-              </div>
-            </div>,
-            document.body,
-          );
-        })()}
+                  {!isMsg && detailCard.status === "accepted" && (
+                    <Link
+                      className="d1-step-link-btn d1-card-detail-agree"
+                      to={`/spaces/${id}/tasks`}
+                      onClick={closeDetailModal}
+                    >
+                      <span>查看这项共同约定</span>
+                      <Icon name="next" size={16} />
+                    </Link>
+                  )}
+
+                  {detailCard.status === "revise" && isMine && (
+                    <div className="d1-card-detail-form">
+                      <ReviseSuggestion
+                        cardId={detailCard.id}
+                        recipientId={detailCard.recipient_id}
+                        round={detailCard.adjustment_round}
+                        updatedAt={detailCard.updated_at}
+                      />
+                      {reproposeCard === detailCard.id ? (
+                        <form
+                          className="wish-revise-form"
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            if (!reproposeContent.trim()) return;
+                            const combined = [
+                              reproposeContent.trim(),
+                              reproposeWhen.trim() &&
+                                `时间：${reproposeWhen.trim()}`,
+                              reproposeWhere.trim() &&
+                                `地点：${reproposeWhere.trim()}`,
+                            ]
+                              .filter(Boolean)
+                              .join("\n");
+                            await act(
+                              detailCard.id,
+                              "repropose",
+                              undefined,
+                              combined,
+                            );
+                            closeDetailModal();
+                          }}
+                        >
+                          <textarea
+                            maxLength={600}
+                            autoFocus
+                            value={reproposeContent}
+                            onChange={(e) =>
+                              setReproposeContent(e.target.value)
+                            }
+                            placeholder="调整后的邀请内容……"
+                          />
+                          <div className="compose-meta-grid">
+                            <label>
+                              时间
+                              <TimePicker
+                                value={reproposeWhen}
+                                onChange={setReproposeWhen}
+                              />
+                            </label>
+                            <label>
+                              地点
+                              <input
+                                maxLength={80}
+                                value={reproposeWhere}
+                                onChange={(e) =>
+                                  setReproposeWhere(e.target.value)
+                                }
+                                placeholder="例如：市中心咖啡馆"
+                              />
+                            </label>
+                          </div>
+                          <div className="d1-heart-actions">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              className="d1-heart-btn-sub"
+                              disabled={busy}
+                              onClick={() => setReproposeCard(null)}
+                            >
+                              返回
+                            </Button>
+                            <Button
+                              className="d1-heart-btn-primary"
+                              disabled={busy || !reproposeContent.trim()}
+                            >
+                              重新发出
+                            </Button>
+                          </div>
+                        </form>
+                      ) : (
+                        <Button
+                          variant="outline"
+                          className="d1-heart-btn-sub"
+                          style={{ width: "100%", marginTop: 10 }}
+                          disabled={busy}
+                          onClick={() => {
+                            setReproposeCard(detailCard.id);
+                            setReproposeContent(meta.text);
+                            setReproposeWhen(meta.when);
+                            setReproposeWhere(meta.where);
+                          }}
+                        >
+                          调整并重新发出
+                        </Button>
+                      )}
+                    </div>
+                  )}
+
+                  {isMsg && detailCard.status !== "withdrawn" && (
+                    <div className="d1-card-detail-reply">
+                      <CardReply
+                        cardId={detailCard.id}
+                        isRecipient={detailCard.recipient_id === user}
+                        open={detailCard.recipient_id === user}
+                        onClose={() => {}}
+                        busy={busy}
+                        onSend={async (content) => {
+                          await act(
+                            detailCard.id,
+                            "respond",
+                            undefined,
+                            content,
+                          );
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>,
+              document.body,
+            );
+          })()}
       </div>
     </PullToRefresh>
   );
@@ -1183,9 +1214,7 @@ export function CardComposer() {
                 </button>
               )}
             </span>
-            <div
-              className={`d1-place-chip${where.trim() ? " has-value" : ""}`}
-            >
+            <div className={`d1-place-chip${where.trim() ? " has-value" : ""}`}>
               <svg
                 width="14"
                 height="14"
@@ -1446,7 +1475,9 @@ export function CardComposer() {
                 navigate("/spaces/" + id + "/cards?filter=sent");
               } catch (e) {
                 if (draftState?.sourceMessageId) {
-                  void queryClient.invalidateQueries({ queryKey: ["chat-messages"] });
+                  void queryClient.invalidateQueries({
+                    queryKey: ["chat-messages"],
+                  });
                 }
                 setError(
                   e instanceof Error ? e.message : "发送失败，内容已保留",

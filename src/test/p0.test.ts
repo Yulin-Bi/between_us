@@ -18,7 +18,14 @@ beforeAll(async()=>{
    await db.exec(`insert into public.ai_permissions(owner_id,scope,enabled) values('${A}','memo',true);
     insert into public.private_insights(owner_id,scope,permission_version,content,source_count) values('${A}','memo',1,'legacy content',1);`);
   }
-  await db.exec(readFileSync('supabase/migrations/'+file,'utf8'));
+  const sql=readFileSync('supabase/migrations/'+file,'utf8');
+  if(file==='202612140115_retire_empty_tables.sql'){
+    // Upgrade from a populated legacy installation must stop, preserving history and ACLs.
+    await expect(db.exec(sql)).rejects.toThrow('RETIRED_TABLE_HAS_DATA');
+    await db.exec('rollback');
+    continue;
+  }
+  await db.exec(sql);
  }
 },30000);
 afterAll(async()=>{await db?.close();});

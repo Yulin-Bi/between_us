@@ -62,10 +62,10 @@ describe("v2.1 意愿卡主动分享与轻约定", () => {
     await action(A, "send", { relationshipId: rid, requestId: id, content: "synthetic mistaken note", confirm: true, kind: "message" });
     await expect(action(A, "delete", { cardId: id })).rejects.toThrow("CONFLICT");
     await action(B, "respond", { cardId: id, content: "synthetic reply" });
-    await expect(action(B, "withdraw", { cardId: id })).rejects.toThrow("FORBIDDEN");
-    await expect(action(C, "withdraw", { cardId: id })).rejects.toThrow("FORBIDDEN");
-    await action(A, "withdraw", { cardId: id });
-    await action(A, "withdraw", { cardId: id });
+    await expect(action(B, "withdraw", { expectedRevision: 1, cardId: id })).rejects.toThrow("FORBIDDEN");
+    await expect(action(C, "withdraw", { expectedRevision: 1, cardId: id })).rejects.toThrow("FORBIDDEN");
+    await action(A, "withdraw", { expectedRevision: 1, cardId: id });
+    await action(A, "withdraw", { expectedRevision: 1, cardId: id });
     await user(B);
     expect((await db.query("select id from public.relationship_wish_cards where id=$1", [id])).rows).toHaveLength(0);
     expect((await db.query("select id from public.relationship_wish_cards where id=$1", [id])).rows).toHaveLength(0);
@@ -73,7 +73,7 @@ describe("v2.1 意愿卡主动分享与轻约定", () => {
     await db.exec("reset role");
     expect((await db.query<{ deleted: boolean }>("select deleted from private.source_revisions where source_table='relationship_wish_cards' and source_id=$1", [id])).rows[0].deleted).toBe(true);
     const invitation = await send();
-    await action(A, "withdraw", { cardId: invitation });
+    await action(A, "withdraw", { expectedRevision: 1, cardId: invitation });
     await expect(action(A, "delete", { cardId: invitation })).rejects.toThrow("FORBIDDEN");
   });
   it("未确认、无对方、第三人都不能发送", async () => {
@@ -134,13 +134,13 @@ describe("v2.1 意愿卡主动分享与轻约定", () => {
   it("发送者不能替对方接受，同一张卡只建立一次约定", async () => {
     const id = await send();
     await expect(
-      action(A, "reply", { cardId: id, decision: "accepted" }),
+      action(A, "reply", { expectedRevision: 1, cardId: id, decision: "accepted" }),
     ).rejects.toThrow("FORBIDDEN");
     await expect(
-      action(C, "reply", { cardId: id, decision: "accepted" }),
+      action(C, "reply", { expectedRevision: 1, cardId: id, decision: "accepted" }),
     ).rejects.toThrow("FORBIDDEN");
-    await action(B, "reply", { cardId: id, decision: "accepted" });
-    await action(B, "reply", { cardId: id, decision: "accepted" });
+    await action(B, "reply", { expectedRevision: 1, cardId: id, decision: "accepted" });
+    await action(B, "reply", { expectedRevision: 1, cardId: id, decision: "accepted" });
     await user(A);
     expect(
       (
@@ -155,10 +155,21 @@ describe("v2.1 意愿卡主动分享与轻约定", () => {
       (await db.query("select * from public.lightweight_agreements")).rows,
     ).toHaveLength(0);
   });
+  it("两端同时改安排时，只把原版同一条调整备注视作重试", async () => {
+    const id = await send();
+    const request = { cardId: id, expectedRevision: 1, decision: "revise", note: "周一" };
+    await action(B, "reply", request);
+    await action(B, "reply", request);
+    for (const note of ["周二", undefined]) {
+      await expect(action(B, "reply", { ...request, note })).rejects.toThrow("CONFLICT");
+    }
+    expect((await db.query("select content from public.wish_card_replies where card_id=$1", [id])).rows)
+      .toEqual([{ content: "周一" }]);
+  });
   it("拒绝或改安排不创建约定；撤回后迟到接受拒绝", async () => {
     for (const decision of ["revise", "declined"]) {
       const id = await send();
-      await action(B, "reply", { cardId: id, decision });
+      await action(B, "reply", { expectedRevision: 1, cardId: id, decision });
       expect(
         (
           await db.query(
@@ -168,18 +179,18 @@ describe("v2.1 意愿卡主动分享与轻约定", () => {
         ).rows,
       ).toHaveLength(0);
       await expect(
-        action(B, "reply", { cardId: id, decision: "accepted" }),
+        action(B, "reply", { expectedRevision: 1, cardId: id, decision: "accepted" }),
       ).rejects.toThrow("CONFLICT");
     }
     const id = await send();
-    await action(A, "withdraw", { cardId: id });
+    await action(A, "withdraw", { expectedRevision: 1, cardId: id });
     await expect(
-      action(B, "reply", { cardId: id, decision: "accepted" }),
+      action(B, "reply", { expectedRevision: 1, cardId: id, decision: "accepted" }),
     ).rejects.toThrow("CONFLICT");
   });
   it("只能修改自己的完成标记，客户端不能直接改共享数据", async () => {
     const id = await send();
-    await action(B, "reply", { cardId: id, decision: "accepted" });
+    await action(B, "reply", { expectedRevision: 1, cardId: id, decision: "accepted" });
     await action(A, "complete", { cardId: id, done: true });
     expect(
       (

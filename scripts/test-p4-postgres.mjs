@@ -94,7 +94,7 @@ async function fixture() {
   await sql(
     user(
       a,
-      `select public.set_advice_setting(${lit(rid)},true)`,
+      `select public.apply_advice_settings(auth.uid(),jsonb_build_array(jsonb_build_object('relationship_id',${lit(rid)},'expected_version',coalesce((select version from public.relationship_advice_settings where owner_id=auth.uid() and relationship_id=${lit(rid)}),0),'enabled',true)))`,
     ),
   );
   await sql(
@@ -151,6 +151,85 @@ try {
   );
   for (const file of readdirSync("supabase/migrations").sort())
     await sql(readFileSync("supabase/migrations/" + file, "utf8"));
+  const actor = (id) => `set local role authenticated;set local "request.jwt.claim.sub"=${lit(id)};`;
+  async function behind(first, second) {
+    const p = await hold(first);
+    const result = sql(second, "p4-competing").then(
+      (value) => ({ value }), (error) => ({ error }),
+    );
+    try {
+      await waiting("p4-competing");
+    } finally {
+      await release(p);
+    }
+    return result;
+  }
+  await test("a third distinct report counts the second report committed while waiting", async () => {
+    const { a, b } = await fixture();
+    const c = randomUUID(), d = randomUUID(), post = randomUUID();
+    await sql(`insert into auth.users(id) values(${lit(c)}),(${lit(d)});
+      insert into public.plaza_posts(id,author_id,body) values(${lit(post)},${lit(a)},'synthetic')`);
+    const report = `select public.plaza_report_post(${lit(post)},'spam')`;
+    assert.equal((await scalar(user(b, report))).autoHidden, false);
+    const third = await behind(actor(c) + report, user(d, report));
+    assert.ifError(third.error);
+    assert.equal(JSON.parse(third.value).autoHidden, true);
+    await sql(user(d, report));
+    assert.deepEqual(await scalar(`select jsonb_build_array(moderation_status,
+      (select count(*) from public.plaza_reports where post_id=p.id))
+      from public.plaza_posts p where id=${lit(post)}`), ["hidden", 3]);
+  });
+  await test("a late comment commit stays unread after the old page acknowledges its visible IDs", async () => {
+    const { a, b } = await fixture();
+    const post = randomUUID(), old = randomUUID(), late = randomUUID();
+    const comment = (id) => `insert into public.plaza_comments(id,post_id,author_id,body)
+      values(${lit(id)},${lit(post)},${lit(b)},'synthetic')`;
+    await sql(`insert into public.plaza_posts(id,author_id,body) values(${lit(post)},${lit(a)},'synthetic');${comment(old)}`);
+    const p = await hold(comment(late));
+    const visible = await scalar(`select jsonb_agg(id) from public.plaza_comments where post_id=${lit(post)}`);
+    await release(p);
+    assert.deepEqual(visible, [old]);
+    const unread = () => scalar(user(a, "select public.plaza_get_activity_summary()->'unreadComments'"));
+    assert.equal(await unread(), 2);
+    await sql(user(a, `select public.plaza_mark_activity_read(${lit(post)},array[${lit(old)}]::uuid[],'{}')`));
+    assert.equal(await unread(), 1);
+    assert.equal(await scalar(`select to_jsonb(activity_read_at is null) from public.plaza_comments where id=${lit(late)}`), true);
+  });
+  await test("a racing first POST cannot outrun the reload cancellation fence", async () => {
+    const { a, rid } = await fixture(), key = randomUUID();
+    const input = `${lit(key)},${lit(rid)}`;
+    const late = await behind(
+      actor(a) + `select public.recover_chat_request(${input})`,
+      user(a, `select public.begin_chat_request(${input},null,'fixture')`),
+    );
+    assert.ifError(late.error);
+    const state = JSON.parse(late.value);
+    assert.equal(state.status, "cancelled");
+    assert.equal(state.claimed, false);
+  });
+  await test("clearing a space cancels a first turn that is already trying to commit", async () => {
+    const { a, rid } = await fixture(), key = randomUUID();
+    const request = await scalar(user(a,
+      `select public.begin_chat_request(${lit(key)},${lit(rid)},null,'fixture')`));
+    const late = await behind(
+      actor(a) + `select public.delete_all_chat_threads(${lit(rid)})`,
+      `select public.finish_chat_request(${lit(a)},${lit(key)},${lit(request.token)},'fixture','late')`,
+    );
+    assert.match(late.error?.message ?? "", /FORBIDDEN|STALE_CONTEXT/);
+    assert.equal(await scalar(`select to_jsonb(count(*)) from public.agent_threads where owner_id=${lit(a)}`), 0);
+  });
+  await test("simultaneous completion issues just one occurrence and only one source revision", async () => {
+    const { a } = await fixture(), item = randomUUID();
+    await sql(`insert into public.personal_items(id,owner_id,kind,content,due_at,repeat_rule)
+      values(${lit(item)},${lit(a)},'todo','daily',current_date,'daily')`);
+    const before = await scalar(`select to_jsonb(revision) from public.personal_items where id=${lit(item)}`);
+    const toggle = `select public.toggle_personal_todo(${lit(item)},true)`;
+    const second = await behind(actor(a) + toggle, user(a, toggle));
+    assert.ifError(second.error);
+    assert.equal(JSON.parse(second.value).spawned, null);
+    assert.deepEqual(await scalar(`select jsonb_build_array(count(*),max(revision) filter (where id=${lit(item)}))
+      from public.personal_items where owner_id=${lit(a)}`), [2, before + 1]);
+  });
   await test("agreements filter before paging, preserve equal timestamps, and respect RLS", async () => {
     const f = await fixture();
     await sql(`insert into public.negotiations(relationship_id,created_by,topic,status,created_at)
@@ -189,7 +268,6 @@ try {
     "withdraw",
     "edit",
     "delete",
-    "profile",
     "membership",
     "feedback",
   ])
@@ -197,13 +275,11 @@ try {
       const f = await prepared();
       let mutation;
       if (kind === "withdraw")
-        mutation = `set local role authenticated;set local "request.jwt.claim.sub"=${lit(f.a)};select public.set_advice_setting(${lit(f.rid)},false)`;
+        mutation = `set local role authenticated;set local "request.jwt.claim.sub"=${lit(f.a)};select public.apply_advice_settings(auth.uid(),jsonb_build_array(jsonb_build_object('relationship_id',${lit(f.rid)},'expected_version',coalesce((select version from public.relationship_advice_settings where owner_id=auth.uid() and relationship_id=${lit(f.rid)}),0),'enabled',false)))`;
       else if (kind === "edit")
         mutation = `update public.private_notes set content='changed' where owner_id=${lit(f.a)}`;
       else if (kind === "delete")
         mutation = `delete from public.private_notes where owner_id=${lit(f.a)}`;
-      else if (kind === "profile")
-        mutation = `set local role authenticated;set local "request.jwt.claim.sub"=${lit(f.a)};select public.set_personal_preference_analysis(false)`;
       else if (kind === "membership")
         mutation = `delete from public.relationship_members where relationship_id=${lit(f.rid)} and user_id=${lit(f.b)}`;
       else {
@@ -239,7 +315,7 @@ try {
     const f = await prepared(),
       p = await hold(finish(f));
     const withdrawn = sql(
-      user(f.a, `select public.set_advice_setting(${lit(f.rid)},false)`),
+      user(f.a, `select public.apply_advice_settings(auth.uid(),jsonb_build_array(jsonb_build_object('relationship_id',${lit(f.rid)},'expected_version',coalesce((select version from public.relationship_advice_settings where owner_id=auth.uid() and relationship_id=${lit(f.rid)}),0),'enabled',false)))`),
       "p4-withdraw",
     );
     await waiting("p4-withdraw");

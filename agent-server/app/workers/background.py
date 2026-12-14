@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import suppress
+from functools import partial
 from uuid import uuid4
 from datetime import datetime, timedelta, timezone
 import logging
@@ -374,6 +375,10 @@ class BackgroundWorkerOrchestrator:
                                 emotions=user_bundle.get("emotions") or [],
                                 chat_messages=user_bundle.get("chat_messages") or [],
                                 existing_memories=user_bundle.get("existing_memories") or [],
+                                before_comparison=partial(
+                                    self._supabase.rpc_as_admin,
+                                    "check_consolidation_batch", {**batch, "p_defer": False},
+                                ),
                             )
                             # MemUpdateChecker returns a whitelist of ADD items; when checker ran,
                             # strictly persist only accepted_candidates so redundant items are dropped.
@@ -553,7 +558,7 @@ class BackgroundWorkerOrchestrator:
             return stats
 
         for _ in range(2):
-            claimed = await self._supabase.rpc_as_admin("claim_advice_job", {"p_limit": 50})
+            claimed = await self._supabase.rpc_as_admin("claim_advice_job", {"p_limit": 10})
             stats["claim_attempts"] += 1
             if not isinstance(claimed, dict) or not claimed.get("id"):
                 stats["empty_claims"] += 1
@@ -564,7 +569,6 @@ class BackgroundWorkerOrchestrator:
             try:
                 ctx = await self._supabase.rpc_as_admin("advice_job_context", params)
                 emotions = ctx.get("emotions") or []
-                prefs = ctx.get("confirmed_preferences") or []
                 rel_id = str(claimed.get("relationship_id") or "").strip()
                 if not rel_id:
                     raise ValueError("Missing advice relationship_id")
@@ -573,11 +577,8 @@ class BackgroundWorkerOrchestrator:
                     for e in emotions
                     if isinstance(e, dict)
                 ]
-                pref_texts = [
-                    f"{p.get('field') or ''}: {p.get('content') or ''}".strip(": ")
-                    for p in prefs
-                    if isinstance(p, dict)
-                ]
+                if len(signals) != len(emotions) or not all(signals):
+                    raise ValueError("INVALID_ADVICE_BATCH")
                 tone_hint = str(ctx.get("recipient_tone") or "gentle")
                 shared_memories: list[str] = []
                 feedback_parts: list[str] = []
@@ -617,10 +618,13 @@ class BackgroundWorkerOrchestrator:
                 gen = await self._advice.generate_advice(
                     relationship_id=rel_id,
                     sender_private_signals=signals,
-                    recipient_preferences=pref_texts,
+                    private_note_texts=[str(e.get("content") or "") for e in emotions],
+                    before_dispatch=partial(self._supabase.rpc_as_admin, "check_advice_dispatch", params),
                     shared_memories=shared_memories,
                     recent_feedback_summary="；".join(feedback_parts[:4]),
                 )
+                if gen.privacy_audit.get("passed") is not True:
+                    raise PermissionError("ADVICE_PRIVACY_BLOCKED")
                 adv = gen.advice
                 should_suggest = bool(adv.get("should_suggest"))
                 category = str(adv.get("category") or "none")
@@ -717,12 +721,26 @@ class BackgroundWorkerOrchestrator:
             stats["eligible_users"] = len(candidates)
             return stats
 
-        for cand in candidates:
-            uid = str(cand.get("user_id") or "")
+        for ticket in candidates:
+            uid = str(ticket.get("user_id") or "")
             if not uid:
                 continue
-            stats["evaluated"] += 1
             try:
+                # No queue entry holds source text. A later user can revoke access
+                # while an earlier user's model call is still running.
+                check = {
+                    "p_owner": uid,
+                    "p_relationship": ticket["relationship_id"],
+                    "p_source_watermark": ticket["source_watermark"],
+                    "p_source_refs": ticket["source_refs"],
+                    "p_cooldown_hours": effective_cooldown,
+                    "p_eval_cooldown_hours": effective_eval_cooldown,
+                }
+                cand = await self._supabase.rpc_as_admin("read_mango_care_candidate", check)
+                if not cand:
+                    stats["skipped"] += 1
+                    continue
+                stats["evaluated"] += 1
                 decision = await self._mango_care.evaluate(
                     recent_emotions=cand.get("recent_emotions") or [],
                     open_todos=cand.get("open_todos") or [],
@@ -730,13 +748,7 @@ class BackgroundWorkerOrchestrator:
                 )
                 if not decision.should_send:
                     stats["skipped"] += 1
-                    await self._supabase.rpc_as_admin(
-                        "mark_mango_care_evaluated",
-                        {
-                            "p_owner": uid,
-                            "p_source_watermark": cand.get("source_watermark"),
-                        },
-                    )
+                    await self._supabase.rpc_as_admin("mark_mango_care_evaluated", check)
                     continue
                 card_id = await self._supabase.rpc_as_admin(
                     "send_mango_care_card",

@@ -1,3 +1,4 @@
+import { changeAdvice, changeMemory, seedMemoryConsent } from "./consent-fixtures";
 import { PGlite } from "@electric-sql/pglite";
 import { readFileSync, readdirSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, afterEach, expect, it } from "vitest";
@@ -80,8 +81,7 @@ async function fixture(kind: string) {
   const owner = await newOwner(),
     a = await space(),
     b = await space();
-  await db.query(
-    "select public.set_memory_consent('source_memory',true,null,array['personal_items','private_notes'],now()-interval '1 hour')",
+  await seedMemoryConsent(db, "select public.set_memory_consent('source_memory',true,null,array['personal_items','private_notes'],now()-interval '1 hour')",
   );
   for (let i = 0; i < 3; i++) {
     const text = "Synthetic evening stretching habit " + i;
@@ -101,16 +101,21 @@ async function fixture(kind: string) {
 async function newPortrait(kind: string) {
   const { owner, a, b } = await fixture(kind);
   const batch = (await batches()).find((x) => x.user_id === owner)!;
-  expect(await check(batch)).toBe(true);
-  expect(
-    await finish(batch, [
-      {
-        content: "You like to stretch in the evening",
-        memory_type: "habit_pattern",
-      },
-    ]),
-  ).toBe(1);
-  expect(await check(batch)).toBe(false);
+  const rows = [{content: "You like to stretch in the evening", memory_type: "habit_pattern"}];
+  if (kind === "two") {
+    // No new batch can mix private notes from two spaces. Seed a historical
+    // mixed-space portrait directly so the original chat isolation test stays.
+    expect(batch).toBeUndefined();
+    expect(await v(`select private.insert_cross_source_memory_candidates($1,$2,
+      jsonb_agg(jsonb_build_object('table',source_table,'id',source_id,'revision',revision,
+        'authorization',private.memory_source_authorization(source_table,source_id))),'[]') v
+      from private.source_revisions where owner_id=$1 and source_table='private_notes'`,
+      [owner,JSON.stringify(rows)])).toBe(1);
+  } else {
+    expect(await check(batch)).toBe(true);
+    expect(await finish(batch, rows)).toBe(1);
+    expect(await check(batch)).toBe(false);
+  }
   const id = await v<string>(
     "select id v from private.memory_units where owner_id=$1 and private.memory_unit_valid(id)",
     [owner],
@@ -157,9 +162,7 @@ it.each(["mixed", "notes", "memos", "two"])(
       ]),
     ).toBe(kind === "memos" ? 1 : 0);
     await asUser(owner);
-    await db.query(
-      "select public.set_memory_consent('source_memory',false,null,'{}')",
-    );
+    await changeMemory(db, null, { sources: { private_notes: false, personal_items: false } });
     expect(await page(false)).toBe(0);
     await admin();
     expect(
@@ -170,6 +173,73 @@ it.each(["mixed", "notes", "memos", "two"])(
     ).toBe(0);
   },
 );
+it("113 authorizes just the selected owners' queued sources once each",async()=>{
+  await admin();
+  await db.exec(`insert into auth.users(id) select gen_random_uuid() from generate_series(1,5);
+    update private.memory_consents set since_at=now()-interval '1 day',source_since='{}' where purpose='source_memory';
+    insert into public.personal_items(owner_id,kind,content)
+      select id,'memo','a synthetic performance-test source '||i from auth.users cross join generate_series(1,5)i;
+    create sequence private.portrait_checks;
+    alter function private.memory_source_authorization(text,uuid) rename to source_authorization_under_test;
+    create function private.memory_source_authorization(t text,k uuid) returns jsonb
+      language plpgsql stable as $$
+      begin
+        perform nextval('private.portrait_checks');
+        return private.source_authorization_under_test(t,k);
+      end $$;`);
+  expect(await v("select jsonb_array_length(public.list_cross_source_candidates(72,2,3,60,6)) v")).toBe(2);
+  expect(await v("select last_value::int v from private.portrait_checks")).toBe(10);
+});
+
+it("113 isolates consent versions and requeues edits without changing the creation date", async () => {
+  const { owner, id } = await newPortrait("memos");
+  await changeMemory(db, null, { sources: { private_notes: false } });
+  expect(await page(false)).toBe(1);
+  await db.query("update public.personal_items set content=content||' revised'");
+  expect(await page(false)).toBe(0);
+  await admin();
+  expect(await v("select private.memory_unit_valid($1) v", [id])).toBe(false);
+  await db.query("update private.user_worker_state set last_memory_consolidated_at=now()-interval '4 days' where user_id=$1",[owner]);
+  const [edited] = await batches();
+  expect(edited.source_refs).toHaveLength(3);
+  for (const ref of edited.source_refs) expect(ref).toMatchObject({revision:2});
+  expect(await finish(edited, [])).toBe(0);
+  expect(await check(edited)).toBe(false);
+});
+
+it("113 single edit requeues the surviving evidence and later withdrawal blocks replay", async () => {
+  const {owner} = await newPortrait("memos");
+  await db.query("update public.personal_items set content=content||' revised' where id=(select id from public.personal_items limit 1)");
+  await admin();
+  await db.query("update private.user_worker_state set last_memory_consolidated_at=now()-interval '4 days' where user_id=$1",[owner]);
+  const [edited] = await batches();
+  expect(edited.source_refs).toHaveLength(3);
+  await asUser(owner);
+  await changeMemory(db,null,{sources:{personal_items:false}});
+  await changeMemory(db,null,{sources:{personal_items:true}});
+  await db.query("update public.personal_items set content=content||' changed again'");
+  expect(await batches()).toHaveLength(0);
+  expect(await check(edited)).toBe(false);
+  expect(await finish(edited,[]).catch(e=>e.message)).toContain("STALE_CONTEXT");
+});
+
+it("113 does not send space A's portrait as a comparison parent for B",async()=>{
+  const {owner,id,b}=await newPortrait("notes");
+  await db.query(`insert into public.private_notes(relationship_id,content)
+    select $1,'Space B independent holiday plans '||n from generate_series(1,3)n`,[b]);
+  await admin();
+  await db.query("update private.user_worker_state set last_memory_consolidated_at=now()-interval '4 days' where user_id=$1",[owner]);
+  const [other] = await batches();
+  expect(other.existing_memory_refs).toEqual([]);
+  expect(await finish(other,[{content:"You like to stretch in the evening"}])).toBe(1);
+  const idB=await v<string>("select id v from private.memory_units where owner_id=$1 and relationship_id=$2",[owner,b]);
+  await asUser(owner);
+  await db.query("select public.manage_memory($1,'confirm')",[idB]);
+  await db.query("select public.manage_memory($1,'archive')",[id]);
+  await admin();
+  expect(await v("select jsonb_array_length(public.chat_recall_ledger($1,$2)) v",[owner,b])).toBe(1);
+});
+
 it.each([true, false])(
   "097 mixed archive=%s survives a reversible processing pause",
   async (archived) => {
@@ -330,7 +400,7 @@ async function adviceFixture() {
     [rel, peer],
   );
   await asUser(owner);
-  await db.query("select public.set_advice_setting($1,true)", [rel]);
+  await changeAdvice(db, rel, true);
   await admin();
   await db.query(
     "update private.advice_setting_epochs set changed_at=now()-interval '5 days' where owner_id=$1 and relationship_id=$2",
@@ -403,10 +473,7 @@ it("097 uses the relationship's rules and rechecks shared facts when publishing"
     ),
   ).toBe(1);
   await asUser(peer);
-  await db.query(
-    "select public.set_memory_consent('space_memory',false,$1,array['relationship_wish_cards'])",
-    [rel],
-  );
+  await changeMemory(db, rel, { enabled: false });
   await admin();
   await expect(
     db.query(

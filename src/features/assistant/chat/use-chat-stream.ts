@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { agentServerUrl, requireClient } from "../../../lib/api";
+import { forOwner, sessionGuard } from "../../../lib/session-boundary";
 import {
   ChatRequestError,
   executeChatRequest,
@@ -101,7 +102,8 @@ export function useChatStream(config: {
       const sequence = ++runRef.current;
       const controller = new AbortController();
       abortRef.current = controller;
-      const alive = () => sequence === runRef.current;
+      const current = sessionGuard(owner);
+      const alive = () => sequence === runRef.current && current();
       pendingRef.current = request;
       setRecovery("retry");
       pendingFinishRef.current = null;
@@ -129,10 +131,16 @@ export function useChatStream(config: {
           request,
           {
             status: async (r) => {
-              const response = await client.rpc("chat_request_status", {
-                p_request: r.requestId,
-                p_relationship: r.relationshipId,
-              });
+              // An ID-only recovery cannot safely resend a missing request.
+              // Fence the delayed original POST before prompting for new input.
+              if (!alive()) throw new Error("登录状态已变化");
+              const response = await forOwner(
+                client, owner,
+                client.rpc(r.message ? "chat_request_status" : "recover_chat_request", {
+                  p_request: r.requestId,
+                  p_relationship: r.relationshipId,
+                }),
+              );
               if (response.error)
                 throw new Error("回复状态读取失败，请重试恢复");
               return response.data as RequestState;
@@ -268,10 +276,11 @@ export function useChatStream(config: {
     updateStatus("stopped");
     void (async () => {
       try {
-        const result = await requireClient().rpc("cancel_chat_request", {
+        const client = requireClient();
+        const result = await forOwner(client, owner, client.rpc("cancel_chat_request", {
           p_request: request.requestId,
           p_relationship: request.relationshipId,
-        });
+        }));
         if (sequence !== runRef.current || result.error) return;
         const state = result.data as RequestState;
         if (
@@ -302,8 +311,9 @@ export function useChatStream(config: {
     const request = pendingRef.current,
       owner = configRef.current.userId;
     if (request && owner) {
-      void Promise.resolve(
-        requireClient().rpc("cancel_chat_request", {
+      const client = requireClient();
+      void forOwner(
+        client, owner, client.rpc("cancel_chat_request", {
           p_request: request.requestId,
           p_relationship: request.relationshipId,
         }),

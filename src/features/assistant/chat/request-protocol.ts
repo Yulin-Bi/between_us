@@ -58,7 +58,9 @@ function checkTerminal(state: RequestState) {
         ? "今日额度已用完或请求过于频繁"
         : state.code === "STALE_CONTEXT"
           ? "偏好或授权已变化，请重新发送"
-          : "这次回复未完成，可以重试",
+          : state.code === "THREAD_BUSY"
+            ? "这段对话还有回复正在生成，请稍后重试"
+            : "这次回复未完成，可以重试",
       true,
     );
 }
@@ -115,6 +117,7 @@ export async function executeChatRequest(
   const stopForwardingUserAbort = forwardAbort(signal, total);
   const stopForwardingLifetimeAbort = forwardAbort(lifetime, streamAbort);
   let firstTimer: ReturnType<typeof setTimeout> | undefined;
+  const probe: { terminal?: RequestState } = {};
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   const recover = async (): Promise<ChatFinish | null> => {
     for (;;) {
@@ -130,7 +133,8 @@ export async function executeChatRequest(
     }
   };
   try {
-    const previous = intent === "new" && request.message ? null : await recover();
+    const previous =
+      intent === "new" && request.message ? null : await recover();
     if (previous) return previous;
     if (!request.message)
       throw new ChatRequestError("没有找到待恢复的回复", true);
@@ -141,7 +145,23 @@ export async function executeChatRequest(
       clearTimeout(firstTimer);
       if (!hasBody)
         firstTimer = setTimeout(
-          () => streamAbort.abort(),
+          () => {
+            // A disconnect releases the server lease. A slow first token must
+            // not cancel a turn that can still finish within the total budget.
+            onStatus?.("仍在生成，正在确认回复进度");
+            void backend
+              .status(request)
+              .then((state) => {
+                if (hasBody || streamAbort.signal.aborted) return;
+                if (state.status === "missing" || state.status === "running")
+                  return;
+                probe.terminal = state;
+                streamAbort.abort();
+              })
+              .catch(() => {
+                /* Keep the live stream and its total deadline. */
+              });
+          },
           Math.max(0, CHAT_TIMEOUTS[mode] - (Date.now() - started)),
         );
     };
@@ -155,11 +175,12 @@ export async function executeChatRequest(
         // A pre-stream rejection on a fresh ID never started generation. An
         // earlier attempt with this ID still needs status reconciliation.
         if ([400, 401, 403, 404, 413, 422, 429].includes(res.status)) {
-          const message = res.status === 429
-            ? "今日额度已用完或请求过于频繁，请稍后再发送。"
-            : res.status === 401
-              ? "登录已过期，请重新登录。"
-              : "这次请求未被接受，请检查输入和访问权限。";
+          const message =
+            res.status === 429
+              ? "今日额度已用完或请求过于频繁，请稍后再发送。"
+              : res.status === 401
+                ? "登录已过期，请重新登录。"
+                : "这次请求未被接受，请检查输入和访问权限。";
           throw new ChatRequestError(message, true, true);
         }
         const body = await abortable(
@@ -241,7 +262,17 @@ export async function executeChatRequest(
     } catch (error) {
       clearTimeout(firstTimer);
       if (lifetime.aborted) throw lifetime.reason;
-      if (intent === "new" && error instanceof ChatRequestError && error.rejected)
+      if (probe.terminal) {
+        checkTerminal(probe.terminal);
+        const result = completed(probe.terminal);
+        onRestore(result.answer);
+        return result;
+      }
+      if (
+        intent === "new" &&
+        error instanceof ChatRequestError &&
+        error.rejected
+      )
         throw error;
       const recovered = await recover();
       if (recovered) return recovered;
@@ -270,11 +301,18 @@ export function readPending(
     const value = JSON.parse(
       storage.getItem(pendingKey(owner, relationship)) ?? "null",
     );
-    return value &&
-      value.relationshipId === relationship &&
-      typeof value.requestId === "string"
-      ? value
-      : null;
+    if (
+      value?.relationshipId !== relationship ||
+      typeof value.requestId !== "string" ||
+      !value.requestId.trim()
+    ) return null;
+    // A previous client may have written other fields. Never turn a stored
+    // body into a send intent or bypass the atomic recovery fence.
+    return {
+      requestId: value.requestId,
+      relationshipId: relationship,
+      ...(typeof value.threadId === "string" ? { threadId: value.threadId } : {}),
+    };
   } catch {
     return null;
   }

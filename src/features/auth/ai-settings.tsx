@@ -1,6 +1,13 @@
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
+import { sessionGuard } from "../../lib/session-boundary";
+import { useApp } from "../../app/provider";
+import {
+  changedSpaces,
+  settingsError,
+  type SettingSnapshot,
+} from "../../lib/setting-changes";
 import { useAIPermissions, type InsightScope } from "../insights/service";
 import { useAdviceSettings, saveAdviceSettings } from "../insights/advice";
 import { useSpaces } from "../spaces/service";
@@ -12,7 +19,9 @@ import { SharedMemorySetting } from "../memory/shared-setting";
 
 /** 关系建议：点击打开空间选择弹窗（默认开启）。 */
 function AdviceSettingsSection() {
+  const { user } = useApp();
   const settings = useAdviceSettings();
+  const [baseline, setBaseline] = useState<SettingSnapshot>(new Map());
   const queryClient = useQueryClient();
   const spaces = useSpaces();
   const [busy, setBusy] = useState(false);
@@ -38,6 +47,18 @@ function AdviceSettingsSection() {
     const current = new Set(
       activeSpaces.filter((s) => !disabledSet.has(s.id)).map((s) => s.id),
     );
+    const versions = new Map(
+      settings.data?.map((s) => [s.relationship_id, s.version]),
+    );
+    setBaseline(
+      new Map(
+        activeSpaces.map(({ id }) => [
+          id,
+          { enabled: current.has(id), version: versions.get(id) ?? 0 },
+        ]),
+      ),
+    );
+    setError("");
     setSelected(current);
     dialog.current?.showModal();
   };
@@ -45,17 +66,19 @@ function AdviceSettingsSection() {
   const saveSelection = async () => {
     setBusy(true);
     setError("");
+    const changes = changedSpaces(baseline, selected);
     try {
-      const items = activeSpaces.map((s) => ({
-        relationshipId: s.id,
-        enabled: selected.has(s.id),
-      }));
-      await saveAdviceSettings(items);
-      await queryClient.invalidateQueries({ queryKey: ["advice-settings"] });
+      await saveAdviceSettings(user, changes);
       dialog.current?.close();
-    } catch {
-      setError("保存失败，请重试。");
+    } catch (e) {
+      if ((e as Error)?.message === "SETTINGS_CONFLICT")
+        dialog.current?.close();
+      setError(settingsError(e));
     } finally {
+      if (changes.length)
+        await queryClient.invalidateQueries({
+          queryKey: ["advice-settings", user],
+        });
       setBusy(false);
     }
   };
@@ -82,6 +105,7 @@ function AdviceSettingsSection() {
         </span>
         <Icon name="next" size={17} />
       </button>
+      {error && <p role="alert">{error}</p>}
       <dialog
         className="native-sheet d1-cal-sheet"
         aria-labelledby="advice-setting-title"
@@ -97,7 +121,7 @@ function AdviceSettingsSection() {
           </h2>
           <p className="tiny-label">
             开启后，Mango
-            会结合你在该空间的情绪记录和可用的确认偏好，在需要时给对方一般性的关怀建议。原文和个人画像不会公开，你可以随时关闭。
+            会结合你在该空间的情绪记录，在需要时给对方一般性的关怀建议。原文和个人画像不会公开，你可以随时关闭。
           </p>
           {activeSpaces.length === 0 ? (
             <p className="tiny-label">
@@ -114,7 +138,7 @@ function AdviceSettingsSection() {
                     type="checkbox"
                     role="switch"
                     aria-label={space.name}
-                    disabled={busy}
+                    disabled={busy || !baseline.has(space.id)}
                     checked={selected.has(space.id)}
                     onChange={(e) => {
                       const next = new Set(selected);
@@ -147,6 +171,7 @@ function AdviceSettingsSection() {
 }
 
 export function GlobalPermissions() {
+  const { user } = useApp();
   const confirm = useConfirm();
   const query = useAIPermissions();
   const [busy, setBusy] = useState(false);
@@ -201,6 +226,7 @@ export function GlobalPermissions() {
                   (!query.schedulerReady && !p?.auto_enabled)
                 }
                 onChange={async (event) => {
+                  const active = sessionGuard(user);
                   const enabled = event.target.checked;
                   if (
                     !(await confirm(
@@ -210,7 +236,7 @@ export function GlobalPermissions() {
                     ))
                   )
                     return;
-                  void save(scope, enabled);
+                  if (active()) void save(scope, enabled);
                 }}
               />
             </label>
@@ -220,10 +246,7 @@ export function GlobalPermissions() {
       {(error || query.error) && (
         <p role="alert">
           {error || "权限读取失败。"}
-          <button
-            className="text-action"
-            onClick={() => void query.refetch()}
-          >
+          <button className="text-action" onClick={() => void query.refetch()}>
             重试
           </button>
         </p>

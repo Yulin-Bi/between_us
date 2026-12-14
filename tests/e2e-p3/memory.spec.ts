@@ -70,6 +70,7 @@ async function fixture(page: Page, defaultEnabled = true) {
     memories: [candidate],
   };
   let consent = {
+    version: 1,
     purpose: "source_memory",
     relationship_id: null,
     enabled: defaultEnabled,
@@ -80,6 +81,7 @@ async function fixture(page: Page, defaultEnabled = true) {
   const spaceConsents = new Map<
     string,
     {
+      version: number;
       purpose: string;
       relationship_id: string;
       enabled: boolean;
@@ -90,6 +92,7 @@ async function fixture(page: Page, defaultEnabled = true) {
   >();
   for (const id of [rid, otherRid])
     spaceConsents.set(id, {
+      version: 1,
       purpose: "space_memory",
       relationship_id: id,
       enabled: defaultEnabled,
@@ -162,45 +165,60 @@ async function fixture(page: Page, defaultEnabled = true) {
       return json([consent, ...spaceConsents.values()]);
     if (path === "/rest/v1/rpc/memory_suppressed_sources") return json([]);
     if (path === "/rest/v1/rpc/get_memory_sources")
-      return json([{ id: mid, table: "personal_items", content: candidate.factual_basis[0].quote, created_at: candidate.updated_at }]);
+      return json([
+        {
+          id: mid,
+          table: "personal_items",
+          content: candidate.factual_basis[0].quote,
+          created_at: candidate.updated_at,
+        },
+      ]);
     if (path === "/rest/v1/rpc/shared_memory_state")
       return json({ ...shared, items: shared.enabled ? shared.items : [] });
-    if (path === "/rest/v1/rpc/set_memory_consent") {
+    if (path === "/rest/v1/rpc/apply_memory_consents") {
       const data = route.request().postDataJSON();
-      calls.push({ name: "set_memory_consent", data });
-      if (data.p_purpose === "source_memory")
-        consent = {
-          ...consent,
-          enabled: data.p_enabled,
-          effective_enabled: data.p_enabled,
-          source_tables: data.p_sources,
-          since_at:
-            data.p_since ??
-            (consent.enabled ? consent.since_at : new Date().toISOString()),
-        };
-      else {
-        if (failSpaceOnce === data.p_relationship) {
-          failSpaceOnce = null;
-          return route.fulfill({
-            status: 400,
-            contentType: "application/json",
-            body: JSON.stringify({ message: "synthetic failure" }),
-          });
-        }
-        spaceConsents.set(data.p_relationship, {
-          purpose: "space_memory",
-          relationship_id: data.p_relationship,
-          enabled: data.p_enabled,
-          effective_enabled: data.p_enabled,
-          source_tables: data.p_sources,
-          since_at: data.p_enabled
-            ? new Date().toISOString()
-            : (spaceConsents.get(data.p_relationship)?.since_at ??
-              new Date().toISOString()),
+      calls.push({ name: "apply_memory_consents", data });
+      if (
+        failSpaceOnce &&
+        data.p_changes.some(
+          (item: { relationship_id: string }) =>
+            item.relationship_id === failSpaceOnce,
+        )
+      ) {
+        failSpaceOnce = null;
+        return route.fulfill({
+          status: 400,
+          json: { message: "synthetic failure" },
         });
-        if (data.p_relationship === rid) shared.enabled = data.p_enabled;
       }
-      return json({ id: mid, version: 1, enabled: data.p_enabled });
+      for (const item of data.p_changes) {
+        if (item.scope === "source_memory") {
+          const source_tables = ["private_notes", "personal_items"].filter(
+            (name) =>
+              item.sources[name] ?? consent.source_tables.includes(name),
+          );
+          consent = {
+            ...consent,
+            enabled: !!source_tables.length,
+            effective_enabled: !!source_tables.length,
+            source_tables,
+            version: consent.version + 1,
+          };
+        } else {
+          const current = spaceConsents.get(item.relationship_id)!;
+          spaceConsents.set(item.relationship_id, {
+            ...current,
+            enabled: item.enabled,
+            effective_enabled: item.enabled,
+            version: current.version + 1,
+            since_at: item.enabled
+              ? new Date().toISOString()
+              : current.since_at,
+          });
+          if (item.relationship_id === rid) shared.enabled = item.enabled;
+        }
+      }
+      return json(null);
     }
     if (path === "/rest/v1/rpc/correct_memory") {
       const data = route.request().postDataJSON();
@@ -252,7 +270,8 @@ test("analysis defaults are enabled and individual opt-outs survive reload witho
   await expect(page.getByRole("button", { name: /^共同记忆/ })).toContainText(
     "已授权 2 个空间",
   );
-  const analysis = page.getByRole("heading", { name: "个人画像分析", exact: true })
+  const analysis = page
+    .getByRole("heading", { name: "个人画像分析", exact: true })
     .locator("../following-sibling::div[1]");
   await expect(
     analysis.getByRole("switch", { name: "允许分析你的个人偏好" }),
@@ -271,9 +290,16 @@ test("analysis defaults are enabled and individual opt-outs survive reload witho
     .click();
   await expect(memo).not.toBeChecked();
   await expect(preference).toBeChecked();
-  expect(state.calls[0].data.p_purpose).toBe("source_memory");
-  expect(state.calls[0].data.p_sources).toEqual(["private_notes"]);
-  expect(state.calls[0].data.p_since).toBeNull();
+  expect(state.calls[0].data).toEqual({
+    p_owner: uid,
+    p_changes: [
+      {
+        scope: "source_memory",
+        expected_version: 1,
+        sources: { personal_items: false },
+      },
+    ],
+  });
   await page.reload();
   await expect(memo).not.toBeChecked();
   await expect(preference).toBeChecked();
@@ -310,7 +336,10 @@ test("portrait shows real evidence, keeps questionnaire separate, and supports v
     .getByRole("textbox", { name: "修正画像" })
     .fill("经我更正：近期想规律休息");
   await page.getByRole("button", { name: "保存更正", exact: true }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "确认", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "确认", exact: true })
+    .click();
   await expect(
     page.getByText("经我更正：近期想规律休息", { exact: true }),
   ).toBeVisible();
@@ -342,19 +371,37 @@ test("joint memory keeps own permission and two-person confirmation distinct", a
   await expect(
     page.getByRole("heading", { name: "记忆管理", exact: true }),
   ).toBeVisible();
-  await page
-    .getByRole("link", { name: /^空间记忆 / })
-    .click();
+  await page.getByRole("link", { name: /^空间记忆 / }).click();
   await expect(page).toHaveURL(/\/settings\/memory\/spaces$/);
   await page.getByRole("link", { name: /测试空间/ }).click();
   await expect(page).toHaveURL(`/settings/memory/spaces/${rid}`);
-  await page.getByRole("link", { name: /我们最近可能更喜欢轻松的散步/ }).click();
+  await page
+    .getByRole("link", { name: /我们最近可能更喜欢轻松的散步/ })
+    .click();
   await expect(page.getByRole("switch")).toHaveCount(0);
-  expect(state.calls[0].data.p_relationship).toBe(rid);
+  expect(state.calls).toEqual([
+    {
+      name: "apply_memory_consents",
+      data: {
+        p_owner: uid,
+        p_changes: [
+          {
+            scope: "space_memory",
+            relationship_id: rid,
+            expected_version: 1,
+            enabled: true,
+          },
+        ],
+      },
+    },
+  ]);
   await page
     .getByRole("button", { name: "符合我们的情况", exact: true })
     .click();
-  await page.getByRole("dialog").getByRole("button", { name: "确认", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "确认", exact: true })
+    .click();
   await expect(page.getByText("等待对方确认", { exact: true })).toBeVisible();
   await expect(
     page.getByRole("button", { name: "符合我们的情况", exact: true }),
@@ -396,13 +443,18 @@ test("shared permission saves only changed spaces and keeps other analysis indep
   await expect(sheet).not.toBeVisible();
   expect(state.calls).toHaveLength(1);
   expect(state.calls[0].data).toMatchObject({
-    p_purpose: "space_memory",
-    p_relationship: rid,
-    p_enabled: true,
+    p_owner: uid,
+    p_changes: [
+      {
+        scope: "space_memory",
+        relationship_id: rid,
+        expected_version: 1,
+        enabled: true,
+      },
+    ],
   });
   const firstSince = state.spaceConsents.get(rid)!.since_at;
   expect(Date.now() - Date.parse(firstSince)).toBeLessThan(60000);
-  expect(state.calls[0].data.p_since).toBeNull();
   expect(state.spaceConsents.get(otherRid)?.enabled).toBe(false);
   await row.click();
   await sheet.getByRole("button", { name: "确认", exact: true }).click();
@@ -417,7 +469,7 @@ test("shared permission saves only changed spaces and keeps other analysis indep
   });
   await sheet.getByRole("button", { name: "确认", exact: true }).click();
   await expect(sheet).not.toBeVisible();
-  expect(state.calls).toHaveLength(3);
+  expect(state.calls).toHaveLength(2);
   expect(state.spaceConsents.get(rid)).toMatchObject({
     enabled: false,
     since_at: firstSince,
@@ -445,7 +497,7 @@ test("shared permission saves only changed spaces and keeps other analysis indep
   ).toBeChecked();
   await sheet.getByRole("switch", { name: "测试空间", exact: true }).check();
   await sheet.getByRole("button", { name: "取消", exact: true }).click();
-  expect(state.calls).toHaveLength(3);
+  expect(state.calls).toHaveLength(2);
   await page.getByRole("button", { name: /^关系建议/ }).click();
   const advice = page.getByRole("dialog", { name: "关系建议", exact: true });
   await advice.getByRole("switch", { name: "另一空间", exact: true }).uncheck();
@@ -457,7 +509,7 @@ test("shared permission saves only changed spaces and keeps other analysis indep
   await advice.getByRole("button", { name: "取消", exact: true }).click();
 });
 
-test("a partially failed shared permission save retries only the remaining space", async ({
+test("a failed joint permission batch saves nothing and retries atomically", async ({
   page,
 }) => {
   const state = await fixture(page, false);
@@ -469,15 +521,14 @@ test("a partially failed shared permission save retries only the remaining space
   await sheet.getByRole("switch", { name: "测试空间", exact: true }).check();
   await sheet.getByRole("switch", { name: "另一空间", exact: true }).check();
   await sheet.getByRole("button", { name: "确认", exact: true }).click();
-  await expect(sheet.getByRole("alert")).toHaveText(
-    "部分空间已保存，其余设置失败，请重试。",
-  );
-  const firstSince = state.spaceConsents.get(rid)!.since_at;
-  expect(state.calls).toHaveLength(2);
+  await expect(sheet.getByRole("alert")).toHaveText("保存失败，请重试。");
+  expect(state.spaceConsents.get(rid)?.enabled).toBe(false);
+  expect(state.spaceConsents.get(otherRid)?.enabled).toBe(false);
+  expect(state.calls).toHaveLength(1);
   await sheet.getByRole("button", { name: "确认", exact: true }).click();
   await expect(sheet).not.toBeVisible();
-  expect(state.calls).toHaveLength(3);
-  expect(state.calls[2].data.p_relationship).toBe(otherRid);
-  expect(state.spaceConsents.get(rid)!.since_at).toBe(firstSince);
+  expect(state.calls).toHaveLength(2);
+  expect(state.calls[1].data.p_changes).toHaveLength(2);
+  expect(state.spaceConsents.get(rid)?.enabled).toBe(true);
   expect(state.spaceConsents.get(otherRid)?.enabled).toBe(true);
 });

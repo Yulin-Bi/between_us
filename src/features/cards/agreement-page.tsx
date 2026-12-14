@@ -5,6 +5,7 @@ import { z } from "zod";
 import { enqueueAgreementWrite } from "./agreement-queue";
 import { useApp } from "../../app/provider";
 import { requireClient, invoke } from "../../lib/api";
+import { useAgendaClock } from "../negotiation/agenda";
 import { useSpaces } from "../spaces/service";
 import { BrandIllustration } from "../../components/brand/assets";
 import { Loading } from "../../components/ui/loading";
@@ -29,6 +30,7 @@ const agreementSchema = z.object({
 
 const pageSchema = z.object({
   items: z.array(agreementSchema),
+  clock: z.string().nullable(),
   counts: z
     .object({ ongoing: z.number(), done: z.number(), negotiation: z.number() })
     .nullable(),
@@ -49,8 +51,8 @@ export function useSpaceAgreements(
   const query = useInfiniteQuery({
     queryKey: ["agreements-page", user, relationshipId, filter],
     enabled: !!user && !!relationshipId,
-    staleTime: 60_000,
-    refetchInterval: 60_000,
+    staleTime: Infinity,
+    refetchOnReconnect: false,
     initialPageParam: undefined as Cursor | undefined,
     queryFn: async ({ pageParam }) => {
       const { data, error: rpcError } = await requireClient().rpc(
@@ -65,11 +67,12 @@ export function useSpaceAgreements(
         },
       );
       if (rpcError) throw Error("约定读取失败，请重试。");
-      const { items, counts } = pageSchema.parse(data);
+      const { items, counts, clock } = pageSchema.parse(data);
       const visible = items.slice(0, PAGE_SIZE);
       const last = visible.at(-1);
       return {
         items: visible,
+        clock,
         counts,
         next:
           items.length > PAGE_SIZE && last
@@ -80,6 +83,12 @@ export function useSpaceAgreements(
     getNextPageParam: (page) => page.next,
   });
 
+  useAgendaClock(
+    user,
+    relationshipId,
+    "agreements",
+    query.data?.pages[0]?.clock,
+  );
   const allItems = useMemo(
     () => query.data?.pages.flatMap((page) => page.items) ?? [],
     [query.data],
@@ -104,17 +113,25 @@ export function useSpaceAgreements(
           if (session?.user.id !== user)
             throw Error("账号已切换，请重新打开约定。");
           if (item.origin === "card") {
-            await invoke("wish-cards", {
-              action: "complete",
-              cardId: item.card_id,
-              done: !item.mine,
-            });
+            await invoke(
+              "wish-cards",
+              {
+                action: "complete",
+                cardId: item.card_id,
+                done: !item.mine,
+              },
+              user,
+            );
           } else {
-            await invoke("negotiation", {
-              action: "task",
-              taskId: item.id,
-              status: item.mine ? "open" : "done",
-            });
+            await invoke(
+              "negotiation",
+              {
+                action: "task",
+                taskId: item.id,
+                status: item.mine ? "open" : "done",
+              },
+              user,
+            );
           }
         },
         async (failure) => {

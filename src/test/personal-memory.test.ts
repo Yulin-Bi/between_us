@@ -1,3 +1,4 @@
+import { changeAdvice } from "./consent-fixtures";
 import { PGlite } from "@electric-sql/pglite";
 import { readFileSync, readdirSync } from "node:fs";
 import { beforeAll, afterAll, it, expect } from "vitest";
@@ -263,7 +264,7 @@ it("one global preference grant keeps confirmed preferences visible while the ol
     await value("select private.advice_subject_allowed($1,$2) v", [a, space.id]),
   ).toBe(true);
   await as(a);
-  await db.query("select public.set_advice_setting($1,false)", [space.id]);
+  await changeAdvice(db, space.id, false);
   await root();
   expect(
     await value("select private.advice_subject_allowed($1,$2) v", [a, space.id]),

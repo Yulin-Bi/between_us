@@ -1,3 +1,4 @@
+import { seedMemoryConsent } from "./consent-fixtures";
 import { PGlite } from "@electric-sql/pglite";
 import { readFileSync, readdirSync } from "node:fs";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -58,17 +59,14 @@ afterAll(async () => {
 it("078 stops enqueueing personal/shared_pattern outbox events while preserving shared_fact extraction and purge", async () => {
   // Enable personal source_memory and shared space_memory for both members.
   await as(owner);
-  await db.query(
-    "select public.set_memory_consent('source_memory', true, null, $1, '2000-01-01')",
+  await seedMemoryConsent(db, "select public.set_memory_consent('source_memory', true, null, $1, '2000-01-01')",
     [["personal_items", "private_notes"]],
   );
-  await db.query(
-    "select public.set_memory_consent('space_memory', true, $1, $2, '2000-01-01')",
+  await seedMemoryConsent(db, "select public.set_memory_consent('space_memory', true, $1, $2, '2000-01-01')",
     [rid, ["relationship_wish_cards", "lightweight_agreements"]],
   );
   await as(peer);
-  await db.query(
-    "select public.set_memory_consent('space_memory', true, $1, $2, '2000-01-01')",
+  await seedMemoryConsent(db, "select public.set_memory_consent('space_memory', true, $1, $2, '2000-01-01')",
     [rid, ["relationship_wish_cards", "lightweight_agreements"]],
   );
 

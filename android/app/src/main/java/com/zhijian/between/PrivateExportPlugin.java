@@ -3,6 +3,8 @@ package com.zhijian.between.tokyo;
 import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
+import android.provider.DocumentsContract;
+import java.io.File;
 import androidx.activity.result.ActivityResult;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -12,8 +14,7 @@ import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.io.OutputStreamWriter;
-import java.io.Writer;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
@@ -23,7 +24,9 @@ public class PrivateExportPlugin extends Plugin {
     private boolean picking;
     private String ticket;
     private Uri document;
-    private Writer writer;
+    private RandomAccessFile staging;
+    private boolean copying;
+    private volatile boolean cancelled;
 
     @PluginMethod
     public synchronized void choose(PluginCall call) {
@@ -70,53 +73,104 @@ public class PrivateExportPlugin extends Plugin {
     // crosses an Activity boundary, so no JSON enters saved instance state.
     @PluginMethod
     public synchronized void write(PluginCall call) {
-        if (ticket == null || !ticket.equals(call.getString("ticket"))) {
+        if (ticket == null || copying || !ticket.equals(call.getString("ticket"))) {
             call.reject("Export expired");
             return;
         }
         try {
             String chunk = call.getString("chunk");
             if (chunk == null) throw new IOException();
-            if (writer == null) {
-                OutputStream out = getContext().getContentResolver().openOutputStream(document, "wt");
-                if (out == null) throw new IOException();
-                writer = new OutputStreamWriter(out, StandardCharsets.UTF_8);
+            if (staging == null) {
+                // Unlink before the first private byte. Even abrupt process death
+                // releases this descriptor without leaving an app-cache file.
+                File temp = File.createTempFile("private-export-", ".tmp", getContext().getCacheDir());
+                staging = new RandomAccessFile(temp, "rw");
+                if (!temp.delete()) throw new IOException();
             }
-            writer.write(chunk);
+            staging.write(chunk.getBytes(StandardCharsets.UTF_8));
             if (Boolean.TRUE.equals(call.getBoolean("last"))) {
-                writer.close();
-                writer = null;
-                releaseDocument();
+                // Only publish after all account checks, pages and JSON have succeeded.
+                // Keep the Capacitor worker free to receive abort() while SAF
+                // writes to a slow provider. Only this thread owns the file now.
+                copying = true;
+                new Thread(() -> publish(call), "private-export-copy").start();
+                return;
             }
             call.resolve();
         } catch (IOException | RuntimeException e) {
-            releaseDocument();
+            releaseDocument(false);
             call.reject("Could not save document");
+        }
+    }
+
+    private void publish(PluginCall call) {
+        boolean complete = false;
+        try {
+            staging.seek(0);
+            if (cancelled) throw new IOException();
+            try (OutputStream out = getContext().getContentResolver().openOutputStream(document, "wt")) {
+                if (out == null) throw new IOException();
+                byte[] block = new byte[65536];
+                int count;
+                while (!cancelled && (count = staging.read(block)) != -1) {
+                    out.write(block, 0, count);
+                }
+            }
+            complete = true;
+        } catch (IOException | RuntimeException ignored) {
+            // A short or failed write is cleaned up like a cancelled export.
+        }
+        synchronized (this) {
+            boolean saved = complete && !cancelled;
+            releaseDocument(saved);
+            if (saved) call.resolve();
+            else call.reject("Could not save document");
         }
     }
 
     @PluginMethod
     public synchronized void abort(PluginCall call) {
-        if (ticket != null && ticket.equals(call.getString("ticket"))) releaseDocument();
+        if (ticket != null && ticket.equals(call.getString("ticket"))) cancelExport();
         call.resolve();
     }
 
     @Override
     protected synchronized void handleOnDestroy() {
         picking = false;
-        releaseDocument();
+        cancelExport();
     }
 
-    private void releaseDocument() {
+    private void cancelExport() {
+        if (copying) cancelled = true;
+        else releaseDocument(false);
+    }
+
+    private void releaseDocument(boolean saved) {
+        copying = false;
+        cancelled = false;
+        Uri target = document;
         ticket = null;
         document = null;
-        if (writer != null) {
+        if (staging != null) {
             try {
-                writer.close();
-            } catch (IOException | RuntimeException ignored) {
-                // The export has already failed or was abandoned.
+                staging.close();
+            } catch (IOException ignored) {
+                // The local temp file has already been unlinked.
             }
-            writer = null;
+            staging = null;
+        }
+        if (saved || target == null) return;
+        // SAF providers do not support atomic replacement uniformly.
+        // Remove the newly created document or truncate on providers without delete.
+        try {
+            if (DocumentsContract.deleteDocument(getContext().getContentResolver(), target)) return;
+        } catch (IOException | RuntimeException ignored) {
+            // Try truncation below.
+        }
+        try (OutputStream empty = getContext().getContentResolver().openOutputStream(target, "wt")) {
+            if (empty != null) empty.flush();
+        } catch (IOException | RuntimeException ignored) {
+            // The provider may be offline or access may have expired.
         }
     }
 }

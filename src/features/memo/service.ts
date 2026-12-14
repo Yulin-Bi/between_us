@@ -5,7 +5,7 @@ import {
   type InfiniteData,
 } from "@tanstack/react-query";
 import { z } from "zod";
-import { forOwner, isCurrentUser } from "../../lib/session-boundary";
+import { forOwner, sessionGuard } from "../../lib/session-boundary";
 import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
 import {
@@ -223,7 +223,7 @@ export function usePersonalItems(
           }
         }
         if (pageParam) {
-          request = request.or(
+          request = request.lte("created_at", pageParam.created_at).or(
             `created_at.lt.${pageParam.created_at},and(created_at.eq.${pageParam.created_at},id.lt.${pageParam.id})`,
           );
         }
@@ -272,7 +272,7 @@ export function usePersonalItems(
       };
       const db = requireClient();
       if (expectedUpdatedAt) {
-        const { data, error } = await db
+        const { data, error } = await forOwner(db, user, db
           .from("personal_items")
           // Conversion to a memo clears fields that only exist on a todo.
           .update(input.kind === "memo" ? { ...input, completed_at: null } : input)
@@ -280,18 +280,21 @@ export function usePersonalItems(
           .eq("owner_id", user!)
           .eq("updated_at", expectedUpdatedAt)
           .select("id")
-          .maybeSingle();
+          .maybeSingle());
         if (error) throw Error("保存失败，草稿已保留，请重试。");
-        if (!data) throw Error("记录已在别处修改，请核对最新记录。当前草稿已保留。");
+        if (!data) {
+          void client.invalidateQueries({ queryKey: ["personal-item", user, id] });
+          throw Error("记录已在别处修改或删除。请核对最新记录，当前草稿已保留。");
+        }
       } else {
         const { error } = await forOwner(db, user, db.from("personal_items").insert({ ...input, id }));
         if (error?.code === "23505") {
           // The same ID may already have committed after a lost response.
-          const saved = await db.from("personal_items")
+          const saved = await forOwner(db, user, db.from("personal_items")
             .select("content,kind,due_at,repeat_rule")
             .eq("id", id)
             .eq("owner_id", user!)
-            .single();
+            .single());
           if (saved.error || saved.data.content !== input.content ||
               saved.data.kind !== input.kind || saved.data.due_at !== input.due_at ||
               (saved.data.repeat_rule ?? null) !== input.repeat_rule)
@@ -358,20 +361,15 @@ export function usePersonalItems(
       void refreshItem(id);
     },
     toggleCompleted: (id: string, previous: string | null) => {
+      // Capture the session when tapped, before waiting for the previous toggle.
+      const active = sessionGuard(user);
+      if (!active()) return Promise.reject(Error("账号已切换，请重新操作。"));
       const nextCompleted = previous ? null : new Date().toISOString();
       const nowIso = new Date().toISOString();
 
-      // 0ms 乐观更新本地所有相关查询缓存（待办列表 / 截止提醒 / 生活日历），立即触发弹簧动效
+      // Animate the checkbox now. Keep reminders until the server confirms.
       const prevPersonal = client.getQueriesData<InfiniteData<PersonalPage>>({
         queryKey: ["personal-items", user],
-      });
-      const prevDue = client.getQueriesData<Array<{ id: string }>>({
-        queryKey: ["due-todos", user],
-      });
-      const prevCal = client.getQueriesData<
-        Array<{ id: string; rawId?: string; done?: boolean; completed_at?: string | null }>
-      >({
-        queryKey: ["life-calendar", user],
       });
 
       client.setQueriesData<InfiniteData<PersonalPage>>(
@@ -391,26 +389,9 @@ export function usePersonalItems(
           };
         },
       );
-      if (nextCompleted) {
-        client.setQueriesData<Array<{ id: string }>>(
-          { queryKey: ["due-todos", user] },
-          (old) => (old ? old.filter((d) => d.id !== id) : old),
-        );
-      }
-      client.setQueriesData<
-        Array<{ id: string; rawId?: string; done?: boolean; completed_at?: string | null }>
-      >({ queryKey: ["life-calendar", user] }, (old) =>
-        old
-          ? old.map((ev) =>
-              ev.rawId === id || ev.id === "item-" + id
-                ? { ...ev, done: !!nextCompleted, completed_at: nextCompleted }
-                : ev,
-            )
-          : old,
-      );
-
       // 异步调用原子 RPC `toggle_personal_todo`（若为重复待办首次勾选完成，将原子生成下一次待办）
       return enqueueItemToggle(user + "/" + id, async (): Promise<{ spawned: PersonalItem | null }> => {
+        if (!active()) throw Error("账号已切换，请重新操作。");
         let spawned: PersonalItem | null;
         try {
           const db = requireClient();
@@ -419,12 +400,43 @@ export function usePersonalItems(
             p_done: !previous,
           }));
           if (error) throw error;
-          spawned = toggleRpcResultSchema.parse(data).spawned ?? null;
+          const result = toggleRpcResultSchema.parse(data);
+          if (result.item.id !== id) throw Error("待办已变化。");
+          spawned = result.spawned ?? null;
+          const completed = result.item.completed_at;
+          if (completed) {
+            client.setQueriesData<Array<{ id: string }>>(
+              { queryKey: ["due-todos", user] },
+              (old) => old?.filter((d) => d.id !== id),
+            );
+          }
+          client.setQueriesData<
+            Array<{ id: string; rawId?: string; done?: boolean; completed_at?: string | null }>
+          >({ queryKey: ["life-calendar", user] }, (old) =>
+            old?.map((ev) =>
+              ev.rawId === id || ev.id === "item-" + id
+                ? { ...ev, done: !!completed, completed_at: completed }
+                : ev,
+            ),
+          );
         } catch {
-          if (isCurrentUser(user)) {
-            for (const [k, cached] of prevPersonal) client.setQueryData(k, cached);
-            for (const [k, cached] of prevDue) client.setQueryData(k, cached);
-            for (const [k, cached] of prevCal) client.setQueryData(k, cached);
+          if (active()) {
+            // Never put back the whole list: other rows can change in flight.
+            for (const [k, cached] of prevPersonal) {
+              const before = cached?.pages.flatMap((p) => p.items).find((it) => it.id === id);
+              if (!before) continue;
+              client.setQueryData<InfiniteData<PersonalPage>>(k, (live) => live && ({
+                ...live,
+                pages: live.pages.map((page) => ({
+                  ...page,
+                  items: page.items.map((it) =>
+                    it.id === id && it.updated_at === nowIso && it.completed_at === nextCompleted
+                      ? { ...it, completed_at: before.completed_at, updated_at: before.updated_at }
+                      : it,
+                  ),
+                })),
+              }));
+            }
             void refreshItem(id);
           }
           throw Error("更新失败，已恢复原状态，请重试。");
@@ -456,17 +468,13 @@ export function usePersonalItems(
       });
     },
     remove: async (id: string) => {
-      const prevPersonal = client.getQueriesData<InfiniteData<PersonalPage>>({
-        queryKey: ["personal-items", user],
-      });
-      const prevDue = client.getQueriesData<Array<{ id: string }>>({
-        queryKey: ["due-todos", user],
-      });
-      const prevCal = client.getQueriesData<Array<{ id: string; rawId?: string }>>({
-        queryKey: ["life-calendar", user],
-      });
-
-      // 0ms 乐观移除，确认后卡片立即消失
+      const db = requireClient();
+      const { error } = await forOwner(db, user, db.from("personal_items")
+        .delete()
+        .eq("id", id)
+        .eq("owner_id", user!));
+      if (error) throw Error("删除失败，请重试。");
+      // Only evict a confirmed deletion. A failure must not roll back other edits.
       client.setQueriesData<InfiniteData<PersonalPage>>(
         { queryKey: ["personal-items", user] },
         (old) => {
@@ -493,17 +501,6 @@ export function usePersonalItems(
       );
       client.removeQueries({ queryKey: ["personal-item", user, id] });
 
-      const { error } = await requireClient()
-        .from("personal_items")
-        .delete()
-        .eq("id", id)
-        .eq("owner_id", user!);
-      if (error) {
-        for (const [k, data] of prevPersonal) client.setQueryData(k, data);
-        for (const [k, data] of prevDue) client.setQueryData(k, data);
-        for (const [k, data] of prevCal) client.setQueryData(k, data);
-        throw Error("删除失败，请重试。");
-      }
       void refresh();
     },
   };

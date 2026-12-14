@@ -60,6 +60,9 @@ class NegotiationRequest(BaseModel):
     consent: bool | None = None
     taskId: UUID | None = None
     status: str | None = None
+    briefRevision: UUID | None = None
+    shareWithPeer: bool | None = None
+    expectedAttempts: int = Field(default=0, ge=0)
     revisionFeedback: str | None = None
 
 
@@ -169,6 +172,7 @@ class WishCardReplyReq(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: Literal["reply"]
     cardId: UUID
+    expectedRevision: int = Field(ge=1)
     decision: Literal["accepted", "revise", "declined"]
     note: _TrimmedCardText | None = None
 
@@ -176,6 +180,7 @@ class WishCardReplyReq(BaseModel):
 class WishCardTextReq(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: Literal["respond", "repropose"]
+    expectedRevision: int = Field(ge=1)
     cardId: UUID
     content: _TrimmedCardText
 
@@ -183,6 +188,7 @@ class WishCardTextReq(BaseModel):
 class WishCardIdReq(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: Literal["withdraw", "delete"]
+    expectedRevision: int = Field(ge=1)
     cardId: UUID
 
 
@@ -561,7 +567,9 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             "version": body.version,
             "request_id": str(body.requestId),
         }
-        claim = await rt.supabase.rpc_as_admin("start_negotiation_generation", params)
+        claim = await rt.supabase.rpc_as_admin(
+            "start_negotiation_generation", {**params, "expected_attempts": body.expectedAttempts}
+        )
         if isinstance(claim, dict) and claim.get("existing"):
             return JSONResponse(content={"existing": True})
 

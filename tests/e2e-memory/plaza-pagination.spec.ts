@@ -17,8 +17,7 @@ test("列表不拉评论，详情使用精确时间和 ID 读取上一页", asyn
     if (rpc === "plaza_feed") return json([{ ...base, id: "post", likes: 1, likedByMe: false,
       commentCount: 21, body: "一条测试发言", score: 0 }]);
     if (rpc === "plaza_get_activity_summary") return json({});
-    if (rpc === "drift_get_state") return json({ activeBottle: null, pickedHistory: [],
-      thrownBottles: [], pickedHasMore: false, thrownHasMore: false, poolCount: 0,
+    if (rpc === "drift_get_state") return json({ activeBottle: null, unreadEchoCount: 0, latestEcho: null,
       lastPickDate: null, todayKey: "2026-12-11", cooldownUntil: null });
     if (rpc !== "plaza_comment_page") return route.fallback();
     const args = req.postDataJSON();
@@ -77,8 +76,7 @@ for (const operation of ["delete", "hide", "report"] as const) {
       }
       if (rpc === "plaza_get_activity_summary") return route.fulfill({ headers, json: {} });
       if (rpc === "drift_get_state") return route.fulfill({ headers, json: {
-        activeBottle: null, pickedHistory: [], thrownBottles: [], pickedHasMore: false,
-        thrownHasMore: false, poolCount: 0, lastPickDate: null, todayKey: "2026-12-11", cooldownUntil: null,
+        activeBottle: null, unreadEchoCount: 0, latestEcho: null, lastPickDate: null, todayKey: "2026-12-11", cooldownUntil: null,
       } });
       return route.fallback();
     });
@@ -116,15 +114,15 @@ test("互动可以定位未加载的帖子，读取失败不标记，标记失�
     if (rpc === "plaza_activity_post") {
       expect(req.postDataJSON()).toEqual({ p_post: "7" });
       return hidden ? json({ message: "POST_NOT_FOUND" }, 400)
-        : json({ post: post(7, true), through: cursor });
+        : json({ post: post(7, true), likeIds: [] });
     }
     if (rpc === "plaza_comment_page") {
       expect(req.postDataJSON().p_post).toBe("7");
       commentsVisible = true;
-      return json([]);
+      return json([{ ...post(8), body: "已展示评论" }]);
     }
     if (rpc === "plaza_mark_activity_read") {
-      expect(req.postDataJSON()).toEqual({ p_post: "7", p_through: cursor });
+      expect(req.postDataJSON()).toEqual({ p_post: "7", p_comments: ["8"], p_likes: [] });
       expect(commentsVisible).toBe(true);
       attempts++;
       return attempts === 1 ? json({ message: "network error" }, 400) : json({});

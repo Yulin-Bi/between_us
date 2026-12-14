@@ -2,6 +2,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { readFileSync, readdirSync } from "node:fs";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
+  currentProposalOf,
   negotiationDetailSchema,
   topicSchema,
 } from "../features/negotiation/schema";
@@ -139,7 +140,12 @@ it("parses real detail while recovering an abandoned lease, revising and voting 
     status: "READY",
     retry_required: true,
   });
-  await start(b, id, replacement);
+  await expect(start(b, id, replacement)).rejects.toThrow("CONFLICT");
+  await one("public.start_negotiation_generation($1,$2,1,$3,1)", [
+    b,
+    id,
+    replacement,
+  ]);
   await expect(finish(a, id, old)).rejects.toThrow("CONFLICT");
   const p1 = await finish(b, id, replacement);
   expect((await detail(a, id)).proposals[0].id).toBe(p1.proposalId);
@@ -151,9 +157,25 @@ it("parses real detail while recovering an abandoned lease, revising and voting 
       [a, b],
     ),
   ).toBe(1);
+  const v1Token = (await detail(a, id)).c!.brief_revision;
+  await action(b, "vote", { ...args, ...p1, decision: "accept" });
   await action(a, "vote", { ...args, ...p1, decision: "revise" });
+  const collecting = await detail(b, id);
+  expect(
+    collecting.votes.some((v) => v.user_id === b && v.decision === "accept"),
+  ).toBe(true);
+  expect(currentProposalOf(collecting)).toBeUndefined();
   const v2 = { ...args, version: 2 };
-  await action(a, "approve", { ...v2, brief: "updated", consent: true });
+  await action(a, "approve", {
+    ...v2,
+    brief: "updated",
+    consent: true,
+    briefRevision: (await detail(a, id)).c?.brief_revision,
+  });
+  await expect(
+    one("public.set_negotiation_share_brief($1,true,1,$2)", [id, v1Token]),
+  ).rejects.toThrow("CONFLICT");
+  expect((await detail(b, id)).peerBrief.brief).toBeNull();
   expect((await detail(b, id)).n).toMatchObject({
     status: "READY",
     current_version: 2,
@@ -203,8 +225,14 @@ it("binds each invitation adjustment to this round, even with an empty note", as
     content: "散步",
     confirm: true,
   });
+  let expectedRevision = 1;
   for (const note of ["周四", "周五", undefined]) {
-    await card(b, "reply", { cardId, decision: "revise", note });
+    await card(b, "reply", {
+      cardId,
+      expectedRevision: expectedRevision++,
+      decision: "revise",
+      note,
+    });
     await as(a);
     const result = await db.query(
       `select r.content from public.relationship_wish_cards c
@@ -213,7 +241,14 @@ it("binds each invitation adjustment to this round, even with an empty note", as
       [cardId],
     );
     expect(result.rows).toEqual(note ? [{ content: note }] : []);
-    await card(a, "repropose", { cardId, content: "再约" });
+    await card(a, "repropose", {
+      cardId,
+      expectedRevision: expectedRevision++,
+      content: "再约",
+    });
+    await expect(
+      card(b, "reply", { cardId, expectedRevision: 1, decision: "accepted" }),
+    ).rejects.toThrow("CONFLICT");
   }
 });
 
@@ -286,4 +321,99 @@ it("starts writes independently of animation timers and reconciles only the last
   release();
   await Promise.all([a1, a2]);
   expect(events).toEqual(["complete", "undo", "failed"]);
+});
+
+it("keeps pending items and the space badge consistent beyond page one", async () => {
+  const older = await newTopic();
+  for (let i = 0; i < 20; i++)
+    await action(b, "start", {
+      requestId: crypto.randomUUID(),
+      relationshipId: space,
+      topic: "newer",
+    });
+  await as(b);
+  const read = (pending: boolean) =>
+    one<{
+      items: { id: string }[];
+      attention: { id: string };
+      pendingCount: number;
+      clock: string;
+    }>("public.list_negotiation_topics($1,$2,null,null,20)", [space, pending]);
+  const page = await read(false);
+  expect(page.items.some((t) => t.id === older)).toBe(false);
+  expect(page.attention.id).toBe(older);
+  expect(page.pendingCount).toBe(await alerts());
+  expect((await read(true)).items[0].id).toBe(older);
+  expect(await one("public.agenda_clock($1)", [space])).toBe(page.clock);
+  await action(b, "join", { negotiationId: older, version: 1 });
+  expect(await one("public.agenda_clock($1)", [space])).not.toBe(page.clock);
+});
+
+it("requires a new manual retry after a failed generation and never double-debits a delayed auto-start", async () => {
+  const id = await newTopic();
+  const args = { negotiationId: id, version: 1 };
+  await action(b, "join", args);
+  for (const u of [a, b])
+    await action(u, "approve", { ...args, consent: true, brief: "fixture" });
+  await db.exec(
+    "reset role; update private.ai_usage set last_call=now()-interval '1 minute'",
+  );
+  const key = crypto.randomUUID();
+  await start(a, id, key);
+  await one("public.generation_action('fail',$1,$2,1,$3,null)", [a, id, key]);
+  expect((await detail(b, id)).n.attempt_count).toBe(1);
+  await expect(start(b, id, crypto.randomUUID())).rejects.toThrow("CONFLICT");
+  await db.exec("reset role");
+  expect(
+    await one(
+      "(select count(*)::int from private.negotiation_charges where negotiation_id=$1)",
+      [id],
+    ),
+  ).toBe(1);
+  await db.exec("set role service_role");
+  await one("public.start_negotiation_generation($1,$2,1,$3,1)", [
+    b,
+    id,
+    crypto.randomUUID(),
+  ]);
+});
+
+it("closes outstanding invitations when the sender leaves and prevents late acceptance", async () => {
+  const invitation = crypto.randomUUID();
+  await as(b);
+  await one("public.wish_card_action('send',$1)", [
+    {
+      relationshipId: space,
+      requestId: invitation,
+      content: "old invitation",
+      confirm: true,
+    },
+  ]);
+  await one("public.request_account_deletion()");
+  await db.exec("reset role");
+  await db.query(
+    "update public.deletion_requests set scheduled_at=now()-interval '1 hour' where user_id=$1",
+    [b],
+  );
+  await db.exec("set role service_role; set request.jwt.claim.sub=''");
+  await one("public.execute_account_deletion($1)", [b]);
+  await one("public.complete_account_deletion($1)", [b]);
+  await as(a);
+  await expect(
+    one("public.wish_card_action('reply',$1)", [
+      { cardId: invitation, decision: "accepted", expectedRevision: 1 },
+    ]),
+  ).rejects.toThrow("FORBIDDEN");
+  expect(
+    await one(
+      "(select status from public.relationship_wish_cards where id=$1)",
+      [invitation],
+    ),
+  ).toBe("withdrawn");
+  expect(
+    await one(
+      "(select count(*)::int from public.lightweight_agreements where card_id=$1)",
+      [invitation],
+    ),
+  ).toBe(0);
 });

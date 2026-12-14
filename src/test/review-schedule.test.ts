@@ -137,6 +137,29 @@ it('full cycle includes more than 20 records and prior result; foreign or inacce
  expect((await as(A,"select source_count from public.personal_reviews where job_id='"+j.id+"'")).rows).toEqual([{source_count:25}]);
 });
 
+it('补跑从授权起点开始，以计划时间为界连续覆盖三个周期',async()=>{
+  await admin('delete from public.review_jobs');
+  await admin('delete from public.personal_items where owner_id=$1',[A]);
+  await as(A,"select public.configure_review('memo',true)");
+  await admin(`with first as (select private.next_biweekly_review_at('memo',now()-interval '44 days') t)
+    update public.ai_permissions set next_run_at=first.t,processing_since=first.t-interval '15 days 7 hours'
+    from first where owner_id=$1 and scope='memo'`,[A]);
+  await admin(`insert into public.personal_items(owner_id,kind,content,created_at,updated_at)
+    select owner_id,'memo','first-day record number '||n,processing_since,processing_since
+    from public.ai_permissions cross join generate_series(1,4)n where owner_id=$1 and scope='memo'`,[A]);
+  for (let i=0;i<3;i++) {
+    const j=(await claim())!;
+    const context=(await admin<{data:{records:unknown[]}}>('select public.review_job_context($1,$2) data',[j.id,j.token])).rows[0].data;
+    expect(context.records).toHaveLength(i===0 ? 4 : 0);
+    await admin('select public.finish_review_job($1,$2,null,0,$3)',[j.id,j.token,[]]);
+  }
+  expect(await claim()).toBeNull();
+  const intervals=await admin(`select period_start=coalesce(lag(period_end) over (order by period_end),p.processing_since) contiguous,
+    extract(isodow from period_end at time zone 'Asia/Shanghai')::int dow from public.review_jobs j
+    join public.ai_permissions p using(owner_id,scope) where j.owner_id=$1 and j.scope='memo'`,[A]);
+  expect(intervals.rows).toEqual(Array(3).fill({contiguous:true,dow:6}));
+});
+
 it('有效记录门禁：少于 4 条有效记录或不足 60 字时 gate.eligible 为 false 且不消耗 AI 额度',async()=>{
  await as(A,"select public.configure_review('memo',true)");
  await admin('delete from public.review_jobs');

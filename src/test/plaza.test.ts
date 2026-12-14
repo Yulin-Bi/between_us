@@ -20,6 +20,19 @@ async function asUser<T = Record<string, unknown>>(
   return db.query<T>(sql, params);
 }
 
+type HistoryRow = {
+  id: string;
+  cursorAt: string;
+  status?: string;
+  echoReply?: { unread: boolean; seal: string; body: string };
+};
+const history = async (user: string, kind: "picked" | "thrown", cursor?: HistoryRow) =>
+  (await asUser<{ r: HistoryRow[] }>(user, "select public.drift_list_history($1,$2,$3) as r",
+    [kind, cursor?.cursorAt ?? null, cursor?.id ?? null])).rows[0].r;
+const sea = async (user: string) => (await asUser<{ r: {
+  unreadEchoCount: number; latestEcho: { id: string; body: string } | null;
+} }>(user, "select public.drift_get_state() as r")).rows[0].r;
+
 beforeAll(async () => {
   db = new PGlite();
   await db.exec(
@@ -110,6 +123,22 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
     await asUser(A, "select public.plaza_delete_post($1)", [created.id]);
   });
 
+  it("扔瓶和捞瓶以实际写入时刻计时，避免等待跨日时沿用旧事务日期", async () => {
+    await db.exec("reset role; begin");
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      await db.exec("create temporary table started as select clock_timestamp() as mark");
+      await asUser(A, "select public.drift_throw_bottle('开心','时间测试')");
+      await asUser(B, "select public.drift_pick_bottle()");
+      await db.exec("reset role");
+      expect((await db.query(`select created_at >= mark as thrown, picked_at >= mark as picked,
+        deadline_at = picked_at + interval '24 hours' as full_window
+        from public.drift_bottles cross join started where body='时间测试'`)).rows)
+        .toEqual([{ thrown: true, picked: true, full_window: true }]);
+    } finally {
+      await db.exec("rollback");
+    }
+  });
   it("漂流瓶：扔瓶、每日限捞 1 次、5 分钟放回退额度、回应回音与逾期 3 天冷静期", async () => {
     // A throws a bottle
     const thrown = (
@@ -128,7 +157,7 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
 
     // B picks A's bottle
     const picked = (
-      await asUser<{ r: { id: string; status: string } }>(
+      await asUser<{ r: { id: string; status: string; pickId: string } }>(
         B,
         "select public.drift_pick_bottle() as r",
       )
@@ -137,33 +166,42 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
     expect(picked.status).toBe("pending");
 
     // B releases within 5 minutes -> returns to sea & refunds daily pick quota
-    await asUser(B, "select public.drift_release_bottle($1)", [picked.id]);
+    await asUser(B, "select public.drift_release_bottle($1, $2)", [picked.id, picked.pickId]);
 
     // B picks again on the same day (refund worked!) and replies
     const picked2 = (
-      await asUser<{ r: { id: string } }>(
+      await asUser<{ r: { id: string; pickId: string } }>(
         B,
         "select public.drift_pick_bottle() as r",
       )
     ).rows[0].r;
     expect(picked2.id).toBe(thrown.id);
 
-    await asUser(B, "select public.drift_reply_bottle($1, $2, $3)", [
+    expect(picked2.pickId).not.toBe(picked.pickId);
+    const current = (await asUser<{ r: { activeBottle: { pickId: string } } }>(
+      B, "select public.drift_get_state() as r",
+    )).rows[0].r;
+    expect(current.activeBottle.pickId).toBe(picked2.pickId);
+    // Delayed actions from before the release must fail, even if the user
+    // recovered the exact same bottle before the original request arrived.
+    for (const rpc of ["drift_release_bottle($1,$2)", "drift_report_bottle($1,$2)", "drift_reply_bottle($1,$2,'旧草稿')"]) {
+      await expect(asUser(B, "select public." + rpc, [picked.id, picked.pickId]))
+        .rejects.toThrow("BOTTLE_NOT_PENDING");
+    }
+    await expect(asUser(A, "select public.drift_reply_bottle($1,$2,'跨账号')",
+      [picked2.id, picked2.pickId])).rejects.toThrow("BOTTLE_NOT_PENDING");
+    await asUser(B, "select public.drift_reply_bottle($1, $2, $3, $4)", [
       picked2.id,
+      picked2.pickId,
       "辛苦啦，今晚早点休息",
       "抱抱你",
     ]);
 
     // A sees unread echo reply & marks it read
-    const stateA = (
-      await asUser<{ r: { thrownBottles: Array<{ id: string; echoReply?: { unread: boolean; seal: string; body: string } }> } }>(
-        A,
-        "select public.drift_get_state() as r",
-      )
-    ).rows[0].r;
-    expect(stateA.thrownBottles[0].echoReply?.unread).toBe(true);
-    expect(stateA.thrownBottles[0].echoReply?.seal).toBe("抱抱你");
-    await asUser(A, "select public.drift_mark_echo_read($1)", [thrown.id]);
+    expect(await sea(A)).toMatchObject({ unreadEchoCount: 1, latestEcho: { id: thrown.id } });
+    expect((await history(A, "thrown"))[0].echoReply).toMatchObject({ unread: true, seal: "抱抱你" });
+    await asUser(A, "select public.drift_mark_echo_read($1)", [[thrown.id]]);
+    expect((await sea(A)).unreadEchoCount).toBe(0);
 
     // B cannot pick a second bottle on the same day -> DAILY_PICK_LIMIT
     await asUser(A, "select public.drift_throw_bottle($1, $2)", [
@@ -193,14 +231,14 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
     );
 
     const stateB = (
-      await asUser<{ r: { activeBottle: unknown; cooldownUntil: number | null; pickedHistory: Array<{ id: string; status: string }> } }>(
+      await asUser<{ r: { activeBottle: unknown; cooldownUntil: number | null } }>(
         B,
         "select public.drift_get_state() as r",
       )
     ).rows[0].r;
     expect(stateB.activeBottle).toBeNull();
     expect(stateB.cooldownUntil).toBeGreaterThan(Date.now());
-    expect(stateB.pickedHistory.some((b) => b.id === picked3.id && b.status === "expired")).toBe(true);
+    expect((await history(B, "picked")).some((b) => b.id === picked3.id && b.status === "expired")).toBe(true);
 
     // During cooldown B cannot throw or pick
     await expect(
@@ -221,14 +259,14 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
       )
     ).rows[0].r;
     const pickedBad = (
-      await asUser<{ r: { id: string } }>(
+      await asUser<{ r: { id: string; pickId: string } }>(
         B,
         "select public.drift_pick_bottle() as r",
       )
     ).rows[0].r;
     expect(pickedBad.id).toBe(bad.id);
 
-    await asUser(B, "select public.drift_report_bottle($1)", [pickedBad.id]);
+    await asUser(B, "select public.drift_report_bottle($1, $2)", [pickedBad.id, pickedBad.pickId]);
     const stateAfterReport = (
       await asUser<{ r: { activeBottle: unknown; cooldownUntil: number | null } }>(
         B,
@@ -296,7 +334,7 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
     expect(mine).toHaveLength(13);
     expect(mine.every((x) => x.authorId === "me")).toBe(true);
 
-    // Echo Sea history pagination caps drift_get_state at 20 + drift_list_history fetches rest
+    // History is separate from the summary, with one extra row as the lookahead.
     await db.exec("reset role");
     for (let i = 1; i <= 21; i++) {
       await db.query(
@@ -305,21 +343,15 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
         [A, `分页漂流瓶 ${i}`, 30 - i],
       );
     }
-    const seaState = (
-      await asUser<{
-        r: { thrownBottles: Array<{ id: string }>; thrownHasMore: boolean };
-      }>(A, "select public.drift_get_state() as r")
-    ).rows[0].r;
-    expect(seaState.thrownBottles).toHaveLength(20);
-    expect(seaState.thrownHasMore).toBe(true);
-
-    const seaPage2 = (
-      await asUser<{ r: Array<{ id: string }> }>(
-        A,
-        "select public.drift_list_history('thrown', 20, 20) as r",
-      )
-    ).rows[0].r;
-    expect(seaPage2.length).toBeGreaterThanOrEqual(3);
+    const state = await sea(A);
+    for (const field of ["thrownBottles", "pickedHistory", "poolCount"]) {
+      expect(state).not.toHaveProperty(field);
+    }
+    const first = await history(A, "thrown");
+    expect(first).toHaveLength(21);
+    const second = await history(A, "thrown", first[19]);
+    expect(second[0].id).toBe(first[20].id);
+    expect(second.every((row) => first.slice(0, 20).every((item) => item.id !== row.id))).toBe(true);
   });
 
   it("风控：发帖/评论/扔瓶限流、评论删除、未读互动摘要与 3 人举报自动折叠", async () => {
@@ -390,11 +422,15 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
     expect(actBefore.totalUnread).toBe(5);
     expect(actBefore.latestPostId).toBe(p1.id);
 
-    const opened = (await asUser<{ r: { through: string; post: { id: string } } }>(
+    const opened = (await asUser<{ r: { likeIds: string[]; post: { id: string } } }>(
       C, "select public.plaza_activity_post($1) as r", [p1.id],
     )).rows[0].r;
     expect(opened.post.id).toBe(p1.id);
-    await asUser(C, "select public.plaza_mark_activity_read($1, $2)", [p1.id, opened.through]);
+    const comments = (await asUser<{ r: { id: string }[] }>(
+      C, "select public.plaza_comment_page($1,null,null) as r", [p1.id],
+    )).rows[0].r;
+    await asUser(C, "select public.plaza_mark_activity_read($1,$2,$3)",
+      [p1.id, comments.map((c) => c.id), opened.likeIds]);
     const actAfter = (
       await asUser<{ r: { totalUnread: number } }>(
         C,
@@ -412,6 +448,8 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
       )
     ).rows[0].r;
     expect(r1).toEqual({ reported: true, autoHidden: false });
+    await asUser(A, "select public.plaza_report_post($1)", [p1.id]);
+    await expect(asUser(A, "select public.plaza_toggle_like($1)", [p1.id])).rejects.toThrow("POST_NOT_FOUND");
     // A no longer sees p1, but D still does
     const feedA = (
       await asUser<{ r: Array<{ id: string }> }>(
@@ -445,6 +483,7 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
       )
     ).rows[0].r;
     expect(r3).toEqual({ reported: true, autoHidden: true });
+    await expect(asUser(C, "select public.plaza_toggle_like($1)", [p1.id])).rejects.toThrow("POST_NOT_FOUND");
 
     await db.exec("reset role");
     const reportCnt = (
@@ -478,7 +517,7 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
     ).rejects.toThrow("DAILY_THROW_LIMIT");
   });
 
-  it("互动按本人可见帖子和打开时刻确认，不清掉别的帖子或后到的评论", async () => {
+  it("互动按本人可见帖子和事件 ID 确认，不清掉别的帖子或后到的评论", async () => {
     await db.exec("reset role");
     const ids = (await db.query<{ id: string }>(
       "insert into public.plaza_posts(author_id,body,anonymous) values ($1,'较早的帖子',true), ($1,'另一条帖子',true) returning id",
@@ -493,22 +532,88 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
     expect((await summary()).totalUnread).toBe(2);
     await expect(asUser(A, "select public.plaza_activity_post($1)", [one]))
       .rejects.toThrow("POST_NOT_FOUND");
-    const opened = (await asUser<{ r: { through: string; post: { id: string } } }>(
+    const opened = (await asUser<{ r: { likeIds: string[]; post: { id: string } } }>(
       C, "select public.plaza_activity_post($1) as r", [one],
     )).rows[0].r;
     expect(opened.post).toMatchObject({ id: one, authorId: "me", authorAvatar: -1, likes: 1 });
     expect((await summary()).totalUnread).toBe(2);
     const ack = (uid: string, id: string) =>
-      asUser(uid, "select public.plaza_mark_activity_read($1, $2)", [id, opened.through]);
+      asUser(uid, "select public.plaza_mark_activity_read($1,$2,$3)", [id, [], opened.likeIds]);
     await expect(ack(A, one)).rejects.toThrow("POST_NOT_FOUND");
     await ack(C, one);
     expect(await summary()).toMatchObject({ totalUnread: 1, latestPostId: two });
     await asUser(B, "select public.plaza_add_comment($1,'新到的评论',false)", [one]);
     await ack(C, one);
     expect(await summary()).toMatchObject({ totalUnread: 2, latestPostId: one });
+    // Re-like by the same user is a different event, even if both writes
+    // committed before the stale page tried to acknowledge the first one.
+    for (const expected of [0, 1]) {
+      const result = (await asUser<{ r: { likes: number } }>(
+        A, "select public.plaza_toggle_like($1) as r", [one],
+      )).rows[0].r;
+      expect(result.likes).toBe(expected);
+    }
+    await ack(C, one);
+    expect((await summary()).totalUnread).toBe(3);
     await asUser(C, "select public.plaza_delete_post($1)", [one]);
     await expect(ack(C, one)).rejects.toThrow("POST_NOT_FOUND");
     await expect(asUser(C, "select public.plaza_activity_post($1)", [one]))
       .rejects.toThrow("POST_NOT_FOUND");
+  });
+
+  it("只确认实际返回的评论，保留未加载和时间戳早于打开时刻的迟交评论", async () => {
+    await db.exec("reset role");
+    const id = (await db.query<{ id: string }>(
+      "insert into public.plaza_posts(author_id,body) values ($1,'分批已读') returning id", [D],
+    )).rows[0].id;
+    await db.query("insert into public.plaza_comments(post_id,author_id,body) select $1,$2,'合成' from generate_series(1,21)", [id, B]);
+    const first = (await asUser<{ r: { id: string }[] }>(D,
+      "select public.plaza_comment_page($1,null,null) as r", [id])).rows[0].r;
+    expect(first).toHaveLength(20);
+    await db.exec("reset role");
+    await db.query("insert into public.plaza_comments(post_id,author_id,body,created_at) values($1,$2,'迟交',now()-interval '1 hour')", [id, B]);
+    await asUser(D, "select public.plaza_mark_activity_read($1,$2,$3)", [id, first.map((row) => row.id), []]);
+    expect((await asUser<{ r: { unreadComments: number } }>(D,
+      "select public.plaza_get_activity_summary() as r")).rows[0].r.unreadComments).toBe(2);
+  });
+
+  it("迟到回信排在新投瓶前，只确认可见回信，空集和其他账号不会改变未读", async () => {
+    await db.exec("reset role");
+    await db.query(`insert into public.drift_bottles(sender_id,sender_alias,mood,body,status,created_at,replied_at,reply_body)
+      select $1,'旅人','平静','合成','replied',now()-n*interval '1 day',now()-(21-n)*interval '1 minute','回音'||n
+      from generate_series(1,21) n`,[D]);
+    const first = await history(D, "thrown");
+    expect(await sea(D)).toMatchObject({ unreadEchoCount: 21, latestEcho: { id: first[0].id, body: "回音21" } });
+    await asUser(D, "select public.drift_mark_echo_read(null)");
+    await asUser(A, "select public.drift_mark_echo_read($1)", [first.map((row) => row.id)]);
+    expect((await sea(D)).unreadEchoCount).toBe(21);
+    await asUser(D, "select public.drift_mark_echo_read($1)", [first.slice(0,20).map((row) => row.id)]);
+    expect(await sea(D)).toMatchObject({ unreadEchoCount: 1, latestEcho: { id: first[20].id } });
+  });
+
+  it("点赞计数随取消和用户删除减少，已读操作不会重复增减计数", async () => {
+    await db.exec("reset role");
+    const liker = (await db.query<{ id: string }>(
+      "insert into auth.users(id) values(gen_random_uuid()) returning id",
+    )).rows[0].id;
+    const post = (await db.query<{ id: string }>(
+      "insert into public.plaza_posts(author_id,body) values($1,'计数核对') returning id", [A],
+    )).rows[0].id;
+    const likes = async (user: string) => (await asUser<{ r: { likes: number } }>(
+      user, "select public.plaza_toggle_like($1) as r", [post],
+    )).rows[0].r.likes;
+    expect(await likes(liker)).toBe(1);
+    expect(await likes(B)).toBe(2);
+    expect(await likes(B)).toBe(1);
+    const activity = async () => (await asUser<{ r: { post: { likes: number }; likeIds: string[] } }>(
+      A, "select public.plaza_activity_post($1) as r", [post],
+    )).rows[0].r;
+    const snapshot = await activity();
+    expect(snapshot.likeIds).toHaveLength(1);
+    await asUser(A,"select public.plaza_mark_activity_read($1,$2,$3)",[post, [], snapshot.likeIds]);
+    expect((await activity()).post.likes).toBe(1);
+    await db.exec("reset role");
+    await db.query("delete from auth.users where id=$1", [liker]);
+    expect((await activity()).post.likes).toBe(0);
   });
 });

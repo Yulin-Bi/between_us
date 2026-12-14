@@ -69,17 +69,37 @@ it("keeps peer brief private by default and exposes approved brief only when pee
     [nid],
   );
 
-  // B saves an unsubmitted draft AND enables share_with_peer: A MUST NOT see unsubmitted draft!
+  // A draft cannot be shared, even with the current token.
   await db.query(
     `select public.negotiation_action('draft', jsonb_build_object('negotiationId', $1::text, 'version', 1, 'brief', '未提交的草稿绝不能泄露'))`,
     [nid],
   );
-  await db.query(`select public.set_negotiation_share_brief($1, true)`, [nid]);
+  const revision = async () =>
+    (
+      await db.query<{ r: string }>(
+        "select public.get_negotiation_detail($1)#>>'{c,brief_revision}' as r",
+        [nid],
+      )
+    ).rows[0].r;
+  const share = (value: boolean, token: string, version = 1) =>
+    db.query("select public.set_negotiation_share_brief($1,$2,$3,$4)", [
+      nid,
+      value,
+      version,
+      token,
+    ]);
+  const draftToken = await revision();
+  await expect(share(true, draftToken)).rejects.toThrow("CONFLICT");
 
   await as(A);
   const beforeApprove = (
     await db.query<{
-      r: { peerName: string; hasSubmitted: boolean; shared: boolean; brief: string | null };
+      r: {
+        peerName: string;
+        hasSubmitted: boolean;
+        shared: boolean;
+        brief: string | null;
+      };
     }>(`select public.get_peer_shared_brief($1) as r`, [nid])
   ).rows[0].r;
   expect(beforeApprove).toEqual({
@@ -89,18 +109,22 @@ it("keeps peer brief private by default and exposes approved brief only when pee
     brief: null,
   });
 
-  // B disables sharing and formally approves -> A sees hasSubmitted=true, shared=false, brief=null
+  // B approves without sharing.
   await as(B);
-  await db.query(`select public.set_negotiation_share_brief($1, false)`, [nid]);
   await db.query(
-    `select public.negotiation_action('approve', jsonb_build_object('negotiationId', $1::text, 'version', 1, 'brief', '我周日下午比较宽裕，希望一起看个展', 'consent', true))`,
-    [nid],
+    `select public.negotiation_action('approve', jsonb_build_object('negotiationId', $1::text, 'version', 1, 'brief', '我周日下午比较宽裕，希望一起看个展', 'consent', true, 'briefRevision', $2::text))`,
+    [nid, draftToken],
   );
 
   await as(A);
   const privateAfterApprove = (
     await db.query<{
-      r: { peerName: string; hasSubmitted: boolean; shared: boolean; brief: string | null };
+      r: {
+        peerName: string;
+        hasSubmitted: boolean;
+        shared: boolean;
+        brief: string | null;
+      };
     }>(`select public.get_peer_shared_brief($1) as r`, [nid])
   ).rows[0].r;
   expect(privateAfterApprove).toEqual({
@@ -112,12 +136,19 @@ it("keeps peer brief private by default and exposes approved brief only when pee
 
   // B turns share_with_peer ON -> A can now read B's approved brief
   await as(B);
-  await db.query(`select public.set_negotiation_share_brief($1, true)`, [nid]);
+  const approvedToken = await revision();
+  await expect(share(true, draftToken)).rejects.toThrow("CONFLICT");
+  await share(true, approvedToken);
 
   await as(A);
   const sharedAfterApprove = (
     await db.query<{
-      r: { peerName: string; hasSubmitted: boolean; shared: boolean; brief: string | null };
+      r: {
+        peerName: string;
+        hasSubmitted: boolean;
+        shared: boolean;
+        brief: string | null;
+      };
     }>(`select public.get_peer_shared_brief($1) as r`, [nid])
   ).rows[0].r;
   expect(sharedAfterApprove).toEqual({
@@ -150,6 +181,85 @@ it("keeps peer brief private by default and exposes approved brief only when pee
   ).rows;
   expect(directRows.every((r) => r.user_id === A)).toBe(true);
 
+  await as(B);
+  await share(false, await revision());
+  await expect(share(true, approvedToken)).rejects.toThrow("CONFLICT");
+  await as(A);
+  expect(
+    (
+      await db.query(
+        "select public.get_negotiation_detail($1)#>>'{peerBrief,brief}' as body",
+        [nid],
+      )
+    ).rows,
+  ).toEqual([{ body: null }]);
+
+  // A submission may expressly share the very text it approves. Replacing it
+  // within the same round clears that decision and invalidates late toggles.
+  await as(B);
+  const replace = async (text: string, shared: boolean) =>
+    db.query("select public.negotiation_action('approve',$1::jsonb)", [
+      {
+        negotiationId: nid,
+        version: 1,
+        briefRevision: await revision(),
+        brief: text,
+        consent: true,
+        shareWithPeer: shared,
+      },
+    ]);
+  await replace("新提交", true);
+  const old = await revision();
+  await as(A);
+  expect(
+    (
+      await db.query(
+        "select public.get_peer_shared_brief($1)->>'brief' as body",
+        [nid],
+      )
+    ).rows,
+  ).toEqual([{ body: "新提交" }]);
+  await as(B);
+  await replace("仅自己", false);
+  await expect(share(true, old)).rejects.toThrow("CONFLICT");
+  await share(true, await revision());
+  // now() is frozen at BEGIN. An operation queued behind a lock must use
+  // the actual time of the check even if this transaction started earlier.
+  await db.exec("reset role; begin");
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    await db.query("update public.negotiations set expires_at=clock_timestamp() where id=$1", [nid]);
+    await as(A);
+    expect((await db.query(`
+      select public.get_peer_shared_brief($1)->>'brief' as direct,
+             public.get_negotiation_detail($1)#>>'{peerBrief,brief}' as bundled,
+             public.get_negotiation_detail($1)#>'{n,shareable}' as shareable
+    `, [nid])).rows).toEqual([{ direct: null, bundled: null, shareable: false }]);
+  } finally {
+    await db.exec("rollback");
+  }
+  await db.exec("reset role");
+  await db.query(
+    "update public.negotiations set expires_at=now()-interval '1 second' where id=$1",
+    [nid],
+  );
+  await as(A);
+  expect(
+    (
+      await db.query(
+        "select public.get_peer_shared_brief($1)->>'brief' as body",
+        [nid],
+      )
+    ).rows,
+  ).toEqual([{ body: null }]);
+  expect(
+    (
+      await db.query(
+        "select public.get_negotiation_detail($1)#>>'{peerBrief,brief}' as body",
+        [nid],
+      )
+    ).rows,
+  ).toEqual([{ body: null }]);
   // Outsider C is rejected with FORBIDDEN
   await as(C);
   await expect(
@@ -158,7 +268,5 @@ it("keeps peer brief private by default and exposes approved brief only when pee
   await expect(
     db.query(`select public.get_peer_shared_brief($1)`, [nid]),
   ).rejects.toThrow("FORBIDDEN");
-  await expect(
-    db.query(`select public.set_negotiation_share_brief($1, true)`, [nid]),
-  ).rejects.toThrow("FORBIDDEN");
+  await expect(share(true, approvedToken)).rejects.toThrow("FORBIDDEN");
 });

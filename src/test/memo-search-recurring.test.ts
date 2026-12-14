@@ -53,11 +53,11 @@ describe("个人备忘关键词搜索与轻量重复待办（Migration 088）", 
       ),
     ).rejects.toThrow();
 
-    // Direct write to next_occurrence_id is forbidden for authenticated
+    // Direct write to next_occurrence_generated is forbidden for authenticated
     await expect(
       asUser(
         A,
-        "insert into public.personal_items(kind, content, next_occurrence_id) values ('todo', '越权写字段', null)",
+        "insert into public.personal_items(kind, content, next_occurrence_generated) values ('todo', '越权写字段', false)",
       ),
     ).rejects.toThrow();
 
@@ -149,4 +149,33 @@ describe("个人备忘关键词搜索与轻量重复待办（Migration 088）", 
     ).rows;
     expect(hitsA.map((r) => r.content)).toEqual(["买咖啡豆"]);
   });
+});
+
+it("deleting the middle occurrence cannot reopen issuance or invalidate history on retry", async () => {
+  const {id} = (await asUser<{id:string}>(A,
+    "insert into public.personal_items(kind,content,repeat_rule) values ('todo','recurrence test','daily') returning id")).rows[0];
+  async function toggle(key:string,done:boolean){
+    return (await asUser<{spawned:string|null}>(A,
+      "select public.toggle_personal_todo($1,$2)#>>'{spawned,id}' spawned",[key,done])).rows[0].spawned;
+  }
+  async function revision(){
+    await db.exec('reset role');
+    return (await db.query<{revision:number}>(
+      "select revision from private.source_revisions where source_table='personal_items' and source_id=$1",[id])).rows[0].revision;
+  }
+  const middle=await toggle(id,true);
+  expect(middle).toBeTruthy();
+  const v=await revision();
+  expect(await toggle(id,true)).toBeNull();
+  expect(await revision()).toBe(v);
+  const last=await toggle(middle!,true);
+  expect(last).toBeTruthy();
+  await asUser(A,"delete from public.personal_items where id=$1",[middle]);
+  await toggle(id,false);
+  const undo=await revision();
+  await toggle(id,false);
+  expect(await revision()).toBe(undo);
+  expect(await toggle(id,true)).toBeNull();
+  expect((await asUser(A,"select id from public.personal_items where content='recurrence test' and completed_at is null")).rows).toEqual([{id:last}]);
+  await expect(asUser(A,"update public.personal_items set next_occurrence_generated=false where id=$1",[id])).rejects.toThrow();
 });
