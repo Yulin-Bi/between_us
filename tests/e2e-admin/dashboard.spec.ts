@@ -69,6 +69,7 @@ async function openDashboard(page: Page) {
       if (control.busy) return route.fulfill({ json: {
         ...overview,
         agentTraffic: { active: 10, completed: 90, peakPerSecond: 8, limited: 2, interrupted: 1, serverErrors: 3, samples: 90, p95Ms: 903 },
+        embeddingCalls: { requestsLast60s: 31, rateLimitedLast60s: 2, requests: 732, rateLimited: 9, retries: 18, cooldownBlocked: 7 },
         requestTimings: { auth: { samples: 5, p95Ms: 52 }, aiQueue: { samples: 2, p95Ms: 321 } },
         foregroundAI: { active: 8, limit: 8, waiting: 2, queue_limit: 16, peak_active: 8, peak_waiting: 6, rejected: 3, timed_out: 1 },
         database: { ...overview.database, db: { totalConnections: 66, activeConnections: 8, connectionLimit: 80, reservedConnections: 3, lockWaits: 1 } },
@@ -227,6 +228,9 @@ test("shows capacity warnings and preserves unknown traffic measurements", async
   await expect(page.locator("#provider-kv")).toContainText("2 / 16");
   await expect(page.locator("#provider-kv")).toContainText("52 ms（5 次）");
   await expect(page.locator("#provider-kv")).toContainText("321 ms（2 次）");
+  await expect(page.locator("#provider-kv")).toContainText("31 / 2");
+  await expect(page.locator("#provider-kv")).toContainText("732 / 9");
+  await expect(page.locator("#provider-kv")).toContainText("18 / 7");
   await expect(page.locator("#worker-summary-kv")).toContainText("待处理到期向量变更");
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
   expect(pageErrors).toEqual([]);

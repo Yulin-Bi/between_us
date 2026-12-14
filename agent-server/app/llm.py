@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 from openjiuwen.core.foundation.llm import (
     Model,
     ModelClientConfig,
@@ -12,6 +14,7 @@ from openjiuwen.core.retrieval.common.config import EmbeddingConfig
 from openjiuwen.core.retrieval.embedding.openai_embedding import OpenAIEmbedding
 
 from app.config import Settings
+from app.embedding import LedgerEmbedding, embedding_metrics as embedding_metrics
 
 
 def resolve_provider(provider_name: str) -> ProviderType | str:
@@ -71,6 +74,13 @@ def build_llm(
     return Model(model_client_config=client_cfg, model_config=req_cfg)
 
 
+def embedding_batch_size(settings: Settings) -> int:
+    if (getattr(settings, "embedding_model", "") == "text-embedding-v3"
+            and urlsplit(getattr(settings, "embedding_api_base", "")).hostname == "dashscope.aliyuncs.com"):
+        return 10
+    return 8  # openJiuwen 0.1.22 default for other endpoints and models
+
+
 def build_embedding(settings: Settings) -> tuple[EmbeddingConfig, OpenAIEmbedding] | None:
     if not settings.embedding_configured:
         return None
@@ -84,8 +94,9 @@ def build_embedding(settings: Settings) -> tuple[EmbeddingConfig, OpenAIEmbeddin
         base_url=embed_url,
         api_key=settings.embedding_api_key,
     )
-    embedder = OpenAIEmbedding(
+    embedder = LedgerEmbedding(
         config=embed_cfg,
+        max_batch_size=embedding_batch_size(settings),
         dimension=settings.embedding_dim,
         verify=settings.llm_verify_ssl,
     )

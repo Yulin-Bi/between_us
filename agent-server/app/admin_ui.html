@@ -1183,6 +1183,7 @@
       const balanceText = balance?.status === "available" ? available || "有额度，暂无金额明细"
         : ({ exhausted: "余额不足", error: "余额查询失败", unconfigured: "未配置余额查询" })[balance?.status] || "待确认";
       const modelCalls = data.modelCalls || {};
+      const embeddingCalls = data.embeddingCalls;
       const timingLabel = row => row?.samples ? `${count(row.p95Ms)} ms（${count(row.samples)} 次）` : "暂无样本";
       $("provider-kv").innerHTML = kvHtml([
         ["远程认证 P95 · 近 1 小时", timingLabel(data.requestTimings?.auth)],
@@ -1196,6 +1197,9 @@
         ["DeepSeek 余额", esc(balanceText)],
         ["余额查询时间", esc(data.providers?.cachedAtCst?.replace(/ CST$/, ""))],
         ["向量模型", emb.model ? `${esc(emb.model)} · ${qty(emb.dim, "维")}` : "待确认"],
+        ["向量请求 / 429 · 近 60 秒", embeddingCalls ? `${count(embeddingCalls.requestsLast60s)} / ${count(embeddingCalls.rateLimitedLast60s)}` : "—"],
+        ["向量请求 / 429 · 启动以来", embeddingCalls ? `${count(embeddingCalls.requests)} / ${count(embeddingCalls.rateLimited)}` : "—"],
+        ["向量重试 / 冷却拦截 · 启动以来", embeddingCalls ? `${count(embeddingCalls.retries)} / ${count(embeddingCalls.cooldownBlocked)}` : "—"],
       ]);
       renderChatTimings(data.chatTimings);
     }

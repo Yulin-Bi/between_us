@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from app.chat_metrics import chat_metrics
 from app.config import Settings
+from app.llm import embedding_metrics
 from app.model_metrics import model_metrics
 from app.traffic_metrics import ai_queue, auth_checks, traffic
 
@@ -1265,6 +1266,7 @@ class AdminMonitorService:
             "system": system,
             "providers": providers,
             "modelCalls": model_metrics(),
+            "embeddingCalls": embedding_metrics(),
             "chatTimings": chat_metrics(),
             "agentTraffic": traffic.snapshot(),
             "requestTimings": {"auth": auth_checks.snapshot(), "aiQueue": ai_queue.snapshot()},

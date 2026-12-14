@@ -66,6 +66,12 @@ def test_admin_overview_enforces_secret():
         assert body["database"]["connected"] is False
         assert "llm" in body["providers"]
         assert "embedding" in body["providers"]
+        calls = body["embeddingCalls"]
+        assert set(calls) == {
+            "requests", "documents", "queries", "rateLimited", "retries", "cooldownBlocked",
+            "failed", "elapsedMs", "requestsLast60s", "rateLimitedLast60s",
+        }
+        assert all(type(value) is int and value >= 0 for value in calls.values())
         assert body["agentTraffic"]["active"] == 0
         assert body["foregroundAI"]["limit"] == 8
         assert body["foregroundAI"]["queue_limit"] == 16

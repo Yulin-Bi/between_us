@@ -711,6 +711,94 @@ async def test_scheduler_backs_off_probe_and_failed_claim_independently(monkeypa
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("model,limit", [("text-embedding-v3", 30), ("unknown", 32)])
+async def test_background_vector_pages_follow_provider_limit_without_changing_user_sync(model, limit) -> None:
+    settings = Settings(_env_file=None, embedding_model=model, embedding_api_base="https://dashscope.aliyuncs.com/v1")
+    claims = []
+    acknowledgements = []
+
+    class Queue:
+        async def rpc_as_admin(self, name, params):
+            if name == "ack_vector_changes":
+                acknowledgements.append(params["p_tickets"])
+                return len(params["p_tickets"])
+            assert name == "claim_vector_changes"
+            claims.append((params["p_user"], params["p_limit"]))
+            n = limit if len(claims) == 1 else 1
+            return [
+                {"id": str(i), "version": 1, "ticket": f"{len(claims)}-{i}"}
+                for i in range(n)
+            ]
+
+    class Memory:
+        vector_backend = "pgvector"
+
+        async def sync_ledger_vectors(self, valid, *, prune_missing, invalid_ids):
+            assert not prune_missing and not invalid_ids
+            return dict(synced=len(valid), unchanged=0, stale_dropped=0)
+
+    worker = BackgroundWorkerOrchestrator(settings, Queue(), Memory(), None, None, None, None)
+    await worker._drain("vectors")
+    await worker.sync_changes("user-id")
+    assert claims == [(None, limit), (None, limit), ("user-id", 32)]
+    assert acknowledgements == [[f"1-{i}" for i in range(limit)], ["2-0"], ["3-0"]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hold", [False, True])
+async def test_vector_worker_waits_once_before_claim_and_leaves_extraction_running(monkeypatch, hold) -> None:
+    events = []
+    synced = asyncio.Event()
+
+    class Tick(_SchedulerClock):
+        async def sleep(self, seconds):
+            if seconds == 15:
+                return
+            await asyncio.wait_for(synced.wait(), 2)
+            raise asyncio.CancelledError
+
+        async def wait(self, tasks, *, timeout):
+            assert timeout == 0.25
+            events.append("wait")
+            return await asyncio.wait(tasks, timeout=timeout)
+
+    class Queue:
+        async def rpc_as_admin(self, name, params):
+            if name == "worker_due":
+                return {"extract": True, "vectors": True}
+            if name == "set_review_runtime_ready":
+                return True
+            assert name == "claim_vector_changes"
+            events.append("claim")
+            synced.set()
+            return []
+
+    monkeypatch.setattr(background, "asyncio", Tick(0))
+    settings = Settings(_env_file=None, embedding_model="text-embedding-v3",
+                        embedding_api_base="https://dashscope.aliyuncs.com/compatible-mode/v1")
+    worker = BackgroundWorkerOrchestrator(
+        settings, Queue(), SimpleNamespace(vector_backend="pgvector"), None, None, None, None,
+    )
+    original = worker._drain
+
+    async def drain(name):
+        if name == "vectors":
+            await original(name)
+        elif name == "extract":
+            try:
+                await asyncio.sleep(0)
+                if hold:
+                    await asyncio.Event().wait()
+            finally:
+                events.append("stop")
+
+    monkeypatch.setattr(worker, "_drain", drain)
+    with pytest.raises(asyncio.CancelledError):
+        await worker._schedule()
+    assert events == (["wait", "claim", "stop"] if hold else ["wait", "stop", "claim"])
+
+
+@pytest.mark.asyncio
 async def test_extraction_continues_past_obsolete_pages_before_the_next_scheduler_tick() -> None:
     claims = [{"skipped": 32}] * 4 + [{"id": "event", "token": "lease"}, None]
     calls = []

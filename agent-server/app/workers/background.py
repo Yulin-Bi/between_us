@@ -38,6 +38,8 @@ _QUEUE_LANES = ("extract", "vectors")
 _IDLE_POLL_SECONDS = 10
 _BUSY_POLL_SECONDS = 2
 _GENERAL_POLL_SECONDS = 40
+_VECTOR_CLAIM_LIMIT = 32
+_VECTOR_COALESCE_SECONDS = 0.25
 
 
 def evaluate_recap_record_gate(
@@ -122,6 +124,7 @@ from app.agents.mango_care import MangoCareEngine
 from app.agents.recap_engine import CrossDomainRecapEngine
 from app.auth import SupabaseBridge
 from app.config import Settings
+from app.llm import embedding_batch_size
 from app.memory.consolidation import MemoryConsolidationService
 from app.memory.dual_domain import DualDomainMemoryService
 
@@ -144,6 +147,9 @@ class BackgroundWorkerOrchestrator:
         self._settings = settings
         self._supabase = supabase
         self._memory = memory
+        # A 32-ticket page splits into 10+10+10+2 on DashScope v3. Keep
+        # background pages aligned with the provider's document batch size.
+        self._vector_page_size = 30 if embedding_batch_size(settings) == 10 else _VECTOR_CLAIM_LIMIT
         self._consolidation = consolidation
         self._recap = recap
         self._advice = advice
@@ -840,7 +846,8 @@ class BackgroundWorkerOrchestrator:
                 revalidate_fn=make_memory_version_revalidator(self._supabase),
             )
         changes = await self._supabase.rpc_as_admin(
-            "claim_vector_changes", {"p_user": user_id, "p_limit": 32}
+            "claim_vector_changes",
+            {"p_user": user_id, "p_limit": _VECTOR_CLAIM_LIMIT if user_id is not None else self._vector_page_size},
         )
         if not changes:
             return {"synced": 0, "unchanged": 0, "pruned": 0, "claimed": 0}
@@ -901,7 +908,7 @@ class BackgroundWorkerOrchestrator:
             else:
                 result = await self._lane(name)
             full = (
-                (name == "vectors" and result.get("claimed", 0) == 32)
+                (name == "vectors" and result.get("claimed", 0) == self._vector_page_size)
                 or (name == "extract" and
                     result.get("shared_jobs_done", 0) + result.get("shared_batches_skipped", 0) == 3)
                 or (name == "deletion" and result.get("deleted", 0) == 5)
@@ -927,6 +934,14 @@ class BackgroundWorkerOrchestrator:
 
         async def run(name: str) -> None:
             try:
+                if (name == "vectors" and self._memory.vector_backend == "pgvector"
+                        and self._vector_page_size < _VECTOR_CLAIM_LIMIT):
+                    # Let a short ongoing extraction finish before claiming
+                    # tickets. A timeout must not cancel the extraction. Wait
+                    # only once per drain and never on the per-user path.
+                    extracting = pending.get("extract")
+                    if extracting is not None and not extracting.done():
+                        await asyncio.wait((extracting,), timeout=_VECTOR_COALESCE_SECONDS)
                 await self._drain(name)
             except Exception as exc:
                 if name in _QUEUE_LANES:
