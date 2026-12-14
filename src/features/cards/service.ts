@@ -11,11 +11,10 @@ import { z } from "zod";
 import { useApp } from "../../app/provider";
 import { supabase } from "../../lib/client";
 import { invoke, requireClient } from "../../lib/api";
-import {
-  beijingDateKey,
-  beijingDayRangeUtc,
-  beijingMonthRangeUtc,
-} from "../../lib/date-groups";
+import { forOwner, sessionGuard } from "../../lib/session-boundary";
+import { useMemberProfiles } from "../spaces/service";
+import { fetchCalendarActiveDays } from "../../lib/calendar";
+import { beijingDayRangeUtc } from "../../lib/date-groups";
 export const wishSchema = z.object({
   id: z.string(),
   relationship_id: z.string(),
@@ -32,36 +31,22 @@ export const wishSchema = z.object({
 export type Wish = z.infer<typeof wishSchema>;
 /** 关系成员的显示名（profiles.display_name），用于卡片落款等展示层。 */
 export function useMemberNames(id: string) {
-  const { user } = useApp();
-  return useQuery({
-    queryKey: ["member-names", user, id],
-    enabled: !!user,
-    staleTime: 10 * 60_000,
-    queryFn: async (): Promise<Record<string, string>> => {
-      const db = requireClient();
-      const { data: members, error: memberError } = await db
-        .from("relationship_members")
-        .select("user_id")
-        .eq("relationship_id", id);
-      if (memberError || !members) throw Error("成员读取失败");
-      const ids = members.map((m) => m.user_id);
-      if (!ids.length) return {};
-      const { data: profiles, error: profileError } = await db
-        .from("profiles")
-        .select("id,display_name")
-        .in("id", ids);
-      if (profileError) throw Error("资料读取失败");
-      const map: Record<string, string> = {};
-      for (const p of profiles ?? [])
-        if (p.display_name) map[p.id] = p.display_name;
-      return map;
-    },
+  return useMemberProfiles(id, (members) => {
+    const names: Record<string, string> = {};
+    for (const p of members)
+      if (p.display_name) names[p.user_id] = p.display_name;
+    return names;
   });
 }
 export const wishContent = z.string().trim().min(1).max(600);
 export type CardFilter = "received" | "sent" | "all";
 type CardCursor = { created_at: string; id: string } | undefined;
 const CARD_PAGE_SIZE = 15;
+const cardPageSchema = z.object({
+  items: z.array(wishSchema).max(CARD_PAGE_SIZE + 1),
+  waiting: z.number().int().nonnegative().nullable(),
+});
+type CardPage = z.infer<typeof cardPageSchema> & { next: CardCursor };
 export function useCardActiveDays(
   id: string,
   filter: CardFilter,
@@ -72,21 +57,9 @@ export function useCardActiveDays(
   return useQuery({
     queryKey: ["cards-days", user, id, filter, month],
     enabled: !!user && enabled && !!month,
-    staleTime: 5 * 60_000,
-    queryFn: async () => {
-      const { start, end } = beijingMonthRangeUtc(month);
-      let req = requireClient()
-        .from("relationship_wish_cards")
-        .select("created_at")
-        .eq("relationship_id", id)
-        .gte("created_at", start)
-        .lt("created_at", end);
-      if (filter === "sent") req = req.eq("sender_id", user!);
-      else if (filter === "received") req = req.eq("recipient_id", user!);
-      const { data, error } = await req;
-      if (error) throw Error("心意卡日期读取失败，请重试。");
-      return new Set((data ?? []).map((r) => beijingDateKey(r.created_at)));
-    },
+    staleTime: 0,
+    queryFn: ({ signal }) =>
+      fetchCalendarActiveDays(user, month, { source: "cards", relationshipId: id, filter }, signal),
   });
 }
 
@@ -97,41 +70,39 @@ export function useCards(
 ) {
   const { user } = useApp();
   const client = useQueryClient();
+  const current = sessionGuard(user);
   const baseKey = ["cards", user, id];
   const active = useRealtimeActive();
   const queryKey = ["cards", user, id, filter, selectedDate ?? ""];
   const query = useInfiniteQuery({
     queryKey,
-    enabled: !!user,
+    enabled: !!user && !!id,
     initialPageParam: undefined as CardCursor,
-    queryFn: async ({ pageParam }) => {
-      let req = requireClient()
-        .from("relationship_wish_cards")
-        .select(
-          "id,relationship_id,sender_id,recipient_id,public_content,revision,status,kind,created_at,updated_at,adjustment_round",
-        )
-        .eq("relationship_id", id)
-        .order("created_at", { ascending: false })
-        .order("id", { ascending: false })
-        .limit(CARD_PAGE_SIZE + 1);
-      if (filter === "sent") req = req.eq("sender_id", user!);
-      else if (filter === "received") req = req.eq("recipient_id", user!);
-      if (selectedDate) {
-        const { start, end } = beijingDayRangeUtc(selectedDate);
-        req = req.gte("created_at", start).lt("created_at", end);
-      }
-      if (pageParam) {
-        req = req.or(
-          `created_at.lt.${pageParam.created_at},and(created_at.eq.${pageParam.created_at},id.lt.${pageParam.id})`,
-        );
-      }
-      const { data, error } = await req;
+    queryFn: async ({ pageParam, signal }): Promise<CardPage> => {
+      const db = requireClient();
+      const day = selectedDate ? beijingDayRangeUtc(selectedDate) : null;
+      const { data, error } = await forOwner(
+        db,
+        user,
+        db
+          .rpc("wish_card_page", {
+            p_relationship: id,
+            p_filter: filter,
+            p_start: day?.start ?? null,
+            p_end: day?.end ?? null,
+            p_before_at: pageParam?.created_at ?? null,
+            p_before_id: pageParam?.id ?? null,
+          })
+          .abortSignal(signal),
+      );
       if (error) throw Error("意愿卡读取失败");
-      const rows = z.array(wishSchema).parse(data);
+      const { items: rows, waiting } = cardPageSchema.parse(data);
+      if (!pageParam && waiting === null) throw Error("待回应邀请数量读取失败");
       const items = rows.slice(0, CARD_PAGE_SIZE);
       const last = items[items.length - 1];
       return {
         items,
+        waiting,
         next:
           rows.length > CARD_PAGE_SIZE && last
             ? { created_at: last.created_at, id: last.id }
@@ -140,30 +111,21 @@ export function useCards(
     },
     getNextPageParam: (page) => page.next,
   });
-  const waitingQuery = useQuery({
-    queryKey: ["cards-waiting", user, id],
-    enabled: !!user,
-    queryFn: async () => {
-      const { count, error } = await requireClient()
-        .from("relationship_wish_cards")
-        .select("id", { count: "exact", head: true })
-        .eq("relationship_id", id)
-        .eq("recipient_id", user!)
-        .eq("status", "sent")
-        .neq("kind", "message");
-      if (error) throw Error("待回应邀请数量读取失败。");
-      return count ?? 0;
-    },
-  });
   useEffect(() => {
     if (!active || !supabase || !user || !id) return;
     return watchRealtimeQueries(
-      supabase, client, user,
-      [{ table: "relationship_wish_cards", filter: `relationship_id=eq.${id}` }],
+      supabase,
+      client,
+      user,
+      [
+        {
+          table: "relationship_wish_cards",
+          filter: `relationship_id=eq.${id}`,
+        },
+      ],
       [
         ["cards", user, id],
         ["cards-days", user, id],
-        ["cards-waiting", user, id],
         ["agreements-page", user, id],
         ["space-summary", user],
         ["shared-memory", user, id],
@@ -173,14 +135,12 @@ export function useCards(
   }, [active, id, user, client]);
   return {
     cards: query.data?.pages.flatMap((page) => page.items) ?? [],
-    waitingCount: waitingQuery.data,
-    waitingError: waitingQuery.error,
-    retryWaitingCount: waitingQuery.refetch,
+    waitingCount: query.data?.pages[0]?.waiting,
     loading: query.isLoading,
     error: query.error,
     hasNextPage: query.hasNextPage,
-    isFetchingNextPage: query.isFetchingNextPage,
-    fetchNextPage: query.fetchNextPage,
+    isFetchingNextPage: query.isFetching,
+    fetchNextPage: () => query.fetchNextPage({ cancelRefetch: false }),
     refresh: query.refetch,
     user: user ?? "",
     send: async (
@@ -191,6 +151,7 @@ export function useCards(
       source?: { sourceMessageId: string; draftIndex: number },
     ) => {
       if (!confirm) throw Error("请先确认共享内容");
+      if (!current()) throw Error("账号已切换，请重新操作。");
       const text = wishContent.parse(content);
       await invoke(
         "wish-cards",
@@ -205,9 +166,9 @@ export function useCards(
         },
         user,
       );
+      if (!current()) throw Error("账号已切换，请重新操作。");
       void client.invalidateQueries({ queryKey: baseKey });
       void client.invalidateQueries({ queryKey: ["cards-days", user, id] });
-      void client.invalidateQueries({ queryKey: ["cards-waiting", user, id] });
       void client.invalidateQueries({ queryKey: ["wish-replies"] });
       void client.invalidateQueries({ queryKey: ["agreements-page"] });
       void client.invalidateQueries({ queryKey: ["space-summary"] });
@@ -221,17 +182,23 @@ export function useCards(
       decision?: string,
       content?: string,
     ) => {
-      type CardPage = { items: Wish[]; next: CardCursor };
+      if (!current()) throw Error("账号已切换，请重新操作。");
       const prevCards = client.getQueriesData<InfiniteData<CardPage>>({
         queryKey: baseKey,
       });
-      const prevWaiting = client.getQueryData<number>([
-        "cards-waiting",
-        user,
-        id,
-      ]);
+      const invitation = query.data?.pages
+        .flatMap((page) => page.items)
+        .find((card) => card.id === cardId);
+      const answering =
+        action === "reply" &&
+        invitation?.recipient_id === user &&
+        invitation?.kind === "invitation" &&
+        invitation.status === "sent" &&
+        invitation.revision === expectedRevision;
 
-      // 0ms 乐观更新本地心意卡状态（接受/调整/拒绝/撤回/删除），避免等待 7 次串行刷新卡顿
+      // Every cached filter's first page carries the same unfiltered counter.
+      // Keep rollback conditional so it can't overwrite newer reads or revocation.
+      const rollback: (() => void)[] = [];
       if (
         action === "delete" ||
         action === "withdraw" ||
@@ -240,37 +207,36 @@ export function useCards(
             decision === "revise" ||
             decision === "declined"))
       ) {
-        client.setQueriesData<InfiniteData<CardPage>>(
-          { queryKey: baseKey },
-          (old) =>
-            old
-              ? {
-                  ...old,
-                  pages: old.pages.map((p) => ({
-                    ...p,
-                    items:
-                      action === "delete"
-                        ? p.items.filter((c) => c.id !== cardId)
-                        : p.items.map((c) =>
-                            c.id === cardId
-                              ? {
-                                  ...c,
-                                  status:
-                                    action === "withdraw"
-                                      ? "withdrawn"
-                                      : (decision as Wish["status"]),
-                                }
-                              : c,
-                          ),
-                  })),
-                }
-              : old,
-        );
-        if (action === "reply" && typeof prevWaiting === "number") {
-          client.setQueryData(
-            ["cards-waiting", user, id],
-            Math.max(0, prevWaiting - 1),
-          );
+        for (const [key, old] of prevCards) {
+          if (!old) continue;
+          const optimistic = client.setQueryData<InfiniteData<CardPage>>(key, {
+            ...old,
+            pages: old.pages.map((p) => ({
+              ...p,
+              waiting:
+                answering && p.waiting !== null
+                  ? Math.max(0, p.waiting - 1)
+                  : p.waiting,
+              items:
+                action === "delete"
+                  ? p.items.filter((c) => c.id !== cardId)
+                  : p.items.map((c) =>
+                      c.id === cardId
+                        ? {
+                            ...c,
+                            status:
+                              action === "withdraw"
+                                ? "withdrawn"
+                                : (decision as Wish["status"]),
+                          }
+                        : c,
+                    ),
+            })),
+          });
+          rollback.push(() => {
+            if (client.getQueryData(key) === optimistic)
+              client.setQueryData(key, old);
+          });
         }
       }
 
@@ -291,19 +257,14 @@ export function useCards(
           user,
         );
       } catch (err) {
-        for (const [k, data] of prevCards) client.setQueryData(k, data);
-        if (prevWaiting !== undefined) {
-          client.setQueryData(["cards-waiting", user, id], prevWaiting);
-        }
+        if (!current()) throw err;
+        for (const restore of rollback) restore();
         void client.invalidateQueries({ queryKey: baseKey });
-        void client.invalidateQueries({
-          queryKey: ["cards-waiting", user, id],
-        });
         throw err;
       }
+      if (!current()) throw Error("账号已切换，请重新操作。");
       void client.invalidateQueries({ queryKey: baseKey });
       void client.invalidateQueries({ queryKey: ["cards-days", user, id] });
-      void client.invalidateQueries({ queryKey: ["cards-waiting", user, id] });
       void client.invalidateQueries({ queryKey: ["agreements-page"] });
       void client.invalidateQueries({ queryKey: ["light-agreements"] });
       void client.invalidateQueries({ queryKey: ["space-summary"] });

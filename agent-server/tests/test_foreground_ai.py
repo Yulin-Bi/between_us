@@ -29,6 +29,37 @@ async def until(condition):
             await asyncio.sleep(0)
 
 
+async def test_repeated_user_cannot_overtake_an_admitted_waiter(monkeypatch):
+    from app import foreground_ai
+    from app.traffic_metrics import TimingWindow
+
+    timings = TimingWindow()
+    monkeypatch.setattr(foreground_ai, "ai_queue", timings)
+    gate = capacity(queue=3)
+    first = await gate.acquire()
+    arrivals = []
+
+    async def submit(label):
+        release = await gate.acquire()
+        arrivals.append(label)
+        release()
+
+    queued = []
+    for label in ("A", "B", "A"):
+        queued.append(asyncio.create_task(submit(label)))
+        await until(lambda: gate.snapshot()["waiting"] == len(queued))
+    for _ in range(20):
+        with pytest.raises(AIBusy):
+            await gate.acquire()
+    first()
+    next_request = asyncio.create_task(submit("A"))
+    await asyncio.gather(*queued, next_request)
+    assert arrivals == ["A", "B", "A", "A"]
+    assert gate.snapshot()["rejected"] == 20
+    assert timings.snapshot()["samples"] == 4
+    assert gate.snapshot()["active"] == gate.snapshot()["waiting"] == 0
+
+
 async def test_full_queue_timeout_and_cancellation_during_handoff():
     gate = capacity(wait=0.03)
     release = await gate.acquire()

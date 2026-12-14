@@ -3,7 +3,8 @@ import { z } from "zod";
 import { useApp } from "../../app/provider";
 import { forOwner } from "../../lib/session-boundary";
 import { requireClient } from "../../lib/api";
-import { beijingDateKey, beijingDayRangeUtc, beijingMonthRangeUtc } from "../../lib/date-groups";
+import { beijingDayRangeUtc } from "../../lib/date-groups";
+import { fetchCalendarActiveDays } from "../../lib/calendar";
 const settingsSchema = z.array(
   z.object({
     relationship_id: z.string(),
@@ -107,26 +108,8 @@ export function useAdviceActiveDays(month: string, enabled: boolean) {
     queryKey: ["relationship-advice", user, "days", month],
     enabled: !!user && enabled,
     staleTime: 3 * 60_000,
-    queryFn: async () => {
-      const { start, end } = beijingMonthRangeUtc(month);
-      const days = new Set<string>();
-      // Only timestamps are needed for the calendar, independently of loaded cards.
-      for (let offset = 0; ; offset += 500) {
-        const { data, error } = await requireClient()
-          .from("relationship_advice")
-          .select("created_at")
-          .eq("target_user_id", user!)
-          .eq("accepted", true)
-          .gte("created_at", start)
-          .lt("created_at", end)
-          .order("created_at")
-          .order("id")
-          .range(offset, offset + 499);
-        if (error) throw Error("建议日期读取失败");
-        for (const row of data) days.add(beijingDateKey(row.created_at));
-        if (data.length < 500) return days;
-      }
-    },
+    queryFn: ({ signal }) =>
+      fetchCalendarActiveDays(user, month, { source: "advice" }, signal),
   });
 }
 export async function markAdviceRead(owner: string | null, adviceId: string) {

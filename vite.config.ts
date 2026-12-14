@@ -2,6 +2,7 @@ import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath, URL } from "node:url";
+import { responsiveImages } from "./scripts/responsive-images";
 
 const demoRoot = fileURLToPath(new URL("./demo1/", import.meta.url))
   .replaceAll("\\", "/")
@@ -41,6 +42,9 @@ export default defineConfig(({ command, mode }) => {
         output: {
           manualChunks(id) {
             if (!id.includes("node_modules")) return;
+            // Let Rollup keep member-only icons out of the initial React chunk.
+            // @phosphor-icons/react also contains the "/react/" segment.
+            if (id.includes("/@phosphor-icons/")) return;
             if (
               id.includes("/react/") ||
               id.includes("/react-dom/") ||
@@ -52,13 +56,13 @@ export default defineConfig(({ command, mode }) => {
             if (id.includes("/@supabase/")) return "vendor-supabase";
             if (id.includes("/@tanstack/")) return "vendor-query";
             if (id.includes("/zod/")) return "vendor-zod";
-            if (id.includes("/@phosphor-icons/")) return "vendor-icons";
             return "vendor-misc";
           },
         },
       },
     },
     plugins: [
+      responsiveImages(),
       react(),
       tailwindcss(),
       {

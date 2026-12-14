@@ -8,11 +8,9 @@ import { z } from "zod";
 import { useApp } from "../../app/provider";
 import { forOwner, sessionGuard } from "../../lib/session-boundary";
 import { requireClient } from "../../lib/api";
-import {
-  beijingDateKey,
-  beijingDayRangeUtc,
-  beijingMonthRangeUtc,
-} from "../../lib/date-groups";
+import { beijingDateKey, beijingDayRangeUtc } from "../../lib/date-groups";
+import { fetchCalendarActiveDays } from "../../lib/calendar";
+import { updateCalendarEvents } from "../reviews/calendar-cache";
 import { noteInput } from "../../lib/domain";
 export class NoteConflictError extends Error {}
 const noteColumns = "id,relationship_id,content,mood,created_at,revision";
@@ -34,19 +32,9 @@ export function useNoteActiveDays(id: string, month: string, enabled: boolean) {
   return useQuery({
     queryKey: ["notes-days", user, id, month],
     enabled: !!user && validId && enabled && !!month,
-    staleTime: 5 * 60_000,
-    queryFn: async () => {
-      const { start, end } = beijingMonthRangeUtc(month);
-      const { data, error } = await requireClient()
-        .from("private_notes")
-        .select("created_at")
-        .eq("relationship_id", id)
-        .eq("owner_id", user!)
-        .gte("created_at", start)
-        .lt("created_at", end);
-      if (error) throw Error("情绪记录日期读取失败，请重试。");
-      return new Set((data ?? []).map((r) => beijingDateKey(r.created_at)));
-    },
+    staleTime: 0,
+    queryFn: ({ signal }) =>
+      fetchCalendarActiveDays(user, month, { source: "notes", relationshipId: id }, signal),
   });
 }
 
@@ -251,9 +239,8 @@ export function useNotes(id: string, selectedDate?: string) {
               }
             : old,
       );
-      client.setQueriesData<Array<{ id: string }>>(
-        { queryKey: ["life-calendar", user] },
-        (old) => (old ? old.filter((ev) => ev.id !== "note-" + noteId) : old),
+      updateCalendarEvents(client, user, (event) =>
+        event.kind === "emotion" && event.id === noteId ? null : event,
       );
 
       void refresh(!query.data || query.isError);

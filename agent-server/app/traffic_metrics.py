@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from math import ceil
 from time import monotonic
@@ -57,6 +59,38 @@ class TrafficMetrics:
         }
 
 
+class TimingWindow:
+    """Bounded timings from this process only. Ignore abandoned waits."""
+
+    def __init__(self) -> None:
+        self._times: deque[tuple[float, int]] = deque(maxlen=4096)
+
+    @contextmanager
+    def measure(self) -> Iterator[None]:
+        started = monotonic()
+        try:
+            yield
+        except Exception:
+            self._record(started)
+            raise
+        else:
+            self._record(started)
+
+    def _record(self, started: float) -> None:
+        now = monotonic()
+        self._times.append((now, round((now - started) * 1000)))
+
+    def snapshot(self) -> dict[str, int | None]:
+        cutoff = monotonic() - 3600
+        times = sorted(ms for at, ms in self._times if at > cutoff)
+        return {
+            "samples": len(times),
+            "p95Ms": times[ceil(0.95 * len(times)) - 1] if times else None,
+        }
+
+
+auth_checks = TimingWindow()
+ai_queue = TimingWindow()
 traffic = TrafficMetrics()
 
 

@@ -8,11 +8,9 @@ import { z } from "zod";
 import { forOwner, sessionGuard } from "../../lib/session-boundary";
 import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
-import {
-  beijingDateKey,
-  beijingDayRangeUtc,
-  beijingMonthRangeUtc,
-} from "../../lib/date-groups";
+import { beijingDayRangeUtc } from "../../lib/date-groups";
+import { fetchCalendarActiveDays } from "../../lib/calendar";
+import { updateCalendarEvents } from "../reviews/calendar-cache";
 import { recordContent } from "../../lib/record-content";
 export type RepeatRule = "daily" | "weekly" | null;
 
@@ -132,39 +130,8 @@ export function usePersonalActiveDays(
     queryKey: ["personal-items-days", user, kind, month],
     enabled: !!user && enabled && !!month,
     staleTime: 5 * 60_000,
-    queryFn: async () => {
-      const { start, end } = beijingMonthRangeUtc(month);
-      const days = new Set<string>();
-      const first = month + "-01";
-      const next = new Date(Date.parse(first + "T00:00:00Z") + 32 * 86400000)
-        .toISOString().slice(0, 7) + "-01";
-      for (let offset = 0; ; offset += 500) {
-        let req = requireClient()
-          .from("personal_items")
-          .select("created_at,due_at")
-          .eq("owner_id", user!)
-          .eq("kind", kind)
-          .order("created_at")
-          .order("id")
-          .range(offset, offset + 499);
-        if (kind === "todo") {
-          req = req.or(
-            `and(created_at.gte.${start},created_at.lt.${end}),and(due_at.gte.${first},due_at.lt.${next})`,
-          );
-        } else {
-          req = req.gte("created_at", start).lt("created_at", end);
-        }
-        const { data, error } = await req;
-        if (error) throw Error("备忘日期读取失败，请重试。");
-        for (const row of data ?? []) {
-          const createdKey = beijingDateKey(row.created_at);
-          if (createdKey.startsWith(month)) days.add(createdKey);
-          if (kind === "todo" && row.due_at?.startsWith(month)) days.add(row.due_at);
-        }
-        if (!data || data.length < 500) break;
-      }
-      return days;
-    },
+    queryFn: ({ signal }) =>
+      fetchCalendarActiveDays(user, month, { source: kind }, signal),
   });
 }
 
@@ -245,7 +212,7 @@ export function usePersonalItems(
     },
     getNextPageParam: (page) => page.next,
   });
-  const refresh = () =>
+  const refresh = (includeCalendar = true) =>
     Promise.all([
       client.invalidateQueries({ queryKey: ["personal-items", user] }),
       client.invalidateQueries({
@@ -253,10 +220,10 @@ export function usePersonalItems(
       }),
       client.invalidateQueries({ queryKey: ["personal-items-days", user] }),
       client.invalidateQueries({ queryKey: ["due-todos", user] }),
-      client.invalidateQueries({ queryKey: ["life-calendar", user] }),
+      includeCalendar && client.invalidateQueries({ queryKey: ["life-calendar", user] }),
     ]);
-  const refreshItem = async (id: string) => {
-    await refresh();
+  const refreshItem = async (id: string, includeCalendar = true) => {
+    await refresh(includeCalendar);
     await client.invalidateQueries({ queryKey: ["personal-item", user, id] });
   };
   return {
@@ -410,14 +377,10 @@ export function usePersonalItems(
               (old) => old?.filter((d) => d.id !== id),
             );
           }
-          client.setQueriesData<
-            Array<{ id: string; rawId?: string; done?: boolean; completed_at?: string | null }>
-          >({ queryKey: ["life-calendar", user] }, (old) =>
-            old?.map((ev) =>
-              ev.rawId === id || ev.id === "item-" + id
-                ? { ...ev, done: !!completed, completed_at: completed }
-                : ev,
-            ),
+          updateCalendarEvents(client, user, (event) =>
+            event.kind === "todo" && event.id === id
+              ? { ...event, completed_at: completed }
+              : event,
           );
         } catch {
           if (active()) {
@@ -462,8 +425,9 @@ export function usePersonalItems(
             },
           );
         }
-        // 后台静默刷新派生缓存（不阻塞当前交互）
-        void refreshItem(id);
+        // A plain toggle changes no date or marker. Avoid replaying every
+        // loaded day page unless a new occurrence was actually created.
+        void refreshItem(id, !!spawned);
         return { spawned };
       });
     },
@@ -492,12 +456,10 @@ export function usePersonalItems(
         { queryKey: ["due-todos", user] },
         (old) => (old ? old.filter((d) => d.id !== id) : old),
       );
-      client.setQueriesData<Array<{ id: string; rawId?: string }>>(
-        { queryKey: ["life-calendar", user] },
-        (old) =>
-          old
-            ? old.filter((ev) => ev.rawId !== id && ev.id !== "item-" + id)
-            : old,
+      updateCalendarEvents(client, user, (event) =>
+        (event.kind === "memo" || event.kind === "todo") && event.id === id
+          ? null
+          : event,
       );
       client.removeQueries({ queryKey: ["personal-item", user, id] });
 

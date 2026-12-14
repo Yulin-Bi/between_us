@@ -101,3 +101,41 @@ it("keeps a pending reminder and rolls back only its checkbox on failure", async
     pages: [{ items: [todo(item), fresh] }],
   });
 });
+
+it.each([false, true])("updates just the matching day todo and invalidates new occurrences (spawned %s)", async (spawn) => {
+  const dayKey = ["life-calendar", account, "day", "2026-01-01"];
+  const otherKey = ["life-calendar", "other", "day", "2026-01-01"];
+  const monthKey = ["life-calendar", account, "month", "2026-01"];
+  const month = { "2026-01-01": { total: 2, kinds: ["todo", "emotion"] } };
+  const note = { id: item, kind: "emotion", title: "note", detail: null, completed_at: null };
+  const event = { ...note, kind: "todo", title: "todo" };
+  const cursor = { id: item, kind: "todo" };
+  const day = {
+    pages: [{ items: [event], next: cursor }, { items: [note], next: null }],
+    pageParams: [null, cursor],
+  };
+  cache.setQueryData(monthKey, month);
+  cache.setQueryData(dayKey, day);
+  cache.setQueryData(otherKey, day);
+  const { finish } = pending();
+  const toggled = usePersonalItems("todo").toggleCompleted(item, null);
+  const record = {
+    ...todo(item), kind: "todo", ai_opt_in: false,
+    created_at: "2026-01-01", due_at: "2026-01-01", completed_at: "2026-01-01",
+  };
+  finish({ data: {
+    item: record, spawned: spawn ? { ...record, id: other, completed_at: null } : null,
+  } });
+  await toggled;
+  expect(cache.getQueryData(dayKey)).toEqual({
+    ...day,
+    pages: [
+      { items: [{ ...event, completed_at: record.completed_at }], next: cursor },
+      day.pages[1],
+    ],
+  });
+  expect(cache.getQueryData(otherKey)).toEqual(day);
+  expect(cache.getQueryData(monthKey)).toEqual(month);
+  expect(cache.getQueryState(monthKey)?.isInvalidated).toBe(spawn);
+  expect(cache.getQueryState(otherKey)?.isInvalidated).toBe(false);
+});

@@ -18,6 +18,7 @@ import {
   reviewSchema,
   useReviews,
   useLifeCalendar,
+  useLifeCalendarDay,
   type Review,
 } from "./service";
 import { dayKey } from "./dates";
@@ -317,18 +318,26 @@ export function LifeCalendar() {
   const [selected, setSelected] = useState(today);
   const [toggleError, setToggleError] = useState("");
   const query = useLifeCalendar(month);
-  const events = query.data ?? [];
+  const agenda = useLifeCalendarDay(selected);
+  const markers = query.error ? undefined : query.data;
+  const dayEvents = agenda.isRefetchError
+    ? []
+    : (agenda.data?.pages.flatMap((page) => page.items) ?? []);
+  const dayError = agenda.isFetchNextPageError ? null : agenda.error;
+  const selectDay = (day: string) => {
+    setToggleError("");
+    setSelected(day);
+  };
   const navigate = (nextMonth: string) => {
     setMonth(nextMonth);
-    setSelected(nextMonth === today.slice(0, 7) ? today : nextMonth + "-01");
+    selectDay(nextMonth === today.slice(0, 7) ? today : nextMonth + "-01");
   };
-  const dayEvents = events.filter((e) => e.day === selected);
   const dayTodos = dayEvents
     .filter((e) => e.kind === "todo")
     .map((e) => ({
-      id: e.rawId ?? e.id,
+      id: e.id,
       content: e.title,
-      completed_at: e.completed_at ?? (e.done ? e.day : null),
+      completed_at: e.completed_at,
     }));
   const otherEvents = dayEvents.filter((e) => e.kind !== "todo");
 
@@ -351,10 +360,7 @@ export function LifeCalendar() {
         <h1>生活日历</h1>
         <button
           className="text-action"
-          onClick={() => {
-            setMonth(today.slice(0, 7));
-            setSelected(today);
-          }}
+          onClick={() => navigate(today.slice(0, 7))}
         >
           今天
         </button>
@@ -366,22 +372,21 @@ export function LifeCalendar() {
           today={today}
           loading={query.isLoading}
           onMonthChange={navigate}
-          onSelect={setSelected}
+          onSelect={selectDay}
           dayAriaLabel={(day) => {
-            const count = events.filter((e) => e.day === day).length;
+            const count = markers?.[day]?.total;
             return `${day}${count ? `，${count} 项记录` : ""}`;
           }}
           renderDots={(day) => {
-            const kinds = new Set(
-              events.filter((e) => e.day === day).map((e) => e.kind),
-            );
+            const kinds = markers?.[day]?.kinds;
+            if (!kinds) return null;
             return (
               <>
-                {(kinds.has("memo") ||
-                  kinds.has("todo") ||
-                  kinds.has("emotion")) && <i className="dot-record" />}
-                {kinds.has("memo-review") && <i className="dot-life" />}
-                {kinds.has("emotion-review") && <i className="dot-emotion" />}
+                {(kinds.includes("memo") ||
+                  kinds.includes("todo") ||
+                  kinds.includes("emotion")) && <i className="dot-record" />}
+                {kinds.includes("memo-review") && <i className="dot-life" />}
+                {kinds.includes("emotion-review") && <i className="dot-emotion" />}
               </>
             );
           }}
@@ -407,26 +412,31 @@ export function LifeCalendar() {
             <h2>
               {Number(selected.slice(5, 7))} 月 {Number(selected.slice(-2))} 日
             </h2>
-            <span>{dayEvents.length} 项</span>
+            <span>{markers?.[selected]?.total ?? dayEvents.length} 项</span>
           </header>
           <p className="calendar-caption">
             待办优先按计划日期，其他按记录日期。
           </p>
-          {query.isLoading && <Loading label="正在翻开这个月" />}
-          {(query.error || toggleError) && (
+          {(query.isLoading || agenda.isLoading) && (
+            <Loading label={query.isLoading ? "正在翻开这个月" : "正在读取当天记录"} />
+          )}
+          {(query.error || dayError || toggleError) && (
             <p role="alert">
-              {toggleError || query.error?.message}
-              {query.error && (
+              {toggleError || query.error?.message || dayError?.message}
+              {(query.error || dayError) && (
                 <button
                   className="text-action"
-                  onClick={() => void query.refetch()}
+                  onClick={() => {
+                    if (query.error) void query.refetch();
+                    if (dayError) void agenda.refetch();
+                  }}
                 >
                   重试
                 </button>
               )}
             </p>
           )}
-          {!query.isLoading && !query.error && !dayEvents.length && (
+          {query.isSuccess && agenda.isSuccess && !dayEvents.length && (
             <div className="calendar-empty d1-surface-card">
               <img
                 className="d1-empty-art"
@@ -450,26 +460,38 @@ export function LifeCalendar() {
             )}
             {otherEvents.map((event) => (
               <article
-                key={event.id}
+                key={event.kind + "-" + event.id}
                 className={
                   event.kind.includes("review")
                     ? "calendar-event is-review"
                     : "calendar-event"
                 }
               >
-                <small>
-                  {labels[event.kind]}
-                  {event.done ? " · 已完成" : ""}
-                </small>
+                <small>{labels[event.kind]}</small>
                 <h3>{event.title}</h3>
                 {event.detail && <p>{event.detail}</p>}
-                {event.href && (
-                  <Link className="text-action" to={event.href}>
+                {(event.kind === "memo-review" || event.kind === "emotion-review") && (
+                  <Link
+                    className="text-action"
+                    to={"/settings/reviews/" + event.kind.split("-")[0] + "?review=" + event.id}
+                  >
                     打开这封回顾 <Icon name="next" size={16} />
                   </Link>
                 )}
               </article>
             ))}
+            {agenda.isFetchNextPageError && (
+              <p role="alert">{agenda.error.message}</p>
+            )}
+            {agenda.hasNextPage && (
+              <Button
+                variant="ghost"
+                disabled={agenda.isFetching}
+                onClick={() => void agenda.fetchNextPage()}
+              >
+                {agenda.isFetchNextPageError ? "重试" : "加载更多记录"}
+              </Button>
+            )}
           </div>
         </div>
       </div>

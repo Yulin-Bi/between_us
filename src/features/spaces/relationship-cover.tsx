@@ -4,6 +4,7 @@ import { kinds, type Space } from "../../lib/domain";
 import { useRelationshipTheme } from "./theme";
 import { useProfile } from "../auth/profile";
 import { avatarCatalog } from "../auth/avatar-catalog";
+import { AvatarImage } from "../../components/avatar-image";
 import type { SpaceBadge } from "./summary";
 
 const sceneFile: Record<Space["type"], string> = {
@@ -117,8 +118,8 @@ export function RelationshipCover({
         )}
         <div className="d1-space-members">
           <span className="d1-avatar-stack" aria-hidden="true">
-            <img src={myAvatar} alt="" />
-            {peerAvatar && <img src={peerAvatar} alt="" />}
+            <AvatarImage src={myAvatar} size={24} />
+            {peerAvatar && <AvatarImage src={peerAvatar} size={24} />}
           </span>
           {detail && (
             <Icon

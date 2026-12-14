@@ -17,6 +17,7 @@ import httpx
 from fastapi import HTTPException, Request
 
 from app.config import Settings
+from app.traffic_metrics import auth_checks
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +78,13 @@ class AuthUser:
     email: str | None = None
 
 
+@dataclass(slots=True)
+class _Verification:
+    task: asyncio.Task[tuple[AuthUser, float | None]]
+    waiters: int = 0
+    revoked: bool = False
+
+
 class SupabaseBridge:
     """Thin async client for Supabase Auth + PostgREST RPCs (user JWT and service_role)."""
 
@@ -85,6 +93,7 @@ class SupabaseBridge:
         self._base = settings.supabase_url.rstrip("/")
         self._http = http or self._build_client()
         self._owns_http = http is None
+        self._pending: dict[str, _Verification] = {}
         self._jwt_cache: dict[str, tuple[float, float, str]] = {}
 
     @staticmethod
@@ -129,6 +138,12 @@ class SupabaseBridge:
         raise AssertionError("HTTP attempts must be positive")
 
     async def close(self) -> None:
+        tasks = [item.task for item in self._pending.values()]
+        self._pending.clear()
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
         if self._owns_http:
             await self._http.aclose()
 
@@ -167,33 +182,70 @@ class SupabaseBridge:
             return AuthUser(user_id=cached[2], access_token=access_token)
         self._jwt_cache.pop(cache_key, None)
 
-        resp = await self._request(
-            "GET",
-            f"{self._base}/auth/v1/user",
-            headers={
-                "apikey": self._settings.supabase_publishable_key,
-                "Authorization": f"Bearer {access_token}",
-            },
-        )
+        if fresh:
+            # Never trust or join an ordinary check for a privileged operation.
+            try:
+                user, _ = await self._verify_remote(access_token)
+                return user
+            except HTTPException:
+                # A slower ordinary response must not resurrect a revoked token.
+                self._jwt_cache.pop(cache_key, None)
+                if active := self._pending.get(cache_key):
+                    active.revoked = True
+                raise
+
+        # Look up and register in one event-loop turn. No global lock between users.
+        flight = self._pending.get(cache_key)
+        if flight is None:
+            flight = _Verification(asyncio.create_task(self._verify_remote(access_token)))
+            self._pending[cache_key] = flight
+        flight.waiters += 1
+        try:
+            user, expiry = await asyncio.shield(flight.task)
+            if flight.revoked:
+                raise HTTPException(status_code=401, detail={"code": "UNAUTHORIZED", "message": "登录已过期，请重新登录。"})
+            if expiry is not None:
+                remaining = expiry - time.time()
+                if remaining <= 0:
+                    self._jwt_cache.pop(cache_key, None)
+                    raise HTTPException(status_code=401, detail={"code": "UNAUTHORIZED", "message": "登录已过期，请重新登录。"})
+                if cache_key not in self._jwt_cache:
+                    if len(self._jwt_cache) >= _JWT_CACHE_MAX_ENTRIES:
+                        self._jwt_cache.pop(next(iter(self._jwt_cache)))
+                    self._jwt_cache[cache_key] = (now + min(remaining, _JWT_CACHE_TTL_SEC), expiry, user.user_id)
+            return user
+        finally:
+            flight.waiters -= 1
+            if not flight.waiters:
+                self._pending.pop(cache_key, None)
+                if not flight.task.done():
+                    flight.task.cancel()
+                    await asyncio.gather(flight.task, return_exceptions=True)
+                elif not flight.task.cancelled():
+                    flight.task.exception()  # Last waiter may have been cancelled at completion.
+
+    async def _verify_remote(self, access_token: str) -> tuple[AuthUser, float | None]:
+        with auth_checks.measure():
+            resp = await self._request(
+                "GET",
+                f"{self._base}/auth/v1/user",
+                headers={
+                    "apikey": self._settings.supabase_publishable_key,
+                    "Authorization": f"Bearer {access_token}",
+                },
+            )
         if resp.status_code >= 500:
             raise SupabaseRpcError("UPSTREAM_NETWORK_ERROR", "认证服务暂时不可用，请稍后重试。", 502)
         if resp.status_code != 200:
-            self._jwt_cache.pop(cache_key, None)
             raise HTTPException(status_code=401, detail={"code": "UNAUTHORIZED", "message": "登录已过期，请重新登录。"})
         data = resp.json()
         user_id = data.get("id")
         if not isinstance(user_id, str) or not user_id:
             raise HTTPException(status_code=401, detail={"code": "UNAUTHORIZED", "message": "无法识别用户身份。"})
-        user = AuthUser(user_id=user_id, access_token=access_token, email=data.get("email"))
         expiry = _verified_token_expiry(access_token)
-        if expiry is not None:
-            remaining = expiry - time.time()
-            if remaining <= 0:
-                raise HTTPException(status_code=401, detail={"code": "UNAUTHORIZED", "message": "登录已过期，请重新登录。"})
-            if len(self._jwt_cache) >= _JWT_CACHE_MAX_ENTRIES:
-                self._jwt_cache.pop(next(iter(self._jwt_cache)))
-            self._jwt_cache[cache_key] = (now + min(remaining, _JWT_CACHE_TTL_SEC), expiry, user_id)
-        return user
+        if expiry is not None and expiry <= time.time():
+            raise HTTPException(status_code=401, detail={"code": "UNAUTHORIZED", "message": "登录已过期，请重新登录。"})
+        return AuthUser(user_id=user_id, access_token=access_token, email=data.get("email")), expiry
 
     async def rpc_as_user(
         self, access_token: str, fn_name: str, params: dict[str, Any]

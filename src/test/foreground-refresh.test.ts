@@ -65,3 +65,24 @@ it("rechecks fresh grants and replaces restricted cursors only on a change", asy
   off();
   t.close();
 });
+
+it("clears calendar history on resume even without a separate space or permission query", async () => {
+  const t = list(8, false, "life-calendar");
+  const queryKey = ["life-calendar", "fixture", "month", "2028-02"];
+  t.client.setQueryData(queryKey, { "2028-02-01": { total: 8 } });
+  let monthCalls = 0;
+  const observer = new QueryObserver(t.client, {
+    queryKey,
+    queryFn: async () => { monthCalls++; return {}; },
+  });
+  const off = observer.subscribe(() => {});
+  const refreshing = refreshForeground(t.client);
+  expect(t.client.getQueryData(t.queryKey)).toBeUndefined();
+  expect(t.client.getQueryData(queryKey)).toBeUndefined();
+  expect(await refreshing).toEqual([]);
+  expect(monthCalls).toBe(1);
+  expect(t.calls).toEqual([0]);
+  expect(t.client.getQueryData(t.queryKey)).toEqual({ pages: [0], pageParams: [0] });
+  off();
+  t.close();
+});

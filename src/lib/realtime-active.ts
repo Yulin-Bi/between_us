@@ -65,7 +65,9 @@ export function onRealtimeJoin(refresh: () => void) {
   wait();
   return {
     status(status: string) {
-      if (ready || status === "SUBSCRIBED") wait();
+      // A delayed SUBSCRIBED after the HTTP fallback still belongs to the
+      // same gap. Only a new gap can arm a fresh fallback.
+      if (ready && status) wait();
     },
     system(payload: { extension: string; status: string }) {
       if (disposed || payload.extension !== "postgres_changes") return;

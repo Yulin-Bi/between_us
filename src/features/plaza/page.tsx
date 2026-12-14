@@ -12,6 +12,7 @@ import {
 } from "../../components/avatar-lightbox";
 import { useProfile } from "../auth/profile";
 import { avatarCatalog } from "../auth/avatar-catalog";
+import { AvatarImage } from "../../components/avatar-image";
 import { fallbackProfile } from "../auth/profile-data";
 import {
   BOTTLE_MOODS,
@@ -480,7 +481,7 @@ export function PlazaPage() {
                         })
                       }
                     >
-                      <img src={author.avatar} alt="" width={36} height={36} />
+                      <AvatarImage src={author.avatar} size={30} />
                     </button>
                   ) : (
                     <span className="d1-plaza-avatar is-anon">
@@ -642,11 +643,9 @@ export function PlazaPage() {
                   </>
                 ) : (
                   <>
-                    <img
+                    <AvatarImage
                       src={avatarCatalog[profile.avatar] ?? avatarCatalog[0]}
-                      alt=""
-                      width={20}
-                      height={20}
+                      size={20}
                     />
                     以「{profile.nickname}」身份发言
                   </>
@@ -748,12 +747,7 @@ export function PlazaPage() {
                           })
                         }
                       >
-                        <img
-                          src={author.avatar}
-                          alt=""
-                          width={38}
-                          height={38}
-                        />
+                        <AvatarImage src={author.avatar} size={30} />
                       </button>
                     ) : (
                       <span className="d1-plaza-avatar is-anon">
@@ -828,12 +822,7 @@ export function PlazaPage() {
                                   })
                                 }
                               >
-                                <img
-                                  src={cAuthor.avatar}
-                                  alt=""
-                                  width={28}
-                                  height={28}
-                                />
+                                <AvatarImage src={cAuthor.avatar} size={24} />
                               </button>
                             ) : (
                               <span className="d1-plaza-avatar is-sm is-anon">

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { onRealtimeJoin, useRealtimeActive } from "../lib/realtime-active";
+import { minutePoll, reconnectAfterMs } from "../lib/realtime-timing";
 
 const store = vi.hoisted(() => ({
   subscribe: vi.fn<(listener: () => void) => () => void>(),
@@ -23,6 +24,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -91,9 +93,23 @@ it("restores state over HTTP when rejoin is slow and cancels on unmount", () => 
   vi.advanceTimersByTime(1200);
   expect(refresh).toHaveBeenCalledTimes(1);
   retry.status("SUBSCRIBED");
+  vi.advanceTimersByTime(2_000);
+  expect(refresh).toHaveBeenCalledTimes(1);
   retry.system(ready);
   retry.dispose();
   onRealtimeJoin(refresh).dispose();
   vi.advanceTimersByTime(1300);
   expect(refresh).toHaveBeenCalledTimes(2);
+});
+
+it("spreads socket retries and only the first periodic foreground refresh", () => {
+  const random = vi.spyOn(Math, "random").mockReturnValue(0);
+  const early = minutePoll();
+  expect([1, 2, 3, 4, 50].map(reconnectAfterMs)).toEqual([750, 1500, 3750, 7500, 7500]);
+  random.mockReturnValue(0.9);
+  const late = minutePoll();
+  expect([early(), late()]).toEqual([45_000, 58_500]);
+  expect(reconnectAfterMs(1)).toBe(975);
+  vi.advanceTimersByTime(60_000);
+  expect([early(), late()]).toEqual([60_000, 60_000]);
 });

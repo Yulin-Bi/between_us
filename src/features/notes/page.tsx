@@ -461,8 +461,8 @@ function SpaceNotes({ id }: { id: string }) {
                 month={calMonth}
                 selected={selectedDate}
                 today={today}
-                loading={noteActiveDays.isLoading}
-                activeDays={noteActiveDays.data}
+                loading={noteActiveDays.isFetching}
+                activeDays={noteActiveDays.isFetching || noteActiveDays.error ? undefined : noteActiveDays.data}
                 onMonthChange={setCalMonth}
                 onSelect={(day) => {
                   setSelectedDate(day);

@@ -10,8 +10,16 @@ import {
 import { App as CapApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import { useQueryClient } from "@tanstack/react-query";
-import { Icon, type IconName } from "./ui/icons";
+import {
+  Compass,
+  HouseLine,
+  LockSimple,
+  Notebook,
+  User,
+  type Icon,
+} from "@phosphor-icons/react";
 import { GlassDock } from "./glass/dock";
+import { brandLogos } from "../lib/brand-images";
 import { nativeLinkTarget } from "../lib/native-links";
 import { createForegroundThrottle } from "../lib/native-ux";
 import { refreshForeground, restartLists } from "../lib/foreground-refresh";
@@ -235,13 +243,13 @@ export function Layout() {
   const items: {
     to: string;
     name: string;
-    icon: IconName;
+    icon: Icon;
     end?: boolean;
   }[] = [
-    { to: "/spaces", name: "关系空间", icon: "spaces" },
-    { to: "/memo", name: "个人备忘", icon: "notes" },
-    { to: "/plaza", name: "广场", icon: "plaza" },
-    { to: "/settings", name: "我的", icon: "user" },
+    { to: "/spaces", name: "关系空间", icon: HouseLine },
+    { to: "/memo", name: "个人备忘", icon: Notebook },
+    { to: "/plaza", name: "广场", icon: Compass },
+    { to: "/settings", name: "我的", icon: User },
   ];
   const links = items.map((item) => (
     <NavLink
@@ -258,8 +266,8 @@ export function Layout() {
     >
       {({ isActive }) => (
         <>
-          <Icon
-            name={item.icon}
+          <item.icon
+            aria-hidden="true"
             size={24}
             weight={isActive ? "duotone" : "regular"}
           />
@@ -312,7 +320,8 @@ export function Layout() {
           <Link to="/spaces" className="sidebar-brand" aria-label="知间首页">
             <img
               className="sidebar-logo-light"
-              src="/assets/brand/logo/logo-horizontal-light.webp"
+              {...brandLogos.light}
+              sizes="108px"
               alt="知间 between us"
               width={400}
               height={171}
@@ -321,7 +330,8 @@ export function Layout() {
             />
             <img
               className="sidebar-logo-dark"
-              src="/assets/brand/logo/logo-horizontal-dark.webp"
+              {...brandLogos.dark}
+              sizes="108px"
               alt=""
               aria-hidden="true"
               width={400}
@@ -339,7 +349,7 @@ export function Layout() {
               也有一起的日常。
             </p>
             <Link to="/settings/privacy">
-              <Icon name="lock" size={16} />
+              <LockSimple aria-hidden="true" size={16} />
               <span>隐私与授权</span>
             </Link>
           </div>

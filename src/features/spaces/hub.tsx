@@ -17,14 +17,13 @@ import { kinds, type Space } from "../../lib/domain";
 import { invoke } from "../../lib/api";
 import { useSpaces } from "./service";
 import { RelationshipCover } from "./relationship-cover";
-import { useSpaceCards, useSpaceHome } from "./summary";
+import { useSpaceHome } from "./summary";
 import { useAgreementToggle } from "../cards/agreement";
 import { formatShortCodeInput, isValidShortCode } from "./invite";
 import { PullToRefresh } from "../../components/pull-to-refresh";
 
 export function Spaces() {
-  const { spaces, loading, error, create, refresh } = useSpaces();
-  const cards = useSpaceCards(spaces.map((s) => s.id));
+  const { spaces, cards, loading, error, create, refresh } = useSpaces(true);
   const navigate = useNavigate();
   const qc = useQueryClient();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -38,7 +37,7 @@ export function Spaces() {
   const [joinFailure, setJoinFailure] = useState("");
 
   return (
-    <PullToRefresh onRefresh={() => Promise.all([refresh(), ...(spaces.length ? [cards.refetch()] : [])])}>
+    <PullToRefresh onRefresh={refresh}>
       <div className="spaces-page">
       <h1>关系空间</h1>
       <p className="d1-poetic-sub">记录属于我们的一切。</p>
@@ -54,9 +53,9 @@ export function Spaces() {
       <div className="space-collection" data-lg-role="focus">
         {spaces.map((space) => (
           <RelationshipCover
-            card={cards.data?.[space.id]}
-            loading={cards.isLoading}
-            failed={cards.isError}
+            card={cards?.[space.id]}
+            loading={loading}
+            failed={!!error}
             key={space.id}
             space={space}
             variant={spaces.length === 1 ? "featured" : "compact"}

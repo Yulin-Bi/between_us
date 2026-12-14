@@ -217,11 +217,18 @@ async function fixture(page: Page, portrait: typeof personal = personal) {
           updated_at: null,
         },
       ];
-    if (path === "space_card_list")
-      data = {
+    if (path === "space_card_list" || path === "space_directory" || path === "relationships") {
+      const cards = {
         [space]: { members: 2, received: 1, open: 1, peerAvatar: 1, alerts: 0 },
         [solo]: { members: 1, received: 0, open: 0, peerAvatar: null, alerts: 0 },
       };
+      const spaces = [
+        { id: space, name: "一起慢慢走的日子", type: "partner" },
+        { id: solo, name: "等你加入的小空间", type: "friend" },
+      ];
+      data = path === "relationships" ? spaces
+        : path === "space_directory" ? { spaces, cards } : cards;
+    }
     if (path === "space_home") {
       const id = req.postDataJSON().p_relationship;
       data = [solo, space].includes(id) ? {
@@ -236,11 +243,12 @@ async function fixture(page: Page, portrait: typeof personal = personal) {
       } : null;
     }
     if (path === "agenda_clock") data = "1";
-    if (path === "relationships")
+    if (path === "space_member_profiles")
       data = [
-        { id: space, name: "一起慢慢走的日子", type: "partner" },
-        { id: solo, name: "等你加入的小空间", type: "friend" },
+        { user_id: owner, display_name: "测试者", avatar: 0 },
+        { user_id: peer, display_name: "同伴", avatar: 1 },
       ];
+    if (path === "wish_card_page") data = { items: [], waiting: 0 };
     if (path === "relationship_members")
       data = [{ user_id: owner }, { user_id: peer }];
     if (path === "profiles")

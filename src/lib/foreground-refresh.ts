@@ -32,20 +32,27 @@ export async function restartLists(client: QueryClient, hashes: string[]) {
 
 export async function refreshForeground(client: QueryClient): Promise<string[]> {
   const active = client.getQueryCache().findAll({ type: "active" });
-  const lists = active.filter(deep);
+  // A calendar can contain notes from multiple spaces and both review scopes
+  // without any separate grant query mounted. Drop old pages before resuming
+  // and fetch only the current month and the first page of the selected day.
+  const calendars = new Set(active.filter((query) => query.queryKey[0] === "life-calendar"));
+  const lists = active.filter((query) => !calendars.has(query) && deep(query));
   const grants = active.filter(accessCheck).map((query) => ({
     query,
     before: query.state.data,
   }));
-  await client.refetchQueries(
+  const calendarRefresh = calendars.size
+    ? client.resetQueries({ type: "active", predicate: (query) => calendars.has(query) })
+    : undefined;
+  await Promise.all([calendarRefresh, client.refetchQueries(
     {
       type: "active",
       predicate: (query) =>
-        !deep(query) &&
+        !calendars.has(query) && !deep(query) &&
         (accessCheck(query) || query.isStale() || query.state.status === "error"),
     },
     { cancelRefetch: false },
-  );
+  )]);
   // React Query retains references for structurally unchanged JSON. On a
   // changed authorization snapshot, discard affected history immediately.
   const changed = grants.some(({ query, before }) =>

@@ -11,15 +11,15 @@
     <link
       rel="icon"
       type="image/png"
-      sizes="192x192"
-      href="/assets/brand/logo/favicon-green-192.png?v=1.0.2"
+      sizes="48x48"
+      href="__FAVICON_GREEN__"
     />
     <link
       rel="icon"
       type="image/png"
-      sizes="192x192"
+      sizes="48x48"
       media="(prefers-color-scheme: dark)"
-      href="/assets/brand/logo/favicon-cream-192.png?v=1.0.2"
+      href="__FAVICON_CREAM__"
     />
     <link
       rel="apple-touch-icon"
@@ -59,10 +59,13 @@
           }
         } else if (!/^\/(welcome|login|register|reset)$/.test(path)) return;
         var scene = document.createElement("link");
+        if (!("imageSrcset" in scene)) return;
+        var image = __AUTH_SCENES__[t === "dark" ? "night" : "day"];
         scene.rel = "preload";
         scene.as = "image";
-        scene.href = "/assets/dogcat/scenes/auth-scene-" +
-          (t === "dark" ? "night" : "day") + ".webp";
+        scene.imageSizes = image.sizes;
+        scene.imageSrcset = image.srcSet;
+        scene.href = image.src;
         scene.fetchPriority = "high";
         document.head.appendChild(scene);
       })();

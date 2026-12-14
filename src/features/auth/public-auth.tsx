@@ -2,11 +2,12 @@ import { useState, useRef, useEffect } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import { supabase, configError } from "../../lib/client";
 import { Button } from "../../components/ui/button";
-import { Icon } from "../../components/ui/icons";
+import { CaretLeft } from "@phosphor-icons/react";
 import { Capacitor } from "@capacitor/core";
 import { nativeAuthRedirect } from "../../lib/native-links";
 import { authErrorMessage, authIsRateLimited } from "../../lib/auth-errors";
 import { useDarkAppearance } from "./appearance";
+import { authScenes, brandLogos } from "../../lib/brand-images";
 
 function AuthArtScene() {
   const dark = useDarkAppearance();
@@ -17,7 +18,8 @@ function AuthArtScene() {
       <span className="auth-brand">
         <img
           className={"auth-logo-" + logo}
-          src={"/assets/brand/logo/logo-horizontal-" + logo + ".webp"}
+          {...brandLogos[logo]}
+          sizes="66px"
           alt="知间 between us"
           width={400}
           height={171}
@@ -26,7 +28,7 @@ function AuthArtScene() {
       </span>
       <img
         className={"auth-scene-" + scene}
-        src={"/assets/dogcat/scenes/auth-scene-" + scene + ".webp"}
+        {...authScenes[scene]}
         alt=""
         width={1200}
         height={800}
@@ -77,7 +79,7 @@ export function Welcome() {
       <div className="auth-panel">
         {signup && (
           <Link className="back" to="/login">
-            <Icon name="back" size={16} /> 返回登录
+            <CaretLeft aria-hidden="true" size={16} /> 返回登录
           </Link>
         )}
         <small className="page-kicker">
@@ -362,7 +364,7 @@ export function PasswordReset() {
       <AuthArtScene />
       <div className="auth-panel">
         <Link className="back" to="/login">
-          <Icon name="back" size={16} /> 返回登录
+          <CaretLeft aria-hidden="true" size={16} /> 返回登录
         </Link>
         <small className="page-kicker">RESET YOUR PASSWORD</small>
         <h1>

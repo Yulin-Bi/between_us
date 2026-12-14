@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from app.chat_metrics import chat_metrics
 from app.config import Settings
 from app.model_metrics import model_metrics
-from app.traffic_metrics import traffic
+from app.traffic_metrics import ai_queue, auth_checks, traffic
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +40,9 @@ _QUEUE_ACCESS_SQL = """
         AND has_table_privilege('private.user_worker_state', 'SELECT')
         AND NOT row_security_active('private.user_worker_state'::regclass)
         AND has_table_privilege('private.memory_outbox', 'SELECT')
-        AND NOT row_security_active('private.memory_outbox'::regclass) AS memory
+        AND NOT row_security_active('private.memory_outbox'::regclass) AS memory,
+      has_table_privilege('private.vector_changes', 'SELECT')
+        AND NOT row_security_active('private.vector_changes'::regclass) AS vectors
 """
 
 # Portrait entries are changes awaiting selection, not one executable job each.
@@ -443,6 +445,14 @@ class AdminMonitorService:
                     row["queue"]: {"count": int(row["count"]), "oldestCst": _fmt_cst(row["oldest"])}
                     for row in waiting
                 }
+                if access["vectors"]:
+                    due = (await conn.execute(text("""
+                        SELECT count(*) AS cnt, min(available_at) AS oldest
+                        FROM private.vector_changes WHERE available_at <= now()
+                    """))).mappings().one()
+                    waiting_summary["vectors"] = {
+                        "count": int(due["cnt"]), "oldestCst": _fmt_cst(due["oldest"]),
+                    }
                 portrait_summary = None
                 if access["memory"]:
                     memory_rows = (
@@ -1257,6 +1267,7 @@ class AdminMonitorService:
             "modelCalls": model_metrics(),
             "chatTimings": chat_metrics(),
             "agentTraffic": traffic.snapshot(),
+            "requestTimings": {"auth": auth_checks.snapshot(), "aiQueue": ai_queue.snapshot()},
             "foregroundAI": dict(self._foreground_ai.snapshot()) if self._foreground_ai is not None else None,
             "scheduler": {
                 "enabled": self._settings.enable_background_workers,

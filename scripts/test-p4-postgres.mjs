@@ -176,6 +176,37 @@ try {
     }
     return result;
   }
+  await test("space and calendar reads stay scoped across high-volume concurrent page requests", async () => {
+    const { a, b, rid } = await fixture();
+    const outsider = randomUUID();
+    await sql(`insert into auth.users(id) values (${lit(outsider)});
+      insert into public.personal_items(owner_id,kind,content,created_at)
+        select ${lit(a)},'memo',repeat('日',80),'2003-10-31 16:00:00+00'
+        from generate_series(1,605);`);
+    const read = (owner, expr) => scalar(user(owner, `select ${expr}`));
+    const month = "(select coalesce(jsonb_agg(m),'[]') from public.life_calendar_month('2003-11-01') m)";
+    const members = `(select to_jsonb(count(*)) from public.space_member_profiles(${lit(rid)}))`;
+    const day = (cursor = "null") =>
+      `(select coalesce(jsonb_agg(d),'[]') from public.life_calendar_day('2003-11-01',${cursor},999) d)`;
+    const [mine, peer, first, hidden, allowed, denied, directory, page] = await Promise.all([
+      read(a, month), read(b, month), read(a, day()), read(b, day()),
+      read(a, members), read(outsider, members), read(outsider, "public.space_directory()"),
+      read(outsider, `public.wish_card_page(${lit(rid)})`),
+    ]);
+    assert.deepEqual(mine, [{ day: "2003-11-01", total: 605, kinds: ["memo"] }]);
+    assert.deepEqual(peer, []);
+    assert.equal(first.length, 21);
+    assert.deepEqual(hidden, []);
+    assert.equal(allowed, 2);
+    assert.equal(denied, 0);
+    assert(!directory.spaces.some((row) => row.id === rid));
+    assert.deepEqual(page, { items: [], waiting: 0 });
+    const cursor = `jsonb_build_object('kind','memo','id',${lit(first[19].id)})`;
+    const next = await read(a, day(cursor));
+    assert.equal(next[0].id, first[20].id);
+    assert.equal(new Set([...first.slice(0, 20), ...next].map((row) => row.id)).size, 41);
+    console.log("Native calendar JSON bytes", Buffer.byteLength(JSON.stringify([mine, first])));
+  });
   await test("a third distinct report counts the second report committed while waiting", async () => {
     const { a, b } = await fixture();
     const c = randomUUID(), d = randomUUID(), post = randomUUID();

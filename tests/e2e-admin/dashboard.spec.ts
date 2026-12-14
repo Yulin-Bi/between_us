@@ -40,7 +40,7 @@ const overview = {
     connected: true,
     activity: { messagesTotal: 305 },
     queues: {
-      waiting: { reviews: { count: 2, oldestCst: now }, adviceSources: { count: 0 }, memoryEvents: { count: 1, oldestCst: now } },
+      waiting: { vectors: { count: 3, oldestCst: now }, reviews: { count: 2, oldestCst: now }, adviceSources: { count: 0 }, memoryEvents: { count: 1, oldestCst: now } },
       portraitChanges: { count: 7, byStatus: { queued: 4, retry_due: 2, backoff: 1 }, oldestCst: "2026-12-08 16:00 CST" },
       workerState: { trackedUsers: 3, latestConsolidationCst: now },
     },
@@ -69,6 +69,7 @@ async function openDashboard(page: Page) {
       if (control.busy) return route.fulfill({ json: {
         ...overview,
         agentTraffic: { active: 10, completed: 90, peakPerSecond: 8, limited: 2, interrupted: 1, serverErrors: 3, samples: 90, p95Ms: 903 },
+        requestTimings: { auth: { samples: 5, p95Ms: 52 }, aiQueue: { samples: 2, p95Ms: 321 } },
         foregroundAI: { active: 8, limit: 8, waiting: 2, queue_limit: 16, peak_active: 8, peak_waiting: 6, rejected: 3, timed_out: 1 },
         database: { ...overview.database, db: { totalConnections: 66, activeConnections: 8, connectionLimit: 80, reservedConnections: 3, lockWaits: 1 } },
       } });
@@ -113,7 +114,7 @@ async function openDashboard(page: Page) {
 
 test("distinguishes stale data, failing probes and unavailable database statistics", async ({ page }) => {
   const { control, pageErrors } = await openDashboard(page);
-  await expect(page.locator("#badge-jobs")).toHaveText("3");
+  await expect(page.locator("#badge-jobs")).toHaveText("6");
   const timestamp = await page.locator("#updated-at").innerText();
   control.snapshotFailed = true;
   await page.getByRole("button", { name: "刷新数据" }).click();
@@ -158,7 +159,7 @@ test("shows the attention queue and keeps preview separate from execution", asyn
 test("separates portrait changes from due events and groups memory queue states on narrow screens", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 720 });
   const { pageErrors } = await openDashboard(page);
-  await expect(page.locator("#badge-jobs")).toHaveText("3");
+  await expect(page.locator("#badge-jobs")).toHaveText("6");
   await expect(page.getByText("画像变更积压")).toHaveCount(0);
   await page.getByRole("button", { name: /任务与巡检/ }).click();
   await expect(page.locator("#worker-summary-kv")).toContainText("7 条 · 等待重试 1 条");
@@ -224,6 +225,9 @@ test("shows capacity warnings and preserves unknown traffic measurements", async
   await expect(page.locator("#infra-kv")).toContainText("66 / 80");
   await expect(page.locator("#infra-kv")).toContainText("903 ms（90 次）");
   await expect(page.locator("#provider-kv")).toContainText("2 / 16");
+  await expect(page.locator("#provider-kv")).toContainText("52 ms（5 次）");
+  await expect(page.locator("#provider-kv")).toContainText("321 ms（2 次）");
+  await expect(page.locator("#worker-summary-kv")).toContainText("待处理到期向量变更");
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
   expect(pageErrors).toEqual([]);
 });

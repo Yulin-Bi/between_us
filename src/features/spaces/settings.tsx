@@ -8,6 +8,7 @@ import { settingsError } from "../../lib/setting-changes";
 import { useAdviceSettings, saveAdviceSettings } from "../insights/advice";
 import { useApp } from "../../app/provider";
 import { avatarCatalog } from "../auth/avatar-catalog";
+import { AvatarImage } from "../../components/avatar-image";
 import { Button } from "../../components/ui/button";
 import { Icon } from "../../components/ui/icons";
 import { Invite } from "./invite";
@@ -157,7 +158,7 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
                         })
                       }
                     >
-                      <img src={avatarSrc} alt="" width={38} height={38} />
+                      <AvatarImage src={avatarSrc} size={30} />
                     </button>
                     <div>
                       <strong>

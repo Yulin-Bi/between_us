@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable
 
 from app.config import Settings
+from app.traffic_metrics import ai_queue
 
 
 class AIBusy(Exception):
@@ -35,8 +36,9 @@ class ForegroundAI:
             self._waiting += 1
             self._peak_waiting = max(self._peak_waiting, self._waiting)
             try:
-                async with asyncio.timeout(self._wait_seconds):
-                    await self._slots.acquire()
+                with ai_queue.measure():
+                    async with asyncio.timeout(self._wait_seconds):
+                        await self._slots.acquire()
             except TimeoutError as exc:
                 self._timed_out += 1
                 self._rejected += 1

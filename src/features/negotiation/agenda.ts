@@ -17,7 +17,9 @@ export function useAgendaClock(
   const client = useQueryClient();
   const active = useRealtimeActive();
   const revision = useRef(clock);
-  const ready = !!clock;
+  // Home has a dedicated initial read. Join alongside membership while it is
+  // pending, so their post-join reads can share the same home snapshot.
+  const ready = !!clock || (family === "home" && clock === undefined);
   // Keep the existing channel when a write advances this space's revision.
   useEffect(() => {
     revision.current = clock;
@@ -34,9 +36,32 @@ export function useAgendaClock(
     let running = false;
     let queued = false;
     let timer: number | undefined;
+    const homeKey = ["space-summary", user, "home", space];
+    const cache = client.getQueryCache();
+    let coveringRead: Promise<boolean> | undefined;
+    const unwatch =
+      family === "home" &&
+      cache.subscribe((event) => {
+        if (
+          timer === undefined ||
+          event.type !== "updated" ||
+          event.action.type !== "fetch" ||
+          event.query !== cache.find({ queryKey: homeKey })
+        )
+          return;
+        // Query emits "fetch" just before it publishes the request promise.
+        // A canceled/failed read or an inaccessible home still needs the check.
+        coveringRead = Promise.resolve()
+          .then(() => event.query.promise)
+          .then(Boolean, () => false);
+      });
     const schedule = () => {
       if (!disposed && current()) {
-        timer ??= window.setTimeout(check, 150 + Math.random() * 150);
+        coveringRead = undefined;
+        timer ??= window.setTimeout(
+          check,
+          (family === "home" ? 300 : 150) + Math.random() * 150,
+        );
       }
     };
     const check = async () => {
@@ -49,6 +74,8 @@ export function useAgendaClock(
       }
       running = true;
       try {
+        if (coveringRead && (await coveringRead)) return;
+        if (disposed || !current()) return;
         const result = await forOwner(
           db,
           user,
@@ -66,13 +93,8 @@ export function useAgendaClock(
         if (!result.data) {
           await Promise.all([
             client.resetQueries({ queryKey }),
-            client.resetQueries({
-              queryKey: ["space-summary", user, "home", space],
-            }),
+            client.resetQueries({ queryKey: homeKey }),
             client.invalidateQueries({ queryKey: ["spaces", user] }),
-            client.invalidateQueries({
-              queryKey: ["space-summary", user, "cards"],
-            }),
           ]);
           return;
         }
@@ -103,6 +125,7 @@ export function useAgendaClock(
     document.addEventListener("visibilitychange", schedule);
     return () => {
       disposed = true;
+      if (unwatch) unwatch();
       window.clearInterval(tick);
       window.clearTimeout(timer);
       window.removeEventListener("online", schedule);

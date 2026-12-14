@@ -72,7 +72,8 @@ export function watchPostgres(
 
 // Invalidation during the initial fetch reuses its old snapshot. Wait for
 // that fetch, then read once. If another full fetch started after our event
-// (e.g. a mutation, foreground refresh or overlapping channel), it covers us.
+// (e.g. a mutation, foreground refresh or overlapping channel), only its
+// successful response covers us. Optimistic cache changes never do.
 export function watchRealtimeQueries(
   db: Database,
   client: QueryClient,
@@ -83,14 +84,14 @@ export function watchRealtimeQueries(
 ) {
   const current = sessionGuard(owner);
   const cache = client.getQueryCache();
-  const pending = new Set<Query>();
+  const pending = new Map<Query, boolean>();
   let disposed = false;
   let timer: number | undefined;
   const flush = () => {
     timer = undefined;
     if (disposed || !current()) return;
     const idle = new Set<Query>();
-    for (const query of pending) {
+    for (const query of pending.keys()) {
       if (query.state.fetchStatus !== "idle") continue;
       pending.delete(query);
       idle.add(query);
@@ -105,9 +106,12 @@ export function watchRealtimeQueries(
     if (!pending.has(event.query)) return;
     if (event.type === "removed") pending.delete(event.query);
     if (event.type !== "updated") return;
-    if (
-      event.action.type === "fetch" &&
-      !event.query.state.fetchMeta?.fetchMore
+    if (event.action.type === "fetch") {
+      pending.set(event.query, !event.query.state.fetchMeta?.fetchMore);
+    } else if (
+      pending.get(event.query) &&
+      event.action.type === "success" &&
+      !event.action.manual
     ) {
       pending.delete(event.query);
     } else if (
@@ -123,7 +127,7 @@ export function watchRealtimeQueries(
     if (disposed || !current()) return;
     for (const queryKey of keys) {
       for (const query of cache.findAll({ queryKey })) {
-        pending.add(query);
+        pending.set(query, false);
       }
     }
     // A fixed window also makes progress under a continuous stream of writes.

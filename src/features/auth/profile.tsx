@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
 import { Button } from "../../components/ui/button";
+import { AvatarImage } from "../../components/avatar-image";
 import {
   AvatarLightbox,
   type AvatarPreviewTarget,
@@ -63,11 +64,9 @@ export function ProfileSummaryCard() {
   return (
     <Link to="/settings/profile" className="profile-summary-card">
       <span className="profile-summary-avatar">
-        <img
+        <AvatarImage
           src={avatarCatalog[profile.avatar] ?? avatarCatalog[0]}
-          alt=""
-          width={64}
-          height={64}
+          size={54}
         />
       </span>
       <span className="profile-summary-details">
@@ -121,10 +120,9 @@ export function ProfileEditor() {
             })
           }
         >
-          <img
+          <AvatarImage
             src={avatarCatalog[editable.avatar] ?? avatarCatalog[0]}
-            width={64}
-            height={64}
+            size={48}
             alt="已选头像"
           />
         </button>
@@ -333,7 +331,7 @@ export function ProfileEditor() {
                     }}
                   >
                     <span className="d1-avatar-limited-thumb">
-                      <img src={avatar} alt="" width={72} height={72} />
+                      <AvatarImage src={avatar} size={56} />
                     </span>
                     <span className="d1-avatar-limited-copy">
                       <span className="d1-avatar-limited-title-row">
@@ -367,7 +365,7 @@ export function ProfileEditor() {
                     aria-pressed={editable.avatar === index}
                     onClick={() => setDraft({ ...editable, avatar: index })}
                   >
-                    <img src={avatar} alt="" width={46} height={46} />
+                    <AvatarImage src={avatar} size={48} />
                   </button>
                 );
               })}

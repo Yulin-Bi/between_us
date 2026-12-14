@@ -20,6 +20,11 @@ test.beforeEach(async({page})=>{
       return json(user);
     }
     if(path==='/rest/v1/relationships')return json([{id:rid,name:'测试空间',type:'friend'}]);
+    if(path==='/rest/v1/rpc/space_directory')return json({
+      spaces:[{id:rid,name:'测试空间',type:'friend'}],
+      cards:{[rid]:{members:1,received:0,open:0,peerAvatar:null,alerts:0}},
+    });
+    if(path==='/rest/v1/rpc/space_member_profiles')return json([{user_id:uid,display_name:'保留昵称',avatar:6}]);
     if(path==='/rest/v1/relationship_members')return json([{user_id:uid}]);
     if(path==='/rest/v1/rpc/list_relationship_invites')return json(invitations);
     if(path==='/v1/relationships'){
@@ -132,6 +137,7 @@ for (const scenario of ["memo", "deletion", "profile"] as const) {
       if(r.request().method()==="OPTIONS")return r.fulfill({status:204});
       if(p==="/auth/v1/token")return r.fulfill({json:{user,access_token:token,refresh_token:"fixture",
         token_type:"bearer",expires_in:3600,expires_at:exp}});
+      if(p==="/rest/v1/rpc/space_directory")return r.fulfill({json:{spaces:[],cards:{}}});
       return r.fulfill({json:p==="/auth/v1/user"?user:[]});
     });
     await tab.goto("/login");
@@ -201,6 +207,14 @@ test('日历从待办 RPC 完成重复项目，不直接修改个人记录',asyn
   const item = {...fixtureRecord(),kind:'todo',content:'按时散步',due_at:today,repeat_rule:'daily',completed_at:null as string|null};
   let directWrites = 0;
   const calls:unknown[] = [];
+  await page.route('**/rest/v1/rpc/life_calendar_month**',async route=>{
+    expect(route.request().postDataJSON()).toEqual({p_month:today.slice(0,7)+'-01'});
+    await route.fulfill({json:[{day:today,total:1,kinds:['todo']}]});
+  });
+  await page.route('**/rest/v1/rpc/life_calendar_day**',async route=>{
+    expect(route.request().postDataJSON()).toEqual({p_day:today,p_after:null,p_limit:21});
+    await route.fulfill({json:[{id:item.id,kind:'todo',title:item.content,detail:null,completed_at:item.completed_at}]});
+  });
   await page.route('**/rest/v1/personal_items**',async route=>{
     if(route.request().method()!=='GET')directWrites++;
     await route.fulfill({json:[item]});
@@ -216,4 +230,56 @@ test('日历从待办 RPC 完成重复项目，不直接修改个人记录',asyn
   await expect.poll(()=>calls).toEqual([{p_item_id:recordId,p_done:true}]);
   await expect(checkbox).toHaveAttribute('aria-checked','true');
   expect(directWrites).toBe(0);
+});
+
+test('生活日历只加载选中日，按同日游标继续，切月清空详情', async ({page})=>{
+  const today = new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+  const first = today.slice(0,7)+'-01';
+  const other = today === first ? today.slice(0,7)+'-02' : first;
+  const next = new Date(Date.parse(first+'T00:00:00Z')+32*86400000).toISOString().slice(0,7)+'-01';
+  const entries = Array.from({length:22},(_,i)=>({
+    id:'40000000-0000-4000-8000-'+String(i+1).padStart(12,'0'),
+    kind:i===0?'memo-review':'memo',title:'当天记录 '+(i+1),
+    detail:i===0?'来信建议':null,completed_at:null,
+  }));
+  const months:string[] = [];
+  const requests:unknown[] = [];
+  const direct:string[] = [];
+  await page.route(/\/rest\/v1\/(personal_items|private_notes|personal_reviews)\?/,async route=>{
+    direct.push(new URL(route.request().url()).pathname);
+    await route.fulfill({json:[]});
+  });
+  await page.route('**/rest/v1/rpc/life_calendar_month**',async route=>{
+    const {p_month} = route.request().postDataJSON();
+    months.push(p_month);
+    await route.fulfill({json:p_month===first?[{day:today,total:22,kinds:['memo-review','memo']}]:[]});
+  });
+  await page.route('**/rest/v1/rpc/life_calendar_day**',async route=>{
+    const params = route.request().postDataJSON();
+    requests.push(params);
+    await route.fulfill({json:params.p_day!==today?[]:params.p_after?entries.slice(20):entries.slice(0,21)});
+  });
+  await page.goto('/settings/calendar');
+  const button = page.getByRole('button',{name:today+'，22 项记录'});
+  await button.waitFor();
+  await expect(button.locator('.calendar-dots i')).toHaveCount(2);
+  await expect(page.locator('.calendar-event')).toHaveCount(20);
+  await expect(page.getByRole('link',{name:'打开这封回顾'})).toHaveAttribute(
+    'href','/settings/reviews/memo?review='+entries[0].id,
+  );
+  await page.getByRole('button',{name:'加载更多记录'}).click();
+  await expect(page.locator('.calendar-event')).toHaveCount(22);
+  await page.getByRole('button',{name:other,exact:true}).click();
+  await expect(page.locator('.calendar-empty')).toBeVisible();
+  await page.getByRole('button',{name:'下个月'}).click();
+  await expect(page.getByRole('button',{name:next,exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('.calendar-empty')).toBeVisible();
+  expect(direct).toEqual([]);
+  expect(months).toEqual([first,next]);
+  expect(requests).toEqual([
+    {p_day:today,p_after:null,p_limit:21},
+    {p_day:today,p_after:{id:entries[19].id,kind:'memo'},p_limit:21},
+    {p_day:other,p_after:null,p_limit:21},
+    {p_day:next,p_after:null,p_limit:21},
+  ]);
 });

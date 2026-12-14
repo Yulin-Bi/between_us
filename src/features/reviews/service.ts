@@ -2,7 +2,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
-import { dayKey, monthShift } from "./dates";
+import { forOwner } from "../../lib/session-boundary";
 import type { InsightScope } from "../insights/service";
 export const reviewSchema = z.object({
   id: z.uuid(),
@@ -39,128 +39,80 @@ export function useReviews(scope: InsightScope) {
     staleTime: 5 * 60_000,
   });
 }
-const memoSchema = z.object({
-  id: z.string(),
-  kind: z.enum(["memo", "todo"]),
-  content: z.string(),
-  due_at: z.string().nullable(),
-  completed_at: z.string().nullable(),
-  created_at: z.string(),
-});
-const noteSchema = z.object({
-  id: z.string(),
-  content: z.string(),
-  created_at: z.string(),
-});
-export type CalendarEvent = {
-  id: string;
-  rawId?: string;
-  day: string;
-  kind: "memo" | "todo" | "emotion" | "memo-review" | "emotion-review";
-  title: string;
-  detail?: string;
-  done?: boolean;
-  completed_at?: string | null;
-  href?: string;
-};
+
+const calendarKind = z.enum(["memo", "todo", "emotion", "memo-review", "emotion-review"]);
+const markers = z.array(z.object({
+  day: z.iso.date(),
+  total: z.number().int().positive(),
+  kinds: z.array(calendarKind),
+})).max(31);
 
 export function useLifeCalendar(month: string) {
   const { user } = useApp();
   return useQuery({
-    queryKey: ["life-calendar", user, month],
-    queryFn: async () => {
-      const first = month + "-01",
-        next = monthShift(month, 1) + "-01";
-      const start = new Date(first + "T00:00:00+08:00").toISOString(),
-        end = new Date(next + "T00:00:00+08:00").toISOString();
+    queryKey: ["life-calendar", user, "month", month],
+    enabled: !!user,
+    // A return visit must recheck membership and review permission.
+    gcTime: 0,
+    staleTime: 0,
+    queryFn: async ({ signal }) => {
       const db = requireClient();
-      // Month queries paginate; calendar markers never silently drop after PostgREST's row limit.
-      const collect = async <T>(
-        fetchPage: (offset: number) => PromiseLike<{
-          data: unknown;
-          error: unknown;
-        }>,
-        schema: z.ZodType<T>,
-      ) => {
-        const all: T[] = [];
-        for (let offset = 0; ; offset += 500) {
-          const { data, error } = await fetchPage(offset);
-          if (error) throw Error("日历读取失败，请重试。");
-          const page = z.array(schema).parse(data);
-          all.push(...page);
-          if (page.length < 500) return all;
-        }
-      };
-      const [memos, notes, reviews] = await Promise.all([
-        collect(
-          (offset) =>
-            db
-              .from("personal_items")
-              .select("id,kind,content,due_at,completed_at,created_at")
-              .eq("owner_id", user!)
-              .or(
-                `and(due_at.gte.${first},due_at.lt.${next}),and(due_at.is.null,created_at.gte.${start},created_at.lt.${end})`,
-              )
-              .order("id")
-              .range(offset, offset + 499),
-          memoSchema,
-        ),
-        collect(
-          (offset) =>
-            db
-              .from("private_notes")
-              .select("id,content,created_at")
-              .eq("owner_id", user!)
-              .gte("created_at", start)
-              .lt("created_at", end)
-              .order("id")
-              .range(offset, offset + 499),
-          noteSchema,
-        ),
-        collect(
-          (offset) =>
-            db
-              .from("personal_reviews")
-              .select(
-                "id,scope,title,summary,advice,source_count,period_start,period_end,created_at",
-              )
-              .eq("owner_id", user!)
-              .gte("created_at", start)
-              .lt("created_at", end)
-              .order("id")
-              .range(offset, offset + 499),
-          reviewSchema,
-        ),
-      ]);
-      const events: CalendarEvent[] = [
-        ...memos.map((m) => ({
-          id: "item-" + m.id,
-          rawId: m.id,
-          day: m.due_at ?? dayKey(m.created_at),
-          kind: m.kind,
-          title: m.content,
-          done: !!m.completed_at,
-          completed_at: m.completed_at,
-        })),
-        ...notes.map((n) => ({
-          id: "note-" + n.id,
-          day: dayKey(n.created_at),
-          kind: "emotion" as const,
-          title: n.content,
-        })),
-        ...reviews.map((r) => ({
-          id: r.id,
-          day: dayKey(r.created_at),
-          kind: (r.scope + "-review") as "memo-review" | "emotion-review",
-          title: r.title,
-          detail: r.advice,
-          href: "/settings/reviews/" + r.scope + "?review=" + r.id,
-        })),
-      ];
-      return events
-        .filter((e) => e.day.startsWith(month))
-        .sort((a, b) => a.id.localeCompare(b.id));
+      const { data, error } = await forOwner(
+        db,
+        user,
+        db.rpc("life_calendar_month", { p_month: month + "-01" }).abortSignal(signal),
+      );
+      const result = markers.safeParse(data);
+      if (error || !result.success || result.data.some(({ day }) => !day.startsWith(month + "-")))
+        throw Error("日历读取失败，请重试。");
+      return Object.fromEntries(result.data.map((marker) => [marker.day, marker]));
     },
-    staleTime: 5 * 60_000,
+  });
+}
+
+const calendarEvent = z.object({
+  id: z.uuid(),
+  kind: calendarKind,
+  title: z.string(),
+  detail: z.string().nullable(),
+  completed_at: z.string().nullable(),
+});
+export type CalendarEvent = z.infer<typeof calendarEvent>;
+type DayCursor = Pick<CalendarEvent, "id" | "kind"> | null;
+export type CalendarPage = { items: CalendarEvent[]; next: DayCursor };
+const dayPageSize = 20;
+const dayRows = z.array(calendarEvent).max(dayPageSize + 1);
+
+export function useLifeCalendarDay(day: string) {
+  const { user } = useApp();
+  return useInfiniteQuery({
+    queryKey: ["life-calendar", user, "day", day],
+    enabled: !!user,
+    gcTime: 0,
+    staleTime: 0,
+    initialPageParam: null as DayCursor,
+    queryFn: async ({ pageParam, signal }): Promise<CalendarPage> => {
+      const db = requireClient();
+      const { data, error } = await forOwner(
+        db,
+        user,
+        db.rpc("life_calendar_day", {
+          p_day: day,
+          p_after: pageParam,
+          p_limit: dayPageSize + 1,
+        }).abortSignal(signal),
+      );
+      const result = dayRows.safeParse(data);
+      if (error || !result.success) throw Error("当天记录读取失败，请重试。");
+      const items = result.data.slice(0, dayPageSize);
+      const last = items[items.length - 1];
+      return {
+        items,
+        next: result.data.length > dayPageSize
+          ? { kind: last.kind, id: last.id }
+          : null,
+      };
+    },
+    getNextPageParam: (page) => page.next,
   });
 }

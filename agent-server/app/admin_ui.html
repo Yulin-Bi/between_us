@@ -817,7 +817,7 @@
       business: "业务趋势", users: "用户", spaces: "空间", vectors: "记忆与向量",
     };
     const PROBES = { supabase_auth: "Supabase Auth", postgrest: "PostgREST", pgvector: "pgvector" };
-    const QUEUES = { reviews: "回顾", adviceSources: "建议来源", memoryEvents: "记忆事件" };
+    const QUEUES = { reviews: "回顾", adviceSources: "建议来源", memoryEvents: "记忆事件", vectors: "到期向量变更" };
     const TASKS = { memory: "记忆与向量", recap: "周期回顾", advice: "关系建议", mango_care: "Mango 关怀" };
     const STALE_BACKUP_HOURS = 30;
 
@@ -1048,7 +1048,7 @@
         }
         const balance = data.providers?.llm?.balance;
         if (balance?.status === "exhausted") put("err", "DeepSeek 余额不足", "请检查当前账户额度。", "system", "model-detail");
-        if (db.queues?.portraitChanges === null || db.queues?.adviceJobs === null) {
+        if (db.queues?.portraitChanges === null || db.queues?.adviceJobs === null || (db.queues?.waiting && !db.queues.waiting.vectors)) {
           put("warn", "部分队列统计不可用", "当前数据库连接无法完整读取任务。", "jobs", "queue-detail");
         }
         const scheduler = data.scheduler;
@@ -1183,7 +1183,10 @@
       const balanceText = balance?.status === "available" ? available || "有额度，暂无金额明细"
         : ({ exhausted: "余额不足", error: "余额查询失败", unconfigured: "未配置余额查询" })[balance?.status] || "待确认";
       const modelCalls = data.modelCalls || {};
+      const timingLabel = row => row?.samples ? `${count(row.p95Ms)} ms（${count(row.samples)} 次）` : "暂无样本";
       $("provider-kv").innerHTML = kvHtml([
+        ["远程认证 P95 · 近 1 小时", timingLabel(data.requestTimings?.auth)],
+        ["AI 排队 P95 · 近 1 小时", timingLabel(data.requestTimings?.aiQueue)],
         ["对话模型", esc(model.model || "待确认")],
         ["前台 AI · 使用 / 上限", ai ? `${count(ai.active)} / ${count(ai.limit)}` : "—"],
         ["排队 · 等待 / 上限", ai ? `${count(ai.waiting)} / ${count(ai.queue_limit)}` : "—"],

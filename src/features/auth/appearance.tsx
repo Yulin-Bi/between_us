@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore } from "react";
-import { Icon } from "../../components/ui/icons";
+import { MoonStars, Sun } from "@phosphor-icons/react";
 import { syncNativeStatusBar } from "../../lib/native-ux";
 type Theme = "light" | "dark";
 /** 与 tokens.css 的 --bg 对齐：浏览器界面与 Android/iOS 原生状态栏跟随页面主题。 */
@@ -29,13 +29,14 @@ function applyTheme(theme: Theme) {
 }
 export function ThemeSetting() {
   const dark = useDarkAppearance();
+  const ThemeIcon = dark ? MoonStars : Sun;
   const [error, setError] = useState("");
   return (
     <>
       <div className="theme-setting">
         <label className="theme-setting-row prototype-feature">
           <span className="feature-figure" aria-hidden="true">
-            <Icon name={dark ? "moon" : "sun"} size={20} />
+            <ThemeIcon aria-hidden="true" size={20} />
           </span>
           <span>
             <strong>夜间模式</strong>

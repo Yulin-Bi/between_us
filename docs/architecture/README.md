@@ -1,6 +1,6 @@
 # 知间 · 系统架构
 
-2026-12-14 核对，数据库迁移到 127。本文描述正式 Web、Android 客户端与香港后端。部署和恢复步骤见[运维手册](../operations/DEPLOYMENT_AND_OPS.md)。
+2026-12-15 核对，数据库迁移到 129。本文描述正式 Web、Android 客户端与香港后端。部署和恢复步骤见[运维手册](../operations/DEPLOYMENT_AND_OPS.md)。
 
 ## 总体拓扑
 
@@ -71,6 +71,8 @@ between_project_tokyo/
 
 后端基于 `FastAPI` 和 `openjiuwen==0.1.22`。完整路径和请求模型见[路由定义](../../agent-server/app/main.py)。
 
+[认证桥接](../../agent-server/app/auth.py)仅合并同进程、相同凭据的并发普通校验，已验证身份按摘要缓存，最多 128 项，最长 60 秒且受凭据过期时间限制。敏感操作逐次远程验证。单个等待者退出不会中断其他调用，最后一个等待者退出会取消未完成的请求。
+
 私人助手、协商生成与建议反馈共用[前台 AI 队列](../../agent-server/app/foreground_ai.py)。认证后先取得名额，再认领数据库任务。流式请求占用名额至发送结束或清理完成。排队超时或队列满时返回 `503 AI_BUSY` 和 `Retry-After`。新聊天收到此明确拒绝时保留输入，旧请求和结果不明的网关错误仍走状态恢复。后台任务、向量同步及其他进程单独计算。
 
 | 路由前缀 | 职责 | 底层能力 |
@@ -93,7 +95,7 @@ between_project_tokyo/
 
 ## 数据库结构与迁移
 
-截至迁移 127，正式库的 `public` 有 33 张业务实体表，`private` 有 39 张，合计 72 张。统计不含视图、认证表、框架独立 schema。此时[迁移目录](../../supabase/migrations)有 122 个 SQL 文件，127 是最新编号。升级时按目标环境的已应用记录和文件名排序核对，不能按文件数量推算版本。
+截至迁移 129，正式库的 `public` 有 33 张业务实体表，`private` 有 39 张，合计 72 张。统计不含视图、认证表、框架独立 schema。此时[迁移目录](../../supabase/migrations)有 125 个 SQL 文件，129 是最新编号。升级时按目标环境的已应用记录和文件名排序核对，不能按文件数量推算版本。
 
 | 迁移 | 现行行为与验证重点 |
 | --- | --- |
@@ -106,6 +108,9 @@ between_project_tokyo/
 | [125](../../supabase/migrations/202612140125_update_drift_bottle_moods.sql) | 漂流瓶统一为 15 种心情，迁移历史标签并同步关怀判断。 |
 | [126](../../supabase/migrations/202612140126_space_preview_plans.sql) | 连接内复用空间预览、列表与议程版本的查询计划。各次请求仍按当前用户和数据库快照读取。 |
 | [127](../../supabase/migrations/202612140127_source_revision_lookups.sql) | 版本触发器按与索引一致的类型和排序规则查询来源表名，让联合主键两列都能参与定位。保留原有互斥、所有者和已退役编号检查。 |
+| [12 月 15 日头像](../../supabase/migrations/202612150126_past_limited_avatars.sql) | 个人资料记录已解锁的限定头像，显示名最多 24 个字符。与前一天的 126 文件不同，已发放的授权无需重跑。 |
+| [128](../../supabase/migrations/202612150128_space_card_reads.sql) | `space_directory` 合并空间与徽标，`space_member_profiles` 合并成员和资料。心意卡 `wish_card_page` 首屏在同一快照返回列表和待回应数，按时间及 ID 继续翻页。保留旧客户端接口。 |
+| [129](../../supabase/migrations/202612150129_calendar_reads.sql) | 生活日历按北京时间汇总月标记，选中日每页展示 20 条。备忘、情绪、心意卡与建议使用 `calendar_active_days`。生活日历优先采用待办截止日，备忘筛选同时标记创建日和截止日。 |
 
 ## 后台任务与大模型调用
 

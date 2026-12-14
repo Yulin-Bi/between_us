@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./ui/icons";
+import { fullAvatar } from "./avatar-image";
 
 export interface AvatarPreviewTarget {
   src: string;
@@ -48,7 +49,7 @@ export function AvatarLightbox({
           <Icon name="close" size={18} />
         </button>
         <div className="d1-avatar-lightbox-circle">
-          <img src={target.src} alt={target.label ?? "头像大图"} />
+          <img src={fullAvatar(target.src)} alt={target.label ?? "头像大图"} />
         </div>
         {target.label && (
           <strong className="d1-avatar-lightbox-name">{target.label}</strong>

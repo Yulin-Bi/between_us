@@ -103,7 +103,12 @@ function ReviseSuggestion({
 export function Cards() {
   const confirm = useConfirm();
   const { id = "" } = useParams();
-  const { spaces } = useSpaces();
+  const {
+    spaces,
+    loading: spacesLoading,
+    error: spaceError,
+    refresh: refreshSpaces,
+  } = useSpaces();
   const space = spaces.find((item) => item.id === id);
   const isCompanion = !!space?.is_companion;
   const backLabel = space?.name ?? "回到空间";
@@ -125,8 +130,6 @@ export function Cards() {
   const {
     cards,
     waitingCount,
-    waitingError,
-    retryWaitingCount,
     user,
     action,
     loading,
@@ -305,8 +308,8 @@ export function Cards() {
                 month={calMonth}
                 selected={selectedDate}
                 today={today}
-                loading={cardActiveDays.isLoading}
-                activeDays={cardActiveDays.data}
+                loading={cardActiveDays.isFetching}
+                activeDays={cardActiveDays.isFetching || cardActiveDays.error ? undefined : cardActiveDays.data}
                 onMonthChange={setCalMonth}
                 onSelect={(day) => {
                   setSelectedDate(day);
@@ -327,6 +330,17 @@ export function Cards() {
         )
       : null;
 
+  if (!space) {
+    if (spacesLoading) return <Loading label="正在加载空间" />;
+    return (
+      <div className="empty" role="alert">
+        空间不存在或暂时无法访问。<Link to="/spaces">回到关系空间</Link>
+        {spaceError && (
+          <Button onClick={() => void refreshSpaces()}>重试</Button>
+        )}
+      </div>
+    );
+  }
   return (
     <PullToRefresh onRefresh={refresh}>
       <div className="cards-page">
@@ -343,18 +357,6 @@ export function Cards() {
           <p className="inbox-pulse">
             <Icon name="cards" size={17} />
             {waiting} 张邀请等你回应
-          </p>
-        )}
-        {waitingError && (
-          <p role="alert">
-            {waitingError.message}
-            <button
-              type="button"
-              className="text-action"
-              onClick={() => void retryWaitingCount()}
-            >
-              重试
-            </button>
           </p>
         )}
 
