@@ -1,20 +1,12 @@
-"""Unified Cross-Source Memory Consolidation powered by openJiuwen Model + MemUpdateChecker.
+"""Extract authorized candidates and resolve semantic conflicts with MemUpdateChecker.
 
-Upgrades the legacy `supabase/functions/memory-worker/` limitations:
-1. Consolidates across ALL authorized sources in one pass:
-   - `personal_items` (memos/todos)
-   - `private_notes` (emotions)
-   - `agent_messages` (personal assistant chat turns — previously excluded!)
-2. Uses `openjiuwen.core.memory.manage.update.mem_update_checker.MemUpdateChecker` to perform
-   semantic REDUNDANT / CONFLICTING checks against BOTH confirmed AND candidate memories
-   (fixing the legacy exact-string-equality deduplication flaw).
-3. Validates each extracted candidate individually (never discards an entire batch over 1 bad item).
+The worker submits candidates to the ledger with their source revisions.
+Only the confirmed ledger feeds the semantic vector store.
 """
 
 from __future__ import annotations
 
 import json
-import uuid
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -25,7 +17,6 @@ from openjiuwen.core.memory.manage.update.mem_update_checker import MemUpdateChe
 
 from app.config import Settings
 from app.llm import build_llm
-from app.memory.dual_domain import DualDomainMemoryService
 
 _EXTRACTOR_SYSTEM_PROMPT = """你是「知间（between us）」的个人长期记忆提炼器。
 请综合阅读用户本周期**新增**的「备忘/待办」「情绪记录」「私人助手对话」三类来源，提炼出最多 3 条值得长期记住的、稳定且具体的个人画像/习惯/偏好/重要经历。
@@ -92,7 +83,6 @@ class ConsolidationResult:
     accepted_candidates: list[dict[str, Any]] = field(default_factory=list)
     conflict_actions: list[dict[str, Any]] = field(default_factory=list)
     checker_ran: bool = False
-    ltm_ingested: bool = False
     meta: dict[str, Any] = field(default_factory=dict)
 
 
@@ -102,25 +92,21 @@ class MemoryConsolidationService:
     def __init__(
         self,
         settings: Settings,
-        memory_service: DualDomainMemoryService,
         *,
         llm_override: Any = None,
         checker_override: Any = None,
     ) -> None:
         self._settings = settings
-        self._memory = memory_service
         self._llm_override = llm_override
         self._checker = checker_override or MemUpdateChecker()
 
     async def consolidate(
         self,
         *,
-        user_id: str,
         memos: list[dict[str, Any]] | None = None,
         emotions: list[dict[str, Any]] | None = None,
         chat_messages: list[dict[str, Any]] | None = None,
         existing_memories: list[dict[str, Any]] | None = None,
-        ingest_to_ltm: bool = False,
     ) -> ConsolidationResult:
         sources = {
             "memos": (memos or [])[:20],
@@ -161,16 +147,23 @@ class MemoryConsolidationService:
         # Validate each candidate individually so one malformed entry never drops the whole batch
         valid_candidates: list[dict[str, Any]] = []
         seen_texts: list[str] = list(existing_map.values())
-        for idx, raw in enumerate(parsed.get("candidates") or []):
+        raw_candidates = parsed.get("candidates") if isinstance(parsed, dict) else None
+        if not isinstance(raw_candidates, list):
+            raise ValueError("Malformed memory extraction result")
+        parsed_count = 0
+        for idx, raw in enumerate(raw_candidates):
             try:
                 item = ExtractedCandidate.model_validate(raw).model_dump()
             except Exception:
                 continue
+            parsed_count += 1
             if _is_near_duplicate(item["content"], seen_texts):
                 continue
             item["temp_id"] = f"new_{idx + 1}"
             valid_candidates.append(item)
             seen_texts.append(item["content"])
+        if raw_candidates and not parsed_count:
+            raise ValueError("No valid memory candidates in nonempty response")
 
         # Run openJiuwen MemUpdateChecker against BOTH confirmed & pending existing memories.
         # IMPORTANT: MemUpdateChecker.check() returns a WHITELIST of actions:
@@ -206,7 +199,6 @@ class MemoryConsolidationService:
 
         if checker_ran:
             # Whitelist semantics: keep ONLY temp_ids explicitly approved with ADD
-            # (or UPDATE for custom test checkers that don't emit ADD for new_ids).
             add_new_ids = {
                 str(act.get("memory_id") or "")
                 for act in conflict_actions
@@ -217,22 +209,11 @@ class MemoryConsolidationService:
         else:
             accepted_candidates = list(valid_candidates)
 
-        ltm_ingested = False
-        if ingest_to_ltm and accepted_candidates and self._memory.ltm_ready:
-            combined = "\n".join(c["content"] for c in accepted_candidates)
-            ingest_res = await self._memory.ingest_personal_turn(
-                user_id=user_id,
-                session_id=f"consolidate_{uuid.uuid4().hex[:8]}",
-                text=combined,
-            )
-            ltm_ingested = bool(ingest_res.get("ingested"))
-
         return ConsolidationResult(
             candidates=valid_candidates,
             accepted_candidates=accepted_candidates,
             conflict_actions=conflict_actions,
             checker_ran=checker_ran,
-            ltm_ingested=ltm_ingested,
             meta={
                 "engine": "openjiuwen.Model+MemUpdateChecker",
                 "source_counts": {k: len(v) for k, v in sources.items()},

@@ -8,3 +8,5 @@ __pycache__/
 tests/
 data/
 .git/
+data-dev/
+.deploy.lock

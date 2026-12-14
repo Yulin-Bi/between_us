@@ -192,6 +192,10 @@ it("answers save with analysis off; one global opt-in maps confirmed entries wit
 });
 it("A/B and service role cannot read each other's private answers or bypass the management RPC", async () => {
   const saved = await save({ tone: "synthetic private preference" });
+  const startup = await value("select public.personal_memory_state() v");
+  expect(startup).toMatchObject({ entries: [], analysis_enabled: true });
+  expect(startup).not.toHaveProperty("memories");
+  expect(await value("select public.personal_memory_state(true,false)->'entries' v")).toEqual(saved.entries);
   const b = await user();
   expect((await state()).entries).toEqual([]);
   await expect(

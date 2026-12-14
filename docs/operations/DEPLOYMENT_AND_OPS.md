@@ -20,7 +20,7 @@
 ```text
 /home/ubuntu/zhijian/
 ├── web/                  # Caddy 固定挂载点，包含 .current、.releases/、.immutable/
-├── agent-server/         # openJiuwen 后端源码、Dockerfile、docker-compose.yml、Caddyfile、.env
+├── agent-server/         # openJiuwen 后端源码、Dockerfile、docker-compose.prod.yml、Caddyfile、.env
 └── supabase-selfhost/    # 精简 5 容器自建 Supabase、.env、volumes/、scripts/backup-db.sh、backups/
 ```
 
@@ -86,7 +86,7 @@
 ## 5. 数据库自动备份
 
 - 备份脚本：[infra/supabase-selfhost/scripts/backup-db.sh](../../infra/supabase-selfhost/scripts/backup-db.sh)
-- 定时任务：服务器 `crontab` 每日 **北京时间 03:30** 自动执行逻辑备份（PostgreSQL custom archive，先经 `pg_restore --file=/dev/null` 校验通过后再落盘），本地仅保留 **最新 1 份已校验归档**，自动清理历史旧备份避免磁盘无限增长。
+- 定时任务：服务器 `crontab` 每日 **北京时间 19:30** 自动执行逻辑备份（PostgreSQL custom archive，先经 `pg_restore --file=/dev/null` 校验通过后再落盘），本地默认保留 **最新 7 份已校验归档**。`BACKUP_KEEP` 可调整保留数，最低 2。手动备份也计入份数。上传或校验失败时保留既有文件，旧格式备份另行归档。
 - 手动立即备份：
 
 ```bash
@@ -101,7 +101,7 @@ ssh zhijian-hk "bash ~/zhijian/supabase-selfhost/scripts/backup-db.sh"
 bash infra/supabase-selfhost/scripts/restore-drill.sh /secure/zhijian-pg-example.dump
 ```
 
-为演练设置 `RESTORE_REPORT_DIR` 时，脚本校验成功后会在该目录生成 `restore-drill.latest`。将这份记录放进 Agent 的 `/backups` 挂载目录，看板会分别显示最近本地归档和通过演练的归档。记录只包含时间和归档文件名。
+为演练设置 `RESTORE_REPORT_DIR` 时，脚本校验成功后会在该目录生成 `restore-drill.latest`。将这份记录放进 Agent 的 `/backups` 挂载目录，看板会分别显示最近本地归档和通过演练的归档。记录只包含时间和归档文件名。恢复脚本按 101 及以后版本核对列权限和后台读权限，空白镜像中为 Realtime 补齐不可登录的对象所有者，使用合成身份验证行级隔离和向量运算。备份脚本失败或演练回执超过 30 天会写本机系统日志 `zhijian-backup`，管理台将超过 30 小时的本机归档标为过期。
 
 ---
 
@@ -154,7 +154,9 @@ ssh zhijian-hk 'python3 ~/zhijian/publish-web.py rollback legacy'
 ```powershell
 scp -r agent-server/app zhijian-hk:~/zhijian/agent-server/
 scp agent-server/Dockerfile agent-server/pyproject.toml agent-server/uv.lock agent-server/docker-compose.prod.yml zhijian-hk:~/zhijian/agent-server/
-ssh zhijian-hk "cd ~/zhijian/agent-server && docker compose -f docker-compose.prod.yml up -d --build agent-server"
+scp agent-server/scripts/deploy-verified.sh zhijian-hk:~/zhijian/agent-server/scripts/
+# 在服务器的 agent-server 目录中，指定隔离测试通过的镜像 ID
+bash scripts/deploy-verified.sh "$VERIFIED_IMAGE_ID"
 ```
 
 发版记录使用同一 Git 提交号关联 Web 发布编号、Agent 实际运行的镜像 ID 和数据库已执行的迁移版本。可用 `ssh zhijian-hk "docker inspect --format '{{.Image}}' zhijian-agent-server"` 查看运行镜像。数据库变更记录本次已应用的 [迁移文件](../../supabase/migrations)。
@@ -179,7 +181,7 @@ ssh zhijian-hk "cd ~/zhijian/agent-server && docker compose -f docker-compose.pr
 - **排障注意**：
   - 若 `agent-server` 启动瞬间因 PostgreSQL 短暂抖动导致 `DualDomainMemoryService.initialize()` 失败，`/ready` 的 `pgvector` 会保持 `unavailable`（容器标记 `unhealthy`）而非静默放行，确认数据库恢复后执行 `docker compose -f docker-compose.prod.yml restart agent-server` 即可恢复。
   - 后端 Supabase HTTP 桥接层采用 **fail-closed 重试策略**：仅对 `GET/HEAD` 与显式只读白名单 RPC 允许发送后重试；对带副作用的写 RPC，仅在建立连接前失败（`ConnectError`/`ConnectTimeout`/`PoolTimeout`）时重试，发送后若遇超时或 `502/503/504` 不重放，直接返回 `502 UPSTREAM_WRITE_UNCERTAIN` 避免重复写入。
-  - 若涉及数据库 RPC 签名变更，务必先预构建新镜像（`docker compose -f docker-compose.prod.yml build agent-server`），再在同一窗口停旧容器、以 `supabase_admin` 执行 SQL 迁移并 `NOTIFY pgrst, 'reload schema'`，最后立即拉起新容器（`up -d --no-build`）。
+  - 若涉及数据库 RPC 签名变更，务必先预构建独立标签的新镜像并在隔离库验证。为数据库建立回退点，在兼容窗口以 `supabase_admin` 执行 SQL 迁移并 `NOTIFY pgrst, 'reload schema'`，随即运行 `bash scripts/deploy-verified.sh "$VERIFIED_IMAGE_ID"`。脚本固定生产配置、项目名和网络，校验端口与 `/ready`，失败时恢复上一镜像。数据库恢复需要独立判断，避免覆盖新写入。
 
 ```powershell
 # 前端与 CDN 命中检查

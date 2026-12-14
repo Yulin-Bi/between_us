@@ -1,11 +1,13 @@
 import {
   createContext,
+  Fragment,
   useContext,
   useEffect,
   useState,
   type ReactNode,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { setSessionOwner } from "../lib/session-boundary";
 import { supabase } from "../lib/client";
 type Context = {
   user: string | null;
@@ -23,24 +25,13 @@ export function Provider({ children }: { children: ReactNode }) {
       return;
     }
     let alive = true;
-    void supabase.auth
-      .getSession()
-      .then(({ data }) => {
-        if (alive) {
-          setUser(data.session?.user.id ?? null);
-          setLoading(false);
-        }
-      })
-      .catch(() => {
-        if (alive) {
-          setUser(null);
-          setLoading(false);
-        }
-      });
+    // INITIAL_SESSION and subsequent events come from one ordered source.
     const { data: listener } = supabase.auth.onAuthStateChange(
       (_event, session) => {
-        if (_event === "SIGNED_OUT") queryClient.clear();
-        setUser(session?.user.id ?? null);
+        if (!alive) return;
+        const owner = session?.user.id ?? null;
+        if (setSessionOwner(owner) || _event === "SIGNED_OUT") queryClient.clear();
+        setUser(owner);
         setLoading(false);
       },
     );
@@ -59,12 +50,13 @@ export function Provider({ children }: { children: ReactNode }) {
             const { error } = await supabase.auth.signOut();
             if (error) throw error;
           }
+          setSessionOwner(null);
           queryClient.clear();
           setUser(null);
         },
       }}
     >
-      {children}
+      <Fragment key={user ?? "anonymous"}>{children}</Fragment>
     </AppContext.Provider>
   );
 }

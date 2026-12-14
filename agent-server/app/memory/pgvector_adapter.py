@@ -110,6 +110,21 @@ class InMemoryBaseVectorStore(BaseVectorStore):
             doc["id"] = doc_id
             bucket[doc_id] = doc
 
+    async def rank_ledger(
+        self, collection: str, qvec: list[float], candidates: list[dict[str, Any]]
+    ) -> list[tuple[str, str, float]]:
+        rows = []
+        bucket = self._docs.get(collection, {})
+        for item in candidates:
+            doc = bucket.get(item["doc_id"])
+            if not doc or doc.get("scope_id") != item["scope_id"]:
+                continue
+            version = (doc.get("metadata") or {}).get("ledger_version")
+            if version is not None and item["version"] not in (None, version):
+                continue
+            rows.append((item["doc_id"], doc.get("content", ""), _cosine_similarity(qvec, _extract_vector(doc))))
+        return rows
+
     async def search(
         self,
         collection_name: str,
@@ -161,6 +176,7 @@ class InMemoryBaseVectorStore(BaseVectorStore):
         *,
         prefix: str = "",
         doc_ids: Optional[List[str]] = None,
+        versions: dict[str, int | None] | None = None,
     ) -> Dict[str, str]:
         bucket = self._docs.get(collection_name, {})
         allowed_ids = set(doc_ids) if doc_ids is not None else None
@@ -171,6 +187,9 @@ class InMemoryBaseVectorStore(BaseVectorStore):
             if prefix and not doc_id.startswith(prefix):
                 continue
             meta = doc.get("metadata") if isinstance(doc.get("metadata"), dict) else {}
+            if versions and versions.get(doc_id) not in (None, meta.get("ledger_version")):
+                result[doc_id] = ""
+                continue
             fp = meta.get("content_hash")
             if isinstance(fp, str) and fp:
                 result[doc_id] = fp
@@ -311,6 +330,27 @@ class PGVectorBaseVectorStore(BaseVectorStore):
               updated_at = now()
         """
     )
+
+    async def rank_ledger(
+        self, collection: str, qvec: list[float], candidates: list[dict[str, Any]]
+    ) -> list[tuple[str, str, float]]:
+        """Exact ranking of the small authorized set. Never ANN-filter after LIMIT."""
+        if not candidates:
+            return []
+        async with self._engine.connect() as conn:
+            rows = await conn.execute(text("""
+                select v.doc_id, v.content,
+                       v.embedding <=> cast(:qvec as extensions.vector) as distance
+                from jsonb_to_recordset(cast(:ids as jsonb))
+                    as a(doc_id text, scope_id text, version bigint)
+                join private.openjiuwen_memory_vectors v
+                  on v.collection_name = :col and v.doc_id = a.doc_id
+                 and v.scope_id = a.scope_id
+                where a.version is null or v.metadata->>'ledger_version' is null
+                   or v.metadata->>'ledger_version' = a.version::text
+            """), {"ids": json.dumps(candidates), "col": collection, "qvec": self._vector_literal(qvec)})
+            return [(doc_id, content, float(convert_cosine_distance(distance)))
+                    for doc_id, content, distance in rows if distance is not None]
 
     async def reconcile_ledger_docs(
         self,
@@ -494,54 +534,30 @@ class PGVectorBaseVectorStore(BaseVectorStore):
         *,
         prefix: str = "",
         doc_ids: Optional[List[str]] = None,
+        versions: dict[str, int | None] | None = None,
     ) -> Dict[str, str]:
-        if doc_ids is not None and len(doc_ids) == 0:
+        if doc_ids == []:
             return {}
+        sql = (
+            "select doc_id, metadata->>'ledger_version', metadata->>'content_hash' "
+            "from private.openjiuwen_memory_vectors where collection_name = :col"
+        )
+        params: dict[str, Any] = {"col": collection_name}
+        if doc_ids is not None:
+            sql += " and doc_id = any(:doc_ids)"
+            params["doc_ids"] = doc_ids
+        elif prefix:
+            sql += " and doc_id like :pfx"
+            params["pfx"] = f"{prefix}%"
         async with self._engine.connect() as conn:
-            if doc_ids is not None:
-                rows = (
-                    await conn.execute(
-                        text(
-                            "select doc_id, scope_id, user_id, content, metadata->>'content_hash' "
-                            "from private.openjiuwen_memory_vectors "
-                            "where collection_name = :col and doc_id = any(:doc_ids)"
-                        ),
-                        {"col": collection_name, "doc_ids": list(doc_ids)},
-                    )
-                ).fetchall()
-            elif prefix:
-                rows = (
-                    await conn.execute(
-                        text(
-                            "select doc_id, scope_id, user_id, content, metadata->>'content_hash' "
-                            "from private.openjiuwen_memory_vectors "
-                            "where collection_name = :col and doc_id like :pfx"
-                        ),
-                        {"col": collection_name, "pfx": f"{prefix}%"},
-                    )
-                ).fetchall()
-            else:
-                rows = (
-                    await conn.execute(
-                        text(
-                            "select doc_id, scope_id, user_id, content, metadata->>'content_hash' "
-                            "from private.openjiuwen_memory_vectors "
-                            "where collection_name = :col"
-                        ),
-                        {"col": collection_name},
-                    )
-                ).fetchall()
+            rows = await conn.execute(text(sql), params)
             result: dict[str, str] = {}
-            for doc_id, scope_id, user_id, content, stored_hash in rows:
-                doc_key = str(doc_id)
-                if isinstance(stored_hash, str) and stored_hash:
-                    result[doc_key] = stored_hash
-                else:
-                    result[doc_key] = compute_vector_doc_fingerprint(
-                        str(scope_id or ""),
-                        str(user_id or ""),
-                        str(content or ""),
-                    )
+            for key, version, fingerprint in rows:
+                # Keep stale keys for pruning. An unchanged text with a new
+                # ledger version must also be refreshed to remain rankable.
+                expected = versions.get(key) if versions else None
+                matches = version is not None and (expected is None or str(expected) == version)
+                result[key] = (fingerprint or "") if matches else ""
             return result
 
     async def update_schema(self, collection_name: str, operations: List[Any]) -> None:

@@ -159,9 +159,10 @@ try {
     const asUser = (owner) => `set role authenticated;set "request.jwt.claim.sub"=${lit(owner)};`;
     const list = (owner, filter, cursor) => scalar(`${asUser(owner)}select public.list_relationship_agreements(
       ${lit(f.rid)},${lit(filter)},${cursor ? `${lit(cursor.created_at)},${lit(cursor.origin)},${lit(cursor.id)}` : "null,null,null"},30);`);
-    const first = await list(f.a, "done");
-    const second = await list(f.a, "done", first.items.at(-1));
-    assert.deepEqual(first.counts, { done: 42, ongoing: 0 });
+    const first = await list(f.a, "negotiation");
+    const second = await list(f.a, "negotiation", first.items.at(-1));
+    assert.deepEqual(first.counts, { done: 0, ongoing: 0, negotiation: 42 });
+    assert.equal((await list(f.a, "done")).items.length, 0);
     assert.equal(first.items.length, 30);
     assert.equal(second.items.length, 12);
     assert.equal(new Set([...first.items, ...second.items].map((item) => item.id)).size, 42);
@@ -203,8 +204,6 @@ try {
         mutation = `delete from public.private_notes where owner_id=${lit(f.a)}`;
       else if (kind === "profile")
         mutation = `set local role authenticated;set local "request.jwt.claim.sub"=${lit(f.a)};select public.set_personal_preference_analysis(false)`;
-      else if (kind === "legacy")
-        mutation = `set local role authenticated;set local "request.jwt.claim.sub"=${lit(f.a)};select public.set_advice_setting(${lit(f.rid)},false)`;
       else if (kind === "membership")
         mutation = `delete from public.relationship_members where relationship_id=${lit(f.rid)} and user_id=${lit(f.b)}`;
       else {

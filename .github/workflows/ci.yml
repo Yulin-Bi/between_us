@@ -27,7 +27,11 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test --config tests/playwright.admin.config.ts --workers=2
       - run: npm run test:e2e -- --workers=2
-      - run: npx playwright test --config tests/playwright.p2.config.ts --workers=2
+      - name: Main app contracts at phone and desktop widths
+        run: |
+          for suite in p0 p2 p3 p4 memory; do
+            npx playwright test --config "tests/playwright.$suite.config.ts" --workers=2
+          done
 
   agent:
     runs-on: ubuntu-latest

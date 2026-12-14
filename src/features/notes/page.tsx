@@ -4,7 +4,7 @@ import { Link, useParams } from "react-router-dom";
 import { BrandIllustration } from "../../components/brand/assets";
 import { MoodSticker, moods } from "../../components/brand/dogcat";
 import { Icon } from "../../components/ui/icons";
-import { useNoteActiveDays, useNotes } from "./service";
+import { NoteConflictError, useNoteActiveDays, useNotes } from "./service";
 import { useSpaces } from "../spaces/service";
 import { Button } from "../../components/ui/button";
 import { useConfirm } from "../../components/confirmation";
@@ -57,9 +57,12 @@ export function Notes() {
   }, [calOpen]);
 
   const noteGroups = groupByDate(notes);
-  const [content, setContent] = useState("");
-  const [mood, setMood] = useState("平静");
-  const [edit, setEdit] = useState<string>();
+  const [draft, setDraft] = useState<{
+    content: string;
+    mood: string;
+    edit?: { id: string; revision: number };
+  }>({ content: "", mood: "平静" });
+  const { content, mood, edit } = draft;
   const [error, setError] = useState("");
   const editor = useRef<HTMLTextAreaElement>(null);
   const [busy, setBusy] = useState(false);
@@ -82,9 +85,7 @@ export function Notes() {
     false;
 
   const cancelEdit = () => {
-    setEdit(undefined);
-    setContent("");
-    setMood("平静");
+    setDraft({ content: "", mood: "平静" });
     setError("");
   };
 
@@ -120,9 +121,11 @@ export function Notes() {
       rect,
       preview: renderEmotionCard(note, true),
       onEdit: () => {
-        setContent(note.content);
-        setMood(note.mood);
-        setEdit(note.id);
+        setDraft({
+          content: note.content,
+          mood: note.mood,
+          edit: { id: note.id, revision: note.revision },
+        });
         setError("");
         editor.current?.focus({ preventScroll: true });
         editor.current?.scrollIntoView({
@@ -140,7 +143,9 @@ export function Notes() {
           ) {
             try {
               await remove(note.id);
-              if (edit === note.id) cancelEdit();
+              setDraft((current) => current.edit?.id === note.id
+                ? { content: "", mood: "平静" }
+                : current);
             } catch {
               setError("删除失败，请重试");
             }
@@ -174,14 +179,20 @@ export function Notes() {
         className="d1-journal-composer"
         onSubmit={async (e) => {
           e.preventDefault();
+          if (busy) return;
           setBusy(true);
           try {
-            await save({ content, mood }, edit);
-            setContent("");
-            setEdit(undefined);
+            const revision = await save({ content, mood }, edit);
+            setDraft((current) => {
+              if (current === draft) return { content: "", mood };
+              // Edits typed during this write should build on the version just saved.
+              if (edit && current.edit === edit && revision != null)
+                return { ...current, edit: { ...edit, revision } };
+              return current;
+            });
             setError("");
-          } catch {
-            setError("保存失败，请检查内容和所属空间。");
+          } catch (e) {
+            setError(e instanceof NoteConflictError ? e.message : "保存失败，请检查内容和所属空间。");
           } finally {
             setBusy(false);
           }
@@ -201,7 +212,10 @@ export function Notes() {
             required
             rows={4}
             value={content}
-            onChange={(e) => setContent(e.target.value)}
+            onChange={(e) => {
+              const text = e.target.value;
+              setDraft((current) => ({ ...current, content: text }));
+            }}
             placeholder="今天发生了什么？把此刻的心情写给自己……"
           />
         </label>
@@ -295,7 +309,7 @@ export function Notes() {
                     title={m}
                     aria-pressed={mood === m}
                     onClick={() => {
-                      setMood(m);
+                      setDraft((current) => ({ ...current, mood: m }));
                       setPicker(false);
                     }}
                   >

@@ -1,5 +1,6 @@
 ﻿import { test, expect, type Page } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
+import { agentPost } from "./agent-post";
 function required(name: string) {
   const value = process.env[name];
   if (!value) throw Error(`Missing test configuration: ${name}`);
@@ -61,15 +62,13 @@ test("真实 A/B/C 权限与双浏览器完整协商（需要测试项目，调�
     const rid = a.url().split("/").pop()!;
     await a.getByText("邀请与空间设置", { exact: true }).click();
     await a.getByRole("button", { name: "生成一次性邀请" }).click();
-    const link = await a.getByLabel("复制链接并自行发送给对方").inputValue();
+    const link = await a.getByLabel("或复制邀请链接发送给对方").inputValue();
     await b.goto(link);
     await b.getByRole("button", { name: "我愿意加入这个空间" }).click();
     await expect(b).toHaveURL(new RegExp("/spaces/" + rid + "$"));
     const token = link.split("#")[1];
-    const reuse = await clients[2].functions.invoke("relationships", {
-      body: { action: "accept", token },
-    });
-    expect(reuse.error).not.toBeNull();
+    const reuse = await agentPost(clients[2], "relationships", { action: "accept", token }, browserFetch);
+    expect([400, 403, 409]).toContain(reuse.status);
     await a.goto("/spaces/" + rid + "/notes");
     await a.getByLabel("此刻的想法").fill("E2E fixture: 我希望有一些休息时间");
     await a.getByRole("button", { name: "保存给自己" }).click();

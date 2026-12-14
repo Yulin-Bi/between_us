@@ -244,7 +244,7 @@ export function MessageList({
                 content={message.content}
                 insight={
                   message.role === "assistant"
-                    ? (insightsByMessageId?.[message.id] ?? message.insight)
+                    ? (message.insight ?? insightsByMessageId?.[message.id])
                     : undefined
                 }
                 relationshipId={relationshipId}

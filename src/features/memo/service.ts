@@ -5,6 +5,7 @@ import {
   type InfiniteData,
 } from "@tanstack/react-query";
 import { z } from "zod";
+import { forOwner, isCurrentUser } from "../../lib/session-boundary";
 import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
 import {
@@ -65,7 +66,7 @@ const toggleQueues = new Map<string, Promise<unknown>>();
 function enqueueItemToggle<T>(id: string, task: () => Promise<T>): Promise<T> {
   const prev = toggleQueues.get(id) ?? Promise.resolve();
   const next = prev.catch(() => {}).then(task);
-  const cleanup = next.finally(() => {
+  const cleanup = next.catch(() => undefined).finally(() => {
     if (toggleQueues.get(id) === cleanup) toggleQueues.delete(id);
   });
   toggleQueues.set(id, cleanup);
@@ -111,7 +112,7 @@ export function useCompletedTodoCount(selectedDate?: string) {
       if (selectedDate) {
         const { start, end } = beijingDayRangeUtc(selectedDate);
         req = req.or(
-          `and(created_at.gte.${start},created_at.lt.${end}),and(due_at.gte.${start},due_at.lt.${end})`,
+          `and(created_at.gte.${start},created_at.lt.${end}),due_at.eq.${selectedDate}`,
         );
       }
       const { count, error } = await req;
@@ -133,28 +134,34 @@ export function usePersonalActiveDays(
     staleTime: 5 * 60_000,
     queryFn: async () => {
       const { start, end } = beijingMonthRangeUtc(month);
-      let req = requireClient()
-        .from("personal_items")
-        .select("created_at,due_at")
-        .eq("owner_id", user!)
-        .eq("kind", kind);
-      if (kind === "todo") {
-        req = req.or(
-          `and(created_at.gte.${start},created_at.lt.${end}),and(due_at.gte.${start},due_at.lt.${end})`,
-        );
-      } else {
-        req = req.gte("created_at", start).lt("created_at", end);
-      }
-      const { data, error } = await req;
-      if (error) throw Error("备忘日期读取失败，请重试。");
       const days = new Set<string>();
-      for (const row of data ?? []) {
-        const createdKey = beijingDateKey(row.created_at);
-        if (createdKey.startsWith(month)) days.add(createdKey);
-        if (kind === "todo" && row.due_at) {
-          const dueKey = beijingDateKey(row.due_at);
-          if (dueKey.startsWith(month)) days.add(dueKey);
+      const first = month + "-01";
+      const next = new Date(Date.parse(first + "T00:00:00Z") + 32 * 86400000)
+        .toISOString().slice(0, 7) + "-01";
+      for (let offset = 0; ; offset += 500) {
+        let req = requireClient()
+          .from("personal_items")
+          .select("created_at,due_at")
+          .eq("owner_id", user!)
+          .eq("kind", kind)
+          .order("created_at")
+          .order("id")
+          .range(offset, offset + 499);
+        if (kind === "todo") {
+          req = req.or(
+            `and(created_at.gte.${start},created_at.lt.${end}),and(due_at.gte.${first},due_at.lt.${next})`,
+          );
+        } else {
+          req = req.gte("created_at", start).lt("created_at", end);
         }
+        const { data, error } = await req;
+        if (error) throw Error("备忘日期读取失败，请重试。");
+        for (const row of data ?? []) {
+          const createdKey = beijingDateKey(row.created_at);
+          if (createdKey.startsWith(month)) days.add(createdKey);
+          if (kind === "todo" && row.due_at?.startsWith(month)) days.add(row.due_at);
+        }
+        if (!data || data.length < 500) break;
       }
       return days;
     },
@@ -209,20 +216,16 @@ export function usePersonalItems(
           const { start, end } = beijingDayRangeUtc(selectedDate);
           if (filter === "todo") {
             request = request.or(
-              `and(created_at.gte.${start},created_at.lt.${end}),and(due_at.gte.${start},due_at.lt.${end})`,
+              `and(created_at.gte.${start},created_at.lt.${end}),due_at.eq.${selectedDate}`,
             );
           } else {
             request = request.gte("created_at", start).lt("created_at", end);
           }
         }
         if (pageParam) {
-          if (selectedDate && filter === "todo") {
-            request = request.lt("created_at", pageParam.created_at);
-          } else {
-            request = request.or(
-              `created_at.lt.${pageParam.created_at},and(created_at.eq.${pageParam.created_at},id.lt.${pageParam.id})`,
-            );
-          }
+          request = request.or(
+            `created_at.lt.${pageParam.created_at},and(created_at.eq.${pageParam.created_at},id.lt.${pageParam.id})`,
+          );
         }
         const { data, error } = await request;
         if (error) throw Error("个人备忘读取失败，请检查网络及数据库迁移。");
@@ -281,7 +284,7 @@ export function usePersonalItems(
         if (error) throw Error("保存失败，草稿已保留，请重试。");
         if (!data) throw Error("记录已在别处修改，请核对最新记录。当前草稿已保留。");
       } else {
-        const { error } = await db.from("personal_items").insert({ ...input, id });
+        const { error } = await forOwner(db, user, db.from("personal_items").insert({ ...input, id }));
         if (error?.code === "23505") {
           // The same ID may already have committed after a lost response.
           const saved = await db.from("personal_items")
@@ -363,7 +366,7 @@ export function usePersonalItems(
         queryKey: ["personal-items", user],
       });
       const prevDue = client.getQueriesData<Array<{ id: string }>>({
-        queryKey: ["due-todos"],
+        queryKey: ["due-todos", user],
       });
       const prevCal = client.getQueriesData<
         Array<{ id: string; rawId?: string; done?: boolean; completed_at?: string | null }>
@@ -390,7 +393,7 @@ export function usePersonalItems(
       );
       if (nextCompleted) {
         client.setQueriesData<Array<{ id: string }>>(
-          { queryKey: ["due-todos"] },
+          { queryKey: ["due-todos", user] },
           (old) => (old ? old.filter((d) => d.id !== id) : old),
         );
       }
@@ -407,19 +410,25 @@ export function usePersonalItems(
       );
 
       // 异步调用原子 RPC `toggle_personal_todo`（若为重复待办首次勾选完成，将原子生成下一次待办）
-      return enqueueItemToggle(id, async (): Promise<{ spawned: PersonalItem | null }> => {
-        const { data, error } = await requireClient().rpc("toggle_personal_todo", {
-          p_item_id: id,
-          p_done: !previous,
-        });
-        if (error) {
-          for (const [k, cached] of prevPersonal) client.setQueryData(k, cached);
-          for (const [k, cached] of prevDue) client.setQueryData(k, cached);
-          for (const [k, cached] of prevCal) client.setQueryData(k, cached);
+      return enqueueItemToggle(user + "/" + id, async (): Promise<{ spawned: PersonalItem | null }> => {
+        let spawned: PersonalItem | null;
+        try {
+          const db = requireClient();
+          const { data, error } = await forOwner(db, user, db.rpc("toggle_personal_todo", {
+            p_item_id: id,
+            p_done: !previous,
+          }));
+          if (error) throw error;
+          spawned = toggleRpcResultSchema.parse(data).spawned ?? null;
+        } catch {
+          if (isCurrentUser(user)) {
+            for (const [k, cached] of prevPersonal) client.setQueryData(k, cached);
+            for (const [k, cached] of prevDue) client.setQueryData(k, cached);
+            for (const [k, cached] of prevCal) client.setQueryData(k, cached);
+            void refreshItem(id);
+          }
           throw Error("更新失败，已恢复原状态，请重试。");
         }
-        const parsed = toggleRpcResultSchema.safeParse(data);
-        const spawned = parsed.success ? (parsed.data.spawned ?? null) : null;
         if (spawned) {
           client.setQueriesData<InfiniteData<PersonalPage>>(
             { queryKey: ["personal-items", user] },
@@ -451,7 +460,7 @@ export function usePersonalItems(
         queryKey: ["personal-items", user],
       });
       const prevDue = client.getQueriesData<Array<{ id: string }>>({
-        queryKey: ["due-todos"],
+        queryKey: ["due-todos", user],
       });
       const prevCal = client.getQueriesData<Array<{ id: string; rawId?: string }>>({
         queryKey: ["life-calendar", user],
@@ -472,7 +481,7 @@ export function usePersonalItems(
         },
       );
       client.setQueriesData<Array<{ id: string }>>(
-        { queryKey: ["due-todos"] },
+        { queryKey: ["due-todos", user] },
         (old) => (old ? old.filter((d) => d.id !== id) : old),
       );
       client.setQueriesData<Array<{ id: string; rawId?: string }>>(

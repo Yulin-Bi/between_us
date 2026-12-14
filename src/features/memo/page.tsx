@@ -9,7 +9,7 @@ import { BrandIllustration } from "../../components/brand/assets";
 import { FeatureRow } from "../../components/page-primitives";
 import { useApp } from "../../app/provider";
 import { usePersonalActiveDays, usePersonalItems } from "./service";
-import { useAdvice, markAdviceRead, acceptAdvice } from "../insights/advice";
+import { useAdvice, useAdviceActiveDays, markAdviceRead, acceptAdvice } from "../insights/advice";
 import { useSpaces } from "../spaces/service";
 import { useConfirm } from "../../components/confirmation";
 import {
@@ -190,7 +190,9 @@ export function PersonalHub() {
     filter !== "advice" && calOpen,
   );
   const dueTodos = useDueTodos();
-  const advice = useAdvice();
+  const unread = useAdvice("unread");
+  const advice = useAdvice("accepted", filter === "advice", selectedDate);
+  const adviceActiveDays = useAdviceActiveDays(calMonth, filter === "advice" && calOpen);
   const spaces = useSpaces();
   const spaceName = (rid: string) =>
     (spaces.spaces ?? []).find((s) => s.id === rid)?.name ?? "关系空间";
@@ -246,7 +248,7 @@ export function PersonalHub() {
       secondaryLabel: "知道了",
     });
   }
-  for (const a of (advice.data ?? []).filter(
+  for (const a of (unread.data?.pages.flatMap((page) => page.items) ?? []).filter(
     (x) => !x.is_read && !x.accepted && !dismissedIds.has(x.id),
   )) {
     stackNotices.push({
@@ -277,6 +279,13 @@ export function PersonalHub() {
   const totalNotices = stackNotices.length;
   const safeIndex =
     totalNotices > 0 ? Math.min(activeIndex, totalNotices - 1) : 0;
+
+  const { hasNextPage: hasMoreUnread, isFetching: fetchingUnread,
+    isError: unreadError, fetchNextPage: fetchUnread } = unread;
+  useEffect(() => {
+    if (hasMoreUnread && !fetchingUnread && !unreadError && totalNotices - safeIndex <= 3)
+      void fetchUnread();
+  }, [hasMoreUnread, fetchingUnread, unreadError, totalNotices, safeIndex, fetchUnread]);
 
   useEffect(() => {
     if (totalNotices === 0 && detailOpen) setDetailOpen(false);
@@ -430,14 +439,23 @@ export function PersonalHub() {
     }
   };
 
-  const dismissNotice = (id: string, adviceId?: string) => {
+  const dismissNotice = (id: string, adviceId?: string, accept = false) => {
     setDismissedIds((prev) => new Set(prev).add(id));
     if (adviceId) {
-      void markAdviceRead(adviceId)
+      setError("");
+      void (accept ? acceptAdvice(adviceId) : markAdviceRead(adviceId))
         .then(() =>
-          queryClient.invalidateQueries({ queryKey: ["relationship-advice"] }),
+          queryClient.invalidateQueries({ queryKey: ["relationship-advice", user] }),
         )
-        .catch(() => {});
+        .catch(() => {
+          setDismissedIds((prev) => {
+            const next = new Set(prev);
+            next.delete(id);
+            return next;
+          });
+          setDetailOpen(false);
+          setError(accept ? "收入建议失败，请重试。" : "标记已读失败，请重试。");
+        });
     }
   };
 
@@ -450,15 +468,7 @@ export function PersonalHub() {
         setError("待办完成失败，请稍后重试。");
       });
     } else if (notice.kind === "advice" && notice.adviceId) {
-      const adviceId = notice.adviceId;
-      dismissNotice(notice.id);
-      void acceptAdvice(adviceId)
-        .then(() =>
-          queryClient.invalidateQueries({ queryKey: ["relationship-advice"] }),
-        )
-        .catch(() => {
-          setError("收入建议失败，请稍后重试。");
-        });
+      dismissNotice(notice.id, notice.adviceId, true);
     } else if (notice.kind === "echo") {
       void markEchoesRead();
       setDetailOpen(false);
@@ -495,18 +505,15 @@ export function PersonalHub() {
     else dismissNotice(notice.id, notice.adviceId);
   };
 
-  const adviceList = (advice.data ?? []).filter((a) => a.accepted);
-  const adviceActiveDays = new Set(
-    adviceList.map((a) => beijingDateKey(a.created_at)),
-  );
-  const visibleAdvice = selectedDate
-    ? adviceList.filter((a) => beijingDateKey(a.created_at) === selectedDate)
-    : adviceList;
+  const visibleAdvice = advice.data?.pages.flatMap(({ items }) => {
+    const pageIds = items.map((item) => item.id);
+    return items.map((item) => ({ ...item, pageIds }));
+  }) ?? [];
 
   const activeCalendarDays =
-    filter === "advice" ? adviceActiveDays : personalActiveDays.data;
+    filter === "advice" ? adviceActiveDays.data : personalActiveDays.data;
   const loadingCalendarDays =
-    filter === "advice" ? advice.isLoading : personalActiveDays.isLoading;
+    filter === "advice" ? adviceActiveDays.isLoading : personalActiveDays.isLoading;
 
   const todoDayGroups = (() => {
     if (filter !== "todo") return [];
@@ -1102,7 +1109,7 @@ export function PersonalHub() {
                 </div>
               </header>
               {(filter === "advice"
-                ? advice.error
+                ? adviceActiveDays.error
                 : personalActiveDays.error) && (
                 <p role="alert">
                   记录日期读取失败。
@@ -1111,7 +1118,7 @@ export function PersonalHub() {
                     className="text-action"
                     onClick={() =>
                       void (filter === "advice"
-                        ? advice.refetch()
+                        ? adviceActiveDays.refetch()
                         : personalActiveDays.refetch())
                     }
                   >
@@ -1409,11 +1416,22 @@ export function PersonalHub() {
         </p>
       )}
       {error && <p role="alert">{error}</p>}
+      {unread.isError && (
+        <p role="alert">未读建议暂时无法读取。
+          <button className="text-action" onClick={() => void (unread.isFetchNextPageError
+            ? unread.fetchNextPage() : unread.refetch())}>重试</button>
+        </p>
+      )}
+      {filter === "advice" && advice.isError && !advice.isFetchNextPageError && (
+        <p role="alert">空间建议读取失败。
+          <button className="text-action" onClick={() => void advice.refetch()}>重试</button>
+        </p>
+      )}
 
       {filter === "advice" ? (
         advice.isLoading ? (
           <Loading label="正在读取建议" />
-        ) : !visibleAdvice.length ? (
+        ) : advice.isError && !visibleAdvice.length ? null : !visibleAdvice.length ? (
           <div className="journal-empty">
             <BrandIllustration name="empty-notes" />
             <h2>
@@ -1450,6 +1468,7 @@ export function PersonalHub() {
                 <p className="space-advice-content">{item.advice}</p>
                 <AdviceFeedback
                   adviceId={item.id}
+                  pageIds={item.pageIds}
                   relationshipId={item.relationship_id}
                   suggestionText={item.advice}
                   appliedRuleIds={item.applied_rule_ids}
@@ -1530,6 +1549,15 @@ export function PersonalHub() {
         ))
       )}
 
+      {filter === "advice" && advice.hasNextPage && (
+        <div className="list-load-more">
+          <Button variant="outline" disabled={advice.isFetching}
+            onClick={() => void advice.fetchNextPage()}>
+            {advice.isFetchingNextPage ? "正在加载…" : advice.isFetchNextPageError
+              ? "加载失败，重试" : "加载更多建议"}
+          </Button>
+        </div>
+      )}
       {query.hasNextPage && filter !== "advice" && (
         <div className="list-load-more">
           <Button

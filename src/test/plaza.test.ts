@@ -51,6 +51,8 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
         ["今晚风好舒服"],
       )
     ).rows[0].r;
+    expect(created).toMatchObject({ cursorAt: expect.any(String), commentCount: 0, score: 0 });
+    expect(created).not.toHaveProperty("comments");
     expect(created.authorId).toBe("me");
     expect(created.authorName).toBe("匿名旅人");
 
@@ -58,10 +60,11 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
     const feedForB = (
       await asUser<{ r: Array<{ id: string; authorId: string; authorName: string; authorAvatar: number }> }>(
         B,
-        "select public.plaza_list_posts(20, false) as r",
+        "select public.plaza_feed(false,'latest',null,null,null) as r",
       )
     ).rows[0].r;
     const item = feedForB.find((p) => p.id === created.id)!;
+    expect(item).toMatchObject({ cursorAt: expect.any(String), commentCount: 0, score: 0 });
     expect(item.authorId).toBe("anon");
     expect(item.authorName).toBe("匿名旅人");
     expect(item.authorAvatar).toBe(-1);
@@ -84,24 +87,26 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
       created.id,
       "我也在吹晚风",
     ]);
+    const feed = () => asUser<{ r: unknown[] }>(
+      B, "select public.plaza_feed(false,'hot',null,null,null) r");
+    const comments = () => asUser<{ r: unknown[] }>(
+      B, "select public.plaza_comment_page($1,null,null) r", [created.id]);
+    const entry = (await feed()).rows[0].r[0];
+    expect(entry).toMatchObject({ authorId: "anon", likes: 1, commentCount: 1, score: 5 });
+    expect(entry).not.toHaveProperty("comments");
+    expect((await comments()).rows[0].r).toHaveLength(1);
     await asUser(B, "select public.plaza_hide_post($1)", [created.id]);
-
-    const feedAfterHide = (
-      await asUser<{ r: Array<{ id: string }> }>(
-        B,
-        "select public.plaza_list_posts(20, false) as r",
-      )
-    ).rows[0].r;
-    expect(feedAfterHide.some((p) => p.id === created.id)).toBe(false);
+    await expect(comments()).rejects.toThrow("POST_NOT_FOUND");
+    expect((await feed()).rows[0].r).toEqual([]);
 
     // A can still view own post & delete it
     const myPosts = (
-      await asUser<{ r: Array<{ id: string; comments: unknown[] }> }>(
+      await asUser<{ r: Array<{ id: string; commentCount: number }> }>(
         A,
-        "select public.plaza_list_posts(20, true) as r",
+        "select public.plaza_feed(true,'latest',null,null,null) as r",
       )
     ).rows[0].r;
-    expect(myPosts.some((p) => p.id === created.id && p.comments.length === 1)).toBe(true);
+    expect(myPosts.some((p) => p.id === created.id && p.commentCount === 1)).toBe(true);
     await asUser(A, "select public.plaza_delete_post($1)", [created.id]);
   });
 
@@ -258,30 +263,22 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
       "热度加权测试评论",
     ]);
 
-    // Passing p_limit = 60 must still clamp to strictly 20 rows
-    const page1 = (
-      await asUser<{ r: Array<{ id: string }> }>(
-        A,
-        "select public.plaza_list_posts(60, false, 'latest', 0) as r",
-      )
-    ).rows[0].r;
+    const latest = async (before: string | null = null, id: string | null = null) =>
+      (await asUser<{ r: Array<{ id: string; cursorAt: string }> }>(
+        A, "select public.plaza_feed(false,'latest',$1,$2,null) as r", [before, id],
+      )).rows[0].r;
+    const page1 = await latest();
     expect(page1).toHaveLength(20);
-
-    const page2 = (
-      await asUser<{ r: Array<{ id: string }> }>(
-        A,
-        "select public.plaza_list_posts(20, false, 'latest', 20) as r",
-      )
-    ).rows[0].r;
+    const page2 = await latest(page1[19].cursorAt, page1[19].id);
     expect(page2).toHaveLength(5);
     const p1Ids = new Set(page1.map((x) => x.id));
     expect(page2.every((x) => !p1Ids.has(x.id))).toBe(true);
 
     // Hot sort brings hotTargetId straight to position 0
     const hotFeed = (
-      await asUser<{ r: Array<{ id: string; likes: number; commentCount?: number }> }>(
+      await asUser<{ r: Array<{ id: string; likes: number; commentCount: number }> }>(
         A,
-        "select public.plaza_list_posts(20, false, 'hot', 0) as r",
+        "select public.plaza_feed(false,'hot',null,null,null) as r",
       )
     ).rows[0].r;
     expect(hotFeed).toHaveLength(20);
@@ -293,7 +290,7 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
     const mine = (
       await asUser<{ r: Array<{ id: string; authorId: string }> }>(
         A,
-        "select public.plaza_list_posts(20, true, 'latest', 0) as r",
+        "select public.plaza_feed(true,'latest',null,null,null) as r",
       )
     ).rows[0].r;
     expect(mine).toHaveLength(13);
@@ -393,7 +390,11 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
     expect(actBefore.totalUnread).toBe(5);
     expect(actBefore.latestPostId).toBe(p1.id);
 
-    await asUser(C, "select public.plaza_mark_activity_read()");
+    const opened = (await asUser<{ r: { through: string; post: { id: string } } }>(
+      C, "select public.plaza_activity_post($1) as r", [p1.id],
+    )).rows[0].r;
+    expect(opened.post.id).toBe(p1.id);
+    await asUser(C, "select public.plaza_mark_activity_read($1, $2)", [p1.id, opened.through]);
     const actAfter = (
       await asUser<{ r: { totalUnread: number } }>(
         C,
@@ -415,14 +416,14 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
     const feedA = (
       await asUser<{ r: Array<{ id: string }> }>(
         A,
-        "select public.plaza_list_posts(20, false, 'latest', 0) as r",
+        "select public.plaza_feed(false,'latest',null,null,null) as r",
       )
     ).rows[0].r;
     expect(feedA.some((p) => p.id === p1.id)).toBe(false);
     const feedD1 = (
       await asUser<{ r: Array<{ id: string }> }>(
         D,
-        "select public.plaza_list_posts(20, false, 'latest', 0) as r",
+        "select public.plaza_feed(false,'latest',null,null,null) as r",
       )
     ).rows[0].r;
     expect(feedD1.some((p) => p.id === p1.id)).toBe(true);
@@ -458,10 +459,12 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
     const feedPublicAfter = (
       await asUser<{ r: Array<{ id: string }> }>(
         C,
-        "select public.plaza_list_posts(20, false, 'latest', 0) as r",
+        "select public.plaza_feed(false,'latest',null,null,null) as r",
       )
     ).rows[0].r;
     expect(feedPublicAfter.some((p) => p.id === p1.id)).toBe(false);
+    await expect(asUser(C, "select public.plaza_activity_post($1)", [p1.id]))
+      .rejects.toThrow("POST_NOT_FOUND");
 
     // 6. Drift bottle daily throw limit (5 / Shanghai day)
     for (let i = 1; i <= 5; i++) {
@@ -473,5 +476,39 @@ describe("广场发言与回声海漂流瓶（PostgreSQL RLS + RPC）", () => {
     await expect(
       asUser(C, "select public.drift_throw_bottle($1, $2)", ["平静", "第 6 只超限"]),
     ).rejects.toThrow("DAILY_THROW_LIMIT");
+  });
+
+  it("互动按本人可见帖子和打开时刻确认，不清掉别的帖子或后到的评论", async () => {
+    await db.exec("reset role");
+    const ids = (await db.query<{ id: string }>(
+      "insert into public.plaza_posts(author_id,body,anonymous) values ($1,'较早的帖子',true), ($1,'另一条帖子',true) returning id",
+      [C],
+    )).rows;
+    const [one, two] = ids.map(({ id }) => id);
+    await asUser(A, "select public.plaza_toggle_like($1)", [one]);
+    await asUser(B, "select public.plaza_toggle_like($1)", [two]);
+    const summary = async () => (await asUser<{ r: { totalUnread: number; latestPostId: string } }>(
+      C, "select public.plaza_get_activity_summary() as r",
+    )).rows[0].r;
+    expect((await summary()).totalUnread).toBe(2);
+    await expect(asUser(A, "select public.plaza_activity_post($1)", [one]))
+      .rejects.toThrow("POST_NOT_FOUND");
+    const opened = (await asUser<{ r: { through: string; post: { id: string } } }>(
+      C, "select public.plaza_activity_post($1) as r", [one],
+    )).rows[0].r;
+    expect(opened.post).toMatchObject({ id: one, authorId: "me", authorAvatar: -1, likes: 1 });
+    expect((await summary()).totalUnread).toBe(2);
+    const ack = (uid: string, id: string) =>
+      asUser(uid, "select public.plaza_mark_activity_read($1, $2)", [id, opened.through]);
+    await expect(ack(A, one)).rejects.toThrow("POST_NOT_FOUND");
+    await ack(C, one);
+    expect(await summary()).toMatchObject({ totalUnread: 1, latestPostId: two });
+    await asUser(B, "select public.plaza_add_comment($1,'新到的评论',false)", [one]);
+    await ack(C, one);
+    expect(await summary()).toMatchObject({ totalUnread: 2, latestPostId: one });
+    await asUser(C, "select public.plaza_delete_post($1)", [one]);
+    await expect(ack(C, one)).rejects.toThrow("POST_NOT_FOUND");
+    await expect(asUser(C, "select public.plaza_activity_post($1)", [one]))
+      .rejects.toThrow("POST_NOT_FOUND");
   });
 });

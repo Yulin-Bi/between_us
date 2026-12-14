@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Icon } from "../../components/ui/icons";
 import { Button } from "../../components/ui/button";
@@ -24,7 +24,7 @@ import {
   type PlazaSort,
   type PlazaTab,
 } from "./data";
-import { usePlaza } from "./service";
+import { useActivityPost, usePlaza, usePlazaComments } from "./service";
 import { PullToRefresh } from "../../components/pull-to-refresh";
 import { hapticLight, hapticSelection } from "../../lib/native-ux";
 
@@ -69,6 +69,9 @@ export function PlazaPage() {
   } = usePlaza({ tab, sort });
 
   const [activePostId, setActivePostId] = useState<string | null>(null);
+  const [activityId, setActivityId] = useState<string>();
+  const [readError, setReadError] = useState(false);
+  const acknowledged = useRef<string | null>(null);
   const [menuPostId, setMenuPostId] = useState<string | null>(null);
   const [composeBody, setComposeBody] = useState("");
   const [composeAnonymous, setComposeAnonymous] = useState(false);
@@ -94,10 +97,22 @@ export function PlazaPage() {
 
   const visiblePosts = state.posts;
 
-  const activePost: PlazaPost | null = useMemo(
-    () => visiblePosts.find((p) => p.id === activePostId) ?? null,
-    [visiblePosts, activePostId],
-  );
+  const target = useActivityPost(activityId);
+  const activePost: PlazaPost | undefined = activityId
+    ? target.data?.post
+    : visiblePosts.find((p) => p.id === activePostId);
+
+  const replies = usePlazaComments(activePost?.id);
+  const comments = replies.data?.pages.flat().reverse() ?? [];
+  const through = target.data?.through;
+  useEffect(() => {
+    if (!activityId || !through || !replies.isSuccess || !detailDialog.current?.open ||
+        acknowledged.current === activityId) return;
+    acknowledged.current = activityId;
+    void markPlazaActivityRead(activityId, through).catch(() => {
+      if (acknowledged.current === activityId) setReadError(true);
+    });
+  }, [activityId, through, replies.isSuccess, markPlazaActivityRead]);
 
   const bottleState = isCoolingDown
     ? "cooldown"
@@ -113,7 +128,10 @@ export function PlazaPage() {
         ? "今日可捞 1 次"
         : "今日已捞";
 
-  const openDetail = (postId: string) => {
+  const openDetail = (postId: string, activity = false) => {
+    setActivityId(activity ? postId : undefined);
+    acknowledged.current = null;
+    setReadError(false);
     setActivePostId(postId);
     setCommentDraft("");
     setCommentAnonymous(false);
@@ -325,11 +343,8 @@ export function PlazaPage() {
           className="d1-plaza-echo-banner"
           onClick={() => {
             const targetId = plazaActivity.latestPostId;
-            void markPlazaActivityRead();
-            setTab("mine");
-            if (targetId && visiblePosts.some((p) => p.id === targetId)) {
-              openDetail(targetId);
-            }
+            if (targetId) openDetail(targetId, true);
+            else showToast("暂时找不到对应的发言，请刷新后再试。");
           }}
         >
           <span className="d1-plaza-echo-dot" aria-hidden="true" />
@@ -426,7 +441,7 @@ export function PlazaPage() {
       {/* 广场发言流 */}
       {postsLoading ? (
         <Loading label="正在打开广场" />
-      ) : visiblePosts.length === 0 ? (
+      ) : visiblePosts.length === 0 && !hasMorePosts ? (
         <div className="d1-plaza-empty-card">
           <img
             className="d1-empty-art"
@@ -542,9 +557,7 @@ export function PlazaPage() {
                   >
                     <Icon name="chat" size={16} />
                     <span>
-                      {(post.commentCount ?? post.comments.length) > 0
-                        ? (post.commentCount ?? post.comments.length)
-                        : "评论"}
+                      {post.commentCount > 0 ? post.commentCount : "评论"}
                     </span>
                   </button>
 
@@ -675,10 +688,26 @@ export function PlazaPage() {
       {/* 发言详情与评论弹窗 */}
       <dialog
         ref={detailDialog}
+        onClose={() => {
+          setActivePostId(null);
+          setActivityId(undefined);
+          acknowledged.current = null;
+        }}
         className="native-sheet d1-cal-sheet d1-plaza-detail-sheet"
         aria-labelledby="plaza-detail-title"
       >
         <div className="d1-grabber" />
+        {!activePost && (
+          <div className="d1-plaza-sheet-form">
+            <h2 id="plaza-detail-title" className="d1-editorial-title">发言详情</h2>
+            {activityId && target.isLoading ? <Loading label="正在打开互动" /> : (
+              <p role="alert">{target.error?.message ?? "这条发言已删除或暂时不可见。"}</p>
+            )}
+            <Button type="button" variant="ghost" onClick={() => detailDialog.current?.close()}>
+              关闭
+            </Button>
+          </div>
+        )}
         {activePost &&
           (() => {
             const author = resolveAuthor(activePost);
@@ -700,6 +729,20 @@ export function PlazaPage() {
                 </div>
 
                 <div className="d1-plaza-detail-scroll">
+                    {readError && (
+                      <p role="alert">
+                        标记已读失败，提醒已保留。
+                        <button className="text-action" type="button" onClick={async () => {
+                          if (!activityId || !through) return;
+                          setReadError(false);
+                          try {
+                            await markPlazaActivityRead(activityId, through);
+                          } catch {
+                            if (acknowledged.current === activityId) setReadError(true);
+                          }
+                        }}>重试</button>
+                      </p>
+                    )}
                   <div className="d1-plaza-post-head">
                     {author.avatar ? (
                       <button
@@ -754,17 +797,30 @@ export function PlazaPage() {
                       <span>{activePost.likes} 人共鸣</span>
                     </button>
                     <span className="d1-plaza-comment-count">
-                      评论 {activePost.comments.length}
+                      评论 {activePost.commentCount}
                     </span>
                   </div>
 
                   <div className="d1-plaza-comments">
-                    {activePost.comments.length === 0 ? (
+                    {replies.hasNextPage && (
+                      <button type="button" className="text-action"
+                        disabled={replies.isFetchingNextPage}
+                        onClick={() => void replies.fetchNextPage()}>
+                        {replies.isFetchNextPageError ? "加载失败，重试" : "查看更早的评论"}
+                      </button>
+                    )}
+                    {replies.isLoading ? (
+                      <Loading label="正在读取评论" />
+                    ) : replies.isError && !comments.length ? (
+                      <button type="button" className="text-action" onClick={() => void replies.refetch()}>
+                        评论读取失败，点击重试
+                      </button>
+                    ) : comments.length === 0 ? (
                       <p className="d1-plaza-no-comments">
                         还没有评论，来留一句温暖的回应吧。
                       </p>
                     ) : (
-                      activePost.comments.map((c) => {
+                      comments.map((c) => {
                         const cAuthor = resolveAuthor(c);
                         return (
                           <div key={c.id} className="d1-plaza-comment-item">
@@ -893,9 +949,9 @@ export function PlazaPage() {
               type="button"
               className="d1-plaza-report-btn"
               onClick={async () => {
-                if (menuPostId) await hidePost(menuPostId);
+                const res = menuPostId ? await hidePost(menuPostId) : { ok: false };
                 postMenuDialog.current?.close();
-                showToast("已隐藏这条发言");
+                showToast(res.ok ? "已隐藏这条发言" : res.error ?? "隐藏失败，请重试。");
               }}
             >
               <Icon name="anonymous" size={16} />

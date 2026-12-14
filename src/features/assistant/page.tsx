@@ -2,7 +2,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { Link, useParams } from "react-router-dom";
 import {
   useInfiniteQuery,
-  useQuery,
   useQueryClient,
   type InfiniteData,
 } from "@tanstack/react-query";
@@ -112,12 +111,18 @@ export function Assistant() {
   }, []);
 
   const threadsKey = ["chat-threads", user, id];
-  const threadsQuery = useQuery<ChatThread[]>({
+  const threadsQuery = useInfiniteQuery({
     queryKey: threadsKey,
-    queryFn: () => listChatThreads(id),
-    enabled: !!user,
+    initialPageParam: null as Pick<ChatThread, "thread_id" | "created_at"> | null,
+    queryFn: ({ pageParam }) => listChatThreads(id, pageParam),
+    getNextPageParam: (page) => {
+      if (page.length < 30) return;
+      const { created_at, thread_id } = page[page.length - 1];
+      return { created_at, thread_id };
+    },
+    enabled: !!user && !!id,
   });
-  const threads = threadsQuery.data ?? [];
+  const threads = threadsQuery.data?.pages.flat() ?? [];
   const activeThreadId =
     selectedThreadId === null
       ? undefined
@@ -266,6 +271,7 @@ export function Assistant() {
     relationshipId: id,
     threadId: activeThreadId,
     onFinish,
+    onRejected: (text) => setMessage((draft) => draft || text),
   });
 
   useEffect(() => {
@@ -397,10 +403,16 @@ export function Assistant() {
   const streamNotice =
     stream.status === "error" ? (
       <div className="chat-notice is-error" role="alert">
-        <span>{stream.error || "回复中断了，可以再试一次"}</span>
-        <button type="button" className="text-action" onClick={stream.retry}>
-          重试
-        </button>
+        <span>
+          {stream.recovery === "reenter"
+            ? "没有可恢复的回复，原文未保存在本机，请重新输入。"
+            : stream.error || "回复中断了，可以再试一次"}
+        </span>
+        {stream.recovery === "retry" && (
+          <button type="button" className="text-action" onClick={stream.retry}>
+            {stream.pendingText ? "重试" : "恢复回复"}
+          </button>
+        )}
         {stream.streamText && (
           <button
             type="button"
@@ -415,13 +427,21 @@ export function Assistant() {
       </div>
     ) : stream.status === "stopped" ? (
       <div className="chat-notice" role="status">
-        <span>已停止生成。你可以重新生成，或把刚才的话收回输入框。</span>
-        <button type="button" className="text-action" onClick={stream.retry}>
-          重新生成
-        </button>
-        <button type="button" className="text-action" onClick={restoreInput}>
-          收回输入
-        </button>
+        <span>{stream.pendingText
+          ? "已停止生成。你可以重新生成，或把刚才的话收回输入框。"
+          : stream.recovery === "reenter"
+            ? "已停止恢复，原文未保存在本机，请重新输入。"
+            : "已暂停恢复，可再次查询回复状态。"}</span>
+        {stream.recovery === "retry" && (
+          <button type="button" className="text-action" onClick={stream.retry}>
+            {stream.pendingText ? "重新生成" : "恢复回复"}
+          </button>
+        )}
+        {stream.pendingText && (
+          <button type="button" className="text-action" onClick={restoreInput}>
+            收回输入
+          </button>
+        )}
       </div>
     ) : null;
 
@@ -476,7 +496,7 @@ export function Assistant() {
           <button
             type="button"
             className="d1-icon-circle is-compact"
-            aria-label={`历史对话${threads.length ? `，共 ${threads.length} 段` : ""}`}
+            aria-label={`历史对话${threads.length ? `，已加载 ${threads.length} 段` : ""}`}
             title="历史对话"
             disabled={stream.busy}
             onClick={() => {
@@ -563,9 +583,12 @@ export function Assistant() {
         threads={threads}
         activeThreadId={activeThreadId}
         loading={threadsQuery.isLoading}
+        more={threadsQuery.hasNextPage}
+        fetching={threadsQuery.isFetchingNextPage}
+        onMore={() => void threadsQuery.fetchNextPage()}
         error={
           historyError ||
-          (threadsQuery.error && !threadsQuery.data
+          (threadsQuery.error
             ? "会话记录读取失败，请稍后重试"
             : "")
         }

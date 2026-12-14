@@ -152,7 +152,8 @@ services:
       DNS_NODES: "''"
       RLIMIT_NOFILE: "10000"
       APP_NAME: realtime
-      SEED_SELF_HOST: "true"
+      # Seed only when bootstrapping or intentionally rotating tenant credentials.
+      SEED_SELF_HOST: "${REALTIME_SEED_SELF_HOST:-true}"
       RUN_JANITOR: "true"
     healthcheck:
       test:

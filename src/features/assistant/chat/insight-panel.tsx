@@ -55,8 +55,7 @@ export function hasVisibleThought(insight?: ChatInsight): boolean {
   const dynamicMemCount = activeRecalledMemories(insight).length;
   const consultedToolCount = insight.toolCalls.filter(
     (t) =>
-      t.tool !== "draft_action_suggestion" &&
-      t.tool !== "recall_my_memories",
+      t.tool !== "draft_action_suggestion" && t.tool !== "recall_my_memories",
   ).length;
   return dynamicMemCount > 0 || consultedToolCount > 0;
 }
@@ -68,8 +67,7 @@ export function AssistantThoughtBlock({ insight }: { insight: ChatInsight }) {
   const consultedTools = insight.toolCalls
     .filter(
       (t) =>
-        t.tool !== "draft_action_suggestion" &&
-        t.tool !== "recall_my_memories",
+        t.tool !== "draft_action_suggestion" && t.tool !== "recall_my_memories",
     )
     .map((t) => toolLabels[t.tool] ?? t.tool);
   const uniqueTools = [...new Set(consultedTools)];
@@ -138,43 +136,38 @@ function DraftSlip({
   const title = cleanDraftText(draft.title, true);
   const detail = cleanDraftText(draft.detail, false);
 
-  const persistState = (state: "saved" | "dismissed") => {
-    if (!messageId || messageId.startsWith("local-")) return;
-    void Promise.resolve(
-      requireClient().rpc("update_agent_message_draft_state", {
-        p_message: messageId,
-        p_index: index,
-        p_state: state,
-      }),
-    )
-      .then(() => cache.invalidateQueries({ queryKey: ["chat-messages"] }))
-      .catch(() => {});
-  };
-
-  const acceptTodo = async () => {
+  const resolveDraft = async (action: "todo" | "dismiss") => {
     if (busy || saved) return;
+    if (!messageId || messageId.startsWith("local-")) {
+      setError("消息尚未保存，请刷新后重试");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
-      const text = detail ? `${title}\n${detail}` : title;
-      const { error: insertErr } = await requireClient()
-        .from("personal_items")
-        .insert({
-          kind: "todo",
-          content: text.slice(0, 520),
-        });
-      if (insertErr) throw insertErr;
-      setSaved(true);
-      persistState("saved");
-      await cache.invalidateQueries({ queryKey: ["personal-items"] });
+      const { data, error: rpcError } = await requireClient().rpc(
+        "resolve_agent_draft",
+        { p_message: messageId, p_index: index, p_action: action },
+      );
+      const expected = action === "todo" ? "saved" : "dismissed";
+      if (rpcError || data?.state !== expected) throw Error("确认失败");
+      if (action === "todo") {
+        setSaved(true);
+        for (const key of ["personal-items", "personal-items-days", "life-calendar"]) {
+          void cache.invalidateQueries({ queryKey: [key] });
+        }
+      } else {
+        onDismiss();
+      }
     } catch {
-      setError("保存失败，请重试");
+      setError("未能确认草案状态，请刷新后重试");
     } finally {
+      void cache.invalidateQueries({ queryKey: ["chat-messages"] });
       setBusy(false);
     }
   };
 
-  if (saved) {
+  if (saved || initialState === "saved") {
     return (
       <div className="chat-draft-slip is-saved" role="status">
         <span className="chat-draft-tag">
@@ -200,6 +193,7 @@ function DraftSlip({
           <button
             type="button"
             className="chat-draft-confirm"
+            disabled={busy || !messageId || messageId.startsWith("local-")}
             onClick={() =>
               navigate(`/spaces/${relationshipId}/cards/new/message`, {
                 state: {
@@ -218,7 +212,7 @@ function DraftSlip({
             type="button"
             className="chat-draft-confirm"
             disabled={busy}
-            onClick={() => void acceptTodo()}
+            onClick={() => void resolveDraft("todo")}
           >
             {busy ? "保存中…" : "+ 加入待办"}
           </button>
@@ -227,10 +221,7 @@ function DraftSlip({
           type="button"
           className="chat-draft-dismiss"
           disabled={busy}
-          onClick={() => {
-            persistState("dismissed");
-            onDismiss();
-          }}
+          onClick={() => void resolveDraft("dismiss")}
         >
           暂不需要
         </button>

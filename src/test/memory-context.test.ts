@@ -12,6 +12,41 @@ type Context = {
 async function root() {
   await db.exec("reset role");
 }
+it("向量任务只允许所属用户领取，旧票据不能确认后续编辑", async () => {
+  await root();
+  const user = crypto.randomUUID();
+  const other = crypto.randomUUID();
+  const claim = (uid: string) =>
+    v<{ id: string; ticket: string }[]>(
+      "select public.claim_vector_changes($1,32) v",
+      [uid],
+    );
+  await db.exec("begin");
+  try {
+    await db.query("insert into auth.users(id) values($1),($2)", [user, other]);
+    const id = await v<string>(
+      `insert into private.memory_units(scope_type,owner_id,memory_type,content,
+        confirmation_state,lifecycle_state,authorization_snapshot)
+       values('personal',$1,'pattern','fixture','confirmed','active','{}') returning id v`,
+      [user],
+    );
+    expect(await claim(other)).toEqual([]);
+    const [first] = await claim(user);
+    expect(first.id).toBe(id);
+    expect(await claim(user)).toEqual([]);
+    await db.query("update private.memory_units set version=version+1 where id=$1", [id]);
+    const ack = (ticket: string) =>
+      v<number>("select public.ack_vector_changes(array[$1::uuid]) v", [ticket]);
+    expect(await ack(first.ticket)).toBe(0);
+    const [next] = await claim(user);
+    expect(next.id).toBe(id);
+    expect(next.ticket).not.toBe(first.ticket);
+    expect(await ack(next.ticket)).toBe(1);
+    expect(await claim(user)).toEqual([]);
+  } finally {
+    await db.exec("rollback");
+  }
+});
 async function as(uid = owner) {
   await root();
   await db.exec("set role authenticated");

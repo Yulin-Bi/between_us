@@ -191,6 +191,7 @@ export function Welcome() {
               autoComplete="email"
               placeholder="hello@example.com"
               required
+              disabled={busy || (signup && codeSent)}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
             />
@@ -203,6 +204,7 @@ export function Welcome() {
               minLength={8}
               autoComplete={signup ? "new-password" : "current-password"}
               placeholder={signup ? "至少 8 位" : "输入密码"}
+              disabled={busy || (signup && codeSent)}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
@@ -282,6 +284,21 @@ export function Welcome() {
               </span>
             </label>
           )}
+          {signup && codeSent && (
+            <button
+              type="button"
+              className="auth-text-action"
+              disabled={busy}
+              onClick={() => {
+                setCodeSent(false);
+                setCode("");
+                setPassword("");
+                setMessage("修改后请重新发送验证码。");
+              }}
+            >
+              修改邮箱或密码
+            </button>
+          )}
           <Button disabled={busy || !!configError}>
             {busy ? "请稍候…" : signup ? "立即注册" : "登录"}
           </Button>
@@ -306,6 +323,9 @@ export function Welcome() {
             className="auth-text-action"
             onClick={() => {
               setMessage("");
+              setCodeSent(false);
+              setCode("");
+              setPassword("");
               navigate(signup ? "/login" : "/register", {
                 state: location.state,
               });

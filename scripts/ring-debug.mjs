@@ -25,7 +25,7 @@ const run = async () => {
   const page = await context.newPage();
   await page.route("**/auth/v1/**", (r) => r.fulfill({ json: {} }));
   await page.route("**/rest/v1/**", (r) => r.fulfill({ json: [] }));
-  await page.route("**/rest/v1/rpc/chat_threads_overview", (r) => r.fulfill({ json: [] }));
+  await page.route("**/rest/v1/rpc/chat_threads_page", (r) => r.fulfill({ json: [] }));
   await page.goto(PAGE_URL, { waitUntil: "networkidle" });
   await page.getByRole("textbox").click();
   await page.waitForTimeout(300);

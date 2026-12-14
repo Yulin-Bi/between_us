@@ -75,7 +75,6 @@ export type PersonalMemory = {
   memories: MemoryItem[];
 };
 export interface MemoryProvider {
-  load(): Promise<PersonalMemory>;
   saveAnswers(
     answers: PreferenceAnswers,
     version: number,

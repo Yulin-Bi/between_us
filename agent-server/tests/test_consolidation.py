@@ -4,7 +4,6 @@ import pytest
 
 from app.config import Settings
 from app.memory.consolidation import MemoryConsolidationService
-from app.memory.dual_domain import DualDomainMemoryService
 
 
 class FakeConsolidationLLM:
@@ -49,15 +48,12 @@ class FakeUpdateCheckerAllRedundant:
 @pytest.mark.asyncio
 async def test_cross_source_consolidation_includes_chat_and_resolves_conflicts() -> None:
     settings = Settings()
-    mem = DualDomainMemoryService(settings)
     svc = MemoryConsolidationService(
         settings,
-        mem,
         llm_override=FakeConsolidationLLM(),
         checker_override=FakeUpdateCheckerWhitelist(),
     )
     res = await svc.consolidate(
-        user_id="u1",
         memos=[{"title": "连续三天加班赶项目"}],
         emotions=[{"content": "回家后只想安静一会儿"}],
         chat_messages=[{"role": "user", "content": "每次忙完大项目我都不想社交，只想躺着放空"}],
@@ -75,15 +71,12 @@ async def test_cross_source_consolidation_includes_chat_and_resolves_conflicts()
 @pytest.mark.asyncio
 async def test_mem_update_checker_empty_whitelist_drops_all_redundant_candidates() -> None:
     settings = Settings()
-    mem = DualDomainMemoryService(settings)
     svc = MemoryConsolidationService(
         settings,
-        mem,
         llm_override=FakeConsolidationLLM(),
         checker_override=FakeUpdateCheckerAllRedundant(),
     )
     res = await svc.consolidate(
-        user_id="u1",
         memos=[{"title": "连续三天加班赶项目"}],
         emotions=[{"content": "回家后只想安静一会儿"}],
         chat_messages=[{"role": "user", "content": "每次忙完大项目我都不想社交，只想躺着放空"}],
@@ -98,15 +91,12 @@ async def test_mem_update_checker_empty_whitelist_drops_all_redundant_candidates
 @pytest.mark.asyncio
 async def test_local_near_duplicate_guard_blocks_minor_rephrasing() -> None:
     settings = Settings()
-    mem = DualDomainMemoryService(settings)
     svc = MemoryConsolidationService(
         settings,
-        mem,
         llm_override=FakeConsolidationLLM(),
         checker_override=FakeUpdateCheckerWhitelist(),
     )
     res = await svc.consolidate(
-        user_id="u1",
         memos=[{"title": "连续三天加班赶项目"}],
         existing_memories=[
             {"id": "old_1", "content": "连续高强度加班后更需要独处放空来恢复精力。"}
@@ -115,3 +105,15 @@ async def test_local_near_duplicate_guard_blocks_minor_rephrasing() -> None:
     assert res.candidates == []
     assert res.accepted_candidates == []
     assert res.checker_ran is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("payload", [{}, {"candidates": {}}, {"candidates": [{"content": "x"}]}])
+async def test_invalid_extraction_is_not_a_valid_empty_batch(payload):
+    class Invalid:
+        async def invoke(self, *args, **kwargs):
+            return SimpleNamespace(parser_content=payload)
+
+    service = MemoryConsolidationService(Settings(_env_file=None), llm_override=Invalid())
+    with pytest.raises(ValueError):
+        await service.consolidate(memos=[{"content": "synthetic input"}])

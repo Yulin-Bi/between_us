@@ -13,11 +13,14 @@ import {
   beijingMonthRangeUtc,
 } from "../../lib/date-groups";
 import { noteInput } from "../../lib/domain";
+export class NoteConflictError extends Error {}
+const noteColumns = "id,relationship_id,content,mood,created_at,revision";
 const schema = z.array(
   noteInput.extend({
     content: z.string(),
     id: z.uuid(),
     relationship_id: z.uuid(),
+    revision: z.coerce.number().int().positive(),
     created_at: z.string(),
   }),
 );
@@ -60,10 +63,7 @@ export function useNotes(id: string, selectedDate?: string) {
       client.invalidateQueries({ queryKey: baseKey }),
       client.invalidateQueries({ queryKey: ["notes-days", user, id] }),
       client.invalidateQueries({ queryKey: ["life-calendar", user] }),
-      client.invalidateQueries({
-        queryKey: ["emotion-count", user, id],
-        refetchType: "all",
-      }),
+      client.invalidateQueries({ queryKey: ["space-summary", user] }),
     ]);
   const validId =
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
@@ -74,7 +74,7 @@ export function useNotes(id: string, selectedDate?: string) {
     queryFn: async ({ pageParam }) => {
       let req = requireClient()
         .from("private_notes")
-        .select("id,relationship_id,content,mood,created_at")
+        .select(noteColumns)
         .eq("relationship_id", id)
         .eq("owner_id", user!)
         .order("created_at", { ascending: false })
@@ -111,20 +111,28 @@ export function useNotes(id: string, selectedDate?: string) {
     hasNextPage: query.hasNextPage,
     isFetchingNextPage: query.isFetchingNextPage,
     fetchNextPage: query.fetchNextPage,
-    save: async (input: unknown, noteId?: string) => {
+    save: async (input: unknown, edit?: { id: string; revision: number }) => {
       const value = noteInput.parse(input);
       const db = requireClient();
       const nowIso = new Date().toISOString();
       type NoteRow = z.infer<typeof schema>[number];
       type NotePage = { items: NoteRow[]; next: NoteCursor };
-      if (noteId) {
-        const { error } = await db
+      if (edit) {
+        const { data, error } = await db
           .from("private_notes")
           .update({ ...value, updated_at: nowIso })
-          .eq("id", noteId)
+          .eq("id", edit.id)
+          .eq("revision", edit.revision)
           .eq("relationship_id", id)
-          .eq("owner_id", user!);
+          .eq("owner_id", user!)
+          .select(noteColumns)
+          .maybeSingle();
         if (error) throw Error("保存失败");
+        if (!data) {
+          void refresh();
+          throw new NoteConflictError("这条记录已在别处修改或删除。草稿已保留，请核对最新记录后再编辑。");
+        }
+        const saved = schema.element.parse(data);
         client.setQueriesData<InfiniteData<NotePage>>(
           { queryKey: baseKey },
           (old) =>
@@ -134,25 +142,29 @@ export function useNotes(id: string, selectedDate?: string) {
                   pages: old.pages.map((p) => ({
                     ...p,
                     items: p.items.map((n) =>
-                      n.id === noteId
-                        ? { ...n, content: value.content, mood: value.mood }
-                        : n,
+                      n.id === edit.id ? saved : n,
                     ),
                   })),
                 }
               : old,
         );
+        void refresh();
+        return saved.revision;
       } else {
         const { data, error } = await db
           .from("private_notes")
           .insert({ ...value, relationship_id: id })
-          .select("id,relationship_id,content,mood,created_at")
+          .select(noteColumns)
           .single();
         if (error) throw Error("保存失败");
         if (data) {
           const created = schema.element.parse(data);
           client.setQueriesData<InfiniteData<NotePage>>(
-            { queryKey: baseKey },
+            {
+              queryKey: baseKey,
+              predicate: ({ queryKey }) => !queryKey[3] ||
+                queryKey[3] === beijingDateKey(created.created_at),
+            },
             (old) =>
               old && old.pages.length > 0
                 ? {

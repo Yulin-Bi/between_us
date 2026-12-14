@@ -95,7 +95,7 @@ test.beforeEach(async ({ page }) => {
       data = url.searchParams.get("select")?.includes("private_draft")
         ? null
         : [];
-    else if (name === "chat_threads_overview") data = [];
+    else if (name === "chat_threads_page") data = [];
     else if (name === "ai_permissions")
       data = ["memo", "emotion"].map((scope) => ({
         scope,

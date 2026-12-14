@@ -17,8 +17,10 @@ const threadSchema = z.object({
   last_message: z.string().nullable(),
 });
 
-export async function listChatThreads(relationshipId: string) {
-  const { data, error } = await requireClient().rpc("chat_threads_overview", {
+export async function listChatThreads(relationshipId: string, before: Pick<ChatThread, "thread_id" | "created_at"> | null) {
+  const { data, error } = await requireClient().rpc("chat_threads_page", {
+    p_before: before?.created_at ?? null,
+    p_id: before?.thread_id ?? null,
     p_relationship: relationshipId,
   });
   if (error) throw error;

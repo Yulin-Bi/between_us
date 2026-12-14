@@ -22,7 +22,7 @@ test.beforeEach(async({page})=>{
     if(path==='/rest/v1/relationships')return json([{id:rid,name:'测试空间',type:'friend'}]);
     if(path==='/rest/v1/relationship_members')return json([{user_id:uid}]);
     if(path==='/rest/v1/rpc/list_relationship_invites')return json(invitations);
-    if(path==='/functions/v1/relationships'){
+    if(path==='/v1/relationships'){
       const input=route.request().postDataJSON();
       if(input.action==='invite'){
         const expiry=new Date(Date.now()+86400000).toISOString();
@@ -60,11 +60,11 @@ test('email quota is shown without replaying signup and survives reload cooldown
   await page.goto('/register');
   await page.getByLabel('邮箱',{exact:true}).fill('fixture@example.test');
   await page.getByLabel('密码',{exact:true}).fill('test-password');
-  await page.getByRole('button',{name:'注册',exact:true}).click();
+  await page.getByRole('button',{name:'发送验证码',exact:true}).click();
   await expect(page.getByRole('alert')).toContainText('注册邮件发送额度已用完');
-  await expect(page.getByRole('button',{name:/请稍候 \d+ 秒/})).toBeDisabled();
+  await expect(page.getByRole('button',{name:/重发 \d+s/})).toBeDisabled();
   await page.reload();
-  await expect(page.getByRole('button',{name:/请稍候 \d+ 秒/})).toBeDisabled();
+  await expect(page.getByRole('button',{name:/重发 \d+s/})).toBeDisabled();
   expect(requests).toBe(1);
   await page.goto('/login');
   await expect(page.getByRole('button',{name:'登录',exact:true})).toBeEnabled();
@@ -74,14 +74,119 @@ test('invitation status and revoke action survive reload without storing the tok
   await page.goto(`/spaces/${rid}/invite`);
   await expect(page.getByText('还没有发出过邀请。')).toBeVisible();
   await page.getByRole('button',{name:'生成一次性邀请',exact:true}).click();
-  await expect(page.getByLabel('复制链接并自行发送给对方')).toHaveValue(/\/join#a{64}$/);
+  await expect(page.getByLabel('或复制邀请链接发送给对方')).toHaveValue(/\/join#a{64}$/);
   await page.reload();
   await expect(page.getByText('待接受',{exact:true})).toBeVisible();
-  await expect(page.getByLabel('复制链接并自行发送给对方')).toHaveCount(0);
+  await expect(page.getByLabel('或复制邀请链接发送给对方')).toHaveCount(0);
   await page.getByRole('button',{name:'撤销未使用的邀请',exact:true}).click();
   await expect(page.getByText('已撤销',{exact:true})).toBeVisible();
   await page.reload();
   await expect(page.getByText('已撤销',{exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'撤销未使用的邀请',exact:true})).toBeDisabled();
   expect(await page.evaluate(()=>Object.values(localStorage).some(value=>value.includes('a'.repeat(64))))).toBe(false);
+});
+
+for (const scenario of ["memo", "deletion"] as const) {
+  test("account switch clears " + scenario + " before any write", async ({ page, context }) => {
+    const otherId="50000000-0000-4000-8000-000000000099";
+    const exp=Math.floor(Date.now()/1000)+3600;
+    const user={id:otherId,aud:"authenticated",role:"authenticated",email:"switched@example.test",
+      user_metadata:{},app_metadata:{provider:"email"},created_at:new Date().toISOString()};
+    const token=[{alg:"HS256",typ:"JWT"},{sub:otherId,exp,role:"authenticated"},"fixture"]
+      .map(part=>Buffer.from(JSON.stringify(part)).toString("base64url")).join(".");
+    const writes:string[]=[];
+    page.on("request",r=>{
+      if(r.method()==="POST" && /\/(personal_items|request_account_deletion)(\?|$)/.test(r.url())) writes.push(r.url());
+    });
+    await page.goto(scenario==="memo"?"/memo/new":"/settings/privacy");
+    const input=page.getByLabel("个人记录内容");
+    if(scenario==="memo")await input.fill("仅属于第一个账号的草稿");
+    else {
+      await page.getByText("删除私人数据并注销").click();
+      await expect(page.getByRole("dialog")).toBeVisible();
+    }
+    const tab=await context.newPage();
+    await tab.routeWebSocket("wss://p0-fixture.supabase.co/**",s=>s.close());
+    await tab.route("https://p0-fixture.supabase.co/**",r=>{
+      const p=new URL(r.request().url()).pathname;
+      if(r.request().method()==="OPTIONS")return r.fulfill({status:204});
+      if(p==="/auth/v1/token")return r.fulfill({json:{user,access_token:token,refresh_token:"fixture",
+        token_type:"bearer",expires_in:3600,expires_at:exp}});
+      return r.fulfill({json:p==="/auth/v1/user"?user:[]});
+    });
+    await tab.goto("/login");
+    await tab.getByLabel("邮箱",{exact:true}).fill(user.email);
+    await tab.getByLabel("密码",{exact:true}).fill("test-password");
+    await tab.getByRole("button",{name:"登录",exact:true}).click();
+    await expect(tab).toHaveURL(/\/spaces$/);
+    await page.bringToFront();
+    if(scenario==="memo")await expect(input).toHaveValue("");
+    else await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(writes).toEqual([]);
+  });
+}
+test("sending the registration code locks the submitted password until reset",async({page})=>{
+  await page.route("**/auth/v1/signup**",r=>r.fulfill({json:{id:uid,identities:[{}]}}));
+  await page.goto("/register");
+  await page.getByLabel("邮箱",{exact:true}).fill("signup@example.test");
+  const password=page.getByLabel("密码",{exact:true});
+  await password.fill("test-password");
+  await page.getByRole("button",{name:"发送验证码"}).click();
+  await expect(password).toBeDisabled();
+  await page.getByRole("button",{name:"修改邮箱或密码"}).click();
+  await expect(password).toBeEnabled();
+  await expect(password).toHaveValue("");
+});
+
+const recordId = '40000000-0000-4000-8000-000000000007';
+function fixtureRecord() {
+  const now = new Date().toISOString();
+  return {id:recordId, kind:'memo', content:'原始记录', due_at:null, completed_at:null,
+    repeat_rule:null, ai_opt_in:false, created_at:now, updated_at:now};
+}
+
+test('备忘重新联网刷新失败及恢复后均保留正在编辑的草稿',async({page})=>{
+  const item = fixtureRecord();
+  let fail = false;
+  await page.clock.install();
+  await page.route('**/rest/v1/personal_items**', async route => {
+    if(fail) return route.fulfill({status:400,json:{message:'test failure'}});
+    return route.fulfill({json:[item]});
+  });
+  await page.goto('/memo/edit/'+recordId);
+  const input = page.getByLabel('个人记录内容');
+  await expect(input).toHaveValue(item.content);
+  await input.fill('不应消失的草稿');
+  fail = true;
+  await page.clock.fastForward(125000);
+  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  const retry = page.getByRole('button',{name:'重新读取'});
+  await expect(retry).toBeVisible({timeout:10000});
+  await expect(input).toHaveValue('不应消失的草稿');
+  fail = false;
+  await retry.click();
+  await expect(retry).toBeHidden();
+  await expect(input).toHaveValue('不应消失的草稿');
+});
+
+test('日历从待办 RPC 完成重复项目，不直接修改个人记录',async({page})=>{
+  const today = new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+  const item = {...fixtureRecord(),kind:'todo',content:'按时散步',due_at:today,repeat_rule:'daily',completed_at:null as string|null};
+  let directWrites = 0;
+  const calls:unknown[] = [];
+  await page.route('**/rest/v1/personal_items**',async route=>{
+    if(route.request().method()!=='GET')directWrites++;
+    await route.fulfill({json:[item]});
+  });
+  await page.route('**/rest/v1/rpc/toggle_personal_todo**',async route=>{
+    calls.push(route.request().postDataJSON());
+    item.completed_at = new Date().toISOString();
+    await route.fulfill({json:{item,spawned:null}});
+  });
+  await page.goto('/settings/calendar');
+  const checkbox = page.getByRole('checkbox',{name:/按时散步/});
+  await checkbox.click();
+  await expect.poll(()=>calls).toEqual([{p_item_id:recordId,p_done:true}]);
+  await expect(checkbox).toHaveAttribute('aria-checked','true');
+  expect(directWrites).toBe(0);
 });

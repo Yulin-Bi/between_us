@@ -31,6 +31,7 @@ export function useChatStream(config: {
   relationshipId: string;
   threadId: string | undefined;
   onFinish: (result: ChatFinish) => void;
+  onRejected: (message: string) => void;
 }) {
   const [status, setStatus] = useState<ChatStatus>("idle");
   const [statusText, setStatusText] = useState("");
@@ -39,6 +40,7 @@ export function useChatStream(config: {
   const [streamText, setStreamText] = useState("");
   const [streamFinalized, setStreamFinalized] = useState(false);
   const [error, setError] = useState("");
+  const [recovery, setRecovery] = useState<"retry" | "edit" | "reenter">("retry");
   const statusRef = useRef<ChatStatus>("idle");
   const runRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
@@ -87,7 +89,7 @@ export function useChatStream(config: {
   }, [commitFinish]);
 
   const run = useCallback(
-    async (request: ChatRequest) => {
+    async (request: ChatRequest, intent: "new" | "resume" = "resume") => {
       const owner = configRef.current.userId;
       if (
         !owner ||
@@ -101,6 +103,7 @@ export function useChatStream(config: {
       abortRef.current = controller;
       const alive = () => sequence === runRef.current;
       pendingRef.current = request;
+      setRecovery("retry");
       pendingFinishRef.current = null;
       try {
         savePending(sessionStorage, owner, request);
@@ -177,6 +180,7 @@ export function useChatStream(config: {
               }
             }
           },
+          intent,
         );
         if (!alive()) return;
         clearPending(request, owner);
@@ -202,8 +206,15 @@ export function useChatStream(config: {
         setConsultedSteps([]);
         setStreamText(targetRef.current);
         if (controller.signal.aborted) return;
-        if (e instanceof ChatRequestError && e.terminal)
+        if (e instanceof ChatRequestError && e.terminal) {
           clearPending(request, owner);
+          if (!request.message) {
+            setRecovery("reenter");
+          } else if (e.rejected) {
+            configRef.current.onRejected(request.message);
+            setRecovery("edit");
+          }
+        }
         setError(e instanceof Error ? e.message : "发送失败，请重试");
         updateStatus("error");
       } finally {
@@ -233,7 +244,7 @@ export function useChatStream(config: {
         relationshipId: configRef.current.relationshipId,
         threadId: configRef.current.threadId,
         message,
-      });
+      }, "new");
       return true;
     },
     [run],
@@ -274,7 +285,10 @@ export function useChatStream(config: {
           setPendingText("");
           setStreamText("");
         }
-        if (state.status !== "running") clearPending(request, owner);
+        if (state.status !== "running") {
+          clearPending(request, owner);
+          if (!request.message) setRecovery("reenter");
+        }
       } catch {
         /* keep the ID so retry can resolve the uncertain cancellation */
       }
@@ -352,6 +366,7 @@ export function useChatStream(config: {
     streamText,
     streamFinalized,
     error,
+    recovery,
     send,
     stop,
     reset,

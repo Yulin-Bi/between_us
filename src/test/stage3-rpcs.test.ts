@@ -104,6 +104,10 @@ it("get_space_summary returns accurate single-RTT counts and enforces membership
     emotionCount: 0,
   });
 
+  const cards = () => db.query("select public.space_cards(array[$1::uuid]) as cards", [rel]);
+  expect((await cards()).rows[0]).toMatchObject({ cards: { [rel]: summaryB } });
+  await as(C);
+  expect((await cards()).rows[0]).toEqual({ cards: {} });
   // Non-member C gets FORBIDDEN
   await as(C);
   await expect(

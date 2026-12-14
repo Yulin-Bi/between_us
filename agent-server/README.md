@@ -34,10 +34,10 @@ Copy-Item agent-server\.env.example agent-server\.env
 
 ## 生产 Docker 部署
 
-生产环境与 Caddy 同编排（[docker-compose.yml](docker-compose.yml)、[Caddyfile](Caddyfile)），详细发版命令见 [生产部署与运维手册](../docs/operations/DEPLOYMENT_AND_OPS.md)。
+生产使用 [docker-compose.prod.yml](docker-compose.prod.yml) 和 [Caddyfile](Caddyfile)。生产切换使用已验证的镜像 ID，详见 [生产部署与运维手册](../docs/operations/DEPLOYMENT_AND_OPS.md)。开发环境使用独立的 `.env.development`、开发项目和本机端口 8001。
 
 ```sh
 cd agent-server
-docker compose up -d --build agent-server
+bash scripts/deploy-verified.sh "$VERIFIED_IMAGE_ID"
 curl https://api.zhijianapp.online/health
 ```

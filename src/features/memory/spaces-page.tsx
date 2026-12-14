@@ -1,4 +1,4 @@
-import { Link, Navigate, useParams } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { Button } from "../../components/ui/button";
 import { Icon } from "../../components/ui/icons";
 import { Loading } from "../../components/ui/loading";
@@ -111,15 +111,5 @@ export function SpaceMemoriesPage() {
         </p>
       )}
     </div>
-  );
-}
-
-export function LegacySharedMemoryRedirect() {
-  const { id } = useParams();
-  return (
-    <Navigate
-      to={id ? `/settings/memory/spaces/${id}` : "/settings/memory/spaces"}
-      replace
-    />
   );
 }

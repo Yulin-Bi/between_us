@@ -4,11 +4,11 @@ Strictly background-only (zero user-facing trigger buttons):
 1. `memory`:
    - Maintains/purges memory governance batches
    - Processes queued shared-fact / daily memory jobs
-   - Syncs ALL active confirmed memories into `private.openjiuwen_memory_vectors` (pgvector)
+   - Syncs changed, active confirmed memories into `private.openjiuwen_memory_vectors` (pgvector)
      and prunes revoked/forgotten vectors
    - Runs `MemoryConsolidationService` (`openjiuwen.Model + MemUpdateChecker`) across
-     consented `personal_items` + `private_notes` + `agent_messages` and indexes newly
-     distilled personal semantic memories into pgvector
+     consented `personal_items` + `private_notes` and submits candidates
+     to the versioned memory ledger
 2. `recap`:
    - Claims due `review_jobs` -> runs `CrossDomainRecapEngine` (`openjiuwen.Workflow + TiktokenCounter`)
      -> validates with `PrivacyFirewallRail` -> commits via `finish_review_job`
@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import suppress
+from uuid import uuid4
 from datetime import datetime, timedelta, timezone
 import logging
 import re
@@ -88,54 +89,27 @@ async def fetch_all_confirmed_memories_for_vectors(
     *,
     user_id: str | None = None,
     page_size: int = 500,
-    max_pages: int = 20,
+    max_pages: int | None = None,
 ) -> tuple[list[dict[str, Any]], bool]:
-    """Paginate through confirmed active memories (all users or a single user when `user_id` is set).
-
-    Returns `(items, complete)` where `complete=False` signals the caller NOT to prune missing IDs.
-    """
+    """Keyset paging for explicit reads and the development in-memory backend."""
+    size = min(500, max(1, page_size))
     collected: list[dict[str, Any]] = []
-    seen_ids: set[str] = set()
-    offset = 0
-    for _ in range(max_pages):
-        params: dict[str, Any] = {"p_limit": page_size, "p_offset": offset}
-        if user_id:
-            params["p_user"] = user_id
-        try:
-            batch = await supabase.rpc_as_admin(
-                "list_confirmed_memories_for_vectors",
-                params,
-            )
-        except Exception:
-            if offset == 0:
-                # Backward-compatible fallback for older DBs before migration 073/074
-                fallback_params: dict[str, Any] = {"p_limit": page_size}
-                batch = await supabase.rpc_as_admin(
-                    "list_confirmed_memories_for_vectors",
-                    fallback_params,
-                )
-                if isinstance(batch, list):
-                    if user_id:
-                        batch = [
-                            row
-                            for row in batch
-                            if str(row.get("owner_id") or "") == user_id
-                        ]
-                    return batch, (not user_id and len(batch) < page_size)
-                return [], False
-            raise
-        if not isinstance(batch, list):
+    after = None
+    pages = 0
+    while max_pages is None or pages < max_pages:
+        rows = await supabase.rpc_as_admin(
+            "vector_ledger_page", {"p_limit": size, "p_after": after, "p_user": user_id}
+        )
+        if not isinstance(rows, list):
             return collected, False
-        for row in batch:
-            mid = str(row.get("id") or "")
-            if mid and mid in seen_ids:
-                continue
-            if mid:
-                seen_ids.add(mid)
-            collected.append(row)
-        if len(batch) < page_size:
+        collected.extend(rows)
+        if len(rows) < size:
             return collected, True
-        offset += page_size
+        cursor = rows[-1].get("id")
+        if not cursor or (after is not None and cursor <= after):
+            return collected, False
+        after = cursor
+        pages += 1
     return collected, False
 
 from app.agents.advice_engine import SelfEvolvingAdviceEngine
@@ -172,6 +146,7 @@ class BackgroundWorkerOrchestrator:
         self._scheduler_task: asyncio.Task[None] | None = None
         self.last_scheduler_success_at: datetime | None = None
         self._lock = asyncio.Lock()
+        self._model_slots = asyncio.Semaphore(2)
 
     async def run_account_deletion_cycle(
         self,
@@ -212,6 +187,7 @@ class BackgroundWorkerOrchestrator:
     async def run_memory_cycle(
         self,
         *,
+        part: str = "all",
         consolidate_hours: int | None = None,
         force_consolidate: bool = False,
         dry_run: bool = False,
@@ -232,7 +208,7 @@ class BackgroundWorkerOrchestrator:
         }
 
         # 0) Process expired 7-day account deletions first so vector sync prunes their embeddings too
-        if hasattr(self._supabase, "select_as_admin") and hasattr(
+        if part == "all" and hasattr(self._supabase, "select_as_admin") and hasattr(
             self._supabase, "anonymize_auth_user"
         ):
             del_res = await self.run_account_deletion_cycle(dry_run=dry_run, now=now)
@@ -273,77 +249,78 @@ class BackgroundWorkerOrchestrator:
                     stats["errors"].append(f"candidates:{type(exc).__name__}")
             return stats
 
-        # 1) Governance maintenance & purge
-        try:
-            await self._supabase.rpc_as_admin("maintain_memory_batch", {})
-            purged = await self._supabase.rpc_as_admin("purge_memory_batch", {"p_limit": 100})
-            if isinstance(purged, int):
-                stats["purged"] = purged
-        except Exception as exc:
-            logger.warning("maintain/purge memory batch skipped: %s", exc)
-            stats["errors"].append(f"maintain:{type(exc).__name__}")
-
-        # 2) Drain deterministic shared-fact extraction jobs if queued
-        for _ in range(3):
+        if part in ("all", "maintenance"):
+            # 1) Governance maintenance & purge
             try:
-                claimed = await self._supabase.rpc_as_admin("claim_extraction_job", {})
-                if not isinstance(claimed, dict) or not claimed.get("id"):
-                    break
-                params = {"p_event": claimed["id"], "p_token": claimed["token"]}
-                try:
-                    ctx = await self._supabase.rpc_as_admin("extraction_job_context", params)
-                    if ctx.get("scope") == "shared" and ctx.get("job_kind") == "extract":
-                        records = ctx.get("records") or []
-                        root = next(
-                            (r for r in records if r.get("source_id") == ctx.get("root_id")),
-                            None,
-                        )
-                        if root and root.get("content"):
-                            plan = {
-                                "operation": "ADD",
-                                "type": "shared_fact",
-                                "concise_content": str(root["content"]),
-                                "factual_basis": [
-                                    {
-                                        "source_id": root["source_id"],
-                                        "quote": str(root["content"])[:160],
-                                    }
-                                ],
-                                "context_tag": "joint_fact",
-                                "confidence": 1,
-                                "potential_validity_days": 180,
-                            }
-                            await self._supabase.rpc_as_admin(
-                                "finish_extraction_job", {**params, "p_plan": plan}
-                            )
-                            stats["shared_jobs_done"] += 1
-                            continue
-                    await self._supabase.rpc_as_admin(
-                        "fail_extraction_job", {**params, "p_code": "DAILY_JOB_REQUIRED"}
-                    )
-                except Exception:
-                    await self._supabase.rpc_as_admin(
-                        "fail_extraction_job", {**params, "p_code": "MODEL_UNAVAILABLE"}
-                    )
+                await self._supabase.rpc_as_admin("maintain_memory_batch", {})
+                purged = await self._supabase.rpc_as_admin("purge_memory_batch", {"p_limit": 100})
+                if isinstance(purged, int):
+                    stats["purged"] = purged
             except Exception as exc:
-                logger.warning("claim_extraction_job loop error: %s", exc)
-                break
+                logger.warning("maintain/purge memory batch skipped: %s", exc)
+                stats["errors"].append(f"maintain:{type(exc).__name__}")
 
-        # 3) Incrementally sync ALL active confirmed memories (paginated) & prune revoked vectors
-        try:
-            active_mems, complete = await fetch_all_confirmed_memories_for_vectors(self._supabase)
-            sync_res = await self._memory.sync_ledger_vectors(
-                active_mems,
-                prune_missing=complete,
-                revalidate_fn=make_memory_version_revalidator(self._supabase),
-            )
-            stats["vector_synced"] = sync_res.get("synced", 0)
-            stats["vector_unchanged"] = sync_res.get("unchanged", 0)
-            stats["vector_pruned"] = sync_res.get("pruned", 0)
-            stats["vector_stale_dropped"] = sync_res.get("stale_dropped", 0)
-        except Exception as exc:
-            logger.warning("pgvector ledger sync failed: %s", exc)
-            stats["errors"].append(f"vector_sync:{type(exc).__name__}")
+        if part in ("all", "extract"):
+            # 2) Drain deterministic shared-fact extraction jobs if queued
+            for _ in range(3):
+                try:
+                    claimed = await self._supabase.rpc_as_admin("claim_extraction_job", {})
+                    if not isinstance(claimed, dict) or not claimed.get("id"):
+                        break
+                    params = {"p_event": claimed["id"], "p_token": claimed["token"]}
+                    try:
+                        ctx = await self._supabase.rpc_as_admin("extraction_job_context", params)
+                        if ctx.get("scope") == "shared" and ctx.get("job_kind") == "extract":
+                            records = ctx.get("records") or []
+                            root = next(
+                                (r for r in records if r.get("source_id") == ctx.get("root_id")),
+                                None,
+                            )
+                            if root and root.get("content"):
+                                plan = {
+                                    "operation": "ADD",
+                                    "type": "shared_fact",
+                                    "concise_content": str(root["content"]),
+                                    "factual_basis": [
+                                        {
+                                            "source_id": root["source_id"],
+                                            "quote": str(root["content"])[:160],
+                                        }
+                                    ],
+                                    "context_tag": "joint_fact",
+                                    "confidence": 1,
+                                    "potential_validity_days": 180,
+                                }
+                                await self._supabase.rpc_as_admin(
+                                    "finish_extraction_job", {**params, "p_plan": plan}
+                                )
+                                stats["shared_jobs_done"] += 1
+                                continue
+                        await self._supabase.rpc_as_admin(
+                            "fail_extraction_job", {**params, "p_code": "DAILY_JOB_REQUIRED"}
+                        )
+                    except Exception:
+                        await self._supabase.rpc_as_admin(
+                            "fail_extraction_job", {**params, "p_code": "MODEL_UNAVAILABLE"}
+                        )
+                except Exception as exc:
+                    logger.warning("claim_extraction_job loop error: %s", exc)
+                    break
+
+        if part in ("all", "vectors"):
+            # 3) Drain a bounded batch of changes.
+            try:
+                sync_res = await self.sync_changes()
+                stats["vector_synced"] = sync_res.get("synced", 0)
+                stats["vector_unchanged"] = sync_res.get("unchanged", 0)
+                stats["vector_pruned"] = sync_res.get("pruned", 0)
+                stats["vector_stale_dropped"] = sync_res.get("stale_dropped", 0)
+            except Exception as exc:
+                logger.warning("pgvector ledger sync failed: %s", exc)
+                stats["errors"].append(f"vector_sync:{type(exc).__name__}")
+
+        if part not in ("all", "cross_source"):
+            return stats
 
         # 4) Cross-source consolidation (every 3 days per user, Beijing off-peak night window 00:30-08:30 CST,
         #    unconsumed records only, min new activity gate, MemUpdateChecker whitelist dedup)
@@ -378,14 +355,25 @@ class BackgroundWorkerOrchestrator:
                         uid = str(user_bundle.get("user_id") or "")
                         if not uid:
                             continue
+                        # Other owners' model calls can take minutes. A consent or
+                        # revision captured at page selection may already be stale.
+                        batch = {
+                            "p_owner": uid,
+                            "p_source_refs": user_bundle["source_refs"],
+                            "p_existing_memory_refs": user_bundle["existing_memory_refs"],
+                            "p_checkpoint": user_bundle["checkpoint"],
+                        }
                         try:
+                            if await self._supabase.rpc_as_admin(
+                                "check_consolidation_batch", {**batch, "p_defer": False}
+                            ) is not True:
+                                stats["consolidation_stale"] = stats.get("consolidation_stale", 0) + 1
+                                continue
                             res = await self._consolidation.consolidate(
-                                user_id=uid,
                                 memos=user_bundle.get("memos") or [],
                                 emotions=user_bundle.get("emotions") or [],
                                 chat_messages=user_bundle.get("chat_messages") or [],
                                 existing_memories=user_bundle.get("existing_memories") or [],
-                                ingest_to_ltm=False,
                             )
                             # MemUpdateChecker returns a whitelist of ADD items; when checker ran,
                             # strictly persist only accepted_candidates so redundant items are dropped.
@@ -398,16 +386,13 @@ class BackgroundWorkerOrchestrator:
                             # including when a valid batch produces no new candidates.
                             created = await self._supabase.rpc_as_admin(
                                 "finish_cross_source_memory_batch",
-                                {
-                                    "p_owner": uid,
-                                    "p_candidates": fresh or [],
-                                    "p_source_refs": user_bundle["source_refs"],
-                                    "p_existing_memory_refs": user_bundle["existing_memory_refs"],
-                                    "p_checkpoint": user_bundle["checkpoint"],
-                                },
+                                {**batch, "p_candidates": fresh or []},
                             )
                             if isinstance(created, int):
                                 stats["candidates_created"] += created
+                                stats["batches_completed"] = stats.get("batches_completed", 0) + 1
+                                if user_bundle["checkpoint"].get("has_more"):
+                                    stats["continuation"] = True
                         except Exception as exc:
                             err_text = str(exc)
                             if "STALE_CONTEXT" in err_text or getattr(exc, "code", "") == "STALE_CONTEXT":
@@ -417,8 +402,14 @@ class BackgroundWorkerOrchestrator:
                                 )
                                 stats["consolidation_stale"] = stats.get("consolidation_stale", 0) + 1
                             else:
-                                logger.warning("Cross-source consolidation failed for %s: %s", uid[:8], exc)
+                                logger.warning("Cross-source consolidation failed (%s)", type(exc).__name__)
                                 stats["errors"].append(f"consolidate:{type(exc).__name__}")
+                                with suppress(Exception):
+                                    deferred = await self._supabase.rpc_as_admin(
+                                        "check_consolidation_batch", {**batch, "p_defer": True}
+                                    )
+                                    if deferred is True:
+                                        stats["batches_deferred"] = stats.get("batches_deferred", 0) + 1
             except Exception as exc:
                 logger.warning("list_cross_source_candidates failed: %s", exc)
                 stats["errors"].append(f"candidates:{type(exc).__name__}")
@@ -479,24 +470,24 @@ class BackgroundWorkerOrchestrator:
                 prev_list = [prev_review] if isinstance(prev_review, dict) else []
                 memos = records if scope == "memo" else []
                 emotions = records if scope == "emotion" else []
-                # Enrich with consent-gated companion domain records + up to 4 past reviews
-                try:
-                    enrich = await self._supabase.rpc_as_admin(
-                        "review_job_cross_domain_enrichment",
-                        {"p_job": job_id, "p_token": token},
-                    )
-                    if isinstance(enrich, dict):
-                        comp_scope = enrich.get("companion_scope")
-                        comp_records = enrich.get("companion_records") or []
-                        if comp_scope == "emotion" and isinstance(comp_records, list):
-                            emotions = comp_records
-                        elif comp_scope == "memo" and isinstance(comp_records, list):
-                            memos = comp_records
-                        multi_prev = enrich.get("previous_reviews") or []
-                        if isinstance(multi_prev, list) and multi_prev:
-                            prev_list = multi_prev[:4]
-                except Exception as exc:
-                    logger.debug("review_job_cross_domain_enrichment skipped: %s", exc)
+                # This RPC revalidates the entire snapshot directly before
+                # dispatch. Never fall back to a superseded primary context.
+                enrich = await self._supabase.rpc_as_admin(
+                    "review_job_cross_domain_enrichment",
+                    {"p_job": job_id, "p_token": token},
+                )
+                if not isinstance(enrich, dict):
+                    raise ValueError("Invalid review enrichment")
+                comp_scope = enrich.get("companion_scope")
+                comp_records = enrich.get("companion_records") or []
+                if enrich.get("companion_allowed") is True and isinstance(comp_records, list):
+                    if comp_scope == "emotion":
+                        emotions = comp_records
+                    elif comp_scope == "memo":
+                        memos = comp_records
+                multi_prev = enrich.get("previous_reviews") or []
+                if isinstance(multi_prev, list) and multi_prev:
+                    prev_list = multi_prev[:4]
 
                 recap_res = await self._recap.generate_recap(
                     scope="combined" if (memos and emotions) else scope,
@@ -552,7 +543,9 @@ class BackgroundWorkerOrchestrator:
         return stats
 
     async def run_advice_cycle(self, *, dry_run: bool = False) -> dict[str, Any]:
-        stats: dict[str, Any] = {"published": 0, "skipped": 0, "failed": 0}
+        stats: dict[str, Any] = {
+            "published": 0, "skipped": 0, "failed": 0, "claim_attempts": 0, "empty_claims": 0,
+        }
         if dry_run:
             stats["dry_run"] = True
             return stats
@@ -561,7 +554,9 @@ class BackgroundWorkerOrchestrator:
 
         for _ in range(2):
             claimed = await self._supabase.rpc_as_admin("claim_advice_job", {"p_limit": 50})
+            stats["claim_attempts"] += 1
             if not isinstance(claimed, dict) or not claimed.get("id"):
+                stats["empty_claims"] += 1
                 break
             job_id = str(claimed["id"])
             token = str(claimed["token"])
@@ -570,7 +565,9 @@ class BackgroundWorkerOrchestrator:
                 ctx = await self._supabase.rpc_as_admin("advice_job_context", params)
                 emotions = ctx.get("emotions") or []
                 prefs = ctx.get("confirmed_preferences") or []
-                rel_id = str(claimed.get("relationship_id") or job_id)
+                rel_id = str(claimed.get("relationship_id") or "").strip()
+                if not rel_id:
+                    raise ValueError("Missing advice relationship_id")
                 signals = [
                     f"{e.get('mood') or ''}: {e.get('content') or ''}".strip(": ")
                     for e in emotions
@@ -612,8 +609,10 @@ class BackgroundWorkerOrchestrator:
                                 feedback_parts.append("近期曾标记暂时不需要打扰")
                             elif vote_str == "helpful":
                                 feedback_parts.append("近期曾标记有帮助")
+                    else:
+                        raise ValueError("Invalid advice enrichment")
                 except Exception as exc:
-                    logger.debug("advice_job_enrichment skipped: %s", exc)
+                    raise RuntimeError("Advice snapshot unavailable") from exc
 
                 gen = await self._advice.generate_advice(
                     relationship_id=rel_id,
@@ -664,6 +663,9 @@ class BackgroundWorkerOrchestrator:
                     pass
                 stats["failed"] += 1
 
+        logger.info(
+            "Advice claims attempts=%d empty=%d", stats["claim_attempts"], stats["empty_claims"]
+        )
         return stats
 
     async def run_mango_care_cycle(
@@ -800,6 +802,133 @@ class BackgroundWorkerOrchestrator:
             logger.debug("set_review_runtime_ready skipped: %s", exc)
             return False
 
+    async def sync_changes(self, user_id: str | None = None) -> dict[str, int]:
+        if self._memory.vector_backend == "lexical_only":
+            return {"synced": 0, "unchanged": 0, "pruned": 0, "claimed": 0}
+        if self._memory.vector_backend != "pgvector":
+            entries, complete = await fetch_all_confirmed_memories_for_vectors(self._supabase, user_id=user_id)
+            return await self._memory.sync_ledger_vectors(
+                entries, prune_missing=complete and user_id is None,
+                revalidate_fn=make_memory_version_revalidator(self._supabase),
+            )
+        changes = await self._supabase.rpc_as_admin(
+            "claim_vector_changes", {"p_user": user_id, "p_limit": 32}
+        )
+        if not changes:
+            return {"synced": 0, "unchanged": 0, "pruned": 0, "claimed": 0}
+        valid = [row for row in changes if row.get("version") is not None]
+        invalid = [row["id"] for row in changes if row.get("version") is None]
+        result = await self._memory.sync_ledger_vectors(
+            valid, prune_missing=False, invalid_ids=invalid,
+        )
+        result["claimed"] = len(changes)
+        # Never acknowledge an incomplete embedding response. Timed-out claims
+        # become available again. Replayed successes are skipped by fingerprint.
+        if result["synced"] + result["unchanged"] + result["stale_dropped"] == len(valid):
+            await self._supabase.rpc_as_admin("ack_vector_changes", {"p_tickets": [x["ticket"] for x in changes]})
+        return result
+
+    async def _lane(self, name: str, force: bool = False) -> dict[str, Any]:
+        if name in ("recap", "advice"):
+            async with self._model_slots:
+                return await (self.run_recap_cycle() if name == "recap" else self.run_advice_cycle())
+        if name == "vectors":
+            return await self.sync_changes()
+        if name == "extract":
+            return await self.run_memory_cycle(part=name)
+        lease = {"p_task": name, "p_token": str(uuid4())}
+        if not await self._supabase.rpc_as_admin("worker_lease", {**lease, "p_seconds": 1800}):
+            return {}
+        try:
+            async with asyncio.timeout(1700):
+                if name == "deletion":
+                    return await self.run_account_deletion_cycle()
+                if name == "maintenance":
+                    result = await self.run_memory_cycle(part=name)
+                    if self._memory.vector_backend == "pgvector":
+                        await self._supabase.rpc_as_admin("recheck_vector_window", {})
+                    return result
+                async with self._model_slots:
+                    if name == "mango":
+                        return await self.run_mango_care_cycle(force=force)
+                    return await self.run_memory_cycle(part=name, force_consolidate=force)
+        finally:
+            with suppress(Exception):
+                await self._supabase.rpc_as_admin("worker_lease", {**lease, "p_seconds": 0})
+
+    async def _drain(self, name: str) -> None:
+        # Do not reserve batches of model jobs in advance. Each RPC checks its
+        # lease, window and consent again. Yield between batches for fairness.
+        deadline = asyncio.get_running_loop().time() + (1500 if name == "cross_source" else 45)
+        while True:
+            if name == "cross_source":
+                budget = asyncio.timeout_at(deadline)
+                try:
+                    async with budget:
+                        result = await self._lane(name)
+                except TimeoutError:
+                    if budget.expired():
+                        break
+                    raise
+            else:
+                result = await self._lane(name)
+            full = (
+                (name == "vectors" and result.get("claimed", 0) == 32)
+                or (name == "extract" and result.get("shared_jobs_done", 0) == 3)
+                or (name == "deletion" and result.get("deleted", 0) == 5)
+                or (name == "cross_source"
+                    and (result.get("batches_completed", 0) or result.get("batches_deferred", 0))
+                    and (result.get("cross_source_users", 0) >= 15 or result.get("continuation")))
+                or (name in ("advice", "recap") and not result.get("failed")
+                    and sum(result.get(k, 0) for k in ("done", "published", "skipped")) >= 2)
+            )
+            if not full or asyncio.get_running_loop().time() >= deadline:
+                break
+            await asyncio.sleep(0.15)
+
+    async def _schedule(self) -> None:
+        await asyncio.sleep(15)
+        loop = asyncio.get_running_loop()
+        interval = max(5, self._settings.worker_interval_minutes) * 60
+        pending: dict[str, asyncio.Task[None]] = {}
+        maintenance_at = mango_at = 0.0
+        async def run(name: str) -> None:
+            try:
+                await self._drain(name)
+            except Exception as exc:
+                logger.warning("Worker %s failed (%s)", name, type(exc).__name__)
+        try:
+            while True:
+                try:
+                    now = loop.time()
+                    due = await self._supabase.rpc_as_admin("worker_due", {})
+                    # Only PostgreSQL consumers acknowledge database tickets.
+                    # An in-memory store is refreshed on its own periodic clock.
+                    if self._memory.vector_backend != "pgvector":
+                        due["vectors"] = False
+                    if now >= maintenance_at:
+                        logger.info("Advice oldest_pending_seconds=%s", due.get("advice_oldest_pending_seconds"))
+                        if await self._mark_review_runtime_ready():
+                            self.last_scheduler_success_at = datetime.now(timezone.utc)
+                        due["maintenance"] = True
+                        due["cross_source"] = True
+                        if self._memory.vector_backend == "in_memory_vector":
+                            due["vectors"] = True
+                        maintenance_at = now + interval
+                    if now >= mango_at and is_beijing_mango_window(self._settings.mango_care_window_hour_set):
+                        due["mango"] = True
+                        mango_at = now + 300
+                    for name in ("deletion", "advice", "recap", "extract", "vectors", "maintenance", "cross_source", "mango"):
+                        if due.get(name) and (name not in pending or pending[name].done()):
+                            pending[name] = asyncio.create_task(run(name), name="worker-" + name)
+                except Exception as exc:
+                    logger.warning("Worker scheduler tick failed (%s)", type(exc).__name__)
+                await asyncio.sleep(40)
+        finally:
+            for task in pending.values():
+                task.cancel()
+            await asyncio.gather(*pending.values(), return_exceptions=True)
+
     async def start_scheduler(self) -> None:
         if not self._settings.supabase_configured:
             return
@@ -810,28 +939,7 @@ class BackgroundWorkerOrchestrator:
             self._scheduler_task = asyncio.create_task(self._mark_review_runtime_ready())
             return
 
-        async def _loop() -> None:
-            interval = max(5, int(self._settings.worker_interval_minutes)) * 60
-            # Brief warm-up delay so startup never blocks /health
-            await asyncio.sleep(15)
-            while True:
-                try:
-                    control_plane_ok = await self._mark_review_runtime_ready()
-                    summary = await self.run_tasks(["memory", "recap", "advice", "mango_care"])
-                    if control_plane_ok:
-                        self.last_scheduler_success_at = datetime.now(timezone.utc)
-                    logger.info("Background worker cycle finished: %s", summary)
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    logger.exception("Background worker cycle error")
-                await asyncio.sleep(interval)
-
-        self._scheduler_task = asyncio.create_task(_loop())
-        logger.info(
-            "Background worker scheduler started (interval=%dm)",
-            self._settings.worker_interval_minutes,
-        )
+        self._scheduler_task = asyncio.create_task(self._schedule())
 
     async def stop_scheduler(self) -> None:
         if self._scheduler_task is not None:

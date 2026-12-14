@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import suppress
+from uuid import uuid4
 import logging
 import re
 from dataclasses import dataclass, field
@@ -138,6 +138,8 @@ class PersonalAssistantEngine:
         *,
         user_id: str,
         access_token: str,
+        request_id: str,
+        lease_token: str,
         relationship_id: str | None = None,
         session_id: str,
         message: str,
@@ -178,12 +180,25 @@ class PersonalAssistantEngine:
         draft_actions: list[dict[str, Any]] = []
         recalled_on_demand: list[RecalledMemory] = []
         recalled_seen_ids: set[str] = set()
-        event_queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+        recall_tasks: dict[str, asyncio.Task[list[RecalledMemory]]] = {}
+        # Bound queued tokens when a proxy or the device reads slowly.
+        event_queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue(maxsize=64)
         supabase = self._supabase
         memory_svc = self._memory
+        # The SDK registry is process-wide. Parallel turns on one thread need
+        # distinct IDs and each tool read must use the current DB lease.
+        tool_suffix = uuid4().hex
+
+        async def read_sources(table: str, limit: int) -> list[dict[str, Any]]:
+            return await supabase.rpc_as_user(access_token, "chat_read_sources", {
+                "p_request": request_id,
+                "p_token": lease_token,
+                "p_tool": table,
+                "p_limit": limit,
+            })
 
         @tool(
-            name=f"recall_my_memories_{session_id[:8]}",
+            name=f"recall_my_memories_{tool_suffix}",
             description=(
                 "按需检索当前用户的个人长期画像与过往个人记忆。仅当用户聊到过往经历、个人习惯或需要结合长期记忆给个性化建议时调用；普通闲聊或简单问候不要调用。"
                 if is_solo
@@ -191,15 +206,16 @@ class PersonalAssistantEngine:
             ),
         )
         async def recall_my_memories(query: str, top_k: int = 4) -> dict[str, Any]:
-            event_queue.put_nowait(("status", "正在回忆相关记忆…"))
+            await event_queue.put(("status", "正在回忆相关记忆…"))
             safe_k = max(1, min(int(top_k), 6))
-            hits = await memory_svc.recall_for_chat(
-                query=(query or message).strip(),
-                user_id=user_id,
-                relationship_id=relationship_id,
-                confirmed_memories=confirmed_memories,
-                top_k=safe_k + 4,
-            )
+            term = (query or message).strip()
+            # Cache only within this turn and its immutable authorization snapshot.
+            if term not in recall_tasks:
+                recall_tasks[term] = asyncio.create_task(memory_svc.recall_for_chat(
+                    query=term, user_id=user_id, relationship_id=relationship_id,
+                    confirmed_memories=confirmed_memories, top_k=10,
+                ))
+            hits = await recall_tasks[term]
             relevant = [
                 m
                 for m in hits
@@ -219,89 +235,40 @@ class PersonalAssistantEngine:
             }
 
         @tool(
-            name=f"read_my_memos_{session_id[:8]}",
+            name=f"read_my_memos_{tool_suffix}",
             description="读取当前用户自己的最近个人备忘和待办（仅限本人数据，受 RLS 保护）。",
         )
         async def read_my_memos(limit: int = 8) -> dict[str, Any]:
-            event_queue.put_nowait(("status", "正在查阅近期备忘…"))
+            await event_queue.put(("status", "正在查阅近期备忘…"))
             safe_limit = max(1, min(int(limit), 15))
-            rows = await supabase.select_as_user(
-                access_token,
-                "personal_items",
-                {
-                    "select": "id,kind,content,due_at,completed_at,created_at",
-                    "order": "created_at.desc",
-                    "limit": str(safe_limit),
-                },
-            )
+            rows = await read_sources("personal_items", safe_limit)
             tool_traces.append({"tool": "read_my_memos", "count": len(rows)})
             return {"items": rows}
 
         @tool(
-            name=f"read_my_emotions_{session_id[:8]}",
+            name=f"read_my_emotions_{tool_suffix}",
             description="读取当前用户在这个关系空间里写下的最近情绪记录（仅本人可见）。",
         )
         async def read_my_emotions(limit: int = 6) -> dict[str, Any]:
-            event_queue.put_nowait(("status", "正在查阅情绪记录…"))
+            await event_queue.put(("status", "正在查阅情绪记录…"))
             safe_limit = max(1, min(int(limit), 12))
-            rows = await supabase.select_as_user(
-                access_token,
-                "private_notes",
-                {
-                    "select": "content,mood,created_at",
-                    "relationship_id": f"eq.{relationship_id}",
-                    "order": "created_at.desc",
-                    "limit": str(safe_limit),
-                },
-            )
+            rows = await read_sources("private_notes", safe_limit)
             tool_traces.append({"tool": "read_my_emotions", "count": len(rows)})
             return {"notes": rows}
 
         @tool(
-            name=f"read_shared_agreements_{session_id[:8]}",
+            name=f"read_shared_agreements_{tool_suffix}",
             description="读取当前空间中已确认的小约定与进行中事项（含心意卡接受的小约定）。",
         )
         async def read_shared_agreements(limit: int = 8) -> dict[str, Any]:
-            event_queue.put_nowait(("status", "正在查阅小约定…"))
+            await event_queue.put(("status", "正在查阅小约定…"))
             safe_limit = max(1, min(int(limit), 15))
-            tasks = await supabase.select_as_user(
-                access_token,
-                "shared_tasks",
-                {
-                    "select": "title,status,created_at",
-                    "relationship_id": f"eq.{relationship_id}",
-                    "order": "created_at.desc",
-                    "limit": str(safe_limit),
-                },
-            )
-            light = await supabase.select_as_user(
-                access_token,
-                "lightweight_agreements",
-                {
-                    "select": "title,sender_done,recipient_done,created_at",
-                    "relationship_id": f"eq.{relationship_id}",
-                    "order": "created_at.desc",
-                    "limit": str(safe_limit),
-                },
-            )
-            merged = [
-                *tasks,
-                *[
-                    {
-                        "title": row.get("title"),
-                        "status": "done"
-                        if row.get("sender_done") and row.get("recipient_done")
-                        else "open",
-                        "created_at": row.get("created_at"),
-                    }
-                    for row in light
-                ],
-            ]
-            tool_traces.append({"tool": "read_shared_agreements", "count": len(merged)})
-            return {"agreements": merged[:safe_limit]}
+            rows = await read_sources("lightweight_agreements", safe_limit)
+            tool_traces.append({"tool": "read_shared_agreements", "count": len(rows)})
+            return {"agreements": rows}
 
         @tool(
-            name=f"draft_action_suggestion_{session_id[:8]}",
+            name=f"draft_action_suggestion_{tool_suffix}",
             description=(
                 "为用户生成一条待确认的个人待办草案（kind 固定为 todo），不会直接写入数据库，需用户确认。title 为简短标题，detail 为纯文本补充说明，不要包含 \\n 转义符。"
                 if is_solo
@@ -312,7 +279,7 @@ class PersonalAssistantEngine:
             kind: str, title: str, detail: str = ""
         ) -> dict[str, Any]:
             resolved_kind = "todo" if is_solo else (kind if kind in ("todo", "wish_card") else "todo")
-            event_queue.put_nowait(
+            await event_queue.put(
                 (
                     "status",
                     "正在起草心意卡草案…" if resolved_kind == "wish_card" else "正在整理待办草案…",
@@ -341,7 +308,7 @@ class PersonalAssistantEngine:
         )
 
         # 4. Instantiate openJiuwen ReActAgent with ContextEngine + PrivacyFirewallRail
-        agent_id = f"zhijian_personal_{session_id[:12]}"
+        agent_id = f"zhijian_personal_{tool_suffix}"
         agent = ReActAgent(
             card=AgentCard(
                 id=agent_id,
@@ -380,13 +347,7 @@ class PersonalAssistantEngine:
         )
 
         registered_tool_ids: list[str] = []
-        for fn_tool in tools:
-            Runner.resource_mgr.add_tool(fn_tool)
-            agent.ability_manager.add(fn_tool.card)
-            registered_tool_ids.append(fn_tool.card.id)
-
         privacy_rail = PrivacyFirewallRail(block_attribution=False)
-        await agent.register_rail(privacy_rail)
 
         async def _produce() -> None:
             try:
@@ -396,14 +357,23 @@ class PersonalAssistantEngine:
                 ):
                     await event_queue.put(("chunk", chunk))
                 await event_queue.put(("end", None))
-            except BaseException as exc:  # noqa: BLE001
+            except asyncio.CancelledError:
+                # Do not block on a full queue after the consumer disconnects.
+                raise
+            except Exception as exc:
                 await event_queue.put(("error", exc))
 
-        producer = asyncio.create_task(_produce())
+        producer: asyncio.Task[None] | None = None
         current_iter_parts: list[str] = []
         final_answer = ""
 
         try:
+            for fn_tool in tools:
+                Runner.resource_mgr.add_tool(fn_tool)
+                registered_tool_ids.append(fn_tool.card.id)
+                agent.ability_manager.add(fn_tool.card)
+            await agent.register_rail(privacy_rail)
+            producer = asyncio.create_task(_produce())
             while True:
                 kind, payload = await event_queue.get()
                 if kind == "status":
@@ -428,15 +398,24 @@ class PersonalAssistantEngine:
                 elif kind == "end":
                     break
         finally:
-            if not producer.done():
-                producer.cancel()
-            with suppress(BaseException):
-                await producer
-            for tid in registered_tool_ids:
+            tasks = list(recall_tasks.values())
+            if producer is not None:
+                tasks.append(producer)
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            for tid in reversed(registered_tool_ids):
                 try:
                     Runner.resource_mgr.remove_tool(tid)
                 except Exception:
-                    pass
+                    logger.warning("Could not unregister chat tool")
+            if tasks:
+                done, pending = await asyncio.wait(tasks, timeout=1.0)
+                for task in done:
+                    if not task.cancelled():
+                        task.exception()
+                if pending:
+                    logger.warning("Chat cleanup exceeded its deadline (%d tasks)", len(pending))
 
         answer = final_answer or "".join(current_iter_parts).strip()
         if not answer:
@@ -476,6 +455,8 @@ class PersonalAssistantEngine:
         *,
         user_id: str,
         access_token: str,
+        request_id: str,
+        lease_token: str,
         relationship_id: str | None = None,
         session_id: str,
         message: str,
@@ -486,6 +467,8 @@ class PersonalAssistantEngine:
         async for ev in self.stream_turn(
             user_id=user_id,
             access_token=access_token,
+            request_id=request_id,
+            lease_token=lease_token,
             relationship_id=relationship_id,
             session_id=session_id,
             message=message,

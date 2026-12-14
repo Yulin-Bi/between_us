@@ -9,7 +9,6 @@ import {
   BOTTLE_MOODS,
   formatRelativeTime,
   formatRemainingDuration,
-  normalizeBottleMood,
   WARM_SEALS,
   type BottleMood,
   type WarmSeal,
@@ -357,7 +356,7 @@ export function DriftSeaPage() {
             </div>
             <span className="d1-drift-mood-stamp" aria-hidden="true">
               <MoodSticker
-                mood={normalizeBottleMood(state.activeBottle.mood)}
+                mood={state.activeBottle.mood}
                 decorative
               />
             </span>
@@ -490,7 +489,7 @@ export function DriftSeaPage() {
                       aria-hidden="true"
                     >
                       <MoodSticker
-                        mood={normalizeBottleMood(b.mood)}
+                        mood={b.mood}
                         decorative
                       />
                     </span>
@@ -543,7 +542,7 @@ export function DriftSeaPage() {
                     aria-hidden="true"
                   >
                     <MoodSticker
-                      mood={normalizeBottleMood(b.mood)}
+                      mood={b.mood}
                       decorative
                     />
                   </span>

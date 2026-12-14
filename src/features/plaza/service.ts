@@ -9,7 +9,7 @@ import { z } from "zod";
 import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
 import {
-  normalizeBottleMood,
+  BOTTLE_MOODS,
   PLAZA_PAGE_SIZE,
   RELEASE_WINDOW_MS,
   todayDateKey,
@@ -18,7 +18,6 @@ import {
   type DriftBottle,
   type DriftSeaState,
   type PlazaActivitySummary,
-  type PlazaComment,
   type PlazaPost,
   type PlazaSort,
   type PlazaTab,
@@ -48,13 +47,16 @@ const postSchema = z.object({
   createdAt: z.number(),
   likes: z.number(),
   likedByMe: z.boolean(),
-  commentCount: z.number().optional(),
-  comments: z.array(commentSchema),
+  commentCount: z.number(),
+  cursorAt: z.string(),
+  score: z.number(),
 });
+
+const bottleMoodSchema = z.enum(BOTTLE_MOODS);
 
 const driftBottleSchema = z.object({
   id: z.string(),
-  mood: z.string().transform(normalizeBottleMood),
+  mood: bottleMoodSchema,
   body: z.string(),
   createdAt: z.number(),
   pickedAt: z.number().nullable().optional(),
@@ -68,7 +70,7 @@ const driftBottleSchema = z.object({
 
 const thrownBottleSchema = z.object({
   id: z.string(),
-  mood: z.string().transform(normalizeBottleMood),
+  mood: bottleMoodSchema,
   body: z.string(),
   createdAt: z.number(),
   echoReply: z
@@ -87,9 +89,9 @@ const driftStateSchema = z.object({
   activeBottle: driftBottleSchema.nullable(),
   pickedHistory: z.array(driftBottleSchema),
   thrownBottles: z.array(thrownBottleSchema),
-  pickedHasMore: z.boolean().optional(),
-  thrownHasMore: z.boolean().optional(),
-  poolCount: z.number().default(0),
+  pickedHasMore: z.boolean(),
+  thrownHasMore: z.boolean(),
+  poolCount: z.number(),
   lastPickDate: z.string().nullable(),
   todayKey: z.string(),
   cooldownUntil: z.number().nullable(),
@@ -192,6 +194,53 @@ export interface UsePlazaOptions {
   includePosts?: boolean;
 }
 
+const pagedComment = commentSchema.extend({ cursorAt: z.string() });
+type PostCursor = Pick<PlazaPost, "id" | "cursorAt" | "score">;
+type FeedPage = { items: PlazaPost[]; next?: PostCursor };
+
+export function useActivityPost(postId?: string) {
+  const { user } = useApp();
+  return useQuery({
+    queryKey: ["plaza-activity-post", user, postId],
+    enabled: !!user && !!postId,
+    gcTime: 0,
+    retry: false,
+    queryFn: async () => {
+      const { data, error } = await requireClient().rpc("plaza_activity_post", {
+        p_post: postId,
+      });
+      if (error) throw Error(friendlyPlazaError(error, "发言详情读取失败，请重试。"));
+      const target = z.object({ post: postSchema, through: z.string() }).parse(data);
+      if (target.post.id !== postId) throw Error("发言已更新，请重试。");
+      return target;
+    },
+  });
+}
+
+export function usePlazaComments(postId?: string) {
+  const { user } = useApp();
+  return useInfiniteQuery({
+    queryKey: ["plaza-comments", user, postId],
+    enabled: !!user && !!postId,
+    gcTime: 0,
+    initialPageParam: null as { id: string; cursorAt: string } | null,
+    queryFn: async ({ pageParam }) => {
+      const { data, error } = await requireClient().rpc("plaza_comment_page", {
+        p_post: postId,
+        p_before: pageParam?.cursorAt ?? null,
+        p_id: pageParam?.id ?? null,
+      });
+      if (error) throw Error(friendlyPlazaError(error, "评论读取失败。"));
+      return pagedComment.array().parse(data);
+    },
+    getNextPageParam: (page) => {
+      if (page.length < 20) return;
+      const { id, cursorAt } = page[page.length - 1];
+      return { id, cursorAt };
+    },
+  });
+}
+
 export function usePlaza(options?: UsePlazaOptions) {
   const { user } = useApp();
   const qc = useQueryClient();
@@ -215,21 +264,26 @@ export function usePlaza(options?: UsePlazaOptions) {
     queryKey: postsKey,
     enabled: !!user && includePosts,
     staleTime: 30_000,
-    initialPageParam: 0,
-    queryFn: async ({ pageParam }): Promise<PlazaPost[]> => {
-      const { data, error } = await requireClient().rpc("plaza_list_posts", {
-        p_limit: PLAZA_PAGE_SIZE,
+    initialPageParam: null as PostCursor | null,
+    queryFn: async ({ pageParam }): Promise<FeedPage> => {
+      const { data, error } = await requireClient().rpc("plaza_feed", {
         p_only_mine: tab === "mine",
         p_sort: sort,
-        p_offset: pageParam,
+        p_before: pageParam?.cursorAt ?? null,
+        p_id: pageParam?.id ?? null,
+        p_score: pageParam?.score ?? null,
       });
       if (error) throw Error(friendlyPlazaError(error, "广场发言读取失败。"));
-      return z.array(postSchema).parse(data ?? []);
+      const items = z.array(postSchema).parse(data);
+      const last = items[items.length - 1];
+      // The server cursor must survive local inserts, hides and deletions.
+      return {
+        items,
+        next: items.length < PLAZA_PAGE_SIZE ? undefined
+          : { id: last.id, cursorAt: last.cursorAt, score: last.score },
+      };
     },
-    getNextPageParam: (lastPage, allPages) =>
-      lastPage.length === PLAZA_PAGE_SIZE
-        ? allPages.length * PLAZA_PAGE_SIZE
-        : undefined,
+    getNextPageParam: (page) => page.next,
   });
 
   const activityQuery = useQuery({
@@ -241,12 +295,7 @@ export function usePlaza(options?: UsePlazaOptions) {
         "plaza_get_activity_summary",
       );
       if (error) {
-        return {
-          unreadComments: 0,
-          unreadLikes: 0,
-          totalUnread: 0,
-          latestPostId: null,
-        };
+        throw Error("互动提醒暂时无法读取，请重试。");
       }
       return activitySummarySchema.parse(data);
     },
@@ -264,8 +313,8 @@ export function usePlaza(options?: UsePlazaOptions) {
         activeBottle: parsed.activeBottle ? toBottle(parsed.activeBottle) : null,
         pickedHistory: parsed.pickedHistory.map(toBottle),
         thrownBottles: parsed.thrownBottles.map(toThrown),
-        pickedHasMore: parsed.pickedHasMore ?? false,
-        thrownHasMore: parsed.thrownHasMore ?? false,
+        pickedHasMore: parsed.pickedHasMore,
+        thrownHasMore: parsed.thrownHasMore,
         poolCount: parsed.poolCount,
         lastPickDate: parsed.lastPickDate,
         todayKey: parsed.todayKey,
@@ -275,7 +324,7 @@ export function usePlaza(options?: UsePlazaOptions) {
   });
 
   const posts = useMemo(() => {
-    const flat = postsQuery.data?.pages.flat() ?? [];
+    const flat = postsQuery.data?.pages.flatMap((page) => page.items) ?? [];
     const seen = new Set<string>();
     const deduped: PlazaPost[] = [];
     for (const p of flat) {
@@ -323,13 +372,13 @@ export function usePlaza(options?: UsePlazaOptions) {
 
   const updateAllPostPages = useCallback(
     (updater: (list: PlazaPost[]) => PlazaPost[]) => {
-      qc.setQueriesData<InfiniteData<PlazaPost[]>>(
+      qc.setQueriesData<InfiniteData<FeedPage>>(
         { queryKey: ["plaza-posts", user] },
         (old) =>
           old
             ? {
                 ...old,
-                pages: old.pages.map((page) => updater(page)),
+                pages: old.pages.map((page) => ({ ...page, items: updater(page.items) })),
               }
             : old,
       );
@@ -359,14 +408,17 @@ export function usePlaza(options?: UsePlazaOptions) {
         const created = postSchema.parse(data);
         // Optimistically prepend into latest tabs (both "all" and "mine"), then refresh hot in background
         for (const t of ["all", "mine"] as const) {
-          qc.setQueryData<InfiniteData<PlazaPost[]>>(
+          qc.setQueryData<InfiniteData<FeedPage>>(
             ["plaza-posts", user, t, "latest"],
             (old) => {
               if (!old || old.pages.length === 0) return old;
               return {
                 ...old,
                 pages: [
-                  [created, ...old.pages[0].filter((p) => p.id !== created.id)],
+                  {
+                    ...old.pages[0],
+                    items: [created, ...old.pages[0].items.filter((p) => p.id !== created.id)],
+                  },
                   ...old.pages.slice(1),
                 ],
               };
@@ -387,9 +439,19 @@ export function usePlaza(options?: UsePlazaOptions) {
     [qc, user],
   );
 
+  const refillPosts = useCallback(() => {
+    // Refresh a single screen, without serially reloading every page on deeper feeds.
+    const queryKey = ["plaza-posts", user];
+    void qc.invalidateQueries({ queryKey, refetchType: "none" });
+    void qc.refetchQueries({
+      queryKey, type: "active",
+      predicate: ({ state }) => (state.data as InfiniteData<FeedPage> | undefined)?.pages.length === 1,
+    });
+  }, [qc, user]);
+
   const deletePost = useCallback(
     async (postId: string): Promise<{ ok: boolean; error?: string }> => {
-      const prev = qc.getQueriesData<InfiniteData<PlazaPost[]>>({
+      const prev = qc.getQueriesData<InfiniteData<FeedPage>>({
         queryKey: ["plaza-posts", user],
       });
       updateAllPostPages((list) => list.filter((p) => p.id !== postId));
@@ -404,6 +466,8 @@ export function usePlaza(options?: UsePlazaOptions) {
             error: friendlyPlazaError(error, "删除失败，请稍后重试。"),
           };
         }
+        refillPosts();
+        void qc.invalidateQueries({ queryKey: ["plaza-activity", user] });
         return { ok: true };
       } catch (err) {
         for (const [k, v] of prev) qc.setQueryData(k, v);
@@ -413,12 +477,12 @@ export function usePlaza(options?: UsePlazaOptions) {
         };
       }
     },
-    [qc, updateAllPostPages, user],
+    [qc, refillPosts, updateAllPostPages, user],
   );
 
   const hidePost = useCallback(
     async (postId: string): Promise<{ ok: boolean; error?: string }> => {
-      const prev = qc.getQueriesData<InfiniteData<PlazaPost[]>>({
+      const prev = qc.getQueriesData<InfiniteData<FeedPage>>({
         queryKey: ["plaza-posts", user],
       });
       updateAllPostPages((list) => list.filter((p) => p.id !== postId));
@@ -433,6 +497,7 @@ export function usePlaza(options?: UsePlazaOptions) {
             error: friendlyPlazaError(error, "操作失败，请稍后重试。"),
           };
         }
+        refillPosts();
         return { ok: true };
       } catch (err) {
         for (const [k, v] of prev) qc.setQueryData(k, v);
@@ -442,7 +507,7 @@ export function usePlaza(options?: UsePlazaOptions) {
         };
       }
     },
-    [qc, updateAllPostPages, user],
+    [qc, refillPosts, updateAllPostPages, user],
   );
 
   const reportPost = useCallback(
@@ -450,7 +515,7 @@ export function usePlaza(options?: UsePlazaOptions) {
       postId: string,
       reason = "inappropriate",
     ): Promise<{ ok: boolean; error?: string }> => {
-      const prev = qc.getQueriesData<InfiniteData<PlazaPost[]>>({
+      const prev = qc.getQueriesData<InfiniteData<FeedPage>>({
         queryKey: ["plaza-posts", user],
       });
       updateAllPostPages((list) => list.filter((p) => p.id !== postId));
@@ -466,6 +531,7 @@ export function usePlaza(options?: UsePlazaOptions) {
             error: friendlyPlazaError(error, "举报提交失败，请稍后重试。"),
           };
         }
+        refillPosts();
         return { ok: true };
       } catch (err) {
         for (const [k, v] of prev) qc.setQueryData(k, v);
@@ -475,7 +541,7 @@ export function usePlaza(options?: UsePlazaOptions) {
         };
       }
     },
-    [qc, updateAllPostPages, user],
+    [qc, refillPosts, updateAllPostPages, user],
   );
 
   const deleteComment = useCallback(
@@ -483,20 +549,15 @@ export function usePlaza(options?: UsePlazaOptions) {
       postId: string,
       commentId: string,
     ): Promise<{ ok: boolean; error?: string }> => {
-      const prev = qc.getQueriesData<InfiniteData<PlazaPost[]>>({
+      const prev = qc.getQueriesData<InfiniteData<FeedPage>>({
         queryKey: ["plaza-posts", user],
       });
       updateAllPostPages((list) =>
         list.map((p) => {
           if (p.id !== postId) return p;
-          const nextComments = p.comments.filter((c) => c.id !== commentId);
           return {
             ...p,
-            commentCount: Math.max(
-              0,
-              (p.commentCount ?? p.comments.length) - 1,
-            ),
-            comments: nextComments,
+            commentCount: Math.max(0, p.commentCount - 1),
           };
         }),
       );
@@ -511,6 +572,8 @@ export function usePlaza(options?: UsePlazaOptions) {
             error: friendlyPlazaError(error, "删除评论失败，请重试。"),
           };
         }
+        void qc.invalidateQueries({ queryKey: ["plaza-activity-post", user, postId] });
+        await qc.invalidateQueries({ queryKey: ["plaza-comments", user, postId] });
         return { ok: true };
       } catch (err) {
         for (const [k, v] of prev) qc.setQueryData(k, v);
@@ -523,19 +586,18 @@ export function usePlaza(options?: UsePlazaOptions) {
     [qc, updateAllPostPages, user],
   );
 
-  const markPlazaActivityRead = useCallback(async () => {
-    qc.setQueryData<PlazaActivitySummary>(["plaza-activity", user], {
-      unreadComments: 0,
-      unreadLikes: 0,
-      totalUnread: 0,
-      latestPostId: null,
+  const markPlazaActivityRead = useCallback(async (postId: string, through: string) => {
+    const { error } = await requireClient().rpc("plaza_mark_activity_read", {
+      p_post: postId,
+      p_through: through,
     });
-    await requireClient().rpc("plaza_mark_activity_read");
+    if (error) throw Error("标记已读失败，请重试。");
+    await qc.invalidateQueries({ queryKey: ["plaza-activity", user] });
   }, [qc, user]);
 
   const toggleLike = useCallback(
     async (postId: string): Promise<void> => {
-      const prev = qc.getQueriesData<InfiniteData<PlazaPost[]>>({
+      const prev = qc.getQueriesData<InfiniteData<FeedPage>>({
         queryKey: ["plaza-posts", user],
       });
       // 乐观更新点赞反馈
@@ -561,6 +623,7 @@ export function usePlaza(options?: UsePlazaOptions) {
         .object({ likedByMe: z.boolean(), likes: z.number() })
         .safeParse(data);
       if (res.success) {
+        void qc.invalidateQueries({ queryKey: ["plaza-activity-post", user, postId] });
         updateAllPostPages((list) =>
           list.map((p) =>
             p.id === postId
@@ -593,18 +656,19 @@ export function usePlaza(options?: UsePlazaOptions) {
             error: friendlyPlazaError(error, "评论发送失败，请重试。"),
           };
         }
-        const created: PlazaComment = commentSchema.parse(data);
+        commentSchema.parse(data);
         updateAllPostPages((list) =>
           list.map((p) =>
             p.id === postId
               ? {
                   ...p,
-                  commentCount: (p.commentCount ?? p.comments.length) + 1,
-                  comments: [...p.comments, created],
+                  commentCount: p.commentCount + 1,
                 }
               : p,
           ),
         );
+        void qc.invalidateQueries({ queryKey: ["plaza-activity-post", user, postId] });
+        await qc.invalidateQueries({ queryKey: ["plaza-comments", user, postId] });
         return { ok: true };
       } catch (err) {
         return {
@@ -615,7 +679,7 @@ export function usePlaza(options?: UsePlazaOptions) {
         setBusy(false);
       }
     },
-    [updateAllPostPages],
+    [qc, updateAllPostPages, user],
   );
 
   const loadMoreDriftHistory = useCallback(
@@ -873,8 +937,8 @@ export function usePlaza(options?: UsePlazaOptions) {
       activeBottle: drift.activeBottle,
       pickedHistory: drift.pickedHistory,
       thrownBottles: drift.thrownBottles,
-      pickedHasMore: drift.pickedHasMore ?? false,
-      thrownHasMore: drift.thrownHasMore ?? false,
+      pickedHasMore: drift.pickedHasMore,
+      thrownHasMore: drift.thrownHasMore,
       poolCount: drift.poolCount,
       lastPickDate: drift.lastPickDate,
       cooldownUntil: drift.cooldownUntil,
@@ -882,14 +946,17 @@ export function usePlaza(options?: UsePlazaOptions) {
     loading: (includePosts && postsQuery.isLoading) || driftQuery.isLoading,
     postsLoading: postsQuery.isLoading,
     hasMorePosts: postsQuery.hasNextPage,
-    isFetchingMorePosts: postsQuery.isFetchingNextPage,
+    isFetchingMorePosts: postsQuery.isFetching,
     loadMorePosts: postsQuery.fetchNextPage,
     loadingMoreDrift,
     loadMoreDriftHistory,
     driftLoading: driftQuery.isLoading,
-    error: (includePosts ? postsQuery.error : null) ?? driftQuery.error,
+    error: (includePosts ? postsQuery.error ?? activityQuery.error : null) ?? driftQuery.error,
     refresh: () => {
-      if (includePosts) void postsQuery.refetch();
+      if (includePosts) {
+        void postsQuery.refetch();
+        void activityQuery.refetch();
+      }
       void driftQuery.refetch();
     },
     busy,

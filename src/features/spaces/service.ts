@@ -63,6 +63,7 @@ const companionEnsuredUsers = new Set<string>();
 const spaceRowSchema = spaceInput.extend({
   id: z.uuid(),
   is_companion: z.boolean().optional(),
+  pairing_locked: z.boolean().optional(),
 });
 export function useSpaces() {
   const { user } = useApp();
@@ -76,7 +77,7 @@ export function useSpaces() {
       const load = async () => {
         const { data, error } = await db
           .from("relationships")
-          .select("id,name,type,is_companion")
+          .select("id,name,type,is_companion,pairing_locked")
           .order("created_at");
         if (error) throw Error("空间加载失败，请重试");
         return z.array(spaceRowSchema).parse(data);
@@ -114,6 +115,7 @@ export function useSpaces() {
         () => {
           void client.invalidateQueries({ queryKey: ["spaces", user] });
           void client.invalidateQueries({ queryKey: ["space-members", user] });
+          void client.invalidateQueries({ queryKey: ["space-summary", user] });
           void client.invalidateQueries({ queryKey: ["shared-memory", user] });
           void client.invalidateQueries({
             queryKey: ["shared-memory-overview", user],

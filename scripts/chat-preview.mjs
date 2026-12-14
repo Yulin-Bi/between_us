@@ -85,7 +85,7 @@ async function run() {
     // 注意：Playwright 路由后注册者优先——兜底规则必须最先注册。
     await page.route("**/auth/v1/**", (route) => route.fulfill({ json: {} }));
     await page.route("**/rest/v1/**", (route) => route.fulfill({ json: [] }));
-    await page.route("**/rest/v1/rpc/chat_threads_overview", (route) =>
+    await page.route("**/rest/v1/rpc/chat_threads_page", (route) =>
       route.fulfill({
         json: [
           {

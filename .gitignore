@@ -55,6 +55,9 @@ tsconfig.tsbuildinfo
 agent-server/.venv/
 agent-server/.env
 agent-server/data/
+agent-server/data-dev/
+agent-server/.env.development
+agent-server/.deploy.lock
 agent-server/logs/
 agent-server/**/__pycache__/
 agent-server/.pytest_cache/

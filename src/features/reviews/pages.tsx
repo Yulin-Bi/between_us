@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { usePersonalItems } from "../memo/service";
+import { useQuery } from "@tanstack/react-query";
 import { DogcatScene } from "../../components/brand/dogcat";
 import { LetterSheet } from "../../components/brand/letter-sheet";
 import { Button } from "../../components/ui/button";
@@ -17,7 +18,6 @@ import {
   reviewSchema,
   useReviews,
   useLifeCalendar,
-  toggleCalendarTodo,
   type Review,
 } from "./service";
 import { dayKey } from "./dates";
@@ -312,7 +312,7 @@ const labels = {
 export function LifeCalendar() {
   const { user } = useApp();
   const today = dayKey(new Date());
-  const cache = useQueryClient();
+  const { toggleCompleted } = usePersonalItems("todo", { enabled: false });
   const [month, setMonth] = useState(today.slice(0, 7));
   const [selected, setSelected] = useState(today);
   const [toggleError, setToggleError] = useState("");
@@ -335,32 +335,11 @@ export function LifeCalendar() {
   const handleToggleDayTodo = (todoId: string, nextDone: boolean) => {
     if (!user) return;
     setToggleError("");
-    const nextCompleted = nextDone ? new Date().toISOString() : null;
-    const calKey = ["life-calendar", user, month];
-    const prevCal = cache.getQueryData<typeof events>(calKey);
-
-    // 0ms 乐观更新当前日历视图，立即播放勾选弹簧动效
-    cache.setQueryData<typeof events>(calKey, (old) =>
-      old
-        ? old.map((ev) =>
-            ev.rawId === todoId || ev.id === "item-" + todoId
-              ? { ...ev, done: nextDone, completed_at: nextCompleted }
-              : ev,
-          )
-        : old,
-    );
-
-    void toggleCalendarTodo(todoId, nextDone, user)
-      .then(() => {
-        void cache.invalidateQueries({ queryKey: ["life-calendar"] });
-        void cache.invalidateQueries({ queryKey: ["personal-items"] });
-        void cache.invalidateQueries({ queryKey: ["personal-items-done-count"] });
-        void cache.invalidateQueries({ queryKey: ["due-todos"] });
-      })
-      .catch((e) => {
-        cache.setQueryData(calKey, prevCal);
-        setToggleError(e instanceof Error ? e.message : "待办更新失败，已恢复原状态。");
-      });
+    const previous = dayTodos.find((todo) => todo.id === todoId)?.completed_at;
+    if (previous === undefined || !!previous === nextDone) return;
+    void toggleCompleted(todoId, previous).catch((e) => {
+      setToggleError(e instanceof Error ? e.message : "待办更新失败，已恢复原状态。");
+    });
   };
 
   return (

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState, useRef } from "react";
 import {
   Link,
   NavLink,
@@ -14,6 +14,11 @@ import { Icon, type IconName } from "./ui/icons";
 import { GlassDock } from "./glass/dock";
 import { nativeLinkTarget } from "../lib/native-links";
 import { createForegroundThrottle } from "../lib/native-ux";
+import { refreshForeground, restartLists } from "../lib/foreground-refresh";
+
+// Capacitor keeps returning the original launch URL on subsequent calls,
+// including after a new account remounts the router.
+let launchHandled = false;
 
 export function Layout() {
   const navigate = useNavigate();
@@ -35,10 +40,18 @@ export function Layout() {
           state: { emailCallback: target.emailCallback },
         });
     };
-    const listener = CapApp.addListener("appUrlOpen", open);
-    void CapApp.getLaunchUrl().then((url) => {
-      if (url) open(url);
+    const listener = CapApp.addListener("appUrlOpen", (url) => {
+      if (!alive) return;
+      launchHandled = true;
+      open(url);
     });
+    if (!launchHandled) {
+      void CapApp.getLaunchUrl().then((url) => {
+        if (!alive || launchHandled) return;
+        launchHandled = true;
+        if (url) open(url);
+      });
+    }
     return () => {
       alive = false;
       void listener.then((handle) => handle.remove());
@@ -57,6 +70,19 @@ export function Layout() {
   }, [location.pathname, navigationType]);
   const [online, setOnline] = useState(navigator.onLine);
   const [reconnected, setReconnected] = useState(false);
+  const [deferred, setDeferred] = useState<{ route: string; hashes: string[] }>();
+  const routeRef = useRef(location.key);
+  const syncSequence = useRef(0);
+  useLayoutEffect(() => {
+    routeRef.current = location.key;
+    syncSequence.current++;
+  }, [location.key]);
+  const refreshActive = useCallback(async () => {
+    const sequence = ++syncSequence.current;
+    const hashes = await refreshForeground(queryClient);
+    if (sequence === syncSequence.current)
+      setDeferred(hashes.length ? { route: routeRef.current, hashes } : undefined);
+  }, [queryClient]);
   const [keyboard, setKeyboard] = useState(false);
   // Android 返回手势（Capacitor 8 核心不再处理，由 @capacitor/app 插件接管）：
   // 优先关闭打开中的弹窗（派发 cancel 让组件自行收尾）；
@@ -170,7 +196,7 @@ export function Layout() {
       setOnline(true);
       setReconnected(true);
       foregroundThrottle.current.markSynced();
-      void queryClient.invalidateQueries({ refetchType: "active" });
+      void refreshActive();
       window.clearTimeout(reconnectTimer);
       reconnectTimer = window.setTimeout(() => setReconnected(false), 2600);
     };
@@ -181,14 +207,14 @@ export function Layout() {
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
     };
-  }, [queryClient]);
+  }, [refreshActive]);
 
   // 切回前台静默同步：桌面端切回标签页 / 手机 APK 从后台恢复且距上次同步 >= 15s 时刷新活跃数据
   useEffect(() => {
     const syncActiveQueries = () => {
       if (!navigator.onLine) return;
       if (!foregroundThrottle.current.shouldSync()) return;
-      void queryClient.invalidateQueries({ refetchType: "active" });
+      void refreshActive();
     };
     const onVisibility = () => {
       if (document.visibilityState === "visible") syncActiveQueries();
@@ -205,7 +231,7 @@ export function Layout() {
       document.removeEventListener("visibilitychange", onVisibility);
       if (capListener) void capListener.then((handle) => handle.remove());
     };
-  }, [queryClient]);
+  }, [refreshActive]);
   const items: {
     to: string;
     name: string;
@@ -259,13 +285,26 @@ export function Layout() {
       {!online && (
         <div className="d1-network-banner is-offline" role="alert">
           <span className="d1-network-dot" aria-hidden="true" />
-          <span>当前离线，联网后将自动同步云端记录</span>
+          <span>当前离线，未保存的内容请在联网后重试</span>
         </div>
       )}
       {online && reconnected && (
         <div className="d1-network-banner is-online" role="status">
           <span className="d1-network-dot" aria-hidden="true" />
-          <span>网络已恢复，正在为你同步最新内容</span>
+          <span>网络已恢复，正在检查云端记录</span>
+        </div>
+      )}
+      {online && !reconnected && deferred?.route === location.key && (
+        <div role="status" className="d1-network-banner is-online"
+          style={{ position: "fixed", left: "50%", transform: "translateX(-50%)" }}>
+          <span>已保留浏览位置</span>
+          <button type="button" className="text-action" onClick={() => {
+            setDeferred(undefined);
+            void restartLists(queryClient, deferred.hashes);
+            window.scrollTo(0, 0);
+          }}>从头刷新</button>
+          <button type="button" className="text-action" aria-label="稍后刷新"
+            onClick={() => setDeferred(undefined)}>稍后</button>
         </div>
       )}
       <div className="app-body">

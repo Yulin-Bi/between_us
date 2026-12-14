@@ -38,13 +38,14 @@ export function AdvicePlaybookSummary({
   relationshipIds: string[];
   spaceName: (id: string) => string;
 }) {
+  const { user } = useApp();
   const uniqueIds = Array.from(new Set(relationshipIds.filter(Boolean))).slice(
     0,
     5,
   );
   const query = useQuery({
-    queryKey: ["advice-playbook", uniqueIds.join(",")],
-    enabled: uniqueIds.length > 0,
+    queryKey: ["advice-playbook", user, uniqueIds.join(",")],
+    enabled: !!user && uniqueIds.length > 0,
     staleTime: 5 * 60_000,
     queryFn: async () => {
       const entries = await Promise.all(
@@ -98,11 +99,13 @@ export function AdvicePlaybookSummary({
 
 export function AdviceFeedback({
   adviceId,
+  pageIds = [adviceId],
   relationshipId,
   suggestionText,
   appliedRuleIds,
 }: {
   adviceId: string;
+  pageIds?: string[];
   relationshipId?: string;
   suggestionText?: string;
   appliedRuleIds?: string[];
@@ -111,7 +114,7 @@ export function AdviceFeedback({
   const details = useRef<HTMLDetailsElement>(null);
   const [evolvedNote, setEvolvedNote] = useState("");
   const query = useQuery({
-    queryKey: ["advice-feedback", user],
+    queryKey: ["advice-feedback", user, pageIds],
     enabled: !!user,
     staleTime: 5 * 60_000,
     queryFn: async () => {
@@ -119,8 +122,7 @@ export function AdviceFeedback({
         .from("advice_feedback")
         .select("advice_id,feedback,reason,updated_at")
         .eq("user_id", user!)
-        .order("updated_at", { ascending: false })
-        .limit(30);
+        .in("advice_id", pageIds);
       if (result.error) throw Error("反馈读取失败");
       return z.array(schema).parse(result.data);
     },
@@ -212,7 +214,10 @@ function FeedbackEditor({
           /* Supabase feedback already succeeded; evolution sync is best-effort */
         }
       }
-      await cache.invalidateQueries({ queryKey: ["advice-feedback"] });
+      await cache.invalidateQueries({
+        queryKey: ["advice-feedback"],
+        predicate: ({ queryKey }) => Array.isArray(queryKey[2]) && queryKey[2].includes(adviceId),
+      });
       await cache.invalidateQueries({ queryKey: ["advice-playbook"] });
       onSaved(evolved);
     } catch {

@@ -63,7 +63,7 @@ async function fixture(page: Page) {
       return json([{ user_id: uid }]);
     if (path === "/rest/v1/review_runtime")
       return json({ id: true, ready: true });
-    if (path === "/rest/v1/rpc/get_personal_memory")
+    if (path === "/rest/v1/rpc/personal_memory_state")
       return json({
         version: 1,
         onboarding_status: "existing",
@@ -76,7 +76,7 @@ async function fixture(page: Page) {
     if (path === "/rest/v1/relationship_advice_settings")
       return json([{ relationship_id: rid, enabled }]);
     if (path === "/rest/v1/relationship_advice")
-      return json([
+      return json(new URL(route.request().url()).searchParams.get("accepted") === "eq.true" ? [
         {
           id: aid,
           relationship_id: rid,
@@ -86,7 +86,7 @@ async function fixture(page: Page) {
           accepted: true,
           created_at: new Date().toISOString(),
         },
-      ]);
+      ] : []);
     if (path === "/rest/v1/advice_feedback")
       return json(feedback ? [feedback] : []);
     if (
@@ -188,19 +188,20 @@ test("receiver feedback saves, reloads, updates and exposes failure with no spoo
 }, info) => {
   const state = await fixture(page);
   await page.goto("/memo");
-  const details = page.locator(".advice-feedback").first();
+  await page.getByRole("button", { name: "空间建议", exact: true }).click();
+  const details = page.locator(".space-advice-card .advice-feedback");
+  await expect(details).toHaveCount(1);
   await details.locator("summary").click();
   await details
     .getByRole("button", { name: "暂时不需要", exact: true })
     .click();
-  await details
-    .getByRole("combobox", { name: "补充原因" })
-    .selectOption("not_relevant");
+  await details.getByRole("group", { name: "补充原因" })
+    .getByRole("button", { name: "不符合当下" }).click();
   state.failNext();
   await details.getByRole("button", { name: "保存反馈" }).click();
   await expect(details.getByRole("alert")).toContainText("保存失败");
   await details.getByRole("button", { name: "保存反馈" }).click();
-  await expect(details.getByRole("status")).toContainText("反馈已保存");
+  await expect(details.locator("summary")).toContainText("反馈已保存");
   expect(state.calls.at(-1)?.data).toEqual({
     p_advice: aid,
     p_feedback: "not_now",
@@ -213,6 +214,12 @@ test("receiver feedback saves, reloads, updates and exposes failure with no spoo
   ).toHaveAttribute("aria-pressed", "true");
   await details.getByRole("button", { name: "有帮助", exact: true }).click();
   await details.getByRole("button", { name: "保存反馈" }).click();
+  await expect(details).not.toHaveAttribute("open", "");
+  expect(state.calls.at(-1)?.data).toEqual({
+    p_advice: aid, p_feedback: "helpful", p_reason: null,
+  });
+  await page.reload();
+  await details.locator("summary").click();
   await expect(
     details.getByRole("button", { name: "有帮助", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
@@ -226,3 +233,82 @@ test("receiver feedback saves, reloads, updates and exposes failure with no spoo
     ),
   ).toBe(true);
 });
+
+test("已收录建议和未读分开查询，历史建议可翻页并按北京时间选择", async ({ page }) => {
+  await fixture(page);
+  const stamp = "2026-11-01T00:00:00.000123+00:00";
+  const accepted = Array.from({ length: 21 }, (_, i) => ({
+    id: String(21 - i), created_at: stamp, relationship_id: rid, is_read: true,
+    accepted: true, title: "已收录建议 " + i, advice: "回看一条建议 " + i,
+  }));
+  let day = "";
+  await page.route("https://p4-fixture.supabase.co/rest/v1/relationship_advice?*", (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const args = new URL(route.request().url()).searchParams;
+    const json = (body: unknown) => route.fulfill({ json: body });
+    if (args.get("accepted") === "eq.false") {
+      expect(args.get("is_read")).toBe("eq.false");
+      return json([]);
+    }
+    expect(args.get("accepted")).toBe("eq.true");
+    expect(args.get("target_user_id")).toBe("eq." + uid);
+    const bounds = args.getAll("created_at");
+    if (args.get("select") === "created_at") {
+      expect(bounds).toHaveLength(2);
+      day = new Date(Date.parse(bounds[0].slice(4)) + 12 * 3600_000).toISOString().slice(0, 10);
+      return json([{ created_at: day + "T08:00:00+08:00" }]);
+    }
+    expect(args.get("order")).toBe("created_at.desc,id.desc");
+    if (bounds.length) {
+      expect(bounds.map((v) => Date.parse(v.slice(v.indexOf(".") + 1)))).toEqual([
+        Date.parse(day + "T00:00:00+08:00"), Date.parse(day + "T00:00:00+08:00") + 86400_000,
+      ]);
+      return json([{ ...accepted[20], title: "日历上的历史建议" }]);
+    }
+    if (!args.has("or")) return json(accepted);
+    expect(args.get("or")).toContain(`created_at.eq.${stamp},id.lt.2`);
+    return json(accepted.slice(20));
+  });
+  await page.goto("/memo?filter=advice");
+  const cards = page.locator(".space-advice-card");
+  await expect(cards).toHaveCount(20);
+  await page.getByRole("button", { name: "加载更多建议" }).click();
+  await expect(cards).toHaveCount(21);
+  await page.getByRole("button", { name: "选择日期", exact: true }).click();
+  await page.getByRole("button", { name: /，有记录$/ }).click();
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toContainText("日历上的历史建议");
+});
+
+for (const action of ["收入建议", "暂不需要"]) {
+  test(`未读建议点击${action}后 RPC 返回错误，提醒仍可重试`, async ({ page }) => {
+    await fixture(page);
+    let calls = 0;
+    await page.route("https://p4-fixture.supabase.co/rest/v1/relationship_advice?*", (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const args = new URL(route.request().url()).searchParams;
+      return route.fulfill({ json: args.get("accepted") === "eq.false" && calls < 2 ? [{
+        id: aid, relationship_id: rid, accepted: false, is_read: false,
+        created_at: new Date().toISOString(), title: "待处理建议", advice: "可以稍后再看。",
+      }] : [] });
+    });
+    const rpc = action === "收入建议" ? "accept_advice" : "mark_advice_read";
+    await page.route("https://p4-fixture.supabase.co/rest/v1/rpc/" + rpc, (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      expect(route.request().postDataJSON()).toEqual({ advice_id: aid });
+      calls++;
+      return route.fulfill(calls === 1
+        ? { status: 400, json: { message: "synthetic failure" } }
+        : { status: 204 });
+    });
+    await page.goto("/memo");
+    const notice = page.getByRole("button", { name: /待处理建议/ });
+    await notice.click();
+    await page.getByRole("button", { name: action, exact: true }).click();
+    await expect(page.getByRole("alert")).toContainText("失败，请重试");
+    await notice.click();
+    await page.getByRole("button", { name: action, exact: true }).click();
+    await expect.poll(() => calls).toBe(2);
+    await expect(notice).toHaveCount(0);
+  });
+}

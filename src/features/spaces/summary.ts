@@ -34,13 +34,22 @@ export function useSpaceSummary(id: string) {
   });
 }
 
-/**
- * 本人在该空间的情绪记录条数：直接复用 useSpaceSummary 缓存，零额外请求。
- */
-export function useEmotionCount(id: string) {
-  const summary = useSpaceSummary(id);
-  return {
-    ...summary,
-    data: summary.data?.emotionCount,
-  };
+const spaceCardSchema = spaceSummarySchema.extend({
+  peerAvatar: z.number().nullable(),
+  alerts: z.number().int().nonnegative(),
+});
+
+export function useSpaceCards(ids: string[]) {
+  const { user } = useApp();
+  return useQuery({
+    queryKey: ["space-summary", user, "cards", ids],
+    enabled: !!user && ids.length > 0,
+    staleTime: 60_000,
+    refetchInterval: 60_000,
+    queryFn: async () => {
+      const { data, error } = await requireClient().rpc("space_cards", { p_ids: ids });
+      if (error) throw error;
+      return z.record(z.string(), spaceCardSchema).parse(data);
+    },
+  });
 }

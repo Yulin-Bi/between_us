@@ -132,10 +132,20 @@ describe("073 deletion, archive restore, and pgvector hygiene", () => {
     expect(vecAfterArchive.rows).toHaveLength(0);
 
     await asUser(uid);
-    const archived1 = await db.query<{ list: MemoryItem[] }>(
-      "select public.get_archived_personal_memories() as list",
+    const sources = () => db.query<{ items: { id: string }[] }>(
+      "select public.get_memory_sources($1) as items", [memId],
     );
-    expect(archived1.rows[0].list.map((m) => m.id)).toContain(memId);
+    expect((await sources()).rows[0].items.map((item) => item.id)).toEqual([itemId]);
+    const stranger = await createUser();
+    expect(stranger).not.toBe(uid);
+    await expect(sources()).rejects.toThrow("FORBIDDEN");
+    await asUser(uid);
+    const page = (archived: boolean) => db.query<{ list: MemoryItem[] }>(
+      "select public.personal_portraits($1,null,null,$2)->'memories' as list",
+      [archived, memId],
+    );
+    expect((await page(true)).rows[0].list.map((m) => m.id)).toEqual([memId]);
+    expect((await page(false)).rows[0].list).toEqual([]);
 
     // Restore -> moves back to active personal memories
     await db.query("select public.manage_memory($1, 'restore')", [memId]);
@@ -143,10 +153,13 @@ describe("073 deletion, archive restore, and pgvector hygiene", () => {
       "select public.get_personal_memory() as res",
     );
     expect(active1.rows[0].res.memories.map((m) => m.id)).toContain(memId);
+    expect((await page(false)).rows[0].list.map((m) => m.id)).toEqual([memId]);
 
     // Archive again, then delete the backing source -> restore must fail with STALE_CONTEXT
     await db.query("select public.manage_memory($1, 'archive')", [memId]);
     await db.query("delete from public.personal_items where id = $1", [itemId]);
+    expect((await page(true)).rows[0].list).toEqual([]);
+    await expect(sources()).rejects.toThrow("STALE_CONTEXT");
     await expect(
       db.query("select public.manage_memory($1, 'restore')", [memId]),
     ).rejects.toThrow("STALE_CONTEXT");
@@ -192,10 +205,10 @@ describe("073 deletion, archive restore, and pgvector hygiene", () => {
     expect(vectors.rows).toHaveLength(0);
   });
 
-  it("paginates list_confirmed_memories_for_vectors via p_limit and p_offset", async () => {
+  it("reads the current vector ledger by cursor", async () => {
     await root();
     const page = await db.query<{ res: unknown[] }>(
-      "select public.list_confirmed_memories_for_vectors(2, 0) as res",
+      "select public.vector_ledger_page(2, null) as res",
     );
     expect(Array.isArray(page.rows[0].res)).toBe(true);
   });
@@ -397,7 +410,7 @@ describe("073 deletion, archive restore, and pgvector hygiene", () => {
 
     // P1-5: verify_confirmed_memory_versions returns matching active versions & drops stale/archived ones
     const listVec = await db.query<{ res: { id: string; version: number }[] }>(
-      "select public.list_confirmed_memories_for_vectors(50, 0, $1) as res",
+      "select public.vector_ledger_page(50, null, $1) as res",
       [uid],
     );
     expect(Array.isArray(listVec.rows[0].res)).toBe(true);

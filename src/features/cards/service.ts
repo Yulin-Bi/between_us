@@ -20,6 +20,8 @@ export const wishSchema = z.object({
   sender_id: z.string(),
   recipient_id: z.string(),
   public_content: z.string().min(1).max(600),
+  updated_at: z.string().optional(),
+  adjustment_round: z.string().nullable().optional(),
   status: z.enum(["sent", "accepted", "revise", "declined", "withdrawn"]),
   kind: z.enum(["invitation", "message"]).default("invitation"),
   created_at: z.string(),
@@ -102,7 +104,7 @@ export function useCards(
       let req = requireClient()
         .from("relationship_wish_cards")
         .select(
-          "id,relationship_id,sender_id,recipient_id,public_content,status,kind,created_at",
+          "id,relationship_id,sender_id,recipient_id,public_content,status,kind,created_at,updated_at,adjustment_round",
         )
         .eq("relationship_id", id)
         .order("created_at", { ascending: false })
@@ -163,6 +165,10 @@ export function useCards(
         },
         () => {
           void client.invalidateQueries({ queryKey: ["cards"] });
+          void client.invalidateQueries({ queryKey: ["space-summary", user] });
+          void client.invalidateQueries({
+            queryKey: ["agreements-page", user, id],
+          });
           void client.invalidateQueries({ queryKey: ["cards-days"] });
           void client.invalidateQueries({ queryKey: ["cards-waiting"] });
           void client.invalidateQueries({ queryKey: ["light-agreements"] });
@@ -194,6 +200,7 @@ export function useCards(
       requestId: string,
       confirm: boolean,
       kind: "invitation" | "message" = "invitation",
+      source?: { sourceMessageId: string; draftIndex: number },
     ) => {
       if (!confirm) throw Error("请先确认共享内容");
       const text = wishContent.parse(content);
@@ -204,6 +211,7 @@ export function useCards(
         content: text,
         confirm: true,
         kind,
+        ...source,
       });
       void client.invalidateQueries({ queryKey: baseKey });
       void client.invalidateQueries({ queryKey: ["cards-days", user, id] });
@@ -313,19 +321,37 @@ const replySchema = z.array(
   }),
 );
 export type WishReply = z.infer<typeof replySchema>;
-/** 某张卡片的全部回复，按时间正序。 */
-export function useWishReplies(cardId: string) {
+/** 邀请只读本轮接收人的最新建议，心里话保留原有回复顺序。 */
+export function useWishReplies(
+  cardId: string,
+  adjustment?: {
+    recipientId: string;
+    round?: string | null;
+    updatedAt?: string;
+  },
+) {
   const { user } = useApp();
   return useQuery({
-    queryKey: ["wish-replies", user, cardId],
+    queryKey: ["wish-replies", user, cardId, adjustment],
     enabled: !!user && !!cardId,
     queryFn: async () => {
-      const { data, error } = await requireClient()
+      let request = requireClient()
         .from("wish_card_replies")
         .select("id,card_id,author_id,content,created_at")
-        .eq("card_id", cardId)
-        .order("created_at", { ascending: true })
-        .limit(50);
+        .eq("card_id", cardId);
+      if (adjustment) {
+        request = request.eq("author_id", adjustment.recipientId);
+        // Before migration 099 the status write and note shared one transaction timestamp.
+        if (adjustment.round)
+          request = request.eq("adjustment_round", adjustment.round);
+        else if (adjustment.updatedAt)
+          request = request.eq("created_at", adjustment.updatedAt);
+        else return [];
+      }
+      const { data, error } = await request
+        .order("created_at", { ascending: !adjustment })
+        .order("id", { ascending: !adjustment })
+        .limit(adjustment ? 1 : 50);
       if (error) throw Error("回复读取失败");
       return replySchema.parse(data);
     },

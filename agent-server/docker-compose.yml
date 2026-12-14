@@ -1,17 +1,17 @@
+name: zhijian-development
 services:
   agent-server:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: zhijian-agent-server
-    restart: unless-stopped
+    container_name: zhijian-agent-dev
+    restart: "no"
     env_file:
-      - .env
+      - .env.development
     ports:
-      - "${AGENT_SERVER_PORT:-8000}:8000"
+      - "127.0.0.1:${AGENT_DEV_PORT:-8001}:8000"
     volumes:
-      - ./data:/app/data
-      - ../backups:/backups:ro
+      - ./data-dev:/app/data
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
       interval: 30s

@@ -9,10 +9,11 @@ import json
 import logging
 import re
 import secrets
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 from typing import Annotated, Any, AsyncIterator, Literal, Union
 from uuid import UUID
 
+import anyio
 import openjiuwen
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
@@ -33,11 +34,7 @@ from app.memory.consolidation import MemoryConsolidationService
 from app.memory.dual_domain import DualDomainMemoryService
 from app.model_metrics import start_model_metrics
 from app.readiness import Readiness
-from app.workers.background import (
-    BackgroundWorkerOrchestrator,
-    fetch_all_confirmed_memories_for_vectors,
-    make_memory_version_revalidator,
-)
+from app.workers.background import BackgroundWorkerOrchestrator
 
 logger = logging.getLogger(__name__)
 
@@ -71,14 +68,6 @@ class MemoryRecallRequest(BaseModel):
     relationshipId: UUID
     confirmedMemories: list[dict[str, Any]] = Field(default_factory=list)
     topK: int = Field(default=6, ge=1, le=20)
-
-
-class AdviceGenerateRequest(BaseModel):
-    relationshipId: UUID
-    senderPrivateSignals: list[str] = Field(default_factory=list)
-    recipientPreferences: list[str] = Field(default_factory=list)
-    sharedMemories: list[str] = Field(default_factory=list)
-    recentFeedbackSummary: str = ""
 
 
 class AdviceFeedbackRequest(BaseModel):
@@ -166,6 +155,14 @@ class WishCardSendReq(BaseModel):
     content: _TrimmedCardText
     confirm: Literal[True]
     kind: Literal["invitation", "message"] = "invitation"
+    sourceMessageId: UUID | None = None
+    draftIndex: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def _check_source(self) -> "WishCardSendReq":
+        if (self.sourceMessageId is None) != (self.draftIndex is None):
+            raise ValueError("Provide both sourceMessageId and draftIndex")
+        return self
 
 
 class WishCardReplyReq(BaseModel):
@@ -236,9 +233,7 @@ class AppRuntime:
         self.advice_engine = advice_engine or SelfEvolvingAdviceEngine(
             settings, supabase=self.supabase
         )
-        self.consolidation_service = consolidation_service or MemoryConsolidationService(
-            settings, self.memory
-        )
+        self.consolidation_service = consolidation_service or MemoryConsolidationService(settings)
         self.mango_care_engine = mango_care_engine or MangoCareEngine(settings)
         self.worker_orchestrator = worker_orchestrator or BackgroundWorkerOrchestrator(
             settings,
@@ -250,6 +245,37 @@ class AppRuntime:
             self.mango_care_engine,
         )
         self.admin_monitor = admin_monitor or AdminMonitorService(settings)
+
+
+_CHAT_BUDGET_SECONDS = 80.0
+_CHAT_SEND_TIMEOUT_SECONDS = 10.0
+
+
+class _ChatResponse(StreamingResponse):
+    """Close the generator even if sending headers or a body frame fails."""
+
+    def __init__(self, content, *, release, **kwargs):
+        super().__init__(content, **kwargs)
+        self._release = release
+
+    async def __call__(self, scope, receive, send):
+        async def send_frame(message):
+            # A client may stop reading without closing the socket. Bound each
+            # ASGI write, including the initial headers, independently of model time.
+            try:
+                with anyio.fail_after(_CHAT_SEND_TIMEOUT_SECONDS):
+                    await send(message)
+            except TimeoutError as exc:
+                raise OSError("Chat response write timed out") from exc
+
+        try:
+            await super().__call__(scope, receive, send_frame)
+        finally:
+            with anyio.CancelScope(shield=True):
+                try:
+                    await self.body_iterator.aclose()
+                finally:
+                    await self._release()
 
 
 def _sse_frame(payload: dict[str, Any]) -> str:
@@ -345,6 +371,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
 
     @app.post("/v1/personal-agent")
     async def personal_agent(body: PersonalChatRequest, request: Request) -> StreamingResponse:
+        deadline = asyncio.get_running_loop().time() + _CHAT_BUDGET_SECONDS
         if body.consent is not True:
             raise HTTPException(
                 status_code=400,
@@ -367,165 +394,138 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             },
         )
 
-        async def event_stream() -> AsyncIterator[str]:
-            mode = claim.get("mode") or "stream"
-            yield _sse_frame({"type": "mode", "mode": mode})
+        lease_token = claim.get("token") if claim.get("claimed") else None
+        lease = {"p_owner": user.user_id, "p_request": req_id, "p_token": lease_token}
+        settled = not bool(lease_token)
 
-            if not claim.get("claimed"):
-                status = claim.get("status")
-                if status == "completed" and claim.get("answer"):
-                    yield _sse_frame({"type": "delta", "text": claim["answer"]})
-                    yield _sse_frame(
-                        {
-                            "type": "done",
-                            "status": "completed",
-                            "threadId": claim["threadId"],
-                            "answer": claim["answer"],
-                            "userMessageId": claim["userMessageId"],
-                            "assistantMessageId": claim["assistantMessageId"],
-                            "requestId": req_id,
-                        }
-                    )
-                elif status == "running":
-                    yield _sse_frame({"type": "pending"})
-                else:
-                    yield _sse_frame(
-                        {"type": "error", "code": claim.get("code") or "REQUEST_UNAVAILABLE"}
-                    )
+        async def release(code: str = "CANCELLED") -> None:
+            nonlocal settled
+            if settled:
                 return
+            # A disconnected ASGI request may already be in a cancelled scope.
+            # Only this lease may transition a running request, never a saved one.
+            with anyio.move_on_after(3, shield=True):
+                try:
+                    await rt.supabase.rpc_as_admin("fail_chat_request", {**lease, "p_code": code})
+                    settled = True
+                except Exception:
+                    logger.warning("Could not release chat request %s", req_id)
 
-            lease_token = claim.get("token")
-            if not lease_token:
-                yield _sse_frame({"type": "error", "code": "CONFLICT"})
-                return
+        async def generate(mode: str) -> AsyncIterator[str]:
+            nonlocal settled
+            ctx = await rt.supabase.rpc_as_admin("chat_request_context", lease)
+            history = ctx.get("history") or []
+            confirmed_memories = ctx.get("confirmed_memories") or []
+            buffered = mode == "buffered"
+            # An earlier answer may itself depend on a revocable source.
+            if not buffered and (history or confirmed_memories):
+                buffered = True
+                yield _sse_frame({"type": "mode", "mode": "buffered"})
 
-            lease = {
-                "p_owner": user.user_id,
-                "p_request": req_id,
-                "p_token": lease_token,
-            }
-            try:
-                ctx_data = await rt.supabase.rpc_as_admin("chat_request_context", lease)
-                history = ctx_data.get("history") or []
-                confirmed_memories = ctx_data.get("confirmed_memories") or []
-
-                result = None
-                streamed_any = False
-                is_buffered = mode == "buffered"
-                stream_fn = getattr(rt.personal_engine, "stream_turn", None)
-                if callable(stream_fn):
-                    async for ev in stream_fn(
-                        user_id=user.user_id,
-                        access_token=token,
-                        relationship_id=rel_id,
-                        session_id=str(body.threadId or req_id),
-                        message=body.message.strip(),
-                        history=history,
-                        confirmed_memories=confirmed_memories,
-                    ):
+            params = dict(
+                user_id=user.user_id,
+                access_token=token,
+                request_id=req_id,
+                lease_token=lease_token,
+                relationship_id=rel_id,
+                session_id=str(body.threadId or req_id),
+                message=body.message.strip(),
+                history=history,
+                confirmed_memories=confirmed_memories,
+            )
+            result = None
+            streamed_any = False
+            stream_fn = getattr(rt.personal_engine, "stream_turn", None)
+            if callable(stream_fn):
+                async with aclosing(stream_fn(**params)) as events:
+                    async for ev in events:
                         ev_type = ev.get("type")
-                        if ev_type == "status" and ev.get("text"):
-                            yield _sse_frame({"type": "status", "text": ev["text"]})
-                        elif ev_type == "reset":
-                            if not is_buffered:
-                                streamed_any = False
-                                yield _sse_frame({"type": "reset"})
-                        elif ev_type == "delta" and ev.get("text"):
-                            # In buffered mode (when private memory context is active), hold all
-                            # answer deltas until finish_chat_request validates the snapshot!
-                            if not is_buffered:
-                                streamed_any = True
-                                yield _sse_frame({"type": "delta", "text": ev["text"]})
+                        if ev_type == "status":
+                            # Each live tool enqueues status before its first read.
+                            if not buffered:
+                                if streamed_any:
+                                    yield _sse_frame({"type": "reset"})
+                                    streamed_any = False
+                                buffered = True
+                                yield _sse_frame({"type": "mode", "mode": "buffered"})
+                            if ev.get("text"):
+                                yield _sse_frame({"type": "status", "text": ev["text"]})
+                        elif ev_type == "reset" and not buffered:
+                            streamed_any = False
+                            yield _sse_frame({"type": "reset"})
+                        elif ev_type == "delta" and ev.get("text") and not buffered:
+                            streamed_any = True
+                            yield _sse_frame({"type": "delta", "text": ev["text"]})
                         elif ev_type == "result":
                             result = ev["result"]
-                else:
-                    result = await rt.personal_engine.run_turn(
-                        user_id=user.user_id,
-                        access_token=token,
-                        relationship_id=rel_id,
-                        session_id=str(body.threadId or req_id),
-                        message=body.message.strip(),
-                        history=history,
-                        confirmed_memories=confirmed_memories,
-                    )
+            else:
+                result = await rt.personal_engine.run_turn(**params)
+            if result is None:
+                raise RuntimeError("MODEL_UNAVAILABLE: empty assistant result")
 
-                if result is None:
-                    raise RuntimeError("MODEL_UNAVAILABLE: empty assistant result")
+            metadata = None
+            if result.recalled_memories or result.tool_calls or result.draft_actions:
+                metadata = {
+                    "recalledMemories": result.recalled_memories,
+                    "toolCalls": result.tool_calls,
+                    "draftActions": result.draft_actions,
+                    "privacyAudit": result.privacy_audit,
+                    "contextStats": result.context_stats,
+                }
+            saved = await rt.supabase.rpc_as_admin(
+                "finish_chat_request",
+                {**lease, "p_message": body.message.strip(), "p_answer": result.answer, "p_metadata": metadata},
+            )
+            if not isinstance(saved, dict) or saved.get("status") != "completed":
+                raise RuntimeError("Chat result is unavailable")
+            settled = True
+            if metadata:
+                yield _sse_frame({"type": "insight", **metadata})
+            if not streamed_any:
+                for idx in range(0, len(saved["answer"]), 24):
+                    yield _sse_frame({"type": "delta", "text": saved["answer"][idx : idx + 24]})
+            yield _sse_frame(done_frame(saved))
 
-                saved = await rt.supabase.rpc_as_admin(
-                    "finish_chat_request",
-                    {
-                        **lease,
-                        "p_message": body.message.strip(),
-                        "p_answer": result.answer,
-                    },
-                )
+        def done_frame(saved: dict[str, Any]) -> dict[str, Any]:
+            return {
+                "type": "done", "status": "completed", "requestId": req_id,
+                "threadId": saved["threadId"], "answer": saved["answer"],
+                "userMessageId": saved["userMessageId"], "assistantMessageId": saved["assistantMessageId"],
+            }
 
-                has_thought_or_draft = bool(
-                    result.recalled_memories or result.tool_calls or result.draft_actions
-                )
-                if has_thought_or_draft:
-                    insight_meta = {
-                        "recalledMemories": result.recalled_memories,
-                        "toolCalls": result.tool_calls,
-                        "draftActions": result.draft_actions,
-                        "privacyAudit": result.privacy_audit,
-                        "contextStats": result.context_stats,
-                    }
-                    try:
-                        await rt.supabase.rpc_as_admin(
-                            "save_agent_message_metadata",
-                            {
-                                "p_owner": user.user_id,
-                                "p_message": saved["assistantMessageId"],
-                                "p_metadata": insight_meta,
-                            },
-                        )
-                    except Exception:
-                        logger.warning("Failed to persist message metadata for %s", saved.get("assistantMessageId"))
-
-                    # Emit observability insight frame (ignored safely by older clients)
-                    yield _sse_frame({"type": "insight", **insight_meta})
-
-                if not streamed_any:
-                    # Fallback delivery when engine did not emit live token deltas
-                    chunk_size = 24
-                    for idx in range(0, len(result.answer), chunk_size):
-                        yield _sse_frame({"type": "delta", "text": result.answer[idx : idx + chunk_size]})
-                        await asyncio.sleep(0)
-
-                yield _sse_frame(
-                    {
-                        "type": "done",
-                        "status": "completed",
-                        "threadId": saved["threadId"],
-                        "answer": saved["answer"],
-                        "userMessageId": saved["userMessageId"],
-                        "assistantMessageId": saved["assistantMessageId"],
-                        "requestId": req_id,
-                    }
-                )
-            except asyncio.CancelledError:
-                try:
-                    await rt.supabase.rpc_as_admin(
-                        "fail_chat_request", {**lease, "p_code": "CANCELLED"}
-                    )
-                except Exception:
-                    pass
-                raise
+        async def event_stream() -> AsyncIterator[str]:
+            mode = claim.get("mode") or "stream"
+            try:
+                yield _sse_frame({"type": "mode", "mode": mode})
+                if not lease_token:
+                    status = claim.get("status")
+                    if status == "completed" and claim.get("answer"):
+                        yield _sse_frame({"type": "delta", "text": claim["answer"]})
+                        yield _sse_frame(done_frame(claim))
+                    elif status == "running" and not claim.get("claimed"):
+                        yield _sse_frame({"type": "pending"})
+                    else:
+                        yield _sse_frame({"type": "error", "code": claim.get("code") or "REQUEST_UNAVAILABLE"})
+                    return
+                # Time only the work, never an ASGI send while suspended at yield.
+                # All tool/model iterations and the commit share one deadline.
+                async with aclosing(generate(mode)) as frames:
+                    while True:
+                        async with asyncio.timeout_at(deadline):
+                            frame = await anext(frames, None)
+                        if frame is None:
+                            break
+                        yield frame
             except Exception as exc:
-                logger.exception("personal-agent failed for request=%s", req_id)
                 code = exc.code if isinstance(exc, SupabaseRpcError) else "MODEL_UNAVAILABLE"
-                try:
-                    await rt.supabase.rpc_as_admin(
-                        "fail_chat_request", {**lease, "p_code": code}
-                    )
-                except Exception:
-                    pass
+                logger.warning("Chat request %s failed (%s)", req_id, code)
+                await release(code)
                 yield _sse_frame({"type": "error", "code": code})
+            finally:
+                await release()
 
-        return StreamingResponse(
-            event_stream(),
+        return _ChatResponse(
+            event_stream(), release=release,
             media_type="text/event-stream; charset=utf-8",
             headers={
                 "Cache-Control": "no-cache, no-transform",
@@ -538,7 +538,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
     async def negotiation(body: NegotiationRequest, request: Request) -> JSONResponse:
         rt: AppRuntime = request.app.state.runtime
         token = extract_bearer_token(request)
-        user = await rt.supabase.verify_jwt(token)
+        user = await rt.supabase.verify_jwt(token, fresh=body.action == "generate")
 
         payload = body.model_dump(mode="json", exclude_none=True)
         if body.action != "generate":
@@ -655,6 +655,17 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         await rt.supabase.verify_jwt(token)
 
         payload = body.model_dump(mode="json", exclude_none=True)
+        if isinstance(body, WishCardSendReq) and body.sourceMessageId is not None:
+            data = await rt.supabase.rpc_as_user(
+                token, "resolve_agent_draft",
+                {
+                    "p_message": payload.pop("sourceMessageId"),
+                    "p_index": payload.pop("draftIndex"),
+                    "p_action": "wish_card",
+                    "p_card": payload,
+                },
+            )
+            return JSONResponse(content=data)
         data = await rt.supabase.rpc_as_user(
             token,
             "wish_card_action",
@@ -684,23 +695,11 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         token = extract_bearer_token(request)
         user = await rt.supabase.verify_jwt(token)
         await _require_relationship_member(rt, token, body.relationshipId)
-        # Never trust browser-supplied confirmedMemories when Supabase is configured;
-        # always load the user's live authorized ledger from DB.
-        if rt.settings.supabase_configured:
-            authorized_ledger, _ = await fetch_all_confirmed_memories_for_vectors(
-                rt.supabase,
-                user_id=user.user_id,
-                page_size=200,
-                max_pages=2,
-            )
-            confirmed = [
-                row
-                for row in authorized_ledger
-                if row.get("scope_type") != "shared"
-                or str(row.get("relationship_id") or "") == str(body.relationshipId)
-            ]
-        else:
-            confirmed = body.confirmedMemories
+        # The same projection as live chat excludes other relationship scopes.
+        confirmed = await rt.supabase.rpc_as_admin(
+            "chat_recall_ledger",
+            {"p_owner": user.user_id, "p_relationship": str(body.relationshipId)},
+        )
         items = await rt.memory.recall_for_chat(
             query=body.query,
             user_id=user.user_id,
@@ -718,48 +717,9 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         """Per-user incremental vector sync right after UI confirm/archive/forget actions."""
         rt: AppRuntime = request.app.state.runtime
         token = extract_bearer_token(request)
-        user = await rt.supabase.verify_jwt(token)
-        active_mems, _ = await fetch_all_confirmed_memories_for_vectors(
-            rt.supabase,
-            user_id=user.user_id,
-            page_size=200,
-            max_pages=5,
-        )
-        # Migration 073 trigger already prunes revoked/archived vectors in 0ms;
-        # foreground sync only inspects this user's active doc fingerprints and rechecks
-        # ledger versions right before writing to prevent resurrecting revoked memories.
-        sync_res = await rt.memory.sync_ledger_vectors(
-            active_mems,
-            prune_missing=False,
-            revalidate_fn=make_memory_version_revalidator(rt.supabase),
-        )
+        user = await rt.supabase.verify_jwt(token, fresh=True)
+        sync_res = await rt.worker_orchestrator.sync_changes(user.user_id)
         return {"ok": True, "vectorBackend": rt.memory.vector_backend, **sync_res}
-
-    @app.post("/v1/advice/generate")
-    async def advice_generate(body: AdviceGenerateRequest, request: Request) -> dict[str, Any]:
-        rt: AppRuntime = request.app.state.runtime
-        token = extract_bearer_token(request)
-        await rt.supabase.verify_jwt(token)
-        await _require_relationship_member(rt, token, body.relationshipId)
-        try:
-            res = await rt.advice_engine.generate_advice(
-                relationship_id=str(body.relationshipId),
-                sender_private_signals=body.senderPrivateSignals,
-                recipient_preferences=body.recipientPreferences,
-                shared_memories=body.sharedMemories,
-                recent_feedback_summary=body.recentFeedbackSummary,
-            )
-        except PermissionError as exc:
-            raise HTTPException(
-                status_code=422,
-                detail={"code": "ADVICE_PRIVACY_BLOCKED", "message": str(exc)},
-            ) from exc
-        return {
-            "advice": res.advice,
-            "activePlaybook": res.active_playbook,
-            "privacyAudit": res.privacy_audit,
-            "evolution": res.evolution_meta,
-        }
 
     @app.post("/v1/advice/feedback")
     async def advice_feedback(body: AdviceFeedbackRequest, request: Request) -> dict[str, Any]:

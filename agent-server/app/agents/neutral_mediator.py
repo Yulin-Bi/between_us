@@ -180,7 +180,7 @@ class NeutralMediateComponent(WorkflowComponent):
         audit = audit_private_disclosure(
             public_blob,
             raw_private_texts,
-            window_size=10,
+            window_size=8,
             block_attribution=True,
         )
         rewrote = False
@@ -200,7 +200,7 @@ class NeutralMediateComponent(WorkflowComponent):
             audit = audit_private_disclosure(
                 public_blob,
                 raw_private_texts,
-                window_size=10,
+                window_size=8,
                 block_attribution=True,
             )
 

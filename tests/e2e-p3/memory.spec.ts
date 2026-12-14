@@ -103,6 +103,7 @@ async function fixture(page: Page, defaultEnabled = true) {
     });
   let failSpaceOnce: string | null = null;
   const shared = {
+    member_count: 2,
     enabled: defaultEnabled,
     peer_enabled: true,
     items: [
@@ -154,10 +155,14 @@ async function fixture(page: Page, defaultEnabled = true) {
           ).toISOString(),
         })),
       );
-    if (path === "/rest/v1/rpc/get_personal_memory") return json(memory);
+    if (path === "/rest/v1/rpc/personal_memory_state")
+      return json({ ...memory, portrait_count: memory.memories.length });
+    if (path === "/rest/v1/rpc/personal_portraits") return json(memory);
     if (path === "/rest/v1/rpc/list_memory_consents")
       return json([consent, ...spaceConsents.values()]);
     if (path === "/rest/v1/rpc/memory_suppressed_sources") return json([]);
+    if (path === "/rest/v1/rpc/get_memory_sources")
+      return json([{ id: mid, table: "personal_items", content: candidate.factual_basis[0].quote, created_at: candidate.updated_at }]);
     if (path === "/rest/v1/rpc/shared_memory_state")
       return json({ ...shared, items: shared.enabled ? shared.items : [] });
     if (path === "/rest/v1/rpc/set_memory_consent") {
@@ -247,9 +252,8 @@ test("analysis defaults are enabled and individual opt-outs survive reload witho
   await expect(page.getByRole("button", { name: /^共同记忆/ })).toContainText(
     "已授权 2 个空间",
   );
-  const analysis = page.locator("section").filter({
-    has: page.getByRole("heading", { name: "个人画像分析", exact: true }),
-  });
+  const analysis = page.getByRole("heading", { name: "个人画像分析", exact: true })
+    .locator("../following-sibling::div[1]");
   await expect(
     analysis.getByRole("switch", { name: "允许分析你的个人偏好" }),
   ).toBeVisible();
@@ -299,13 +303,14 @@ test("portrait shows real evidence, keeps questionnaire separate, and supports v
   const state = await fixture(page);
   await page.goto("/settings/memory/portrait");
   await expect(page.getByText("只在用户偏好展示的手填答案")).toHaveCount(0);
-  await page.getByText("查看依据", { exact: true }).click();
+  await page.getByRole("link", { name: /你最近可能更关注休息的节奏/ }).click();
   await expect(page.getByText("虚构来源：希望逐步规律休息")).toBeVisible();
   await page.getByRole("button", { name: "更正", exact: true }).click();
   await page
     .getByRole("textbox", { name: "修正画像" })
     .fill("经我更正：近期想规律休息");
   await page.getByRole("button", { name: "保存更正", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "确认", exact: true }).click();
   await expect(
     page.getByText("经我更正：近期想规律休息", { exact: true }),
   ).toBeVisible();
@@ -338,26 +343,26 @@ test("joint memory keeps own permission and two-person confirmation distinct", a
     page.getByRole("heading", { name: "记忆管理", exact: true }),
   ).toBeVisible();
   await page
-    .getByRole("link", { name: "空间记忆 共同事实与双方确认的模式" })
+    .getByRole("link", { name: /^空间记忆 / })
     .click();
   await expect(page).toHaveURL(/\/settings\/memory\/spaces$/);
-  await page.getByRole("link", { name: "测试空间 好友" }).click();
+  await page.getByRole("link", { name: /测试空间/ }).click();
   await expect(page).toHaveURL(`/settings/memory/spaces/${rid}`);
-  await expect(
-    page.getByText("我的授权已开启 · 对方已授权", { exact: true }),
-  ).toBeVisible();
+  await page.getByRole("link", { name: /我们最近可能更喜欢轻松的散步/ }).click();
   await expect(page.getByRole("switch")).toHaveCount(0);
   expect(state.calls[0].data.p_relationship).toBe(rid);
   await page
     .getByRole("button", { name: "符合我们的情况", exact: true })
     .click();
+  await page.getByRole("dialog").getByRole("button", { name: "确认", exact: true }).click();
   await expect(page.getByText("等待对方确认", { exact: true })).toBeVisible();
   await expect(
     page.getByRole("button", { name: "符合我们的情况", exact: true }),
-  ).toBeDisabled();
+  ).toHaveCount(0);
   state.peerConfirm();
-  await page.getByRole("button", { name: "刷新", exact: true }).click();
-  await expect(page.getByText("已确认", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "共同记忆", exact: true }).click();
+  await page.getByRole("button", { name: "刷新共同记忆", exact: true }).click();
+  await expect(page.getByText("双方已确认", { exact: true })).toBeVisible();
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
@@ -373,8 +378,8 @@ test("joint memory keeps own permission and two-person confirmation distinct", a
   ).toBeVisible();
   await page.getByRole("link", { name: "我的", exact: true }).first().click();
   await expect(page).toHaveURL("/settings");
-  await page.goto(`/spaces/${rid}/memory`);
-  await expect(page).toHaveURL(`/settings/memory/spaces/${rid}`);
+  await page.goto("/spaces/" + rid + "/memory");
+  await expect(page.getByRole("main")).toContainText("找不到这个页面。");
 });
 
 test("shared permission saves only changed spaces and keeps other analysis independent", async ({

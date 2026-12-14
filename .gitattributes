@@ -1,1 +1,10 @@
 /android/gradlew text eol=lf
+
+# Preserve byte-for-byte deployment checksums across Windows and Linux.
+/agent-server/app/**/*.py text eol=lf
+/agent-server/app/admin_ui.html text eol=crlf
+/agent-server/scripts/*.sh text eol=lf
+/agent-server/.dockerignore text eol=lf
+/agent-server/docker-compose*.yml text eol=lf
+/infra/supabase-selfhost/scripts/*.sh text eol=lf
+/supabase/migrations/20261214*.sql text eol=lf

@@ -18,39 +18,10 @@ import { useConfirm } from "../../components/confirmation";
 import { supabase } from "../../lib/client";
 import { BrandIllustration } from "../../components/brand/assets";
 
-const topicSchema = z.object({
-  id: z.uuid(),
-  relationship_id: z.uuid(),
-  created_by: z.uuid(),
-  topic: z.string(),
-  status: z.enum([
-    "INVITED",
-    "COLLECTING",
-    "READY",
-    "GENERATING",
-    "PROPOSAL_PENDING",
-    "AGREED",
-    "CANCELLED",
-    "DECLINED",
-    "EXPIRED",
-    "FAILED",
-  ]),
-  current_version: z.number(),
-  created_at: z.string(),
-});
+import { topicSchema, negotiationDetailSchema } from "./schema";
 
 const NEGOTIATION_PAGE_SIZE = 20;
 type NegotiationCursor = { created_at: string; id: string } | undefined;
-
-const proposalSchema = z.object({
-  id: z.uuid(),
-  version: z.number(),
-  title: z.string(),
-  description: z.string(),
-  rationale_public: z.string(),
-  tasks_json: z.array(z.object({ title: z.string() })),
-  status: z.enum(["pending", "agreed", "invalidated"]),
-});
 
 const states: Record<string, string> = {
   INVITED: "等待另一方参与",
@@ -73,12 +44,14 @@ export function stateTone(status: string) {
   return "";
 }
 
-function useRefresh(scope: string) {
+function useRefresh(scope: string, detail = false) {
+  const { user } = useApp();
   const client = useQueryClient();
   useEffect(() => {
     if (!supabase) return;
     const refresh = () => {
       void client.invalidateQueries({ queryKey: ["negotiation"] });
+      void client.invalidateQueries({ queryKey: ["space-summary", user] });
       void client.invalidateQueries({ queryKey: ["tasks"] });
       void client.invalidateQueries({ queryKey: ["agreements-page"] });
       void client.invalidateQueries({ queryKey: ["shared-memory"] });
@@ -92,7 +65,7 @@ function useRefresh(scope: string) {
           event: "*",
           schema: "public",
           table: "negotiations",
-          filter: "relationship_id=eq." + scope,
+          filter: (detail ? "id=eq." : "relationship_id=eq.") + scope,
         },
         refresh,
       )
@@ -119,9 +92,10 @@ function useRefresh(scope: string) {
       void supabase?.removeChannel(channel);
       window.removeEventListener("online", refresh);
     };
-  }, [scope, client]);
+  }, [scope, client, detail, user]);
   return async (body: Record<string, unknown>) => {
     const result = await invoke("negotiation", body);
+    void client.invalidateQueries({ queryKey: ["space-summary", user] });
     await client.invalidateQueries({ queryKey: ["negotiation"] });
     await client.invalidateQueries({ queryKey: ["tasks"] });
     await client.invalidateQueries({ queryKey: ["agreements-page"] });
@@ -144,14 +118,16 @@ export function Negotiations({ compose = false }: { compose?: boolean }) {
 
   const query = useInfiniteQuery({
     queryKey: ["negotiation", "list", user, id],
-    enabled: !isCompanion,
+    enabled: !isCompanion && !compose,
+    staleTime: 0,
+    refetchInterval: 60_000,
     initialPageParam: undefined as NegotiationCursor,
     queryFn: async ({ pageParam }) => {
       const db = requireClient();
       let req = db
-        .from("negotiations")
+        .from("negotiation_topics")
         .select(
-          "id,relationship_id,created_by,topic,status,current_version,created_at",
+          "id,relationship_id,created_by,topic,status,current_version,created_at,expires_at",
         )
         .eq("relationship_id", id)
         .order("created_at", { ascending: false })
@@ -264,7 +240,8 @@ export function Negotiations({ compose = false }: { compose?: boolean }) {
       );
       const collecting = topics.find(
         (t) =>
-          ["COLLECTING", "READY"].includes(t.status) && !approvedSet.has(t.id),
+          t.status === "READY" ||
+          (t.status === "COLLECTING" && !approvedSet.has(t.id)),
       );
       return {
         topics,
@@ -292,10 +269,8 @@ export function Negotiations({ compose = false }: { compose?: boolean }) {
   const needsPeer = members.data !== undefined && members.data < 2;
   const allPages = query.data?.pages ?? [];
   const allTopics = allPages.flatMap((p) => p.topics);
-  const firstPendingId =
-    allPages.find((p) => p.pendingId)?.pendingId ?? null;
-  const firstInvitedId =
-    allPages.find((p) => p.invitedId)?.invitedId ?? null;
+  const firstPendingId = allPages.find((p) => p.pendingId)?.pendingId ?? null;
+  const firstInvitedId = allPages.find((p) => p.invitedId)?.invitedId ?? null;
   const firstCollectingId =
     allPages.find((p) => p.collectingId)?.collectingId ?? null;
   const pendingTopic = allTopics.find((t) => t.id === firstPendingId);
@@ -306,7 +281,9 @@ export function Negotiations({ compose = false }: { compose?: boolean }) {
     ? "有一份共同建议等你查看与确认"
     : invitedTopic
       ? "对方想和你商量这件事，参与与否由你决定"
-      : "写下你对这件事的想法，双方提交后整理建议";
+      : collectingTopic?.status === "READY"
+        ? "双方想法已就绪，查看共同建议的生成进度"
+        : "写下你对这件事的想法，双方提交后整理建议";
 
   if (isCompanion) return <Navigate to={`/spaces/${id}/tasks`} replace />;
 
@@ -385,9 +362,7 @@ export function Negotiations({ compose = false }: { compose?: boolean }) {
             </label>
             <div className="d1-journal-bar">
               <div className="d1-journal-bar-left">
-                <small className="d1-journal-count">
-                  {topic.length} / 120
-                </small>
+                <small className="d1-journal-count">{topic.length} / 120</small>
               </div>
               <div className="d1-journal-bar-right">
                 <Button
@@ -529,7 +504,7 @@ function stepForStatus(status: string): number {
 export function Negotiation() {
   const { id = "" } = useParams();
   const { user } = useApp();
-  const action = useRefresh(id);
+  const action = useRefresh(id, true);
   const [brief, setBrief] = useState("");
   const [shareOverride, setShareOverride] = useState<boolean | null>(null);
   const [error, setError] = useState("");
@@ -553,7 +528,7 @@ export function Negotiation() {
 
   const query = useQuery({
     queryKey: ["negotiation", "detail", user, id],
-    staleTime: 30_000,
+    staleTime: 0,
     refetchInterval: (q) =>
       q.state.data &&
       [
@@ -571,48 +546,7 @@ export function Negotiation() {
         p_negotiation_id: id,
       });
       if (error || !data) throw Error("读取失败");
-      const raw = z
-        .object({
-          n: topicSchema,
-          c: z
-            .object({
-              private_draft: z.string(),
-              approved_at: z.string().nullable(),
-              revoked_at: z.string().nullable(),
-              consent_version: z.number().nullable(),
-              share_with_peer: z.boolean().optional(),
-            })
-            .nullable(),
-          proposals: z.array(proposalSchema),
-          contributionVersions: z.array(
-            z.object({
-              version: z.number(),
-              brief: z.string(),
-              created_at: z.string(),
-            }),
-          ),
-          votes: z.array(
-            z.object({
-              proposal_id: z.uuid(),
-              user_id: z.uuid(),
-              decision: z.enum(["accept", "reject", "revise"]),
-            }),
-          ),
-          peerBrief: z
-            .object({
-              peerName: z.string().default("对方"),
-              hasSubmitted: z.boolean().default(false),
-              shared: z.boolean().default(false),
-              brief: z.string().nullable().default(null),
-            })
-            .default({
-              peerName: "对方",
-              hasSubmitted: false,
-              shared: false,
-              brief: null,
-            }),
-        })
-        .parse(data);
+      const raw = negotiationDetailSchema.parse(data);
       const currentProposal =
         raw.proposals.find((x) => x.version === raw.n.current_version) ??
         raw.proposals[raw.proposals.length - 1];
@@ -658,50 +592,92 @@ export function Negotiation() {
     return () => window.removeEventListener("keydown", onKey);
   }, [reader]);
 
-  const autoGenerated = useRef(false);
-  const actionRef = useRef(action);
-  actionRef.current = action;
-  const negotiationVersion = query.data?.n.current_version ?? 0;
-  useEffect(() => {
-    if (negotiationStatus === "READY" && !autoGenerated.current) {
-      autoGenerated.current = true;
-      void actionRef
-        .current({
+  // A remount, a second tab or a new version may race the first claimant.
+  // Only auto-start an unpaid version once. Paid attempts require an explicit retry.
+  const generationKey = id + ":" + (version ?? 0);
+  const attempted = useRef<string | null>(null);
+  const [generationError, setGenerationError] = useState<string | null>(null);
+  const [generating, setGenerating] = useState<string | null>(null);
+  const retryRequired = query.data?.n.retry_required === true;
+  const requestGeneration = async () => {
+    if (!version || generating === generationKey) return;
+    attempted.current = generationKey;
+    setGenerationError(null);
+    setGenerating(generationKey);
+    // If the network never settles, the DB lease still expires after two minutes.
+    let timer: number | undefined;
+    try {
+      await Promise.race([
+        action({
           action: "generate",
           negotiationId: id,
-          version: negotiationVersion,
+          version,
           requestId: crypto.randomUUID(),
-        })
-        .catch(() => {
-          autoGenerated.current = false;
-        });
+        }),
+        new Promise<never>((_, reject) => {
+          timer = window.setTimeout(() => reject(Error("生成超时")), 125_000);
+        }),
+      ]);
+    } catch {
+      // A lost response can mean the peer won or that the result was already saved.
+      setGenerationError(generationKey);
+      void query.refetch();
+    } finally {
+      window.clearTimeout(timer);
+      setGenerating((active) => (active === generationKey ? null : active));
     }
-  }, [negotiationStatus, id, negotiationVersion]);
+  };
+  useEffect(() => {
+    if (
+      negotiationStatus === "READY" &&
+      !query.isFetching &&
+      !query.error &&
+      !retryRequired &&
+      attempted.current !== generationKey
+    ) {
+      void requestGeneration();
+    }
+    // The version and persisted claim state are the only auto-start triggers.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    negotiationStatus,
+    generationKey,
+    retryRequired,
+    query.isFetching,
+    query.error,
+  ]);
 
   if (query.isLoading) return <Loading label="正在读取议题" />;
   if (query.error || !query.data)
-    return <p role="alert">议题不存在、已退出空间或网络不可用。</p>;
+    return (
+      <p role="alert">
+        议题不存在、已退出空间或网络不可用。
+        <button className="text-action" onClick={() => void query.refetch()}>
+          重试
+        </button>
+      </p>
+    );
 
   const { n, c, peerBrief, p, allProposals, contributionVersions, votes } =
     query.data;
   const shareBrief = shareOverride ?? !!c?.share_with_peer;
   const peerName = peerBrief.peerName || "对方";
   const toggleShareBrief = (next: boolean) => {
-    const prev = shareBrief;
     setShareOverride(next);
     setError("");
     void (async () => {
-      const res = await requireClient().rpc("set_negotiation_share_brief", {
-        p_negotiation_id: id,
-        p_share: next,
-      });
-      if (res.error) {
-        setShareOverride(prev);
-        setError("更新原文共享设置失败，请稍后重试");
-        return;
+      try {
+        const res = await requireClient().rpc("set_negotiation_share_brief", {
+          p_negotiation_id: id,
+          p_share: next,
+        });
+        if (res.error) throw res.error;
+      } catch {
+        setError("未确认原文共享状态，正在重新读取");
+      } finally {
+        await query.refetch();
+        setShareOverride(null);
       }
-      await query.refetch();
-      setShareOverride(null);
     })();
   };
   const approved =
@@ -951,6 +927,7 @@ export function Negotiation() {
                 aria-checked={shareBrief}
                 aria-label={`允许${peerName}查看原文`}
                 className={`d1-ios-switch is-sm${shareBrief ? " is-on" : ""}`}
+                disabled={busy || shareOverride !== null}
                 onClick={() => toggleShareBrief(!shareBrief)}
               >
                 <span className="d1-ios-switch-thumb" aria-hidden="true" />
@@ -961,7 +938,7 @@ export function Negotiation() {
                 type="button"
                 variant="outline"
                 className="d1-step-outline-btn"
-                disabled={busy || !brief.trim()}
+                disabled={busy || shareOverride !== null || !brief.trim()}
                 onClick={() => void run("draft", { brief })}
               >
                 保存草稿
@@ -969,16 +946,8 @@ export function Negotiation() {
               <Button
                 type="button"
                 className="d1-step-primary-btn"
-                disabled={busy || !brief.trim()}
-                onClick={async () => {
-                  await run("approve", { brief, consent: true });
-                  if (shareBrief) {
-                    void requireClient().rpc("set_negotiation_share_brief", {
-                      p_negotiation_id: id,
-                      p_share: true,
-                    });
-                  }
-                }}
+                disabled={busy || shareOverride !== null || !brief.trim()}
+                onClick={() => void run("approve", { brief, consent: true })}
               >
                 提交想法
               </Button>
@@ -1017,6 +986,7 @@ export function Negotiation() {
                   aria-checked={shareBrief}
                   aria-label={`允许${peerName}查看原文`}
                   className={`d1-ios-switch is-sm${shareBrief ? " is-on" : ""}`}
+                  disabled={busy || shareOverride !== null}
                   onClick={() => toggleShareBrief(!shareBrief)}
                 >
                   <span className="d1-ios-switch-thumb" aria-hidden="true" />
@@ -1066,7 +1036,16 @@ export function Negotiation() {
       title: p?.title ?? "共同建议",
       badge: p ? `共同建议 · 第 ${p.version} 版` : "待生成",
       body:
-        n.status === "READY" || n.status === "GENERATING" ? (
+        n.status === "READY" &&
+        generating !== generationKey &&
+        (retryRequired || generationError === generationKey) ? (
+          <div className="negotiation-generating">
+            <p role="status">上次没有生成共同建议，双方提交的想法已保留。</p>
+            <Button onClick={() => void requestGeneration()}>
+              重新生成共同建议
+            </Button>
+          </div>
+        ) : n.status === "READY" || n.status === "GENERATING" ? (
           <div className="negotiation-generating">
             <Loading
               label={
@@ -1094,7 +1073,9 @@ export function Negotiation() {
                           .map((t, i) => `${i + 1}. ${t.title}`)
                           .join("\n")
                       : "",
-                    p.rationale_public ? `\n考量说明：${p.rationale_public}` : "",
+                    p.rationale_public
+                      ? `\n考量说明：${p.rationale_public}`
+                      : "",
                   ]
                     .filter(Boolean)
                     .join("\n"),
@@ -1148,7 +1129,9 @@ export function Negotiation() {
           : p
             ? `${acceptedCount} / 2 已同意`
             : "待生成建议",
-      body: ["CANCELLED", "DECLINED", "EXPIRED", "FAILED"].includes(n.status) ? (
+      body: ["CANCELLED", "DECLINED", "EXPIRED", "FAILED"].includes(
+        n.status,
+      ) ? (
         <div className="d1-brief-private-note">
           <span>
             {n.status === "DECLINED"
@@ -1167,13 +1150,18 @@ export function Negotiation() {
             <strong>{p.title}</strong>
           </div>
           <div className="d1-step-votes">
-            <span className={mineAccepted || n.status === "AGREED" ? "is-done" : ""}>
+            <span
+              className={mineAccepted || n.status === "AGREED" ? "is-done" : ""}
+            >
               <i>{mineAccepted || n.status === "AGREED" ? "✓" : "·"}</i>
               我：{mineAccepted || n.status === "AGREED" ? "已同意" : "待决定"}
             </span>
-            <span className={peerAccepted || n.status === "AGREED" ? "is-done" : ""}>
+            <span
+              className={peerAccepted || n.status === "AGREED" ? "is-done" : ""}
+            >
               <i>{peerAccepted || n.status === "AGREED" ? "✓" : "·"}</i>
-              对方：{peerAccepted || n.status === "AGREED" ? "已同意" : "等待中"}
+              对方：
+              {peerAccepted || n.status === "AGREED" ? "已同意" : "等待中"}
             </span>
           </div>
           <div className="d1-step-actions">
@@ -1318,7 +1306,10 @@ export function Negotiation() {
       </div>
 
       {!terminal && n.status !== "INVITED" && (
-        <div className="row" style={{ marginTop: 14, justifyContent: "center" }}>
+        <div
+          className="row"
+          style={{ marginTop: 14, justifyContent: "center" }}
+        >
           <Button
             disabled={busy}
             variant="ghost"
@@ -1368,7 +1359,10 @@ export function Negotiation() {
               </header>
               <h3 className="d1-reader-title">{reader.title}</h3>
               <div className="d1-reader-scroll">
-                <p className="d1-reader-body" style={{ whiteSpace: "pre-wrap" }}>
+                <p
+                  className="d1-reader-body"
+                  style={{ whiteSpace: "pre-wrap" }}
+                >
                   {reader.content}
                 </p>
               </div>

@@ -25,8 +25,7 @@ test("信件正文与收尾段同字号", async ({ page }) => {
       "access-control-expose-headers": "content-range",
       "content-type": "application/json",
     };
-    if (route.request().method() === "OPTIONS")
-      return route.fulfill({ status: 204, headers });
+    if (route.request().method() === "OPTIONS") return route.fallback();
     if (name === "personal_reviews")
       return route.fulfill({
         status: 200,
@@ -51,19 +50,17 @@ test("信件正文与收尾段同字号", async ({ page }) => {
     return route.fallback();
   });
   await page.goto("/settings/reviews/memo");
-  const postcard = page.locator(".review-postcard.first-letter").first();
+  await expect(page.getByRole("heading", { name: review.title })).toBeVisible();
+  await page.getByRole("button", { name: /来自狗猫 · 初次见面/ }).click();
+  const postcard = page.getByRole("article", { name: /来自狗猫的第一封信/ });
   await expect(postcard).toBeVisible();
-  const sizes = await page.evaluate(() => {
-    const summary = document.querySelector(".first-letter .review-summary");
-    const note = document.querySelector(".first-letter .first-letter-note");
-    return {
-      summary: summary ? getComputedStyle(summary).fontSize : null,
-      note: note ? getComputedStyle(note).fontSize : null,
-    };
-  });
+  const paragraphs = postcard.locator(".d1-letter-prose p");
+  await expect(paragraphs).toHaveCount(2);
+  await expect(paragraphs.first()).toContainText("欢迎来到知间");
+  await expect(paragraphs.last()).toContainText("不必每天都做到满分");
   // 正文与收尾段是同一封信，字号必须一致。
-  expect(sizes.summary).toBe("15px");
-  expect(sizes.note).toBe("15px");
+  await expect(paragraphs.first()).toHaveCSS("font-size", "15px");
+  await expect(paragraphs.last()).toHaveCSS("font-size", "15px");
   // 文楷按需加载：信纸渲染时字体声明必须已经在文档里，否则会掉回系统字体。
   const fontDeclared = await page.evaluate(() =>
     [...document.styleSheets].some((sheet) => {

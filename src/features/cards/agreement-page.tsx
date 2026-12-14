@@ -1,11 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import {
-  useInfiniteQuery,
-  useQueryClient,
-  type InfiniteData,
-} from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
+import { enqueueAgreementWrite } from "./agreement-queue";
 import { useApp } from "../../app/provider";
 import { requireClient, invoke } from "../../lib/api";
 import { useSpaces } from "../spaces/service";
@@ -32,7 +29,9 @@ const agreementSchema = z.object({
 
 const pageSchema = z.object({
   items: z.array(agreementSchema),
-  counts: z.object({ ongoing: z.number(), done: z.number() }).nullable(),
+  counts: z
+    .object({ ongoing: z.number(), done: z.number(), negotiation: z.number() })
+    .nullable(),
 });
 
 export type Agreement = z.infer<typeof agreementSchema>;
@@ -41,14 +40,14 @@ type AgreementFilter = "ongoing" | "done" | "negotiation";
 
 export function useSpaceAgreements(
   relationshipId: string,
-  isCompanion = false,
+  filter: AgreementFilter = "ongoing",
 ) {
   const { user } = useApp();
   const cache = useQueryClient();
   const [error, setError] = useState("");
 
   const query = useInfiniteQuery({
-    queryKey: ["agreements-page", user, relationshipId, "all"],
+    queryKey: ["agreements-page", user, relationshipId, filter],
     enabled: !!user && !!relationshipId,
     staleTime: 60_000,
     refetchInterval: 60_000,
@@ -58,7 +57,7 @@ export function useSpaceAgreements(
         "list_relationship_agreements",
         {
           p_relationship: relationshipId,
-          p_filter: "all",
+          p_filter: filter,
           p_before_at: pageParam?.created_at,
           p_before_origin: pageParam?.origin,
           p_before_id: pageParam?.id,
@@ -85,88 +84,58 @@ export function useSpaceAgreements(
     () => query.data?.pages.flatMap((page) => page.items) ?? [],
     [query.data],
   );
-  const actionable = useMemo(
-    () => allItems.filter((a) => a.origin !== "negotiation"),
-    [allItems],
-  );
-  const ongoing = useMemo(
-    () => actionable.filter((a) => !a.done),
-    [actionable],
-  );
-  const completed = useMemo(
-    () => actionable.filter((a) => a.done),
-    [actionable],
-  );
-  const negotiations = useMemo(
-    () => allItems.filter((a) => a.origin === "negotiation"),
-    [allItems],
-  );
-
+  const counts = query.data?.pages[0]?.counts ?? {
+    ongoing: 0,
+    done: 0,
+    negotiation: 0,
+  };
   const toggle = useCallback(
-    async (agreement: AgreementRowItem) => {
-      if (agreement.origin === "negotiation" || agreement.mine === null) return;
+    async (item: AgreementRowItem) => {
+      if (!user || item.origin === "negotiation" || item.mine === null)
+        return false;
       setError("");
-      const nextMine = !agreement.mine;
-      const nextDone =
-        agreement.origin === "card" && !isCompanion
-          ? nextMine && !!agreement.peer
-          : nextMine;
-      const key = ["agreements-page", user, relationshipId, "all"];
-      type AgreementsPageData = {
-        items: Agreement[];
-        counts: { ongoing: number; done: number } | null;
-        next: Cursor | undefined;
-      };
-      const prevData = cache.getQueryData<InfiniteData<AgreementsPageData>>(key);
-
-      // 0ms 乐观更新本地约定缓存，勾选完成/取消无需阻塞等待网络
-      cache.setQueryData<InfiniteData<AgreementsPageData>>(key, (old) => {
-        if (!old) return old;
-        return {
-          ...old,
-          pages: old.pages.map((p) => ({
-            ...p,
-            items: p.items.map((it) =>
-              it.id === agreement.id && it.origin === agreement.origin
-                ? { ...it, mine: nextMine, done: nextDone }
-                : it,
-            ),
-          })),
-        };
-      });
-
-      try {
-        if (agreement.origin === "card") {
-          await invoke("wish-cards", {
-            action: "complete",
-            cardId: agreement.card_id,
-            done: nextMine,
+      const key = [user, relationshipId, item.origin, item.id].join(":");
+      return enqueueAgreementWrite(
+        key,
+        async () => {
+          // Recheck on dequeue: an older click may be waiting behind a slow write.
+          const session = (await requireClient().auth.getSession()).data
+            .session;
+          if (session?.user.id !== user)
+            throw Error("账号已切换，请重新打开约定。");
+          if (item.origin === "card") {
+            await invoke("wish-cards", {
+              action: "complete",
+              cardId: item.card_id,
+              done: !item.mine,
+            });
+          } else {
+            await invoke("negotiation", {
+              action: "task",
+              taskId: item.id,
+              status: item.mine ? "open" : "done",
+            });
+          }
+        },
+        async (failure) => {
+          setError(failure ? "更新未确认，已重新读取约定。请核对后重试。" : "");
+          // Refresh all three tabs, including one opened while the write was in flight.
+          void cache.invalidateQueries({ queryKey: ["space-summary", user] });
+          void cache.invalidateQueries({ queryKey: ["shared-memory", user] });
+          void cache.invalidateQueries({
+            queryKey: ["shared-memory-overview", user],
           });
-        } else {
-          await invoke("negotiation", {
-            action: "task",
-            taskId: agreement.id,
-            status: nextMine ? "done" : "open",
+          await cache.invalidateQueries({
+            queryKey: ["agreements-page", user, relationshipId],
           });
-        }
-        void cache.invalidateQueries({ queryKey: ["agreements-page"] });
-        void cache.invalidateQueries({ queryKey: ["space-summary"] });
-        void cache.invalidateQueries({ queryKey: ["shared-memory"] });
-        void cache.invalidateQueries({ queryKey: ["shared-memory-overview"] });
-      } catch (e) {
-        cache.setQueryData(key, prevData);
-        setError(e instanceof Error ? e.message : "更新失败，已恢复原状态。");
-      }
+        },
+      );
     },
-    [cache, isCompanion, relationshipId, user],
+    [cache, relationshipId, user],
   );
-
   return {
     allItems,
-    actionable,
-    ongoing,
-    completed,
-    negotiations,
+    counts,
     busy: false,
     error,
     loading: query.isLoading,
@@ -295,9 +264,7 @@ function AgreementProgressCard({
   const isUnstarted = totalCount > 0 && doneCount === 0;
   const hasProgress = targetPct > 0;
 
-  const title = isFinishingLast
-    ? "这一步也做到啦"
-    : `${open} 项正在慢慢实现`;
+  const title = isFinishingLast ? "这一步也做到啦" : `${open} 项正在慢慢实现`;
 
   return (
     <section
@@ -346,10 +313,8 @@ export function AgreementsPage() {
   const isCompanion = !!spaces.find((s) => s.id === id)?.is_companion;
   const [filter, setFilter] = useState<AgreementFilter>("ongoing");
   const {
-    actionable,
-    ongoing,
-    completed,
-    negotiations,
+    allItems: visible,
+    counts,
     busy,
     error,
     loading,
@@ -360,28 +325,19 @@ export function AgreementsPage() {
     fetchNextPage,
     refetch,
     toggle,
-  } = useSpaceAgreements(id, isCompanion);
+  } = useSpaceAgreements(id, filter);
 
-  const committedOpenCount = ongoing.length;
-  const committedDoneCount = completed.length;
+  const committedOpenCount = counts.ongoing;
+  const committedDoneCount = counts.done;
+  const totalCount = counts.ongoing + counts.done;
   const [liveDoneCount, setLiveDoneCount] = useState<number | null>(null);
 
   const effectiveDoneCount = liveDoneCount ?? committedDoneCount;
-  const effectiveOpenCount = Math.max(
-    0,
-    actionable.length - effectiveDoneCount,
-  );
+  const effectiveOpenCount = Math.max(0, totalCount - effectiveDoneCount);
 
   useEffect(() => {
     setLiveDoneCount(null);
   }, [committedDoneCount, filter]);
-
-  const visible =
-    filter === "ongoing"
-      ? ongoing
-      : filter === "done"
-        ? completed
-        : negotiations;
 
   const headingLabel =
     filter === "ongoing"
@@ -403,7 +359,7 @@ export function AgreementsPage() {
     : ([
         ["ongoing", "进行中", effectiveOpenCount],
         ["done", "已完成", effectiveDoneCount],
-        ["negotiation", "协商", negotiations.length],
+        ["negotiation", "协商", counts.negotiation],
       ] as const);
 
   return (
@@ -420,7 +376,7 @@ export function AgreementsPage() {
       {showProgressCard && (
         <AgreementProgressCard
           doneCount={effectiveDoneCount}
-          totalCount={actionable.length}
+          totalCount={totalCount}
         />
       )}
 
@@ -457,7 +413,7 @@ export function AgreementsPage() {
               ? "还没有协商共识"
               : filter === "done"
                 ? "还没有已完成的约定"
-                : actionable.length === 0
+                : totalCount === 0
                   ? "暂时还没有约定"
                   : "进行中的约定都完成啦"}
           </h3>
@@ -466,7 +422,7 @@ export function AgreementsPage() {
               ? "在「一起决定」里双方确认的方案会归档在这里。"
               : filter === "done"
                 ? "完成的小邀请和行动项会留在这里。"
-                : actionable.length === 0
+                : totalCount === 0
                   ? isCompanion
                     ? "向 Mango 发出小邀请，或接受 Mango 的邀请后，都会出现在这里；心里话不会进入约定。"
                     : "发一个小邀请，或把商量好的方案变成行动项吧。"
@@ -480,16 +436,16 @@ export function AgreementsPage() {
           key={filter}
           heading={headingLabel}
           countLabel={
-            filter === "negotiation" ? `共 ${negotiations.length} 项` : undefined
+            filter === "negotiation" ? `共 ${counts.negotiation} 项` : undefined
           }
           items={visible}
-          totalCount={actionable.length}
+          totalCount={totalCount}
           doneCount={committedDoneCount}
           exitOnComplete={filter === "ongoing"}
           exitOnReopen={filter === "done"}
           isCompanion={isCompanion}
           disabled={busy}
-          onCommitToggle={(item) => void toggle(item)}
+          onCommitToggle={toggle}
           onVisualDoneChange={
             filter === "negotiation" ? undefined : handleVisualDoneChange
           }

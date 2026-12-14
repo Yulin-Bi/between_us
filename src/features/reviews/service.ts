@@ -52,12 +52,6 @@ const noteSchema = z.object({
   content: z.string(),
   created_at: z.string(),
 });
-const legacySchema = z.object({
-  id: z.string(),
-  scope: z.enum(["memo", "emotion"]),
-  content: z.string(),
-  created_at: z.string(),
-});
 export type CalendarEvent = {
   id: string;
   rawId?: string;
@@ -70,21 +64,6 @@ export type CalendarEvent = {
   href?: string;
 };
 
-export async function toggleCalendarTodo(
-  todoId: string,
-  nextDone: boolean,
-  ownerId: string,
-) {
-  const { error } = await requireClient()
-    .from("personal_items")
-    .update({
-      completed_at: nextDone ? new Date().toISOString() : null,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", todoId)
-    .eq("owner_id", ownerId);
-  if (error) throw Error("待办状态更新失败，请重试。");
-}
 export function useLifeCalendar(month: string) {
   const { user } = useApp();
   return useQuery({
@@ -94,83 +73,65 @@ export function useLifeCalendar(month: string) {
         next = monthShift(month, 1) + "-01";
       const start = new Date(first + "T00:00:00+08:00").toISOString(),
         end = new Date(next + "T00:00:00+08:00").toISOString();
-      let memos: z.infer<typeof memoSchema>[],
-        notes: z.infer<typeof noteSchema>[],
-        reviews: Review[] = [],
-        legacy: z.infer<typeof legacySchema>[] = [];
-      {
-        const db = requireClient();
-        // Month queries paginate; calendar markers never silently drop after PostgREST's row limit.
-        const collect = async <T>(
-          fetchPage: (offset: number) => PromiseLike<{
-            data: unknown;
-            error: unknown;
-          }>,
-          schema: z.ZodType<T>,
-        ) => {
-          const all: T[] = [];
-          for (let offset = 0; ; offset += 500) {
-            const { data, error } = await fetchPage(offset);
-            if (error) throw Error("日历读取失败，请重试。");
-            const page = z.array(schema).parse(data);
-            all.push(...page);
-            if (page.length < 500) return all;
-          }
-        };
-        [memos, notes, reviews, legacy] = await Promise.all([
-          collect(
-            (offset) =>
-              db
-                .from("personal_items")
-                .select("id,kind,content,due_at,completed_at,created_at")
-                .eq("owner_id", user!)
-                .or(
-                  `and(due_at.gte.${first},due_at.lt.${next}),and(due_at.is.null,created_at.gte.${start},created_at.lt.${end})`,
-                )
-                .order("id")
-                .range(offset, offset + 499),
-            memoSchema,
-          ),
-          collect(
-            (offset) =>
-              db
-                .from("private_notes")
-                .select("id,content,created_at")
-                .eq("owner_id", user!)
-                .gte("created_at", start)
-                .lt("created_at", end)
-                .order("id")
-                .range(offset, offset + 499),
-            noteSchema,
-          ),
-          collect(
-            (offset) =>
-              db
-                .from("personal_reviews")
-                .select(
-                  "id,scope,title,summary,advice,source_count,period_start,period_end,created_at",
-                )
-                .eq("owner_id", user!)
-                .gte("created_at", start)
-                .lt("created_at", end)
-                .order("id")
-                .range(offset, offset + 499),
-            reviewSchema,
-          ),
-          collect(
-            (offset) =>
-              db
-                .from("private_insights")
-                .select("id,scope,content,created_at")
-                .eq("owner_id", user!)
-                .gte("created_at", start)
-                .lt("created_at", end)
-                .order("id")
-                .range(offset, offset + 499),
-            legacySchema,
-          ),
-        ]);
-      }
+      const db = requireClient();
+      // Month queries paginate; calendar markers never silently drop after PostgREST's row limit.
+      const collect = async <T>(
+        fetchPage: (offset: number) => PromiseLike<{
+          data: unknown;
+          error: unknown;
+        }>,
+        schema: z.ZodType<T>,
+      ) => {
+        const all: T[] = [];
+        for (let offset = 0; ; offset += 500) {
+          const { data, error } = await fetchPage(offset);
+          if (error) throw Error("日历读取失败，请重试。");
+          const page = z.array(schema).parse(data);
+          all.push(...page);
+          if (page.length < 500) return all;
+        }
+      };
+      const [memos, notes, reviews] = await Promise.all([
+        collect(
+          (offset) =>
+            db
+              .from("personal_items")
+              .select("id,kind,content,due_at,completed_at,created_at")
+              .eq("owner_id", user!)
+              .or(
+                `and(due_at.gte.${first},due_at.lt.${next}),and(due_at.is.null,created_at.gte.${start},created_at.lt.${end})`,
+              )
+              .order("id")
+              .range(offset, offset + 499),
+          memoSchema,
+        ),
+        collect(
+          (offset) =>
+            db
+              .from("private_notes")
+              .select("id,content,created_at")
+              .eq("owner_id", user!)
+              .gte("created_at", start)
+              .lt("created_at", end)
+              .order("id")
+              .range(offset, offset + 499),
+          noteSchema,
+        ),
+        collect(
+          (offset) =>
+            db
+              .from("personal_reviews")
+              .select(
+                "id,scope,title,summary,advice,source_count,period_start,period_end,created_at",
+              )
+              .eq("owner_id", user!)
+              .gte("created_at", start)
+              .lt("created_at", end)
+              .order("id")
+              .range(offset, offset + 499),
+          reviewSchema,
+        ),
+      ]);
       const events: CalendarEvent[] = [
         ...memos.map((m) => ({
           id: "item-" + m.id,
@@ -194,13 +155,6 @@ export function useLifeCalendar(month: string) {
           title: r.title,
           detail: r.advice,
           href: "/settings/reviews/" + r.scope + "?review=" + r.id,
-        })),
-        ...legacy.map((r) => ({
-          id: "legacy-" + r.id,
-          day: dayKey(r.created_at),
-          kind: (r.scope + "-review") as "memo-review" | "emotion-review",
-          title: "此前的私人整理",
-          detail: r.content,
         })),
       ];
       return events

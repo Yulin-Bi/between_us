@@ -63,7 +63,7 @@ class FakeWorkerSupabase:
             return 2
         if fn_name == "claim_extraction_job":
             return None
-        if fn_name == "list_confirmed_memories_for_vectors":
+        if fn_name == "vector_ledger_page":
             return [
                 {
                     "id": "m-1",
@@ -101,6 +101,8 @@ class FakeWorkerSupabase:
                     "existing_memories": [],
                 }
             ]
+        if fn_name == "check_consolidation_batch":
+            return True
         if fn_name == "finish_cross_source_memory_batch":
             return len(params.get("p_candidates") or [])
         if fn_name == "claim_review_job":
@@ -404,6 +406,7 @@ async def test_background_orchestrator_and_internal_admin_endpoint() -> None:
 
             # Verify advice enrichment (shared_memories + applied_rule_ids persisted)
             assert len(advice_calls) == 1
+            assert advice_calls[0]["relationship_id"] == "r-1"
             assert advice_calls[0]["shared_memories"] == ["晚饭后喜欢散步二十分钟"]
             assert "有帮助" in advice_calls[0]["recent_feedback_summary"]
             pub_call = next(
@@ -508,3 +511,84 @@ async def test_recap_cycle_skips_when_below_biweekly_record_gate() -> None:
     finish_call = next(p for fn, p in sb.calls if fn == "finish_review_job")
     assert finish_call["result"] is None
     assert finish_call["item_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_worker_does_not_dispatch_invalid_inputs() -> None:
+    class Stale(FakeWorkerSupabase):
+        async def rpc_as_admin(self, fn_name, params):
+            if fn_name == "check_consolidation_batch":
+                return False
+            if fn_name == "review_job_cross_domain_enrichment":
+                raise ValueError("STALE_CONTEXT")
+            data = await super().rpc_as_admin(fn_name, params)
+            if fn_name == "claim_advice_job" and data:
+                data.pop("relationship_id")
+            return data
+
+    class NoDispatch:
+        called = 0
+
+        async def reject(self, **kwargs):
+            self.called += 1
+            raise AssertionError("A stale snapshot cannot reach the model")
+
+        consolidate = generate_advice = generate_recap = reject
+
+    settings = Settings(_env_file=None, llm_api_key="fake", memory_consolidation_offpeak_only=False)
+    sb = Stale()
+    guard = NoDispatch()
+    orch = BackgroundWorkerOrchestrator(
+        settings, sb, DualDomainMemoryService(settings), guard, guard, guard, None
+    )
+    assert (await orch.run_memory_cycle(part="cross_source"))["consolidation_stale"] == 1
+    assert (await orch.run_recap_cycle())["failed"] == 1
+    advice = await orch.run_advice_cycle()
+    assert advice["failed"] == 1
+    assert (advice["claim_attempts"], advice["empty_claims"]) == (2, 1)
+    assert (await orch.sync_changes())["claimed"] == 0
+    assert guard.called == 0
+    assert not any(name in {"finish_review_job", "publish_evolved_relationship_advice",
+                            "finish_cross_source_memory_batch", "vector_ledger_page"}
+                   for name, _ in sb.calls)
+
+
+@pytest.mark.asyncio
+async def test_cross_source_budget_continues_past_failed_page_and_short_tail() -> None:
+    pages = [list(range(15)), [15], [16]]
+    committed = []
+    deferred = []
+
+    class Backlog:
+        async def rpc_as_admin(self, fn_name, params):
+            if fn_name == "worker_lease":
+                return True
+            if fn_name == "list_cross_source_candidates":
+                return [
+                    {"user_id": str(i), "source_refs": [], "existing_memory_refs": [],
+                     "checkpoint": {"has_more": i == 15}, "memos": [{"id": i}]}
+                    for i in pages.pop(0)
+                ]
+            if fn_name == "check_consolidation_batch":
+                if params["p_defer"]:
+                    deferred.append(params["p_owner"])
+                return True
+            if fn_name == "finish_cross_source_memory_batch":
+                committed.append(params["p_owner"])
+                return 0
+            raise AssertionError(fn_name)
+
+    class Model:
+        async def consolidate(self, *, memos, **kwargs):
+            if memos[0]["id"] < 15:
+                raise TimeoutError()
+            return ConsolidationResult()
+
+    settings = Settings(_env_file=None, llm_api_key="fake", memory_consolidation_offpeak_only=False)
+    orch = BackgroundWorkerOrchestrator(
+        settings, Backlog(), DualDomainMemoryService(settings), Model(), None, None, None
+    )
+    await orch._drain("cross_source")
+    assert not pages
+    assert deferred == [str(i) for i in range(15)]
+    assert committed == ["15", "16"]

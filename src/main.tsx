@@ -12,6 +12,8 @@ const client = new QueryClient({
       staleTime: 120_000,
       gcTime: 15 * 60_000,
       refetchOnWindowFocus: false,
+      // The app shell handles reconnects without replaying deep cursor chains.
+      refetchOnReconnect: false,
     },
     mutations: { retry: false },
   },

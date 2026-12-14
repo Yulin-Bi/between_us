@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
+import { agentPost } from "./agent-post";
 
 test("真实意愿卡：双方确认、撤回失效、第三人隔离与 Realtime", async () => {
   const url = process.env.VITE_SUPABASE_URL!;
@@ -18,10 +19,10 @@ test("真实意愿卡：双方确认、撤回失效、第三人隔离与 Realtim
     expect(result.error).toBeNull();
     users.push(result.data.user!.id);
   }
-  const call = async (i: number, fn: string, body: object) => {
-    const result = await clients[i].functions.invoke(fn, { body });
-    expect(result.error, `${fn} request must succeed`).toBeNull();
-    return result.data;
+  const call = async (i: number, route: "relationships" | "wish-cards", body: object) => {
+    const response = await agentPost(clients[i], route, body);
+    expect(response.ok, route + " request must succeed").toBe(true);
+    return response.json();
   };
   const { id: rid } = await call(0, "relationships", {
     action: "create",
@@ -70,13 +71,8 @@ test("真实意愿卡：双方确认、撤回失效、第三人隔离与 Realtim
       content: "验收卡片：一起散步",
       confirm: true,
     };
-    expect(
-      (
-        await clients[0].functions.invoke("wish-cards", {
-          body: { ...send, confirm: false },
-        })
-      ).error,
-    ).not.toBeNull();
+    const unconfirmed = await agentPost(clients[0], "wish-cards", { ...send, confirm: false });
+    expect(unconfirmed.status).toBe(422);
     await call(0, "wish-cards", send);
     await expect.poll(() => received, { timeout: 15000 }).toBe(true);
     await call(0, "wish-cards", send);
@@ -86,13 +82,10 @@ test("真实意愿卡：双方确认、撤回失效、第三人隔离与 Realtim
       .eq("id", cardId);
     expect(hidden.error).toBeNull();
     expect(hidden.data).toEqual([]);
-    expect(
-      (
-        await clients[0].functions.invoke("wish-cards", {
-          body: { action: "reply", cardId, decision: "accepted" },
-        })
-      ).error,
-    ).not.toBeNull();
+    const selfReply = await agentPost(clients[0], "wish-cards", {
+      action: "reply", cardId, decision: "accepted",
+    });
+    expect([400, 403, 409]).toContain(selfReply.status);
     await call(1, "wish-cards", {
       action: "reply",
       cardId,
@@ -121,13 +114,10 @@ test("真实意愿卡：双方确认、撤回失效、第三人隔离与 Realtim
       await call(0, "wish-cards", { ...send, requestId: id });
       if (decision === "withdrawn") {
         await call(0, "wish-cards", { action: "withdraw", cardId: id });
-        expect(
-          (
-            await clients[1].functions.invoke("wish-cards", {
-              body: { action: "reply", cardId: id, decision: "accepted" },
-            })
-          ).error,
-        ).not.toBeNull();
+        const withdrawn = await agentPost(clients[1], "wish-cards", {
+          action: "reply", cardId: id, decision: "accepted",
+        });
+        expect([400, 403, 409]).toContain(withdrawn.status);
       } else
         await call(1, "wish-cards", { action: "reply", cardId: id, decision });
       const agreements = await clients[0]

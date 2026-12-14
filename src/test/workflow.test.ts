@@ -281,11 +281,9 @@ describe("协商、聊天权限与事务门禁", () => {
       )
     ).rows[0].id;
     await expect(db.query("select public.save_chat_with_context(gen_random_uuid(),'attack','attack')")).rejects.toThrow('FORBIDDEN');
-    // save_chat_admin 已在 055 删除；旧版 revoke 时代是 permission denied，现在为 does not exist。
-    // 断言兼容两种错误：只要"客户端无法伪造保存"这一安全语义保持即可。
-    await expect(db.query("select public.save_chat_admin($1,$2,null,'attack','attack')",[A,rid])).rejects.toThrow(/does not exist|permission denied/);
+    await expect(db.query("select public.save_chat_admin($1,$2,null,'attack','attack')",[A,rid])).rejects.toThrow(/does not exist/);
     await user(B);
-    await expect(db.query('select public.chat_context_history($1,$2)',[rid,tid])).rejects.toThrow(/permission denied|FORBIDDEN/);
+    await expect(db.query('select public.chat_context_history($1,$2)',[rid,tid])).rejects.toThrow(/does not exist/);
     expect(
       (await db.query("select * from public.agent_threads")).rows,
     ).toHaveLength(0);
@@ -293,7 +291,7 @@ describe("协商、聊天权限与事务门禁", () => {
       (await db.query("select * from public.agent_messages")).rows,
     ).toHaveLength(0);
     await user(A);
-    await expect(db.query('select public.chat_context_history($1,$2)',[other,tid])).rejects.toThrow(/permission denied|FORBIDDEN/);
+    await expect(db.query('select public.chat_context_history($1,$2)',[other,tid])).rejects.toThrow(/does not exist/);
     await db.exec('reset role');
     await expect(db.query("insert into public.agent_messages(thread_id,relationship_id,owner_id,role,content) values($1,$2,$3,'user','attack')",[tid,other,A])).rejects.toThrow();
     await user(A);
@@ -311,7 +309,7 @@ describe("协商、聊天权限与事务门禁", () => {
         "forge",
         "forge",
       ]),
-    ).rejects.toThrow(/does not exist|permission denied/);
+    ).rejects.toThrow(/does not exist/);
   });
   it("预算在数据库原子检查，立即重试被限流", async () => {
     await db.exec("reset role");

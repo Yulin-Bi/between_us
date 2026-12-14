@@ -8,8 +8,8 @@ import { Loading } from "../../components/ui/loading";
 import type { PersonalMemory } from "../../lib/memory/types";
 import {
   memoryProvider,
-  useArchivedMemory,
-  usePersonalMemory,
+  usePortraits,
+  usePreferenceState,
 } from "./service";
 import { PreferenceDeck } from "./preference-deck";
 import { SuppressedSources } from "./suppressed-sources";
@@ -48,9 +48,7 @@ function QueryState({ error, retry }: { error: boolean; retry: () => void }) {
 }
 
 export function PersonalMemoryPage() {
-  const query = usePersonalMemory();
-  const portraits =
-    query.data?.memories.filter((m) => m.source_kind === "inferred") ?? [];
+  const query = usePreferenceState("overview");
   return (
     <div className="memory-page">
       <MemoryHeader title="个人记忆" home />
@@ -89,7 +87,7 @@ export function PersonalMemoryPage() {
               从日常中发现
             </span>
             <span>
-              {query.isPending ? "正在读取…" : `${portraits.length} 条分析结果`}
+              {query.isPending ? "正在读取…" : `${query.data?.portrait_count ?? 0} 条分析结果`}
             </span>
           </div>
           <h2>
@@ -108,7 +106,7 @@ export function PersonalMemoryPage() {
 }
 
 export function PreferencesPage() {
-  const query = usePersonalMemory();
+  const query = usePreferenceState("edit");
   const { user } = useApp();
   return (
     <div className="memory-page">
@@ -123,7 +121,7 @@ export function PreferencesPage() {
   );
 }
 
-function SuppressedEntries({ data }: { data: PersonalMemory }) {
+function SuppressedEntries({ data }: { data: Omit<PersonalMemory, "memories"> }) {
   const cache = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -164,17 +162,12 @@ function SuppressedEntries({ data }: { data: PersonalMemory }) {
 }
 
 export function PortraitPage() {
-  const query = usePersonalMemory();
   const [params, setParams] = useSearchParams();
   const archived = params.get("archived") === "1";
   const setArchived = (value: boolean) =>
     setParams(value ? { archived: "1" } : {});
-  const archiveQuery = useArchivedMemory(archived);
-  const items =
-    (archived ? archiveQuery.data : query.data?.memories)?.filter(
-      (m) => m.source_kind === "inferred",
-    ) ?? [];
-  const current = archived ? archiveQuery : query;
+  const current = usePortraits(archived);
+  const items = current.data?.pages.flatMap((page) => page.memories) ?? [];
   return (
     <div className="memory-page">
       <MemoryHeader title="个人画像" />
@@ -197,7 +190,7 @@ export function PortraitPage() {
       )}
       {current.isPending ? (
         <QueryState error={false} retry={() => void current.refetch()} />
-      ) : current.isError ? (
+      ) : current.isError && !items.length ? (
         <QueryState error retry={() => void current.refetch()} />
       ) : items.length ? (
         <section className="portrait-section">
@@ -245,6 +238,12 @@ export function PortraitPage() {
             </Link>
           )}
         </div>
+      )}
+      {current.hasNextPage && (
+        <Button variant="ghost" disabled={current.isFetchingNextPage}
+          onClick={() => void current.fetchNextPage()}>
+          {current.isFetchNextPageError ? "加载失败，重试" : "加载更多画像"}
+        </Button>
       )}
       <SuppressedSources />
     </div>

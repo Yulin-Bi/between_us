@@ -14,8 +14,7 @@ import { requireClient } from "../../lib/api";
 import type { MemoryItem } from "../../lib/memory/types";
 import {
   memoryProvider,
-  useArchivedMemory,
-  usePersonalMemory,
+  usePortraits,
 } from "./service";
 import { useSharedMemory } from "./shared-service";
 import {
@@ -39,13 +38,12 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
   const { id = "", memoryId = "" } = useParams();
   const [params] = useSearchParams();
   const archived = !shared && params.get("archived") === "1";
-  const personal = usePersonalMemory(!shared && !archived);
-  const archive = useArchivedMemory(archived);
+  const personal = usePortraits(archived, memoryId, !shared && !!memoryId);
   const joint = useSharedMemory(shared ? id : "");
-  const query = shared ? joint : archived ? archive : personal;
+  const query = shared ? joint : personal;
   const item = shared
     ? joint.data?.items.find((m) => m.id === memoryId)
-    : (archived ? archive.data : personal.data?.memories)?.find(
+    : personal.data?.pages[0]?.memories.find(
         (m) => m.id === memoryId && m.source_kind === "inferred",
       );
   const back = shared
@@ -136,7 +134,7 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
   const sources = new Map<string, number>();
   for (const source of item?.source_refs ?? [])
     sources.set(source.table, (sources.get(source.table) ?? 0) + 1);
-  const paused = !shared && personal.data?.paused;
+  const paused = !shared && personal.data?.pages[0]?.paused;
   const m = item as MemoryItem | undefined;
   const tone = item ? memoryStateTone(item, shared, archived) : "pending";
   const statusLabel = item

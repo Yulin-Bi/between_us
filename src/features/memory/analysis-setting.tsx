@@ -1,10 +1,10 @@
 import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useConfirm } from "../../components/confirmation";
-import { memoryProvider, usePersonalMemory } from "./service";
+import { memoryProvider, usePreferenceState } from "./service";
 
 export function PreferenceAnalysisSetting() {
-  const query = usePersonalMemory();
+  const query = usePreferenceState();
   const cache = useQueryClient();
   const confirm = useConfirm();
   const [busy, setBusy] = useState(false);

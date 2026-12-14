@@ -1,0 +1,63 @@
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  executeChatRequest,
+  type ChatBackend,
+} from "../features/assistant/chat/request-protocol";
+
+afterEach(() => {
+  vi.clearAllTimers();
+  vi.useRealTimers();
+});
+
+it.each([false, true])(
+  "a late tool switches the UI to buffered delivery with partial text = %s",
+  async (partial) => {
+    vi.useFakeTimers();
+    let text = "";
+    const status = vi.fn();
+    const backend: ChatBackend = {
+      status,
+      send: async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              const frame = (event: object) =>
+                controller.enqueue(
+                  new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`),
+                );
+              frame({ type: "mode", mode: "stream" });
+              if (partial) frame({ type: "delta", text: "draft" });
+              setTimeout(() => {
+                if (partial) frame({ type: "reset" });
+                frame({ type: "mode", mode: "buffered" });
+                frame({ type: "status", text: "reading" });
+              }, 5000);
+              setTimeout(() => {
+                frame({ type: "delta", text: "confirmed" });
+                frame({ type: "done", answer: "confirmed", threadId: "t" });
+                controller.close();
+              }, 30000);
+            },
+          }),
+        ),
+    };
+    const request = executeChatRequest(
+      { requestId: "r", relationshipId: "s", message: "fixture" },
+      backend,
+      new AbortController().signal,
+      (value) => (text += value),
+      (value) => (text = value),
+      undefined,
+      undefined,
+      "new",
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(text).toBe(partial ? "draft" : "");
+    await vi.advanceTimersByTimeAsync(22000);
+    expect(text).toBe("");
+    expect(status).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(7000);
+    await expect(request).resolves.toMatchObject({ answer: "confirmed" });
+    expect(text).toBe("confirmed");
+  },
+);

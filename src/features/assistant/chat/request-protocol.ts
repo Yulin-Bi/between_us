@@ -35,6 +35,7 @@ export class ChatRequestError extends Error {
   constructor(
     message: string,
     public terminal = false,
+    public rejected = false,
   ) {
     super(message);
   }
@@ -92,7 +93,7 @@ function pause(signal: AbortSignal) {
     if (signal.aborted) stop();
   });
 }
-// Same request ID is always queried first. An uncertain delivery never starts a
+// Only a freshly generated ID skips recovery. An uncertain delivery never starts a
 // second generation. Heartbeats do not count as body or extend either deadline.
 export async function executeChatRequest(
   request: ChatRequest,
@@ -102,6 +103,7 @@ export async function executeChatRequest(
   onRestore: (text: string) => void,
   onInsight?: (insight: ChatInsight) => void,
   onStatus?: (text: string) => void,
+  intent: "new" | "resume" = "resume",
 ): Promise<ChatFinish> {
   const total = new AbortController();
   const totalTimer = setTimeout(
@@ -128,7 +130,7 @@ export async function executeChatRequest(
     }
   };
   try {
-    const previous = await recover();
+    const previous = intent === "new" && request.message ? null : await recover();
     if (previous) return previous;
     if (!request.message)
       throw new ChatRequestError("没有找到待恢复的回复", true);
@@ -150,6 +152,16 @@ export async function executeChatRequest(
         streamAbort.signal,
       );
       if (!res.ok || !res.body) {
+        // A pre-stream rejection on a fresh ID never started generation. An
+        // earlier attempt with this ID still needs status reconciliation.
+        if ([400, 401, 403, 404, 413, 422, 429].includes(res.status)) {
+          const message = res.status === 429
+            ? "今日额度已用完或请求过于频繁，请稍后再发送。"
+            : res.status === 401
+              ? "登录已过期，请重新登录。"
+              : "这次请求未被接受，请检查输入和访问权限。";
+          throw new ChatRequestError(message, true, true);
+        }
         const body = await abortable(
           res.json().catch(() => null),
           lifetime,
@@ -229,6 +241,8 @@ export async function executeChatRequest(
     } catch (error) {
       clearTimeout(firstTimer);
       if (lifetime.aborted) throw lifetime.reason;
+      if (intent === "new" && error instanceof ChatRequestError && error.rejected)
+        throw error;
       const recovered = await recover();
       if (recovered) return recovered;
       throw error;

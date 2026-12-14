@@ -47,7 +47,7 @@ export function MemoEditor() {
   const { itemId } = useParams();
   const item = usePersonalItem(itemId);
   if (itemId && item.isLoading) return <Loading label="正在读取记录" />;
-  if (itemId && (item.error || !item.data))
+  if (itemId && !item.data)
     return (
       <div role="alert">
         记录不存在或暂时无法读取。
@@ -56,7 +56,18 @@ export function MemoEditor() {
         </Link>
       </div>
     );
-  return <MemoForm key={itemId ?? "new"} item={item.data ?? undefined} />;
+  return (
+    <>
+      {item.isRefetchError && (
+        <div role="alert" className="quiet-note">
+          未能刷新记录，当前草稿已保留。
+          <button className="text-action" type="button" disabled={item.isFetching}
+            onClick={() => void item.refetch()}>重新读取</button>
+        </div>
+      )}
+      <MemoForm key={itemId ?? "new"} item={item.data ?? undefined} />
+    </>
+  );
 }
 
 function MemoForm({ item }: { item?: PersonalItem }) {

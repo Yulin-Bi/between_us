@@ -10,6 +10,7 @@ import { Button } from "../../components/ui/button";
 import { Icon } from "../../components/ui/icons";
 import { AnswerSaveQueue } from "./answer-save-queue";
 import { useApp } from "../../app/provider";
+import { isCurrentUser } from "../../lib/session-boundary";
 import {
   preferenceFields,
   type PersonalMemory,
@@ -46,11 +47,13 @@ export function PreferenceDeck({
   onboarding = false,
   onComplete,
   onSkip,
+  onDismiss,
 }: {
-  data: PersonalMemory;
+  data: Omit<PersonalMemory, "memories">;
   onboarding?: boolean;
   onComplete?: () => void;
   onSkip?: () => Promise<void>;
+  onDismiss?: () => void;
 }) {
   const cache = useQueryClient();
   const { user } = useApp();
@@ -62,7 +65,7 @@ export function PreferenceDeck({
           data.entries.map((e) => [e.field, e.value]),
         ),
         queue: new AnswerSaveQueue(data.version, (...args) =>
-          memoryProvider().saveAnswers(...args),
+          memoryProvider(user).saveAnswers(...args),
         ),
         dirty: false,
         error: "",
@@ -82,6 +85,13 @@ export function PreferenceDeck({
   const draft = useRef(answers);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const paused = useRef(data.paused);
+  const dismissed = useRef(false);
+  const dismiss = () => {
+    if (!onDismiss) return;
+    dismissed.current = true;
+    clearTimeout(timer.current);
+    onDismiss();
+  };
   const deckRef = useRef<HTMLDivElement | null>(null);
   const dragStart = useRef<{
     x: number;
@@ -103,11 +113,12 @@ export function PreferenceDeck({
   useEffect(
     () => () => {
       clearTimeout(timer.current);
-      if (session.dirty && !paused.current) {
+      if (session.dirty && !paused.current && !dismissed.current && isCurrentUser(user)) {
         const snapshot = session.answers;
         void queue
           .save(snapshot, !onboarding)
           .then(() => {
+            if (!isCurrentUser(user)) return;
             if (session.answers === snapshot) {
               session.dirty = false;
               cache.removeQueries({ queryKey: draftKey, exact: true });
@@ -115,13 +126,14 @@ export function PreferenceDeck({
             void cache.invalidateQueries({ queryKey: ["personal-memory"] });
           })
           .catch((e: unknown) => {
+            if (!isCurrentUser(user)) return;
             session.error =
               e instanceof Error ? e.message : "未能保存，请重试。";
             cache.setQueryData(draftKey, session);
           });
       }
     },
-    [queue, cache, onboarding, session, draftKey],
+    [queue, cache, onboarding, session, draftKey, user],
   );
 
   const persist = async (
@@ -131,22 +143,30 @@ export function PreferenceDeck({
     skip = false,
     retry = false,
   ) => {
-    if (data.paused) return;
+    if (data.paused || dismissed.current || !isCurrentUser(user)) return;
+    if (skip && !navigator.onLine && onDismiss) {
+      dismiss();
+      return;
+    }
     clearTimeout(timer.current);
     if (!complete && !skip) setStep(nextStep);
     if (complete || skip) setBusy(true);
     try {
       await queue.save(nextAnswers, complete || !onboarding, retry);
+      if (!isCurrentUser(user)) return;
       if (JSON.stringify(draft.current) === JSON.stringify(nextAnswers)) {
         session.dirty = false;
         cache.removeQueries({ queryKey: draftKey, exact: true });
       }
       session.error = "";
       setError("");
+      if (dismissed.current) return;
       if (skip && onSkip) await onSkip();
+      if (!isCurrentUser(user) || dismissed.current) return;
       void cache.invalidateQueries({ queryKey: ["personal-memory"] });
       if (complete) onComplete?.();
     } catch (e) {
+      if (!isCurrentUser(user)) return;
       session.error = e instanceof Error ? e.message : "未能保存，请重试。";
       cache.setQueryData(draftKey, session);
       setError(session.error);
@@ -508,6 +528,12 @@ export function PreferenceDeck({
           </div>
         )}
       </fieldset>
+
+      {onDismiss && (
+        <button type="button" className="text-action" data-preference-dismiss onClick={dismiss}>
+          仅本次关闭，不等待同步
+        </button>
+      )}
 
       {error && (
         <div className="memory-error" role="alert">

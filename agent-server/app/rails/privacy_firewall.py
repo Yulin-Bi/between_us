@@ -12,6 +12,7 @@ Replaces and fixes the broken regex-only privacy filter in `supabase/functions/_
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Iterable
 
@@ -38,7 +39,7 @@ _NORMALIZE_RE = re.compile(r"[\s，。！？、；：“”‘’\"'`（）()【
 
 
 def normalize_for_leak_check(text: str) -> str:
-    return _NORMALIZE_RE.sub("", text).lower()
+    return _NORMALIZE_RE.sub("", unicodedata.normalize("NFKC", text)).casefold()
 
 
 @dataclass
@@ -85,9 +86,9 @@ def audit_private_disclosure(
                     redacted.append(norm_src)
                     break
                 continue
-            # Sliding-window check (step=2 for speed, catches any >=window_size substring)
+            # Check every starting position, including an exact match at odd offsets.
             found = False
-            for idx in range(0, len(norm_src) - window_size + 1, 2):
+            for idx in range(len(norm_src) - window_size + 1):
                 gram = norm_src[idx : idx + window_size]
                 if gram in norm_public:
                     violations.append("VERBATIM_QUOTE_LEAK")

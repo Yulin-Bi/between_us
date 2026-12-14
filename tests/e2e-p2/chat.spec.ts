@@ -17,7 +17,8 @@ const result = {
 };
 async function fixture(
   page: Page,
-  mode: "normal" | "lost-done" | "reload" | "cancelled" | "uncertain" | "history",
+  mode: "normal" | "lost-done" | "reload" | "cancelled" | "uncertain" | "history"
+    | "limited" | "missing" | "failed" | "stopped",
 ) {
   const user = {
     id: uid,
@@ -53,7 +54,7 @@ async function fixture(
           user,
         }),
       );
-      if (mode === "reload" && !sessionStorage.getItem("recovery-seeded")) {
+      if (["reload", "missing", "failed", "stopped"].includes(mode) && !sessionStorage.getItem("recovery-seeded")) {
         sessionStorage.setItem(
           `chat-request:${uid}:${rid}`,
           JSON.stringify({
@@ -94,7 +95,7 @@ async function fixture(
       return json([{ id: rid, name: "测试空间", type: "friend" }]);
     if (path === "/rest/v1/relationship_members")
       return json([{ user_id: uid }]);
-    if (path === "/rest/v1/rpc/get_personal_memory")
+    if (path === "/rest/v1/rpc/personal_memory_state")
       return json({
         version: 0,
         onboarding_status: "existing",
@@ -103,7 +104,7 @@ async function fixture(
         entries: [],
         memories: [],
       });
-    if (path === "/rest/v1/rpc/chat_threads_overview")
+    if (path === "/rest/v1/rpc/chat_threads_page")
       return json(
         saved
           ? [
@@ -150,6 +151,8 @@ async function fixture(
       return json(
         saved
           ? result
+          : mode === "failed" ? { status: "failed" }
+          : mode === "stopped" ? { status: "running" }
           : cancelled &&
               route.request().postDataJSON().p_request === posts[0]?.requestId
             ? { status: "cancelled", code: "CANCELLED" }
@@ -159,6 +162,8 @@ async function fixture(
       return json(saved ? result : { status: "cancelled" });
     if (path === "/v1/personal-agent") {
       posts.push(route.request().postDataJSON());
+      if (mode === "limited" && posts.length === 1)
+        return route.fulfill({ status: 429, json: { code: "RATE_LIMITED" } });
       if (mode === "uncertain" && posts.length === 1)
         return route.fulfill({
           status: 503,
@@ -185,6 +190,35 @@ async function fixture(
     return route.abort();
   });
   return posts;
+}
+test("a rejected prompt can be edited and sent with a fresh request ID", async ({ page }) => {
+  const posts = await fixture(page, "limited");
+  await page.goto(`/spaces/${rid}/assistant`);
+  const input = page.getByRole("textbox");
+  await input.fill(message);
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("过于频繁");
+  await expect(input).toHaveValue(message);
+  expect(await page.evaluate(() => Object.keys(sessionStorage).some(k => k.startsWith("chat-request:")))).toBe(false);
+  await input.fill("修改后发送");
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(page.getByText(answer, { exact: true })).toHaveCount(1);
+  expect(posts[0].requestId).not.toBe(posts[1].requestId);
+  expect(posts[1].message).toBe("修改后发送");
+});
+for (const mode of ["missing", "failed", "stopped"] as const) {
+  test(`ID-only recovery ${mode} asks for new text instead of retrying an empty prompt`, async ({ page }) => {
+    const posts = await fixture(page, mode);
+    await page.goto(`/spaces/${rid}/assistant`);
+    if (mode === "stopped") await page.getByRole("button", { name: "停止生成" }).click();
+    await expect(page.getByText(/原文未保存在本机，请重新输入/)).toBeVisible();
+    await expect(page.getByRole("button", { name: /^(重试|重新生成|收回输入|恢复回复)$/ })).toHaveCount(0);
+    expect(posts).toHaveLength(0);
+    await page.getByRole("textbox").fill(message);
+    await page.getByRole("button", { name: "发送", exact: true }).click();
+    await expect(page.getByText(answer, { exact: true })).toHaveCount(1);
+    expect(posts).toHaveLength(1);
+  });
 }
 test("loads an older question sharing its answer's timestamp", async ({ page }) => {
   await fixture(page, "history");

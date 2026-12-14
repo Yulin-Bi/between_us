@@ -8,6 +8,8 @@ const config: CapacitorConfig = {
   // 这样 Supabase 的 secure cookie / crypto.subtle 等 API 才能正常使用。
   android: {
     allowMixedContent: false,
+    // Capacitor logs plugin arguments by default in debug builds.
+    loggingBehavior: "none",
     webContentsDebuggingEnabled: false,
   },
   server: {

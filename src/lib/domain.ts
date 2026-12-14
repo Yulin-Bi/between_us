@@ -20,6 +20,7 @@ export const noteInput = z.object({
 export type Space = z.infer<typeof spaceInput> & {
   id: string;
   is_companion?: boolean;
+  pairing_locked?: boolean;
 };
 export type Note = z.infer<typeof noteInput> & {
   id: string;

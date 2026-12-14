@@ -17,14 +17,14 @@ import { kinds, type Space } from "../../lib/domain";
 import { invoke } from "../../lib/api";
 import { useSpaces } from "./service";
 import { RelationshipCover } from "./relationship-cover";
-import { useEmotionCount, useSpaceSummary } from "./summary";
-import { useNegotiationAlerts } from "./negotiation-alerts";
+import { useSpaceCards } from "./summary";
 import { useSpaceAgreements } from "../cards/agreement-page";
 import { formatShortCodeInput, isValidShortCode } from "./invite";
 import { PullToRefresh } from "../../components/pull-to-refresh";
 
 export function Spaces() {
   const { spaces, loading, error, create, refresh } = useSpaces();
+  const cards = useSpaceCards(spaces.map((s) => s.id));
   const navigate = useNavigate();
   const qc = useQueryClient();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -38,7 +38,7 @@ export function Spaces() {
   const [joinFailure, setJoinFailure] = useState("");
 
   return (
-    <PullToRefresh onRefresh={refresh}>
+    <PullToRefresh onRefresh={() => Promise.all([refresh(), ...(spaces.length ? [cards.refetch()] : [])])}>
       <div className="spaces-page">
       <h1>关系空间</h1>
       <p className="d1-poetic-sub">记录属于我们的一切。</p>
@@ -54,6 +54,7 @@ export function Spaces() {
       <div className="space-collection" data-lg-role="focus">
         {spaces.map((space) => (
           <RelationshipCover
+            cards={cards}
             key={space.id}
             space={space}
             variant={spaces.length === 1 ? "featured" : "compact"}
@@ -247,19 +248,18 @@ export function Spaces() {
 export function SpaceHome() {
   const { id = "" } = useParams();
   const { spaces, loading, error } = useSpaces();
-  const summary = useSpaceSummary(id);
-  const notes = useEmotionCount(id);
-  const alerts = useNegotiationAlerts(id);
+  const cards = useSpaceCards(id ? [id] : []);
+  const summary = cards.data?.[id];
   const space = spaces.find((s) => s.id === id);
-  const isCompanionSpace = !!space?.is_companion;
   const {
-    actionable: allAgreements,
-    ongoing: openAgreements,
+    counts,
+    allItems: openAgreements,
+    queryError: agreementsError,
     busy: agreementBusy,
     error: agreementError,
     loading: agreementsLoading,
     toggle: toggleAgreement,
-  } = useSpaceAgreements(id, isCompanionSpace);
+  } = useSpaceAgreements(id, "ongoing");
 
   if (loading) return <Loading label="正在加载空间" />;
   if (!space || error)
@@ -270,10 +270,10 @@ export function SpaceHome() {
     );
 
   const isCompanion = !!space.is_companion;
-  const needsInvite = !isCompanion && summary.data?.members === 1;
-  const receivedCount = summary.data?.received ?? 0;
-  const alertCount = isCompanion ? 0 : (alerts.data?.length ?? 0);
-  const noteCount = notes.data ?? 0;
+  const needsInvite = !isCompanion && !space.pairing_locked && summary?.members === 1;
+  const receivedCount = summary?.received ?? 0;
+  const alertCount = isCompanion ? 0 : (summary?.alerts ?? 0);
+  const noteCount = summary?.emotionCount ?? 0;
 
   return (
     <div className="space-home">
@@ -283,8 +283,11 @@ export function SpaceHome() {
         </Link>
       </div>
 
-      <RelationshipCover space={space} detail />
+      <RelationshipCover space={space} cards={cards} detail />
 
+      {space.pairing_locked && (
+        <p className="pending-invite">原有关系已封存。如需邀请新的同伴，请在关系空间首页新建空间。</p>
+      )}
       {needsInvite && (
         <div className="pending-invite" style={{ marginBottom: 14 }}>
           <FeatureRow
@@ -333,8 +336,8 @@ export function SpaceHome() {
                 className={`d1-art-door-badge${alertCount > 0 ? " is-alert" : ""}`}
               >
                 {isCompanion
-                  ? openAgreements.length > 0
-                    ? `${openAgreements.length} 件小约定`
+                  ? counts.ongoing > 0
+                    ? `${counts.ongoing} 件小约定`
                     : "看看约定"
                   : alertCount > 0
                     ? `${alertCount} 项待决定`
@@ -368,16 +371,18 @@ export function SpaceHome() {
         {agreementError && <p role="alert">{agreementError}</p>}
         {agreementsLoading ? (
           <Loading label="正在读取约定" />
+        ) : agreementsError ? (
+          <p role="alert">约定读取失败，请稍后重试。</p>
         ) : openAgreements.length ? (
           <AgreementTodoCard
             items={openAgreements.slice(0, 3)}
-            totalCount={allAgreements.length}
-            doneCount={allAgreements.length - openAgreements.length}
+            totalCount={counts.ongoing + counts.done}
+            doneCount={counts.done}
             showHeader={false}
             exitOnComplete
             isCompanion={isCompanion}
             disabled={agreementBusy}
-            onCommitToggle={(item) => void toggleAgreement(item)}
+            onCommitToggle={toggleAgreement}
           />
         ) : (
           <div className="d1-agreements-card">

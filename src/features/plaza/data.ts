@@ -4,16 +4,6 @@ export type BottleMood = keyof typeof moods;
 
 export const BOTTLE_MOODS: BottleMood[] = Object.keys(moods) as BottleMood[];
 
-const LEGACY_BOTTLE_MOOD_MAP: Record<string, BottleMood> = {
-  疲惫: "有点累",
-  迷茫: "纠结",
-};
-
-export function normalizeBottleMood(raw: string): BottleMood {
-  if (raw in moods) return raw as BottleMood;
-  return LEGACY_BOTTLE_MOOD_MAP[raw] ?? "平静";
-}
-
 export type WarmSeal = "拍拍肩" | "抱抱你" | "送片星光";
 
 export const WARM_SEALS: { id: WarmSeal; label: string; hint: string }[] = [
@@ -21,16 +11,6 @@ export const WARM_SEALS: { id: WarmSeal; label: string; hint: string }[] = [
   { id: "抱抱你", label: "抱抱你", hint: "隔着海风抱了抱你" },
   { id: "送片星光", label: "送片星光", hint: "寄来一小片温柔星光" },
 ];
-
-export interface PlazaComment {
-  id: string;
-  authorId: string;
-  authorName: string;
-  authorAvatar: number;
-  anonymous?: boolean;
-  body: string;
-  createdAt: number;
-}
 
 export type PlazaTab = "all" | "mine";
 export type PlazaSort = "latest" | "hot";
@@ -55,8 +35,9 @@ export interface PlazaPost {
   createdAt: number;
   likes: number;
   likedByMe: boolean;
-  commentCount?: number;
-  comments: PlazaComment[];
+  commentCount: number;
+  cursorAt: string;
+  score: number;
 }
 
 export interface DriftBottle {
@@ -98,8 +79,8 @@ export interface DriftSeaState {
   activeBottle: DriftBottle | null;
   pickedHistory: DriftBottle[];
   thrownBottles: ThrownBottle[];
-  pickedHasMore?: boolean;
-  thrownHasMore?: boolean;
+  pickedHasMore: boolean;
+  thrownHasMore: boolean;
   poolCount: number;
   lastPickDate: string | null;
   todayKey: string;

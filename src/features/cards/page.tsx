@@ -8,7 +8,6 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { requireClient } from "../../lib/api";
 import { useConfirm } from "../../components/confirmation";
 import { Icon } from "../../components/ui/icons";
 import { BrandIllustration } from "../../components/brand/assets";
@@ -76,14 +75,16 @@ function TimePicker({
 function ReviseSuggestion({
   cardId,
   recipientId,
+  round,
+  updatedAt,
 }: {
   cardId: string;
   recipientId: string;
+  round?: string | null;
+  updatedAt?: string;
 }) {
-  const replies = useWishReplies(cardId);
-  const suggestion = (replies.data ?? []).find(
-    (r) => r.author_id === recipientId,
-  );
+  const replies = useWishReplies(cardId, { recipientId, round, updatedAt });
+  const suggestion = replies.data?.[0];
   if (!suggestion) return null;
   const parts: string[] = [];
   for (const line of suggestion.content.split("\n")) {
@@ -581,6 +582,8 @@ export function Cards() {
                       <ReviseSuggestion
                         cardId={c.id}
                         recipientId={c.recipient_id}
+                        round={c.adjustment_round}
+                        updatedAt={c.updated_at}
                       />
                     )}
 
@@ -842,6 +845,8 @@ export function Cards() {
                     <ReviseSuggestion
                       cardId={detailCard.id}
                       recipientId={detailCard.recipient_id}
+                      round={detailCard.adjustment_round}
+                      updatedAt={detailCard.updated_at}
                     />
                     {reproposeCard === detailCard.id ? (
                       <form
@@ -1411,34 +1416,38 @@ export function CardComposer() {
             onClick={async () => {
               setBusy(true);
               try {
+                const source =
+                  draftState?.sourceMessageId &&
+                  !draftState.sourceMessageId.startsWith("local-") &&
+                  typeof draftState.draftIndex === "number" &&
+                  Number.isInteger(draftState.draftIndex) &&
+                  draftState.draftIndex >= 0
+                    ? {
+                        sourceMessageId: draftState.sourceMessageId,
+                        draftIndex: draftState.draftIndex,
+                      }
+                    : undefined;
+                if (draftState?.draftIndex !== undefined && !source) {
+                  throw Error("草案还未同步，请回到聊天刷新后再发送。");
+                }
                 await send(
                   publicContent,
                   requestId,
                   true,
                   invite ? "invitation" : "message",
+                  source,
                 );
-                if (
-                  draftState?.sourceMessageId &&
-                  !draftState.sourceMessageId.startsWith("local-") &&
-                  typeof draftState.draftIndex === "number"
-                ) {
-                  void Promise.resolve(
-                    requireClient().rpc("update_agent_message_draft_state", {
-                      p_message: draftState.sourceMessageId,
-                      p_index: draftState.draftIndex,
-                      p_state: "saved",
-                    }),
-                  )
-                    .then(() =>
-                      queryClient.invalidateQueries({
-                        queryKey: ["chat-messages"],
-                      }),
-                    )
-                    .catch(() => {});
+                if (source) {
+                  void queryClient.invalidateQueries({
+                    queryKey: ["chat-messages"],
+                  });
                 }
                 dialog.current?.close();
                 navigate("/spaces/" + id + "/cards?filter=sent");
               } catch (e) {
+                if (draftState?.sourceMessageId) {
+                  void queryClient.invalidateQueries({ queryKey: ["chat-messages"] });
+                }
                 setError(
                   e instanceof Error ? e.message : "发送失败，内容已保留",
                 );

@@ -14,6 +14,9 @@ export function ChatHistorySheet({
   threads,
   activeThreadId,
   loading,
+  more,
+  fetching,
+  onMore,
   error,
   deletingId,
   deletingAll,
@@ -27,6 +30,9 @@ export function ChatHistorySheet({
   threads: ChatThread[];
   activeThreadId?: string;
   loading: boolean;
+  more: boolean;
+  fetching: boolean;
+  onMore: () => void;
   error: string;
   deletingId: string | null;
   deletingAll: boolean;
@@ -157,6 +163,11 @@ export function ChatHistorySheet({
                 </div>
               );
             })
+          )}
+          {more && (
+            <button className="text-action" type="button" disabled={busy || fetching} onClick={onMore}>
+              {fetching ? "正在读取…" : "加载更早的对话"}
+            </button>
           )}
         </div>
 

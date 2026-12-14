@@ -1,3 +1,4 @@
+import { forOwner } from "../session-boundary";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { syncMemoryVectors } from "../agent-client";
 import type {
@@ -7,21 +8,19 @@ import type {
 } from "./types";
 
 export class SupabaseMemoryProvider implements MemoryProvider {
-  constructor(private readonly client: SupabaseClient) {}
+  constructor(private readonly client: SupabaseClient, private readonly owner?: string | null) {}
   private async rpc<T>(
     name: string,
     args?: Record<string, unknown>,
   ): Promise<T> {
-    const { data, error } = await this.client.rpc(name, args);
+    const rpc = this.client.rpc(name, args);
+    const { data, error } = this.owner === undefined ? await rpc : await forOwner(this.client, this.owner, rpc);
     if (error) {
       if (error.message.includes("PREFERENCES_CONFLICT"))
         throw Error("偏好已在其他页面或设备更新，请重新载入后再修改。");
       throw Error("暂时无法保存或读取个人记忆，请检查网络后重试。");
     }
     return data as T;
-  }
-  load() {
-    return this.rpc<PersonalMemory>("get_personal_memory");
   }
   saveAnswers(answers: PreferenceAnswers, version: number, complete = true) {
     return this.rpc<PersonalMemory>("save_personal_preference_answers", {

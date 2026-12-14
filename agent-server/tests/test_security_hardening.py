@@ -161,19 +161,26 @@ def test_advice_and_recall_enforce_relationship_membership_and_scoped_sync():
     rt.memory.sync_ledger_vectors = AsyncMock(return_value={"synced": 0, "unchanged": 0, "pruned": 0})  # type: ignore[method-assign]
 
     with TestClient(create_app(runtime_override=rt)) as client:
+        assert client.post("/v1/advice/generate", json={"relationshipId": rid}).status_code == 404
         for ep, body in [
-            ("/v1/advice/generate", {"relationshipId": rid}),
             ("/v1/advice/feedback", {"relationshipId": rid, "vote": "helpful"}),
             ("/v1/memory/recall", {"relationshipId": rid, "query": "测试检索"}),
         ]:
             resp = client.post(ep, headers={"Authorization": "Bearer jwt"}, json=body)
             assert resp.status_code == 403, f"{ep} should reject non-member"
 
+        # Lifespan initializes lexical-only without an embedder. Verify this
+        # branch skips database reads, then simulate an active vector index.
+        rt.memory._vector_backend = "lexical_only"
+        assert client.post("/v1/memory/sync", headers={"Authorization": "Bearer jwt"}).status_code == 200
+        rt.supabase.rpc_as_admin.assert_not_awaited()
+        rt.memory.sync_ledger_vectors.assert_not_awaited()
+        rt.memory._vector_backend = "in_memory_vector"
         sync_resp = client.post("/v1/memory/sync", headers={"Authorization": "Bearer jwt"})
         assert sync_resp.status_code == 200
         # Verify foreground sync scoped strictly to calling user and never pruned other users
         rpc_call = rt.supabase.rpc_as_admin.call_args
-        assert rpc_call.args[0] == "list_confirmed_memories_for_vectors"
+        assert rpc_call.args[0] == "vector_ledger_page"
         assert rpc_call.args[1]["p_user"] == uid
         assert rt.memory.sync_ledger_vectors.call_args.kwargs["prune_missing"] is False
 
@@ -207,7 +214,7 @@ async def test_consolidation_preserves_watermark_on_stale_context_and_advances_o
     watermark_calls: list[str] = []
 
     async def fake_rpc_admin(fn: str, params: dict):
-        if fn == "list_confirmed_memories_for_vectors":
+        if fn == "vector_ledger_page":
             return []
         if fn == "list_cross_source_candidates":
             return [
@@ -232,6 +239,8 @@ async def test_consolidation_preserves_watermark_on_stale_context_and_advances_o
                     "existing_memory_refs": [],
                 },
             ]
+        if fn == "check_consolidation_batch":
+            return True
         if fn == "finish_cross_source_memory_batch":
             if params["p_owner"] == uid_stale:
                 raise SupabaseRpcError("STALE_CONTEXT", "STALE_CONTEXT", 400)
@@ -270,9 +279,9 @@ async def test_vector_sync_scopes_fingerprints_and_drops_revoked_memories_after_
     recorded_fp_calls: list[dict] = []
     orig_fp = store.list_doc_fingerprints
 
-    async def spy_fp(col: str, *, prefix: str = "", doc_ids=None):
+    async def spy_fp(col: str, *, prefix: str = "", doc_ids=None, versions=None):
         recorded_fp_calls.append({"prefix": prefix, "doc_ids": doc_ids})
-        return await orig_fp(col, prefix=prefix, doc_ids=doc_ids)
+        return await orig_fp(col, prefix=prefix, doc_ids=doc_ids, versions=versions)
 
     store.list_doc_fingerprints = spy_fp  # type: ignore[method-assign]
     svc._vector_store = store

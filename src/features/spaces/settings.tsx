@@ -72,7 +72,7 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
     }
   };
   const isCompanion = !!space?.is_companion;
-  const needsInvite = !isCompanion && summary.data?.members === 1;
+  const needsInvite = !space?.pairing_locked && !isCompanion && summary.data?.members === 1;
 
   if (loading) return <Loading label="正在读取空间" />;
   if (error || !space)
@@ -181,6 +181,9 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
               <p className="quiet-note" style={{ padding: "12px 14px" }}>
                 成员资料加载中…
               </p>
+            )}
+            {space.pairing_locked && (
+              <p className="quiet-note">原关系已结束，历史记录仍保留。请新建空间邀请其他人。</p>
             )}
             {needsInvite && (
               <FeatureRow

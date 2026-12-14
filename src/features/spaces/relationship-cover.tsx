@@ -1,13 +1,10 @@
 import { Link } from "react-router-dom";
 import { Icon, type IconName } from "../../components/ui/icons";
 import { kinds, type Space } from "../../lib/domain";
-import { useApp } from "../../app/provider";
 import { useRelationshipTheme } from "./theme";
 import { useProfile } from "../auth/profile";
 import { avatarCatalog } from "../auth/avatar-catalog";
-import { useSpaceMembers } from "./service";
-import { useSpaceSummary } from "./summary";
-import { useNegotiationAlerts } from "./negotiation-alerts";
+import type { useSpaceCards } from "./summary";
 
 const sceneFile: Record<Space["type"], string> = {
   partner: "/assets/dogcat/dogcat-v15/spaces/dogcat-partner.webp",
@@ -20,26 +17,22 @@ const sceneFile: Record<Space["type"], string> = {
 
 export function RelationshipCover({
   space,
+  cards,
   detail = false,
 }: {
   space: Space;
+  cards: ReturnType<typeof useSpaceCards>;
   detail?: boolean;
   variant?: "featured" | "compact";
 }) {
   const isCompanion = !!space.is_companion;
-  const { user } = useApp();
   const { theme } = useRelationshipTheme(space.id, space.type);
   const profile = useProfile().data;
-  const members = useSpaceMembers(space.id);
-  const summary = useSpaceSummary(space.id);
-  const alerts = useNegotiationAlerts(space.id);
-
-  const peer = (members.data ?? []).find((m) => m.user_id !== user) ?? null;
-  const memberCount = summary.data?.members ?? members.data?.length ?? 1;
-  const needsInvite = !isCompanion && !peer && memberCount < 2;
-  const waitingCards = summary.data?.received ?? 0;
-  const openAgreements = summary.data?.open ?? 0;
-  const alertCount = isCompanion ? 0 : (alerts.data?.length ?? 0);
+  const card = cards.data?.[space.id];
+  const needsInvite = !space.pairing_locked && !isCompanion && card?.members === 1;
+  const waitingCards = card?.received ?? 0;
+  const openAgreements = card?.open ?? 0;
+  const alertCount = isCompanion ? 0 : (card?.alerts ?? 0);
   const basePath = `/spaces/${space.id}`;
 
   const notice: {
@@ -47,18 +40,20 @@ export function RelationshipCover({
     label: string;
     to: string;
     alert?: boolean;
-  } = summary.error
+  } = cards.error || (!cards.isLoading && !card)
     ? {
         icon: "info",
         label: "进入空间查看最新动态",
         to: basePath,
       }
-    : summary.isLoading
+    : cards.isLoading
       ? {
           icon: "waves",
           label: "读取中…",
           to: basePath,
         }
+      : space.pairing_locked
+        ? { icon: "info", label: "原关系已结束 · 查看记录", to: basePath }
       : needsInvite
         ? {
             icon: "plus",
@@ -102,8 +97,8 @@ export function RelationshipCover({
                   };
 
   const myAvatar = avatarCatalog[profile?.avatar ?? 0] ?? avatarCatalog[0];
-  const peerAvatar = peer
-    ? (avatarCatalog[peer.avatar] ?? avatarCatalog[0])
+  const peerAvatar = card?.peerAvatar != null
+    ? (avatarCatalog[card.peerAvatar] ?? avatarCatalog[0])
     : null;
 
   const hero = (

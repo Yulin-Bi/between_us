@@ -196,11 +196,6 @@ const SpaceMemoriesPage = lazy(() =>
     default: m.SpaceMemoriesPage,
   })),
 );
-const LegacySharedMemoryRedirect = lazy(() =>
-  import("../features/memory/spaces-page").then((m) => ({
-    default: m.LegacySharedMemoryRedirect,
-  })),
-);
 
 function Guard() {
   const { user, loading } = useApp();
@@ -299,10 +294,6 @@ export function App() {
                     <Route
                       path="/settings/memory/spaces/:id"
                       element={<SharedMemoryPage />}
-                    />
-                    <Route
-                      path="/spaces/:id/memory"
-                      element={<LegacySharedMemoryRedirect />}
                     />
                     <Route
                       path="/settings/memory/preferences"

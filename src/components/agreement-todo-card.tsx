@@ -96,7 +96,7 @@ export function AgreementTodoCard<T extends AgreementRowItem>({
   /** 单人陪伴空间中，小邀请单人勾选即完成 */
   isCompanion?: boolean;
   disabled?: boolean;
-  onCommitToggle: (item: T) => void;
+  onCommitToggle: (item: T) => Promise<boolean>;
   /** 勾选瞬间（乐观态）即时回传已完成总数，供顶部进度条零延迟联动 */
   onVisualDoneChange?: (visualDoneCount: number) => void;
 }) {
@@ -144,7 +144,7 @@ export function AgreementTodoCard<T extends AgreementRowItem>({
     makeSpring(visualDoneCount, 260, 22, reduceRef.current),
   );
   const rowSprings = useRef<Map<string, RowSprings>>(new Map());
-  const commitTimers = useRef<Map<string, number[]>>(new Map());
+  const animationTimers = useRef<Map<string, number[]>>(new Map());
   const rafRef = useRef<number | null>(null);
   const lastTimeRef = useRef<number>(0);
 
@@ -325,67 +325,80 @@ export function AgreementTodoCard<T extends AgreementRowItem>({
 
   useEffect(() => {
     const springsMap = rowSprings.current;
-    const commitsMap = commitTimers.current;
+    const animationsMap = animationTimers.current;
     return () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       springsMap.forEach((r) =>
         r.timers.forEach((t) => window.clearTimeout(t)),
       );
-      commitsMap.forEach((list) => list.forEach((t) => window.clearTimeout(t)));
+      animationsMap.forEach((list) =>
+        list.forEach((t) => window.clearTimeout(t)),
+      );
+      animationsMap.clear();
     };
   }, []);
 
   const handleToggleItem = (item: T) => {
     if (disabled || item.origin === "negotiation" || item.mine === null) return;
-    if (pendingState[item.id]) return;
-
-    const nextMine = !item.mine;
+    const current = pendingState[item.id]?.nextMine ?? item.mine;
+    const nextMine = !current;
     const nextDone =
       item.origin === "card" && !isCompanion
         ? nextMine && !!item.peer
         : nextMine;
     const willExit =
       (exitOnComplete && nextDone) || (exitOnReopen && !nextDone);
-
-    if (!willExit) {
-      onCommitToggle(item);
-      return;
-    }
-
+    const timers: number[] = [];
+    animationTimers.current
+      .get(item.id)
+      ?.forEach((t) => window.clearTimeout(t));
+    animationTimers.current.set(item.id, timers);
     setPendingState((prev) => ({
       ...prev,
       [item.id]: { nextMine, nextDone, exiting: false },
     }));
 
-    const holdMs = reduceRef.current
-      ? 120
-      : nextDone
-        ? COMPLETE_HOLD_MS
-        : 360;
-    const collapseMs = reduceRef.current ? 80 : EXIT_COLLAPSE_MS;
-
-    const t1 = window.setTimeout(() => {
-      setPendingState((prev) =>
-        prev[item.id]
-          ? { ...prev, [item.id]: { ...prev[item.id], exiting: true } }
-          : prev,
-      );
-    }, holdMs);
-
-    const t2 = window.setTimeout(() => {
-      onCommitToggle(item);
+    const clearVisual = () => {
+      if (animationTimers.current.get(item.id) !== timers) return;
+      timers.forEach((t) => window.clearTimeout(t));
+      animationTimers.current.delete(item.id);
       setPendingState((prev) => {
         const copy = { ...prev };
         delete copy[item.id];
         return copy;
       });
-      commitTimers.current.delete(item.id);
-    }, holdMs + collapseMs);
-
-    commitTimers.current.set(item.id, [t1, t2]);
+    };
+    // Start the write now. Only the local drawing may be cancelled on unmount.
+    let settled = false;
+    let animated = !willExit;
+    void onCommitToggle({ ...item, mine: current }).then((ok) => {
+      settled = true;
+      if (!ok || animated) clearVisual();
+    }, clearVisual);
+    if (!willExit) return;
+    const holdMs = reduceRef.current ? 120 : nextDone ? COMPLETE_HOLD_MS : 360;
+    const collapseMs = reduceRef.current ? 80 : EXIT_COLLAPSE_MS;
+    timers.push(
+      window.setTimeout(() => {
+        setPendingState((prev) =>
+          prev[item.id]
+            ? { ...prev, [item.id]: { ...prev[item.id], exiting: true } }
+            : prev,
+        );
+      }, holdMs),
+    );
+    timers.push(
+      window.setTimeout(() => {
+        animated = true;
+        if (settled) clearVisual();
+      }, holdMs + collapseMs),
+    );
   };
 
-  const digits = Array.from({ length: Math.max(totalCount, 0) + 1 }, (_, i) => i);
+  const digits = Array.from(
+    { length: Math.max(totalCount, 0) + 1 },
+    (_, i) => i,
+  );
 
   return (
     <section className="d1-todo-day-card d1-agreement-todo-card">
@@ -426,24 +439,23 @@ export function AgreementTodoCard<T extends AgreementRowItem>({
               ? splitInviteMeta(agreement.title).text
               : agreement.title;
 
-          const subtitle =
-            isConsensus
-              ? "协商共识 · 双方已确认"
-              : agreement.origin === "card"
-                ? isCompanion
-                  ? done
-                    ? "小邀请 · 已完成"
-                    : "小邀请 · 进行中"
-                  : done
-                    ? "小邀请 · 双方已完成"
-                    : checked
-                      ? "小邀请 · 你已完成，等待对方"
-                      : agreement.peer
-                        ? "小邀请 · 对方已完成"
-                        : "小邀请 · 待双方完成"
+          const subtitle = isConsensus
+            ? "协商共识 · 双方已确认"
+            : agreement.origin === "card"
+              ? isCompanion
+                ? done
+                  ? "小邀请 · 已完成"
+                  : "小邀请 · 进行中"
                 : done
-                  ? "协商行动 · 已完成"
-                  : "协商行动 · 进行中";
+                  ? "小邀请 · 双方已完成"
+                  : checked
+                    ? "小邀请 · 你已完成，等待对方"
+                    : agreement.peer
+                      ? "小邀请 · 对方已完成"
+                      : "小邀请 · 待双方完成"
+              : done
+                ? "协商行动 · 已完成"
+                : "协商行动 · 进行中";
 
           const isLong =
             displayTitle.length > 26 || displayTitle.includes("\n");
@@ -514,7 +526,10 @@ export function AgreementTodoCard<T extends AgreementRowItem>({
                   <div className="d1-agreement-sub-row">
                     <small className="d1-agreement-sub">{subtitle}</small>
                     {isLong && (
-                      <span className="d1-agreement-more-cue" aria-hidden="true">
+                      <span
+                        className="d1-agreement-more-cue"
+                        aria-hidden="true"
+                      >
                         查看全文 <Icon name="next" size={11} />
                       </span>
                     )}
@@ -531,8 +546,7 @@ export function AgreementTodoCard<T extends AgreementRowItem>({
         (() => {
           const liveItem =
             items.find(
-              (x) =>
-                x.id === detailItem.id && x.origin === detailItem.origin,
+              (x) => x.id === detailItem.id && x.origin === detailItem.origin,
             ) ?? detailItem;
           const pending = pendingState[liveItem.id];
           const checked = pending ? pending.nextMine : !!liveItem.mine;
@@ -607,7 +621,9 @@ export function AgreementTodoCard<T extends AgreementRowItem>({
                 </header>
 
                 <div className="d1-agreement-detail-pills">
-                  <span className="d1-agreement-detail-pill">{originLabel}</span>
+                  <span className="d1-agreement-detail-pill">
+                    {originLabel}
+                  </span>
                   <span
                     className={`d1-agreement-detail-pill${done || isConsensus ? " is-done" : ""}`}
                   >
@@ -635,10 +651,7 @@ export function AgreementTodoCard<T extends AgreementRowItem>({
                       {checked ? "取消完成" : "标记已完成"}
                     </Button>
                   )}
-                  <Button
-                    variant="outline"
-                    onClick={() => setDetailItem(null)}
-                  >
+                  <Button variant="outline" onClick={() => setDetailItem(null)}>
                     关闭
                   </Button>
                 </div>

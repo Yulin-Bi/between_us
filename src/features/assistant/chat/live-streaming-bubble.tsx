@@ -129,6 +129,7 @@ export function LiveStreamingBubble({
   const totalWordsRef = useRef(0);
   const revealedCountRef = useRef(0);
   const finalizedRef = useRef(finalized);
+  const finishByRef = useRef(0);
   const revealDoneSentRef = useRef(false);
   const revealTimerRef = useRef<number | null>(null);
   const finishTimerRef = useRef<number | null>(null);
@@ -171,6 +172,10 @@ export function LiveStreamingBubble({
 
   useLayoutEffect(() => {
     finalizedRef.current = finalized;
+    // Once the server confirms persistence, reveal the remaining words together
+    // over a bounded tail, including buffered answers and slow animation frames.
+    if (finalized && !finishByRef.current) finishByRef.current = performance.now() + 780;
+    if (!finalized) finishByRef.current = 0;
     const bubbleEl = bubbleRef.current;
     const textEl = textRef.current;
     if (!bubbleEl || !textEl) return;
@@ -397,13 +402,18 @@ export function LiveStreamingBubble({
       }
 
       const anim = anims.get(idx);
-      const el = wordElsRef.current[idx];
-      if (anim) {
-        anim.on = true;
-        anim.s.t = 1;
+      const frames = Math.max(1, Math.ceil((finishByRef.current - performance.now()) / 20));
+      const batch = finalizedRef.current ? Math.ceil((total - idx) / frames) : 1;
+      for (let i = idx; i < idx + batch; i++) {
+        const word = anims.get(i);
+        const el = wordElsRef.current[i];
+        if (word) {
+          word.on = true;
+          word.s.t = 1;
+        }
+        if (el) el.style.visibility = "visible";
       }
-      if (el) el.style.visibility = "visible";
-      revealedCountRef.current = idx + 1;
+      revealedCountRef.current = idx + batch;
 
       measureTargets();
       paint();
@@ -416,7 +426,9 @@ export function LiveStreamingBubble({
         const basePause = anim?.pauseMs ?? 34;
         const speedScale =
           remaining <= 28 ? 1 : Math.max(0.32, 28 / remaining);
-        const delay = Math.max(12, Math.round(basePause * speedScale));
+        const delay = finalizedRef.current && remaining >= frames
+          ? 20
+          : Math.max(12, Math.round(basePause * speedScale));
         revealTimerRef.current = window.setTimeout(() => {
           revealTimerRef.current = null;
           pumpReveal();

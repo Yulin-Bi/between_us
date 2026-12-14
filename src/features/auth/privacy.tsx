@@ -1,3 +1,5 @@
+import { savePrivateExport } from "../../lib/private-export";
+import { forOwner, isCurrentUser } from "../../lib/session-boundary";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApp } from "../../app/provider";
@@ -48,7 +50,8 @@ export function PrivacyControls() {
     setBusy(true);
     setMessage("");
     try {
-      const { error } = await requireClient().rpc("request_account_deletion");
+      const db = requireClient();
+      const { error } = await forOwner(db, user, db.rpc("request_account_deletion"));
       if (error) throw error;
       await client.invalidateQueries({ queryKey: ["deletion-request"] });
       await client.invalidateQueries({ queryKey: ["personal-memory"] });
@@ -69,7 +72,8 @@ export function PrivacyControls() {
     setBusy(true);
     setMessage("");
     try {
-      const { error } = await requireClient().rpc("withdraw_account_deletion");
+      const db = requireClient();
+      const { error } = await forOwner(db, user, db.rpc("withdraw_account_deletion"));
       if (error) throw error;
       await client.invalidateQueries({ queryKey: ["deletion-request"] });
       await client.invalidateQueries({ queryKey: ["personal-memory"] });
@@ -105,12 +109,12 @@ export function PrivacyControls() {
             ) => {
               const rows: unknown[] = [];
               for (let from = 0; ; from += 500) {
-                const { data, error } = await db
+                const { data, error } = await forOwner(db, user, db
                   .from(table)
                   .select(columns)
                   .eq(owner, user!)
                   .order(sort)
-                  .range(from, from + 499);
+                  .range(from, from + 499));
                 if (error) throw error;
                 rows.push(...(data ?? []));
                 if ((data?.length ?? 0) < 500) return rows;
@@ -119,7 +123,7 @@ export function PrivacyControls() {
             const results = await Promise.all([
               collect(
                 "personal_items",
-                "id,kind,content,due_at,completed_at,ai_opt_in,created_at,updated_at",
+                "id,kind,content,due_at,completed_at,repeat_rule,next_occurrence_id,ai_opt_in,created_at,updated_at",
                 "owner_id",
                 "id",
               ),
@@ -131,7 +135,7 @@ export function PrivacyControls() {
               ),
               collect(
                 "agent_messages",
-                "id,thread_id,relationship_id,role,content,created_at",
+                "id,thread_id,relationship_id,role,content,metadata,created_at",
                 "owner_id",
                 "id",
               ),
@@ -178,40 +182,27 @@ export function PrivacyControls() {
                 "created_at",
               ),
             ]);
-            const { data: personalMemory, error: memoryError } = await db.rpc(
-              "get_personal_memory",
-            );
+            const { data: personalMemory, error: memoryError } = await forOwner(db, user, db.rpc("get_personal_memory"));
+            if (!isCurrentUser(user)) return;
             if (memoryError) throw memoryError;
-            const url = URL.createObjectURL(
-              new Blob(
-                [
-                  JSON.stringify(
-                    {
-                      personalItems: results[0],
-                      notes: results[1],
-                      messages: results[2],
-                      contributions: results[3],
-                      insights: results[4],
-                      aiPermissions: results[5],
-                      reviews: results[6],
-                      reviewJobs: results[7],
-                      adviceSettings: results[8],
-                      advice: results[9],
-                      personalMemory,
-                    },
-                    null,
-                    2,
-                  ),
-                ],
-                { type: "application/json" },
-              ),
-            );
-            const a = document.createElement("a");
-            a.href = url;
-            a.download = "between-private-export.json";
-            a.click();
-            setTimeout(() => URL.revokeObjectURL(url), 1000);
-            setMessage("导出已下载，请妥善保存，其中含私人明文。");
+            const result = await savePrivateExport({
+              personalItems: results[0],
+              notes: results[1],
+              messages: results[2],
+              contributions: results[3],
+              insights: results[4],
+              aiPermissions: results[5],
+              reviews: results[6],
+              reviewJobs: results[7],
+              adviceSettings: results[8],
+              advice: results[9],
+              personalMemory,
+            }, () => isCurrentUser(user));
+            setMessage(result === "saved"
+              ? "已保存私人明文，请妥善保管。"
+              : result === "cancelled"
+                ? "已取消导出。"
+                : "已请求下载，请检查下载目录并妥善保管私人明文。");
           } catch {
             setMessage("导出失败，请重试");
           } finally {
@@ -228,7 +219,15 @@ export function PrivacyControls() {
         </span>
         <Icon name="next" size={16} />
       </button>
-      {pending.data ? (
+      {pending.isPending ? (
+        <p role="status">正在核对注销状态…</p>
+      ) : pending.isError ? (
+        <div role="alert">
+          暂时无法确认注销状态。
+          <button type="button" className="text-action" disabled={pending.isFetching}
+            onClick={() => void pending.refetch()}>重试</button>
+        </div>
+      ) : pending.data ? (
         <div className="privacy-action-card danger" role="status">
           <span className="privacy-action-symbol">
             <Icon name="trash" size={20} />

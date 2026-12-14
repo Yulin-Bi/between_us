@@ -45,6 +45,32 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
+it("skips the status round trip only on a fresh send and recovers a lost done", async () => {
+  const db = backend(async () => response([frame({ type: "done", ...result })]));
+  const fresh = (api: ChatBackend) => executeChatRequest(
+    request, api, new AbortController().signal, () => {}, () => {}, undefined, undefined, "new",
+  );
+  await expect(fresh(db)).resolves.toMatchObject({ answer: result.answer });
+  expect(db.status).not.toHaveBeenCalled();
+  const interrupted = backend(async () => response([]), [result]);
+  await expect(fresh(interrupted)).resolves.toMatchObject({ answer: result.answer });
+  expect(interrupted.send).toHaveBeenCalledTimes(1);
+  expect(interrupted.status).toHaveBeenCalledTimes(1);
+});
+it("a fresh explicit 429 releases the request even when the status endpoint is down", async () => {
+  const db = backend(async () => new Response(null, { status: 429 }));
+  await expect(executeChatRequest(
+    request, db, new AbortController().signal, () => {}, () => {}, undefined, undefined, "new",
+  )).rejects.toMatchObject({ terminal: true, rejected: true });
+  expect(db.status).not.toHaveBeenCalled();
+});
+it("a refusal on replay cannot discard the result of an earlier delivery", async () => {
+  const db = backend(async () => new Response(null, { status: 429 }), [{status: "missing"}, result]);
+  await expect(executeChatRequest(
+    request, db, new AbortController().signal, () => {}, () => {},
+  )).resolves.toMatchObject({ answer: result.answer });
+  expect(db.send).toHaveBeenCalledTimes(1);
+});
 it("streams on WebViews without AbortSignal.any", async () => {
   vi.spyOn(AbortSignal, "any").mockImplementation(() => {
     throw new Error("AbortSignal.any is unavailable in this WebView");
@@ -98,7 +124,7 @@ it("buffered body can arrive after 22 seconds; heartbeat does not count as body"
     threadId: "new-thread",
   });
 });
-it("legacy branch delivers multiple deltas before done", async () => {
+it("stream mode delivers multiple deltas before done", async () => {
   const pieces: string[] = [];
   const db = backend(async () =>
     response([
@@ -117,7 +143,7 @@ it("legacy branch delivers multiple deltas before done", async () => {
   );
   expect(pieces).toEqual(["saved ", "answer"]);
 });
-it("legacy first-body deadline stays 22 seconds even with heartbeat", async () => {
+it("stream mode first-body deadline stays 22 seconds even with heartbeat", async () => {
   const db = backend(
     async () =>
       new Response(

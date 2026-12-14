@@ -216,7 +216,7 @@ describe("PostgreSQL 实际 RLS / A B C", () => {
     );
     const overview = await as(
       A,
-      `select thread_id,message_count,title from public.chat_threads_overview('${rid}')`,
+      `select thread_id,message_count,title from public.chat_threads_page('${rid}',null,null)`,
     );
     expect(overview.rows).toHaveLength(1);
     const row = overview.rows[0] as {
@@ -226,7 +226,7 @@ describe("PostgreSQL 实际 RLS / A B C", () => {
     expect(Number(row.message_count)).toBe(2);
     expect(row.title).toBe("A 的会话");
     expect(
-      (await as(B, `select * from public.chat_threads_overview('${rid}')`)).rows,
+      (await as(B, `select * from public.chat_threads_page('${rid}',null,null)`)).rows,
     ).toHaveLength(0);
     const denied = await as(
       B,
@@ -255,7 +255,7 @@ describe("PostgreSQL 实际 RLS / A B C", () => {
     );
     expect((all.rows[0] as { removed: number }).removed).toBe(2);
     expect(
-      (await as(A, `select * from public.chat_threads_overview('${rid}')`)).rows,
+      (await as(A, `select * from public.chat_threads_page('${rid}',null,null)`)).rows,
     ).toHaveLength(0);
   });
 });

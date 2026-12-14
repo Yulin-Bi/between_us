@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import hashlib
 import json
 import uuid
@@ -21,7 +22,7 @@ class FakeSupabaseBridge:
         self.saved_metadata: list[dict] = []
         self.user_rpcs: list[tuple[str, dict]] = []
 
-    async def verify_jwt(self, access_token: str) -> AuthUser:
+    async def verify_jwt(self, access_token: str, *, fresh: bool = False) -> AuthUser:
         return AuthUser(user_id="10000000-0000-0000-0000-000000000001", access_token=access_token)
 
     async def rpc_as_user(self, access_token: str, fn_name: str, params: dict):
@@ -38,12 +39,12 @@ class FakeSupabaseBridge:
     async def rpc_as_admin(self, fn_name: str, params: dict):
         if fn_name == "chat_request_context":
             return {
-                "history": [{"role": "user", "content": "之前聊过散步"}],
-                "confirmed_memories": [
-                    {"id": "m1", "kind": "preference", "content": "沟通时希望温和简短"}
-                ],
+                "history": [],
+                "confirmed_memories": [],
             }
         if fn_name == "finish_chat_request":
+            if params["p_metadata"]:
+                self.saved_metadata.append(params["p_metadata"])
             return {
                 "status": "completed",
                 "threadId": "20000000-0000-0000-0000-000000000001",
@@ -51,9 +52,6 @@ class FakeSupabaseBridge:
                 "userMessageId": "30000000-0000-0000-0000-000000000001",
                 "assistantMessageId": "30000000-0000-0000-0000-000000000002",
             }
-        if fn_name == "save_agent_message_metadata":
-            self.saved_metadata.append(params)
-            return True
         if fn_name == "start_negotiation_generation":
             return {"briefs": [{"brief": "希望周末多一点独处时间"}], "shared_facts": []}
         if fn_name == "generation_action":
@@ -151,13 +149,14 @@ async def test_streaming_personal_agent_emits_status_reset_and_live_deltas() -> 
                 "mode",
                 "delta",
                 "reset",
+                "mode",
                 "status",
-                "delta",
-                "delta",
                 "insight",
+                "delta",
                 "done",
             ]
-            assert frames[3]["text"] == "正在查阅近期备忘…"
+            assert frames[3]["mode"] == "buffered"
+            assert frames[4]["text"] == "正在查阅近期备忘…"
             assert frames[-1]["answer"] == "今晚十点半去散步哦。"
             assert len(fake_sb.saved_metadata) == 1
 
@@ -252,8 +251,10 @@ async def test_supabase_bridge_retries_transient_connect_error_and_caches_jwt() 
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     bridge = SupabaseBridge(settings, http=client)
     try:
-        u1 = await bridge.verify_jwt("tok-abc")
-        u2 = await bridge.verify_jwt("tok-abc")
+        payload = base64.urlsafe_b64encode(b'{"exp":4102444800}').decode()
+        token = f"synthetic.{payload}.signature"
+        u1 = await bridge.verify_jwt(token)
+        u2 = await bridge.verify_jwt(token)
         assert u1.user_id == "10000000-0000-0000-0000-000000000001"
         assert u2.user_id == u1.user_id
         # 1 failed attempt + 1 succeeded attempt; 2nd call hit 60s JWT cache

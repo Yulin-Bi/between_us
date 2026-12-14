@@ -10,7 +10,8 @@ test("加载、错误与空态互斥，重试能恢复", async ({ page }) => {
   await expect(page.getByText("等待对方开启")).toHaveCount(0);
   app.fail(true);
   release();
-  await expect(page.getByRole("alert")).toContainText("暂时没能读到共同记忆");
+  // The request may pass through both the transport and query retry budgets.
+  await expect(page.getByRole("alert")).toContainText("暂时没能读到共同记忆", { timeout: 15_000 });
   await expect(page.getByText("相处的默契，慢慢长出来")).toHaveCount(0);
   app.fail(false);
   await page.getByRole("button", { name: "重新载入" }).click();
@@ -28,7 +29,8 @@ test("共同页仅展示模式，只允许确认且触控区足够", async ({ pa
   await expect(page.getByText("双方已开启", { exact: true })).toHaveCount(0);
   await expect(page.locator(".memory-entry-card button")).toHaveCount(0);
   await page.locator(".memory-entry-card").click();
-  await expect(page.getByRole("heading", { name: "从哪些经历中发现" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "发现依据" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "记忆来源" }).getByRole("article")).toHaveCount(1);
   const confirm = page.getByRole("button", { name: "符合我们的情况" });
   const box = (await confirm.boundingBox())!;
   expect(box.height).toBeGreaterThanOrEqual(44);
@@ -36,7 +38,7 @@ test("共同页仅展示模式，只允许确认且触控区足够", async ({ pa
   await confirm.click();
   await page.getByRole("dialog").getByRole("button", { name: "确认", exact: true }).click();
   await expect(page.getByText("等待对方确认", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "符合我们的情况" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "符合我们的情况" })).toHaveCount(0);
   expect(
     app.calls.filter((c) => c === "POST manage_shared_memory"),
   ).toHaveLength(1);
@@ -60,7 +62,7 @@ test("单人空间显示邀请入口，不提示等待授权", async ({ page }) 
   ).toHaveCount(0);
 });
 
-test("空态解释模式如何形成，并指向原记录", async ({ page }) => {
+test("空态解释模式如何形成，可以经关系空间返回原空间", async ({ page }) => {
   const app = await fixture(page);
   app.state.items = [];
   await page.goto(`/settings/memory/spaces/${space}`);
@@ -68,10 +70,12 @@ test("空态解释模式如何形成，并指向原记录", async ({ page }) => 
     page.getByRole("heading", { name: "相处的默契，慢慢长出来" }),
   ).toBeVisible();
   await expect(
-    page.getByText("记忆跟着经历更新", { exact: true }),
+    page.getByText("有足够的共同经历后，这里会整理反复出现的相处模式。", { exact: true }),
   ).toBeVisible();
+  await expect(page.getByRole("link", { name: "空间记忆", exact: true })).toHaveAttribute("href", "/settings/memory/spaces");
+  await page.getByRole("link", { name: "关系空间", exact: true }).click();
   await expect(
-    page.getByRole("link", { name: "回到关系空间" }),
+    page.getByRole("link", { name: "进入一起慢慢走的日子", exact: true }),
   ).toHaveAttribute("href", `/spaces/${space}`);
 });
 
@@ -80,11 +84,13 @@ test("个人画像保留分析结果，原始事实不重复展示，操作区�
 }) => {
   await fixture(page);
   await page.goto("/settings/memory/portrait");
-  await expect(page.locator(".portrait-card")).toHaveCount(1);
+  await expect(page.locator(".memory-entry-card")).toHaveCount(1);
+  await expect(page.locator(".memory-entry-card")).toContainText(personal.memories[0].content);
   await expect(page.getByText("不能重复展示的原始偏好")).toHaveCount(0);
-  for (const button of await page
-    .locator(".memory-card-actions button")
-    .all()) {
+  await page.locator(".memory-entry-card").click();
+  const buttons = page.getByRole("region", { name: "管理记忆" }).getByRole("button");
+  await expect(buttons).toHaveCount(4);
+  for (const button of await buttons.all()) {
     const box = (await button.boundingBox())!;
     expect(box.height).toBeGreaterThanOrEqual(44);
     expect(box.width).toBeGreaterThanOrEqual(44);
@@ -92,21 +98,25 @@ test("个人画像保留分析结果，原始事实不重复展示，操作区�
 });
 
 test("新增和删除情绪后，空间数量立即刷新", async ({ page }) => {
-  await fixture(page);
+  const app = await fixture(page);
   await page.goto(`/spaces/${space}`);
-  await expect(page.locator(".door-count")).toHaveText("0 条记录");
-  await page.getByRole("link", { name: /情绪海/ }).click();
+  const sea = page.getByRole("link", { name: /情绪海/ });
+  const count = sea.locator(".d1-art-door-badge");
+  await expect(count).toHaveText("写下此刻", { timeout: 12_000 });
+  await sea.click();
   await page
     .getByRole("textbox", { name: "此刻的想法" })
     .fill("这是一条用于验证数量刷新的测试心情。");
-  await page.getByRole("button", { name: "保存给自己" }).click();
+  await page.getByRole("button", { name: "保存", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "此刻的想法" })).toHaveValue(
     "",
   );
   await page.locator(".journal-page .back").click();
-  await expect(page.locator(".door-count")).toHaveText("1 条记录");
-  await page.getByRole("link", { name: /情绪海/ }).click();
-  await page.getByRole("button", { name: "删除", exact: true }).click();
+  await expect(count).toHaveText("1 篇心情");
+  await sea.click();
+  await page.getByText("这是一条用于验证数量刷新的测试心情。", { exact: true })
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "删除", exact: true }).click();
   await page
     .getByRole("dialog")
     .getByRole("button", { name: "确认", exact: true })
@@ -114,8 +124,9 @@ test("新增和删除情绪后，空间数量立即刷新", async ({ page }) => 
   await expect(
     page.getByText("这是一条用于验证数量刷新的测试心情。", { exact: true }),
   ).toHaveCount(0);
+  await expect.poll(() => app.calls.filter((c) => c === "DELETE private_notes")).toHaveLength(1);
   await page.locator(".journal-page .back").click();
-  await expect(page.locator(".door-count")).toHaveText("0 条记录");
+  await expect(count).toHaveText("写下此刻");
 });
 
 test("画像按主题组织、同主题保留多条发现，日期使用北京时间", async ({
@@ -151,12 +162,12 @@ test("画像按主题组织、同主题保留多条发现，日期使用北京�
   await fixture(page, portrait);
   await page.goto("/settings/memory/portrait");
   const care = page.getByRole("region", { name: "关心与支持" });
-  await expect(care.locator(".portrait-card")).toHaveCount(2);
-  await expect(care.locator(".portrait-card").first()).toContainText(
+  await expect(care.locator(".memory-entry-card")).toHaveCount(2);
+  await expect(care.locator(".memory-entry-card").first()).toContainText(
     "心情低落时",
   );
   await expect(page.getByRole("region", { name: "近期关注" })).not.toContainText("整理于");
-  await expect(page.locator(".portrait-card")).toHaveCount(3);
+  await expect(page.locator(".memory-entry-card")).toHaveCount(3);
   await expect(page.getByText("不能重复展示的原始偏好")).toHaveCount(0);
   await expect(page.getByText("提及于", { exact: false })).toHaveCount(0);
   for (const theme of ["light", "dark"] as const) {
@@ -168,10 +179,13 @@ test("画像按主题组织、同主题保留多条发现，日期使用北京�
     ).toBe(true);
     await page.screenshot({
       path: `docs/audit-assets/2026-11-03-ui/${info.project.name}-portrait-${theme}.png`,
-      fullPage: true, animations: "disabled",
+      fullPage: true,
       animations: "disabled",
     });
   }
+  await page.getByRole("region", { name: "近期关注" }).getByRole("link").click();
+  await expect(page.getByRole("region", { name: "记忆结论" }).locator("time"))
+    .toHaveText("整理于 2026/10/30");
 });
 
 test("记忆页面明暗主题与小屏布局", async ({ page }, info) => {
@@ -190,8 +204,8 @@ test("记忆页面明暗主题与小屏布局", async ({ page }, info) => {
         await expect(page.locator(".memory-entry-card")).toHaveCount(1);
       if (name === "spaces")
         await expect(
-          page.getByText("等待对方加入", { exact: true }),
-        ).toBeVisible();
+          page.getByRole("link", { name: /等你加入的小空间/ }).locator("p"),
+        ).toHaveText("等待对方加入");
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth,
@@ -215,14 +229,18 @@ test("画像详情收纳依据和管理操作，更正与归档需要确认", as
   await expect(page.getByText("查看依据", { exact: true })).toHaveCount(0);
   await page.locator(".memory-entry-card").click();
   await expect(page.getByRole("heading", { name: "记忆详情" })).toBeVisible();
-  await expect(page.locator(".memory-source-tags span")).toHaveText(["个人备忘 · 3 条"]);
+  const conclusion = page.getByRole("region", { name: "记忆结论" });
+  await expect(conclusion.locator(".d1-mem-hero-src")).toHaveText("个人备忘 3 条");
   await expect(page.locator(".memory-source-records article")).toHaveCount(3);
   await expect(page.getByText(/回家后，我给自己留了一段安静的时间/).first()).toBeVisible();
   await expect(page.getByRole("link", { name: /前往原记录|前往关系空间/ })).toHaveCount(0);
-  await expect(page.locator(".memory-management-buttons > .button")).toHaveCount(3);
-  const styles = await page.locator(".memory-management-buttons > .button").evaluateAll((buttons) => buttons.map((button) => ({ height: getComputedStyle(button).height, background: getComputedStyle(button).backgroundColor, radius: getComputedStyle(button).borderRadius })));
-  expect(styles[0]).toEqual(styles[1]); expect(styles[1]).toEqual(styles[2]);
-  await expect(page.locator(".memory-detail-conclusion time")).toHaveText("整理于 2026/10/30");
+  const actions = page.locator(".d1-mem-secondary-row button");
+  await expect(actions).toHaveText(["更正", "归档", "不再记忆"]);
+  const styles = await actions.evaluateAll((buttons) => buttons.map((button) => ({ height: getComputedStyle(button).height, background: getComputedStyle(button).backgroundColor, radius: getComputedStyle(button).borderRadius })));
+  expect(styles[0]).toEqual(styles[1]);
+  expect(styles[2]).toMatchObject({ height: styles[0].height, radius: styles[0].radius });
+  expect(styles[2].background).not.toBe(styles[0].background);
+  await expect(conclusion.locator("time")).toHaveText("整理于 2026/10/30");
   for (const theme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: theme });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -236,7 +254,7 @@ test("画像详情收纳依据和管理操作，更正与归档需要确认", as
   await page.getByRole("button", { name: "保存更正" }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.getByRole("dialog").getByRole("button", { name: "确认", exact: true }).click();
-  await expect(page.locator(".memory-detail-conclusion")).toContainText("希望晚饭后留一点安静的时间");
+  await expect(conclusion).toContainText("希望晚饭后留一点安静的时间");
   await page.getByRole("button", { name: /^归档/ }).click();
   await page.getByRole("dialog").getByRole("button", { name: "先不", exact: true }).click();
   await expect(page).toHaveURL(/portrait\//);
@@ -246,8 +264,13 @@ test("画像详情收纳依据和管理操作，更正与归档需要确认", as
   await page.getByRole("button", { name: "已归档", exact: true }).click();
   await expect(page.locator(".memory-entry-card")).toHaveCount(1);
   await page.locator(".memory-entry-card").click();
-  await expect(page.locator(".memory-detail-conclusion")).toContainText("已归档");
-  await expect(page.getByRole("button", { name: /^不再记忆/ })).toHaveCount(0);
+  await expect(conclusion).toContainText("已归档");
+  await expect(page.getByRole("button", { name: "恢复使用" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: /^(归档|更正)$/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "不再记忆" }).click();
+  await expect(page.getByRole("dialog")).toContainText("原记录不会删除");
+  await page.getByRole("dialog").getByRole("button", { name: "先不" }).click();
+  await expect(conclusion).toContainText("已归档");
 });
 
 test("偏好切题不等待慢保存，也不显示保存状态", async ({ page }) => {
@@ -255,6 +278,7 @@ test("偏好切题不等待慢保存，也不显示保存状态", async ({ page 
   let calls = 0;
   const versions: number[] = [];
   await page.route("**/rpc/save_personal_preference_answers", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
     const input = route.request().postDataJSON();
     versions.push(input.p_version);
     await new Promise((resolve) => setTimeout(resolve, 1100));
@@ -263,15 +287,31 @@ test("偏好切题不等待慢保存，也不显示保存状态", async ({ page 
   });
   await page.goto("/settings/memory/preferences");
   await page.getByRole("textbox").fill("慢网络第一题");
-  await page.getByRole("button", { name: "下一题", exact: true }).click();
+  await page.getByRole("tab", { name: "切换到第 2 题", exact: true }).click();
   await expect(page.getByRole("heading", { name: "发生分歧时，什么节奏更舒服？" })).toBeVisible({ timeout: 700 });
   await expect(page.getByRole("textbox")).toBeEnabled();
   await page.getByRole("textbox").fill("慢网络第二题");
-  await page.getByRole("button", { name: "下一题", exact: true }).click();
+  await page.getByRole("tab", { name: "切换到第 3 题", exact: true }).click();
   await expect(page.getByRole("heading", { name: "你喜欢怎样的建议语气？" })).toBeVisible({ timeout: 700 });
   await expect(page.getByText(/保存中|已自动保存|清空答案/)).toHaveCount(0);
   await expect.poll(() => calls).toBe(2);
   expect(versions).toEqual([1, 2]);
+});
+
+test("首次问卷断网可关闭，同一会话换页不重复弹出", async ({ page, context }) => {
+  const app = await fixture(page, { ...personal, onboarding_status: "pending" });
+  await page.goto("/join");
+  const dialog = page.getByRole("dialog", { name: "认识一下你" });
+  await expect(dialog).toBeVisible();
+  await context.setOffline(true);
+  await dialog.getByRole("button", { name: "以后再说" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText(/回答可能尚未同步/)).toBeVisible();
+  await context.setOffline(false);
+  await page.getByRole("link", { name: "暂不参与" }).click();
+  await expect(page.getByRole("button", { name: /建立新的关系空间/ })).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  expect(app.calls.filter((c) => /save_personal_preference_answers|skip_preference_onboarding/.test(c))).toEqual([]);
 });
 
 test("空间建议正文与反馈有清晰层级，展开反馈可重试保存", async ({ page }, info) => {

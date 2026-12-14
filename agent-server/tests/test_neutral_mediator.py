@@ -111,3 +111,20 @@ async def test_neutral_mediator_accepts_supabase_approved_brief_field() -> None:
     assert "一起吃顿饭散散步" in user_prompt
     assert out.privacy_audit["passed"] is True
     assert "补觉" in out.proposal["title"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("overlap", [8, 9, 10])
+async def test_odd_offset_private_excerpt_blocked_on_both_attempts(overlap: int) -> None:
+    source = "周末和朋友骑车到海边一起散步"
+    draft = {
+        "title": "关于此周末的约定",
+        "summary": f"可以安排{source[1:1 + overlap]}，然后各自休息。",
+        "reason": "给大家留一点放松和休息的机会。",
+        "steps": ["一起看看天气"],
+    }
+    fake_llm = FakeMediatorLLM([draft, draft])
+    engine = NeutralMediatorEngine(Settings(_env_file=None), llm_override=fake_llm)
+    with pytest.raises(PermissionError, match="VERBATIM_QUOTE_LEAK"):
+        await engine.generate_proposal(briefs=[{"approved_brief": source}])
+    assert fake_llm.calls == 2

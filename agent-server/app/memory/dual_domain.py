@@ -1,18 +1,11 @@
-"""Dual-Domain Privacy Memory Service built on openJiuwen LongTermMemory + MemUpdateChecker.
+"""Rank the authorized personal and shared ledger with lexical and vector signals.
 
-Enforces strict domain separation:
-- Personal private domain: scope_id = "personal:{user_id}"
-- Relationship shared domain: scope_id = "shared:{relationship_id}"
-
-Combines:
-1. openJiuwen `LongTermMemory` + `PGVectorBaseVectorStore` (semantic vector recall & LLM extraction)
-2. openJiuwen `MemUpdateChecker` (LLM semantic conflict / redundancy resolution)
-3. Query-aware hybrid reranking (semantic/lexical relevance + exponential time-decay salience)
+Personal scope uses the owner ID. Shared scope uses the relationship ID.
+Only confirmed ledger entries are indexed, after the database accepts them.
 """
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import math
 import re
@@ -23,20 +16,13 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
-from openjiuwen.core.foundation.llm import UserMessage
 from openjiuwen.core.foundation.store import InMemoryKVStore
 from openjiuwen.core.foundation.store.db.default_db_store import DefaultDbStore
 from openjiuwen.core.foundation.store.kv.db_based_kv_store import DbBasedKVStore
-from openjiuwen.core.memory import (
-    AgentMemoryConfig,
-    LongTermMemory,
-    MemoryEngineConfig,
-    MemoryScopeConfig,
-)
-from openjiuwen.core.memory.manage.update.mem_update_checker import MemUpdateChecker
+from openjiuwen.core.memory import LongTermMemory, MemoryEngineConfig
 
 from app.config import Settings
-from app.llm import build_embedding, build_llm, build_model_configs
+from app.llm import build_embedding, build_model_configs
 from app.memory.pgvector_adapter import (
     InMemoryBaseVectorStore,
     PGVectorBaseVectorStore,
@@ -90,7 +76,7 @@ def recency_decay(updated_at: str | datetime | None, *, half_life_days: float = 
 @dataclass
 class RecalledMemory:
     mem_id: str
-    domain: str  # "personal_preference" | "personal_inferred" | "shared_fact" | "openjiuwen_ltm"
+    domain: str  # "personal_preference" | "personal_inferred" | "shared_fact"
     content: str
     score: float
     memory_type: str = "semantic"
@@ -118,8 +104,6 @@ class DualDomainMemoryService:
         self._pg_engine: AsyncEngine | None = None
         self._vector_backend: str = "lexical_only"
         self._initialized = False
-        self._configured_scopes: set[str] = set()
-        self._checker = MemUpdateChecker()
 
     _SEMANTIC_COLLECTION = "zhijian_semantic_memories"
 
@@ -218,6 +202,7 @@ class DualDomainMemoryService:
         active_memories: list[dict[str, Any]],
         *,
         prune_missing: bool = True,
+        invalid_ids: list[str] | None = None,
         revalidate_fn: Any | None = None,
     ) -> dict[str, int]:
         """Incrementally synchronize authorized confirmed memories into pgvector and prune revoked ones.
@@ -255,27 +240,24 @@ class DualDomainMemoryService:
             fingerprint = compute_vector_doc_fingerprint(scope_id, owner_id, content)
             valid_entries.append((doc_id, version, scope_id, owner_id, content, mem_type, updated_at, fingerprint))
 
-        active_doc_ids = {entry[0] for entry in valid_entries}
+        versions = {entry[0]: entry[1] for entry in valid_entries}
+        active_doc_ids = set(versions)
         if prune_missing:
             existing_fingerprints = await self._vector_store.list_doc_fingerprints(
-                self._SEMANTIC_COLLECTION, prefix="ledger:"
+                self._SEMANTIC_COLLECTION, prefix="ledger:", versions=versions
             )
-            existing_ledger_ids = set(existing_fingerprints.keys())
-            legacy_distilled_ids = set(
-                await self._vector_store.list_doc_ids(self._SEMANTIC_COLLECTION, prefix="distilled:")
-            )
-            stale_ids = sorted((existing_ledger_ids - active_doc_ids) | legacy_distilled_ids)
+            stale_ids = sorted(existing_fingerprints.keys() - active_doc_ids)
         else:
             # Foreground per-user sync: only query fingerprints for this user's active doc IDs
             # instead of scanning the entire vector table.
             existing_fingerprints = (
                 await self._vector_store.list_doc_fingerprints(
-                    self._SEMANTIC_COLLECTION, doc_ids=sorted(active_doc_ids)
+                    self._SEMANTIC_COLLECTION, doc_ids=sorted(active_doc_ids), versions=versions
                 )
                 if active_doc_ids
                 else {}
             )
-            stale_ids = []
+            stale_ids = [f"ledger:{mid}" for mid in (invalid_ids or [])]
 
         # Strictly incremental: only embed docs that are new or whose (scope_id, user_id, content) changed
         entries_to_embed = [
@@ -339,100 +321,10 @@ class DualDomainMemoryService:
             "skipped": 0,
         }
 
-    async def upsert_distilled_memories(
-        self,
-        *,
-        user_id: str,
-        items: list[dict[str, Any]],
-    ) -> int:
-        """Index newly consolidated cross-source personal memories into pgvector."""
-        if not self._vector_store or not self._embedder or not items:
-            return 0
-        await self._ensure_semantic_collection()
-        scope_id = self.personal_scope(user_id)
-        now_iso = datetime.now(timezone.utc).isoformat()
-        clean_items: list[tuple[str, str, str, str]] = []
-        for item in items:
-            content = str(item.get("content") or "").strip()
-            if len(content) < 8:
-                continue
-            digest = hashlib.sha1(f"{user_id}:{content.lower()}".encode("utf-8")).hexdigest()[:16]
-            doc_id = f"distilled:{user_id[:8]}:{digest}"
-            mem_type = str(item.get("memory_type") or "semantic")
-            source_kind = str(item.get("source_kind") or "cross_source")
-            clean_items.append((doc_id, content, mem_type, source_kind))
-        if not clean_items:
-            return 0
-        vectors = await self._embedder.embed_documents([c[1] for c in clean_items])
-        docs = [
-            {
-                "id": doc_id,
-                "scope_id": scope_id,
-                "user_id": user_id,
-                "content": content,
-                "embedding": list(vec),
-                "metadata": {
-                    "memory_type": mem_type,
-                    "source_kind": source_kind,
-                    "updated_at": now_iso,
-                    "source": "cross_source_consolidation",
-                },
-            }
-            for (doc_id, content, mem_type, source_kind), vec in zip(clean_items, vectors)
-            if vec
-        ]
-        if docs:
-            await self._vector_store.add_docs(self._SEMANTIC_COLLECTION, docs)
-        return len(docs)
-
     async def close(self) -> None:
         if self._pg_engine is not None:
             await self._pg_engine.dispose()
             self._pg_engine = None
-
-    async def _ensure_scope(self, scope_id: str) -> None:
-        if not self._ltm or scope_id in self._configured_scopes:
-            return
-        client_cfg, req_cfg = build_model_configs(self._settings, temperature=0.2, max_tokens=1024)
-        embed_pair = build_embedding(self._settings)
-        await self._ltm.set_scope_config(
-            scope_id=scope_id,
-            memory_scope_config=MemoryScopeConfig(
-                model_cfg=req_cfg,
-                model_client_cfg=client_cfg,
-                embedding_cfg=embed_pair[0] if embed_pair else None,
-            ),
-        )
-        self._configured_scopes.add(scope_id)
-
-    async def ingest_personal_turn(
-        self,
-        *,
-        user_id: str,
-        session_id: str,
-        text: str,
-    ) -> dict[str, Any]:
-        """Extract & persist personal memory via openJiuwen LongTermMemory (only when user opted in)."""
-        if not self.ltm_ready or not self._ltm or not self._settings.embedding_configured:
-            return {"ingested": False, "reason": "ltm_or_embedding_unconfigured"}
-        scope_id = self.personal_scope(user_id)
-        await self._ensure_scope(scope_id)
-        agent_mem_cfg = AgentMemoryConfig(
-            enable_long_term_mem=True,
-            enable_user_profile=True,
-            enable_semantic_memory=True,
-            enable_episodic_memory=True,
-            enable_summary_memory=False,
-        )
-        result = await self._ltm.add_messages(
-            [UserMessage(content=text)],
-            agent_config=agent_mem_cfg,
-            user_id=user_id,
-            scope_id=scope_id,
-            session_id=session_id,
-            gen_mem=True,
-        )
-        return {"ingested": True, "scope_id": scope_id, "result": str(result)}
 
     async def recall_for_chat(
         self,
@@ -443,13 +335,14 @@ class DualDomainMemoryService:
         confirmed_memories: list[dict[str, Any]],
         top_k: int = 6,
     ) -> list[RecalledMemory]:
-        """Query-aware dual-domain recall combining Supabase authorized ledger + openJiuwen LTM.
+        """Rank current authorized memories, scoped to the user and optional relationship.
 
         When `relationship_id` is None (pure personal solo assistant), strictly restricts recall
         to the user's personal scope (`personal:{user_id}`) and never reads any shared/space memory.
         """
         recalled: list[RecalledMemory] = []
 
+        candidates: dict[str, tuple[dict[str, Any], RecalledMemory, float]] = {}
         # 1) Score & filter Supabase-authorized memories (guarantees user consent/revocation compliance)
         for idx, row in enumerate(confirmed_memories):
             content = str(row.get("content") or row.get("answer") or "").strip()
@@ -457,8 +350,12 @@ class DualDomainMemoryService:
                 continue
             kind = str(row.get("kind") or row.get("memory_type") or row.get("source") or "inferred")
             field_name = str(row.get("field") or "")
-            is_shared = "shared" in kind or field_name == "shared"
-            if relationship_id is None and is_shared:
+            is_shared = "shared" in kind or field_name == "shared" or row.get("scope_type") == "shared"
+            if row.get("relationship_id") and str(row["relationship_id"]) != relationship_id:
+                continue
+            if is_shared and not relationship_id:
+                continue
+            if not is_shared and row.get("owner_id") and str(row["owner_id"]) != user_id:
                 continue
             # Explicit user onboarding preferences always remain available to LLM prompt
             # with high baseline relevance, tagged distinctly as personal_preference.
@@ -486,113 +383,34 @@ class DualDomainMemoryService:
                 )
             )
 
-        # A vector can rank only the current authorized text for its ledger ID.
-        authorized_ledger_text: dict[str, str] = {
-            str(row.get("id") or "").strip(): str(row.get("content") or row.get("answer") or "").strip()
-            for row in confirmed_memories
-            if str(row.get("id") or "").strip()
-        }
-        authorized_texts: set[str] = {
-            str(row.get("content") or row.get("answer") or "").strip().lower()
-            for row in confirmed_memories
-            if str(row.get("content") or row.get("answer") or "").strip()
-        }
+            if not is_pref and row.get("id"):
+                scope = self.shared_scope(str(relationship_id)) if is_shared else self.personal_scope(user_id)
+                key = "ledger:" + str(row["id"])
+                candidates[key] = ({"doc_id": key, "scope_id": scope, "version": row.get("version")}, recalled[-1], decay)
 
-        # 2) Query pgvector / in-memory semantic vector collection (strict scope_id isolation).
-        # Skip embedding API calls for tiny phatic greetings (< 4 non-whitespace chars) or when
-        # the user has zero authorized memories in the live ledger.
-        meaningful_query = "".join(query.split())
-        if (
-            len(meaningful_query) >= 4
-            and authorized_texts
-            and self._vector_store
-            and self._embedder
-            and self._settings.embedding_configured
-        ):
-            vec_scopes: list[tuple[str, str]] = [(self.personal_scope(user_id), "personal_ltm")]
-            if relationship_id:
-                vec_scopes.append((self.shared_scope(relationship_id), "shared_ltm"))
+        # The ledger is the only source ingested by the worker. The SDK's second
+        # search embeds again before even checking that its own collections exist.
+        if (len("".join(query.split())) >= 4 and candidates and self._vector_store
+                and self._embedder and self._settings.embedding_configured):
             try:
                 qvec = await self._embedder.embed_query(query)
-            except Exception as exc:
-                logger.warning("Query embedding skipped: %s", exc)
-                qvec = None
-            if qvec:
-                for scope_id, domain in vec_scopes:
-                    try:
-                        hits = await self._vector_store.search(
-                            collection_name=self._SEMANTIC_COLLECTION,
-                            query_vector=list(qvec),
-                            vector_field="embedding",
-                            top_k=top_k,
-                            filters={"scope_id": scope_id},
-                        )
-                        for hit in hits or []:
-                            fields = getattr(hit, "fields", None) or {}
-                            doc_id = str(fields.get("id") or "").strip()
-                            content = str(fields.get("content") or fields.get("text") or "").strip()
-                            if not content:
-                                continue
-                            if doc_id.startswith("ledger:"):
-                                if authorized_ledger_text.get(doc_id.removeprefix("ledger:")) != content:
-                                    continue
-                            elif content.lower() not in authorized_texts:
-                                continue
-                            sim = float(getattr(hit, "score", 0.0))
-                            if sim < 0.48:
-                                continue
-                            decay = recency_decay(fields.get("updated_at"))
-                            recalled.append(
-                                RecalledMemory(
-                                    mem_id=doc_id,
-                                    domain=domain,
-                                    content=content,
-                                    score=sim * decay,
-                                    memory_type=str(fields.get("memory_type") or "semantic"),
-                                    source=f"{self._vector_backend}_semantic",
-                                )
-                            )
-                    except Exception as exc:
-                        logger.warning("Semantic vector search skipped for scope=%s: %s", scope_id, exc)
-
-        # 3) Query openJiuwen LongTermMemory semantic vector store (also gated by authorized ledger)
-        if (
-            len(meaningful_query) >= 4
-            and authorized_texts
-            and self.ltm_ready
-            and self._ltm
-            and self._settings.embedding_configured
-        ):
-            scopes: list[tuple[str, str]] = [(self.personal_scope(user_id), "personal_ltm")]
-            if relationship_id:
-                scopes.append((self.shared_scope(relationship_id), "shared_ltm"))
-            for scope_id, domain in scopes:
-                try:
-                    await self._ensure_scope(scope_id)
-                    hits = await self._ltm.search_user_mem(
-                        query=query,
-                        num=top_k,
-                        user_id=user_id,
-                        scope_id=scope_id,
-                        threshold=0.50,
+                if qvec:
+                    hits = await self._vector_store.rank_ledger(
+                        self._SEMANTIC_COLLECTION, list(qvec), [c[0] for c in candidates.values()]
                     )
-                    for hit in hits or []:
-                        mem_info = getattr(hit, "mem_info", None)
-                        content = getattr(mem_info, "content", "") if mem_info else ""
-                        if not content or content.strip().lower() not in authorized_texts:
+                    for key, content, sim in hits:
+                        if key not in candidates or sim < 0.48:
                             continue
-                        recalled.append(
-                            RecalledMemory(
-                                mem_id=str(getattr(mem_info, "mem_id", "")),
-                                domain=domain,
-                                content=content,
-                                score=float(getattr(hit, "score", 0.5)),
-                                memory_type=str(getattr(mem_info, "type", "semantic")),
-                                source=f"openjiuwen_{self._vector_backend}",
-                            )
-                        )
-                except Exception as exc:
-                    logger.warning("openJiuwen LTM search skipped for scope=%s: %s", scope_id, exc)
+                        _, item, decay = candidates[key]
+                        if item.content != content:
+                            continue
+                        # A vector can only improve the score of its current authorized text.
+                        if sim * decay > item.score:
+                            item.score = sim * decay
+                            item.source = f"{self._vector_backend}_semantic"
+
+            except Exception as exc:
+                logger.warning("Ledger ranking unavailable (%s)", type(exc).__name__)
 
         # Deduplicate by normalized text while keeping highest score
         deduped: dict[str, RecalledMemory] = {}
@@ -610,27 +428,3 @@ class DualDomainMemoryService:
             reverse=True,
         )
         return prefs + others[:top_k]
-
-    async def check_semantic_conflicts(
-        self,
-        new_memories: dict[str, str],
-        existing_memories: dict[str, str],
-    ) -> list[dict[str, Any]]:
-        """Run openJiuwen `MemUpdateChecker` to detect semantic REDUNDANT / CONFLICTING updates."""
-        if not self._settings.llm_configured or not new_memories or not existing_memories:
-            return []
-        llm = build_llm(self._settings, temperature=0.1, max_tokens=1024)
-        actions = await self._checker.check(
-            new_memories=new_memories,
-            old_memories=existing_memories,
-            base_chat_model=llm,
-            retries=2,
-        )
-        return [
-            {
-                "action": getattr(a, "action", str(a)),
-                "memory_id": getattr(a, "id", None),
-                "content": getattr(a, "memory", None) or getattr(a, "content", None),
-            }
-            for a in (actions or [])
-        ]

@@ -143,7 +143,13 @@ async function fixture(page: Page, portrait: typeof personal = personal) {
       ];
       data = null;
     }
-    if (path === "get_personal_memory") data = portrait;
+    if (path === "personal_memory_state")
+      data = { ...portrait, portrait_count: portrait.memories.length };
+    if (path === "personal_portraits") {
+      const { p_archived, p_detail } = req.postDataJSON();
+      const all = p_archived ? archived : portrait.memories;
+      data = { paused: false, memories: all.filter((m) => !p_detail || m.id === p_detail) };
+    }
     if (path === "get_memory_sources") {
       const { p_id } = req.postDataJSON();
       const entry = [...portrait.memories, ...archived, ...state.items].find(
@@ -156,7 +162,6 @@ async function fixture(page: Page, portrait: typeof personal = personal) {
         created_at: stamp,
       }));
     }
-    if (path === "get_archived_personal_memories") data = archived;
     if (path === "manage_memory") {
       const { p_id, p_action } = req.postDataJSON();
       const item = portrait.memories.find((m) => m.id === p_id)!;
@@ -212,6 +217,11 @@ async function fixture(page: Page, portrait: typeof personal = personal) {
           updated_at: null,
         },
       ];
+    if (path === "space_cards")
+      data = {
+        [space]: { members: 2, received: 1, open: 1, peerAvatar: 1, alerts: 0, emotionCount: notes.length },
+        [solo]: { members: 1, received: 0, open: 0, peerAvatar: null, alerts: 0 },
+      };
     if (path === "relationships")
       data = [
         { id: space, name: "一起慢慢走的日子", type: "partner" },
@@ -225,13 +235,17 @@ async function fixture(page: Page, portrait: typeof personal = personal) {
         { id: peer, display_name: "同伴", avatar: 0 },
       ];
     if (path === "private_notes") {
-      if (req.method() === "POST")
-        notes.push({
+      if (req.method() === "POST") {
+        const note = {
           ...req.postDataJSON(),
           id: source,
           relationship_id: space,
+          revision: 1,
           created_at: stamp,
-        });
+        };
+        notes.push(note);
+        return route.fulfill({ status: 201, headers, json: note });
+      }
       if (req.method() === "DELETE") notes = [];
       if (req.method() === "HEAD")
         return route.fulfill({

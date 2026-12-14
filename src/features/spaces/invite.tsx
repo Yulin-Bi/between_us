@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Button } from "../../components/ui/button";
 import { invoke } from "../../lib/api";
 import { useQueryClient } from "@tanstack/react-query";
@@ -8,6 +8,8 @@ import { useInvitations } from "./invite-service";
 import { Capacitor } from "@capacitor/core";
 import { invitationLink } from "../../lib/native-links";
 import { Loading } from "../../components/ui/loading";
+import { useSpaces } from "./service";
+import { inviteCheckCode } from "../../lib/invitation-check";
 
 const SHORT_CODE_RE = /^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4}$/;
 
@@ -33,6 +35,23 @@ const inviteStatusPill = {
   expired: "muted",
 } as const;
 
+function useInviteCheck(token: string) {
+  const [check, setCheck] = useState<{ token: string; code: string }>();
+  useEffect(() => {
+    if (!token) return;
+    let current = true;
+    void inviteCheckCode(token)
+      .then((code) => {
+        if (current) setCheck({ token, code });
+      })
+      .catch(() => {
+        if (current) setCheck({ token, code: "" });
+      });
+    return () => { current = false; };
+  }, [token]);
+  return check?.token === token ? check.code : undefined;
+}
+
 export function Invite({
   id,
   hideHeading = false,
@@ -40,6 +59,19 @@ export function Invite({
   id: string;
   hideHeading?: boolean;
 }) {
+  const space = useSpaces().spaces.find((row) => row.id === id);
+  if (space?.pairing_locked) {
+    return (
+      <section className="invite-panel form">
+        <p>这个空间已结束配对，不能再邀请新成员。请创建新的关系空间后再邀请对方。</p>
+        <Link to="/spaces">返回关系空间，创建新空间</Link>
+      </section>
+    );
+  }
+  return <InviteForm key={id} id={id} hideHeading={hideHeading} />;
+}
+
+function InviteForm({ id, hideHeading }: { id: string; hideHeading: boolean }) {
   const [generated, setGenerated] = useState<{
     url: string;
     shortCode?: string;
@@ -67,13 +99,15 @@ export function Invite({
     "";
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const checkCode = useInviteCheck(link.split("#")[1] ?? "");
 
   const shareInvite = async () => {
-    const shareText = activeShortCode
+    const text = activeShortCode
       ? link
         ? `来「知间」加入我们的专属关系空间吧！\n邀请码：${activeShortCode}\n或直接打开：${link}`
         : `来「知间」加入我们的专属关系空间吧！\n在 App「关系空间 → 凭邀请码加入」输入：${activeShortCode}`
       : `来「知间」加入我们的专属关系空间吧：${link}`;
+    const shareText = checkCode ? text + "\n链接核对码：" + checkCode : text;
     if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
       try {
         await navigator.share({
@@ -172,6 +206,7 @@ export function Invite({
             或复制邀请链接发送给对方
             <input readOnly value={link} />
           </label>
+          {checkCode && <small>链接核对码 {checkCode} · 请与对方核对</small>}
           <Button
             variant="outline"
             onClick={async () => {
@@ -269,18 +304,31 @@ export function Invite({
 }
 
 export function Join() {
-  const [token] = useState(() => location.hash.slice(1));
+  const { hash } = useLocation();
+  return <JoinForm key={hash} hash={hash} />;
+}
+
+function JoinForm({ hash }: { hash: string }) {
+  const token = hash.slice(1);
   const hasHexToken = /^[a-f0-9]{64}$/.test(token);
+  const checkCode = useInviteCheck(hasHexToken ? token : "");
   const [codeInput, setCodeInput] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
   const client = useQueryClient();
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+  // The browser updates its hash before React commits the new route.
+  const current = () => active.current && window.location.hash === hash;
 
-  const canSubmit = hasHexToken || isValidShortCode(codeInput);
+  const canSubmit = hasHexToken ? !!checkCode : isValidShortCode(codeInput);
 
   const handleJoin = async () => {
-    if (!canSubmit || busy) return;
+    if (!canSubmit || busy || !current()) return;
     setBusy(true);
     setMessage("");
     try {
@@ -290,13 +338,13 @@ export function Join() {
           ? { action: "accept", token }
           : { action: "accept", code: formatShortCodeInput(codeInput) },
       );
-      history.replaceState(null, "", "/join");
+      if (!current()) return;
       await client.invalidateQueries({ queryKey: ["spaces"] });
-      navigate("/spaces/" + result.id);
+      if (current()) navigate("/spaces/" + result.id, { replace: true });
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : "加入失败");
+      if (current()) setMessage(e instanceof Error ? e.message : "加入失败");
     } finally {
-      setBusy(false);
+      if (current()) setBusy(false);
     }
   };
 
@@ -317,7 +365,13 @@ export function Join() {
         <span>加入后可以交换心意、商量安排；你的私人记录仍只有自己可见。</span>
       </div>
 
-      {!hasHexToken && (
+      {hasHexToken ? (
+        <p role="status">
+          {checkCode === undefined ? "正在核对邀请链接…" : checkCode
+            ? <>链接核对码 <strong>{checkCode}</strong>，请与邀请人确认一致后再加入。</>
+            : "无法生成链接核对码，请向邀请人索取 8 位空间邀请码。"}
+        </p>
+      ) : (
         <label className="d1-join-code-field">
           输入 8 位空间邀请码
           <input
@@ -327,6 +381,7 @@ export function Join() {
             autoCorrect="off"
             spellCheck={false}
             maxLength={9}
+            disabled={busy}
             placeholder="如 AB2C-9XYZ"
             value={codeInput}
             onChange={(e) => setCodeInput(formatShortCodeInput(e.target.value))}

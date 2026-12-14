@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
+import json
 import logging
+import math
 import secrets
 import time
 from dataclasses import dataclass
@@ -37,12 +40,26 @@ _HTTP_ATTEMPTS = 3
 _READ_ONLY_RPCS = {
     "get_ace_playbook",
     "get_my_ace_playbook",
-    "list_confirmed_memories_for_vectors",
+    "vector_ledger_page",
+    "worker_due",
     "list_cross_source_candidates",
     "list_mango_care_candidates",
     "verify_relationship_membership",
 }
 _JWT_CACHE_TTL_SEC = 60.0
+_JWT_CACHE_MAX_ENTRIES = 128
+
+
+def _verified_token_expiry(token: str) -> float | None:
+    """Use exp only to shorten the cache lifetime after GoTrue accepts the JWT."""
+    try:
+        _, payload, _ = token.split(".")
+        value = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))["exp"]
+        if type(value) in (float, int) and math.isfinite(value):
+            return float(value)
+    except (KeyError, ValueError, TypeError, OverflowError, RecursionError):
+        pass
+    return None
 
 
 class SupabaseRpcError(RuntimeError):
@@ -68,7 +85,7 @@ class SupabaseBridge:
         self._base = settings.supabase_url.rstrip("/")
         self._http = http or self._build_client()
         self._owns_http = http is None
-        self._jwt_cache: dict[str, tuple[float, AuthUser]] = {}
+        self._jwt_cache: dict[str, tuple[float, float, str]] = {}
 
     @staticmethod
     def _build_client() -> httpx.AsyncClient:
@@ -140,14 +157,15 @@ class SupabaseBridge:
         )
         return response.is_success
 
-    async def verify_jwt(self, access_token: str) -> AuthUser:
-        """Verify user's Supabase JWT via GoTrue /auth/v1/user (with 60s short-lived cache)."""
+    async def verify_jwt(self, access_token: str, *, fresh: bool = False) -> AuthUser:
+        """Verify with GoTrue. Admin-backed actions bypass the identity cache."""
         self._require_config()
         now = time.monotonic()
         cache_key = hashlib.sha256(access_token.encode("utf-8")).hexdigest()
         cached = self._jwt_cache.get(cache_key)
-        if cached and cached[0] > now:
-            return cached[1]
+        if cached and not fresh and cached[0] > now and cached[1] > time.time():
+            return AuthUser(user_id=cached[2], access_token=access_token)
+        self._jwt_cache.pop(cache_key, None)
 
         resp = await self._request(
             "GET",
@@ -167,9 +185,14 @@ class SupabaseBridge:
         if not isinstance(user_id, str) or not user_id:
             raise HTTPException(status_code=401, detail={"code": "UNAUTHORIZED", "message": "无法识别用户身份。"})
         user = AuthUser(user_id=user_id, access_token=access_token, email=data.get("email"))
-        if len(self._jwt_cache) > 128:
-            self._jwt_cache = {k: v for k, v in self._jwt_cache.items() if v[0] > now}
-        self._jwt_cache[cache_key] = (now + _JWT_CACHE_TTL_SEC, user)
+        expiry = _verified_token_expiry(access_token)
+        if expiry is not None:
+            remaining = expiry - time.time()
+            if remaining <= 0:
+                raise HTTPException(status_code=401, detail={"code": "UNAUTHORIZED", "message": "登录已过期，请重新登录。"})
+            if len(self._jwt_cache) >= _JWT_CACHE_MAX_ENTRIES:
+                self._jwt_cache.pop(next(iter(self._jwt_cache)))
+            self._jwt_cache[cache_key] = (now + min(remaining, _JWT_CACHE_TTL_SEC), expiry, user_id)
         return user
 
     async def rpc_as_user(
