@@ -2,12 +2,12 @@
 
 面向个人记录与双人关系空间的应用，包含个人备忘、情绪海、心意卡、共同约定、一起决定（协商）、私人助手、长期记忆与关系建议。
 
-- **线上正式地址**：`https://zhijianapp.online`（Cloudflare CDN 加速）
+- **线上正式地址**：[zhijianapp.online](https://zhijianapp.online)。Cloudflare 仅提供 DNS 解析，浏览器直连香港 Caddy，`www` 跳转到主域名。
 - **后端架构**：香港轻量服务器完全自建部署 — Python 3.12 + `openjiuwen==0.1.22` 智能体后端（`api.zhijianapp.online`）+ 精简 5 容器自建 Supabase / PostgreSQL 15 + `pgvector`（`db.zhijianapp.online`）+ Caddy 自动 HTTPS。
 - **客户端**：React 19 + TypeScript + Vite 7（代码拆包与路由懒加载）+ Capacitor 8 Android APK。
 - **独立演示**：`demo1/` 是完全隔离的本地交互原型，不连接正式后端。
 
-完整架构见 [项目架构](docs/architecture/README.md)，服务器/域名/CDN/发版配置见 [生产部署与运维手册](docs/operations/DEPLOYMENT_AND_OPS.md)，文档总览见 [文档导航](docs/README.md)。
+查看[系统架构与数据流](docs/architecture/README.md)、[部署与运维手册](docs/operations/DEPLOYMENT_AND_OPS.md)或[文档导航](docs/README.md)。
 
 ## 快速开始
 
@@ -18,7 +18,7 @@ npm ci
 npm run dev:demo     # 本地演示，不连接正式后端
 ```
 
-开发正式应用时，将 [.env.example](.env.example) 复制为 `.env.local`，填写 `VITE_SUPABASE_URL`、`VITE_SUPABASE_PUBLISHABLE_KEY` 和 `VITE_AGENT_SERVER_URL`，然后运行：
+开发正式应用时，将 [.env.example](.env.example) 复制为 `.env.local`，填写 `VITE_SUPABASE_URL`、`VITE_SUPABASE_PUBLISHABLE_KEY`、`VITE_AGENT_SERVER_URL` 和 `VITE_PUBLIC_WEB_URL`。正式构建会校验这四项。
 
 ```sh
 npm run dev          # 正式应用，读取根目录环境文件
@@ -36,7 +36,7 @@ npm run dev          # 正式应用，读取根目录环境文件
 | [src/styles](src/styles/README.md) | 正式样式入口与按职责划分的模块 |
 | [agent-server](agent-server/README.md) | Python / openJiuwen 智能体引擎、业务 API 与后台自治调度器 |
 | [infra/supabase-selfhost](infra/supabase-selfhost/README.md) | 2C4G 精简自建 Supabase Docker 编排、备份脚本与 6 位 OTP 邮件模板 |
-| [supabase/migrations](supabase/migrations) | 数据库结构、RLS、受检 RPC 迁移链（72 条） |
+| [supabase/migrations](supabase/migrations) | 数据库结构、RLS 和 RPC 迁移，按文件名顺序应用。见[现行数据结构](docs/architecture/README.md#数据库结构与迁移)与[数据库测试](supabase/tests/README.md) |
 | [demo1](demo1/README.md) | 独立交互原型入口、业务数据、页面和样式 |
 | [openjiuwen-assets](openjiuwen-assets/README.md) | openJiuwen 社区资产包（Expert / Plugin / Skill）与上游 PR 说明 |
 | [docs](docs/README.md) | 现行架构、部署运维与 Android 打包文档 |
@@ -51,7 +51,8 @@ npm run build:demo  # 原型前端构建：demo1/dist/
 npm run check       # typecheck + lint + check:docs + vitest + 生产构建
 npm run check:docs  # Markdown 本地文件链接检查
 npm run test:e2e    # 独立 Demo 浏览器交互测试
-npm run test:styles # 正式页面截图与样式回归
+npm run test:styles # 正式前端使用模拟响应的截图与样式回归
+npm run test:p4:postgres # 仅在隔离 PostgreSQL 容器运行完整迁移与并发回归
 ```
 
 后端 `agent-server` 测试（Windows 下 venv 位于 `%LOCALAPPDATA%\zhijian-agent-venv`）：
@@ -60,5 +61,4 @@ npm run test:styles # 正式页面截图与样式回归
 & "$env:LOCALAPPDATA\zhijian-agent-venv\Scripts\pytest.exe" agent-server/tests -v
 ```
 
-Android 打包使用 `npm run android:apk` 或 `npm run android:apk:release`，详细步骤见 [Android 指南](docs/operations/ANDROID_APK.md)。
-线上前端/后端发版、域名 CDN 与数据库备份见 [部署与运维手册](docs/operations/DEPLOYMENT_AND_OPS.md)。
+Android 打包使用 `npm run android:apk` 或 `npm run android:apk:release`。网页更新后，已安装的 APK 仍使用打包时的静态文件，分发前按 [Android 指南](docs/operations/ANDROID_APK.md)重建并验收。

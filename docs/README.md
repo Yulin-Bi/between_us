@@ -1,6 +1,6 @@
 # 知间 · 文档导航
 
-更新：2026-12-11。本目录仅保留与当前线上运行架构（独立香港服务器 `zhijianapp.online` + 自建精简 Supabase + openJiuwen `agent-server` + Cloudflare CDN）严格一致的现行文档。
+2026-12-14 核对。正式站由香港 Caddy 提供 HTTPS 和静态文件，Cloudflare 仅提供 DNS。自建 Supabase 负责认证、数据与实时推送，`agent-server` 负责业务接口和后台任务。
 
 ## 文档索引
 
@@ -8,14 +8,21 @@
 | --- | --- | --- |
 | 项目入口与常用命令 | [项目 README](../README.md) | 本地开发、构建、测试与目录总览 |
 | 系统架构与数据流 | [项目架构](architecture/README.md) | 前端、openJiuwen 智能体引擎、自建 Supabase、隐私边界与后台调度粒度 |
-| 生产部署与运维手册 | [部署、域名与运维配置](operations/DEPLOYMENT_AND_OPS.md) | 香港服务器、SSH、域名/Cloudflare CDN、Caddy、SMTP 邮件模板、网络调优、备份与发版流程 |
+| 生产部署与运维手册 | [部署、域名与运维配置](operations/DEPLOYMENT_AND_OPS.md) | 域名直连、Caddy、邮件、备份恢复、发版顺序与验收 |
 | Android APK 打包 | [Android APK 指南](operations/ANDROID_APK.md) | Capacitor 8 打包、深链配置、Windows 构建注意事项与安装方法 |
 | 智能体后端说明 | [agent-server README](../agent-server/README.md) | Python / openJiuwen 后端模块、本地启动与 Docker 部署 |
-| 自建 Supabase 编排 | [supabase-selfhost README](../infra/supabase-selfhost/README.md) | 2C4G 精简 5 容器 Supabase 编排与备份脚本 |
+| 自建 Supabase 编排 | [supabase-selfhost README](../infra/supabase-selfhost/README.md) | 五个容器的分工、备份策略与恢复演练 |
+| 数据库变更与验证 | [现行结构](architecture/README.md#数据库结构与迁移) · [迁移目录](../supabase/migrations) · [测试说明](../supabase/tests/README.md) | 核对迁移编号、数据归属、权限和并发测试 |
 | 前端样式与 Demo 规范 | [样式 README](../src/styles/README.md) · [Demo README](../demo1/README.md) | 样式分层约定、独立原型边界 |
-| 离线评测基线 | [docs/evaluations](evaluations) | `npm run eval:p2` / `npm run eval:p4` 合成输入评测产物 |
+| 历史资料 | [离线评测基线](evaluations) · [101 版发布清单](operations/RELEASE_101.json) | 评测文件保留原始结果。清单只对应 101 版，不能用作新版镜像或 APK 的校验依据 |
 
 ## 维护约定
 
-- **严禁写入明文密钥**：密码、API Key、SMTP 授权码、JWT Secret 仅保存在服务器 `.env` 或本机 `.env.local` 中，文档只记录变量名与存放路径。
-- **链接检查**：修改或移动文档后执行 `npm run check:docs` 确保仓库内无断链。
+- 变更域名、部署过程、迁移或测试入口时，同步核对对应手册。发布清单按版本保留，阶段审查原稿在项目外归档。未完成的验证项写进相应验收步骤。
+- 文档只记录敏感变量名与配置路径。密钥、口令和授权码保存在对应环境。
+- 执行 `npm run check:docs` 检查默认范围。该命令不会验证示例命令、外部链接或线上状态。若需复查全部 Markdown，在仓库根目录执行下列 PowerShell 命令。
+
+```powershell
+$files = @(git -c core.quotepath=false ls-files -co --exclude-standard -- '*.md' | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
+node scripts/check-docs.mjs @files
+```

@@ -1,6 +1,6 @@
 # 知间 · 生产部署、域名与运维配置
 
-更新：2026-12-13。记录当前香港轻量服务器（`zhijianapp.online`）的全部基础设施配置、网络调优、CDN 接入与日常发版命令。
+2026-12-14 核对香港正式环境。Web 当前指向 `.releases/perf124-swxi7dzt`，数据库迁移至 124。域名已切换为仅 DNS。下次发版先核实实际版本，不能按历史清单直接回退。
 
 > 安全约定：本文档不存放任何明文密码、API Key、SMTP 授权码或数据库口令；所有敏感配置仅位于服务器 `.env` 与本机 `.env.local`。
 
@@ -11,8 +11,8 @@
 | 项目 | 配置 |
 | --- | --- |
 | 云厂商 / 地域 | UCloud 香港轻量应用云主机（2 核 4 GB 内存 / 80 GB 磁盘 / 30 Mbps 峰值 / 800 GB 月流量） |
-| 公网 IP | `165.154.159.245` |
-| 系统 / 交换分区 | Ubuntu 24.04 LTS + `2 GB` swap（内存常态占用 ~710 MiB / 3.82 GiB，空闲 ~2.6 GiB） |
+| 连接入口 | 使用 SSH 别名 `zhijian-hk`。需要核对源站地址时，以云主机控制台和当前 DNS 记录为准。 |
+| 系统 / 交换分区 | Ubuntu 24.04 LTS，2 GB swap。实时用量见文末检查命令。 |
 | SSH 别名 | 本机 `~/.ssh/config` 已配置 `Host zhijian-hk`（用户 `ubuntu`，密钥 `~/.ssh/id_rsa`），VS Code Remote-SSH 可直接连接 `zhijian-hk` |
 
 ### 服务器目录布局
@@ -21,10 +21,14 @@
 /home/ubuntu/zhijian/
 ├── web/                  # Caddy 固定挂载点，包含 .current、.releases/、.immutable/
 ├── agent-server/         # openJiuwen 后端源码、Dockerfile、docker-compose.prod.yml、Caddyfile、.env
-└── supabase-selfhost/    # 精简 5 容器自建 Supabase、.env、volumes/、scripts/backup-db.sh、backups/
+├── supabase-selfhost/    # 自建 Supabase 编排、.env、volumes/、备份与演练脚本
+├── backups/              # 本机备份及 restore-drill.latest，Agent 只读挂载到 /backups
+└── publish-web.py        # Web 发布及回退脚本
 ```
 
-### 运行中的 7 个 Docker 容器（共享网络 `zhijian-net`）
+### 运行中的 7 个 Docker 容器
+
+Caddy、Agent 使用 `agent-server_default`，五个 Supabase 服务使用 `supabase-selfhost_default`。跨项目网络 `zhijian-net` 连接 Caddy、Agent、数据库、Auth 和 Kong。PostgREST 与 Realtime 只接入 Supabase 默认网络。
 
 | 容器名 | 作用 |
 | --- | --- |
@@ -38,62 +42,61 @@
 
 ---
 
-## 2. 域名、Cloudflare CDN 与 Caddy 配置
+## 2. 域名与 Caddy
 
-### DNS 与 CDN 分流（Cloudflare Free）
+### 域名和接入路径
 
-域名 `zhijianapp.online` 的权威 NS 已托管至 Cloudflare（`crystal.ns.cloudflare.com` / `sid.ns.cloudflare.com`），源站全部指向 `165.154.159.245`：
+域名在腾讯云注册，权威 DNS 为 `crystal.ns.cloudflare.com` 和 `sid.ns.cloudflare.com`。Cloudflare 仅负责域名解析，HTTP 与 HTTPS 流量直接到达香港 Caddy。保持腾讯云的 DNS 服务器设置不变，无需在 DNSPod 重复建立记录。
 
-| 主机记录 | 目标域名 | 代理模式 | 用途 |
+| 记录 | 域名 | Cloudflare 状态 | Caddy 处理方式 |
 | --- | --- | --- | --- |
-| `@` | `zhijianapp.online` | **已代理（橙色云朵）** | 正式前端，静态资源经 Cloudflare 边缘节点缓存加速 |
-| `www` | `www.zhijianapp.online` | **已代理（橙色云朵）** | 301 永久跳转到 `https://zhijianapp.online` |
-| `api` | `api.zhijianapp.online` | **仅 DNS（灰色云朵）** | `agent-server` 接口与 SSE 流式响应直连 |
-| `db` | `db.zhijianapp.online` | **仅 DNS（灰色云朵）** | 自建 Supabase Auth / REST / Realtime WebSocket 直连 |
+| `@` | `zhijianapp.online` | 仅 DNS | 自动 HTTPS，提供 Web 静态文件与 SPA 入口 |
+| `www` | `www.zhijianapp.online` | 仅 DNS | 301 跳转至主域名，保留路径和查询参数 |
+| `api` | `api.zhijianapp.online` | 仅 DNS | 反向代理到 Agent，支持 SSE |
+| `db` | `db.zhijianapp.online` | 仅 DNS | 反向代理到 Kong，支持 Auth、REST 与 Realtime |
 
-### Cloudflare 关键开关
+### 变更和回退
 
-- **SSL/TLS 加密模式**：必须设为 **`Full (strict)`（完全严格）**（源站 Caddy 持有有效 Let's Encrypt 证书；切勿设为 `Flexible`，否则会 301 死循环）。
-- **Always Use HTTPS**：开启（HTTP 请求在边缘直接 301 跳转 HTTPS）。
-- **Automatic HTTPS Rewrites**：开启（消除混合内容风险）。
-- **服务器防火墙**：UCloud 放行 `80/443` 全网访问，服务器 `ufw` 为关闭态；因 `api`/`db` 为灰云直连，**不要**把 443 端口限制为仅允许 Cloudflare IP。
+- 直连时由 Caddy 提供证书、HTTPS 跳转和静态文件响应。确保源站 80/443 可达。Cloudflare 的边缘缓存、跳转规则和代理层防护不参与这四个域名的流量。
+- 2026-12-14 关停主站和 `www` 的代理后，解析过渡期出现新旧地址混用。稳定后，同一大陆 Wi-Fi 跳过本机代理，按正常域名冷启动 10 次，登录框均在 15 秒内出现，中位 1.95 秒。切换前同一检查完成 6/10。该样本不代表其他运营商和移动网络。
+- 如果要恢复 CDN，先核对源站证书、代理加密模式及缓存规则。仅将主站和 `www` 切到已代理，使用 `Full (strict)`，继续保持 `api` 和 `db` 直连。待解析稳定后复测登录框、主图、旧标签页懒加载与跳转。
 
 ### Caddy 缓存与路由策略（[agent-server/Caddyfile](../../agent-server/Caddyfile)）
 
 - `/assets/*`：Vite 哈希资源从跨版本目录读取，成功响应带 `public, max-age=31536000, immutable`。缺失的哈希文件返回 `404` 和 `no-store`。非哈希资源与图标从当前版本读取，缓存 600 秒。
-- 其余 SPA 路由（`/`、`/settings/*`、`/spaces/*` 等）：重写至 `/index.html` 且返回 `Cache-Control: no-cache`（Cloudflare `DYNAMIC`），发新版不会卡旧入口。
-- `api.zhijianapp.online` 与 `db.zhijianapp.online`：开启 `flush_interval -1` 保证 SSE 与 WebSocket 零缓冲透传。
+- 其他 SPA 路由由 Caddy 在文件不存在时回退到 `/index.html`，入口使用 `Cache-Control: no-cache`，新请求需要重新验证。
+- `api` 和 `db` 反向代理设 `flush_interval -1`，验收时分别检查 SSE 流式响应和 Realtime 订阅。
 
 ---
 
 ## 3. 邮件 SMTP 与 6 位 OTP 验证码模板
 
-- **发信服务**：腾讯企业邮 `smtp.exmail.qq.com:465`（SSL），发件人 `知间 APP <biyulin@njust.edu.cn>`，授权码保存在服务器 `~/zhijian/supabase-selfhost/.env` 的 `SMTP_PASS`。
+- **发信服务**使用腾讯企业邮 SMTP 和 SSL 465。发送地址、名称和凭据由 `~/zhijian/supabase-selfhost/.env` 的 `SMTP_ADMIN_EMAIL`、`SMTP_SENDER_NAME`、`SMTP_USER`、`SMTP_PASS` 提供。
 - **模板文件**：位于 [infra/supabase-selfhost/volumes/auth-templates](../../infra/supabase-selfhost/volumes/auth-templates)（`confirmation.html` 与 `recovery.html`），采用 Mango 6 位中文验证码样式，通过 `zhijian-caddy` 内网 `:8090` 端口提供给 `zhijian-sb-auth` 读取。
-- **前端校验**：注册与重置密码均为 6 位 OTP；已注册邮箱重复发起注册时前端主动提示「该邮箱已注册，可直接登录或重置密码」。
+- 注册与密码重置都使用 6 位 OTP。模板可读取只证明内网服务可用，实际送达、有效期和回调分别验证。
 
 ---
 
 ## 4. 服务器网络调优（持久化）
 
-香港国际线路（Global BGP）晚高峰存在跨网高 RTT，且宿主机 `eth0` 的 MTU 为 `1452` 而 Docker 网桥 MTU 为 `1500`。服务器已安装开机自启调优服务：
+香港服务器的 `eth0` MTU 为 1452。以下设置用于降低大包传输和拥塞引起的影响，跨网表现仍需从客户端测量。
 
 - `/etc/sysctl.d/99-zhijian-net.conf`：`net.core.default_qdisc = fq`、`net.ipv4.tcp_congestion_control = bbr`、`net.ipv4.tcp_mtu_probing = 1`。
-- `/etc/systemd/system/zhijian-net-tune.service`：开机自动执行 `tc qdisc replace dev eth0 root fq` 并添加 `iptables -t mangle` 的 `TCPMSS --clamp-mss-to-pmtu` 规则，彻底消除 Docker 1500/1452 分片黑洞。
+- `/etc/systemd/system/zhijian-net-tune.service` 在启动时配置 `fq` 队列和 TCP MSS 调整。排障时分别检查服务状态和实际接口参数。
 
 ---
 
 ## 5. 数据库自动备份
 
 - 备份脚本：[infra/supabase-selfhost/scripts/backup-db.sh](../../infra/supabase-selfhost/scripts/backup-db.sh)
-- 定时任务：服务器 `crontab` 每日 **北京时间 19:30** 自动执行逻辑备份（PostgreSQL custom archive，先经 `pg_restore --file=/dev/null` 校验通过后再落盘），本地默认保留 **最新 7 份已校验归档**。`BACKUP_KEEP` 可调整保留数，最低 2。手动备份也计入份数。上传或校验失败时保留既有文件，旧格式备份另行归档。
+- 服务器按香港时间每日 19:30 执行脚本。默认写入 `~/zhijian/backups/`，Agent 通过只读挂载 `/backups` 读取状态。脚本先用 `pg_restore --file=/dev/null` 校验 custom archive，默认保留最新 7 份已校验归档。`BACKUP_KEEP` 可设为 2 至 9999，手动备份也计入份数。额外回退点应单独保留。
 - 手动立即备份：
 
 ```bash
 ssh zhijian-hk "bash ~/zhijian/supabase-selfhost/scripts/backup-db.sh"
 ```
 
-备份使用 PostgreSQL custom archive，包含认证、业务和向量数据、ACL、RLS 与 publication。角色的全局配置由同版本 Supabase 镜像及服务器环境另行初始化。生产备份需配置独立存储挂载点 `BACKUP_OFFSITE_DIR` 和 `age` 公钥 `BACKUP_AGE_RECIPIENT`。脚本只发送加密副本，解密私钥留在恢复端。异地存储单独设置保留期。
+备份包含认证、业务和向量数据、ACL、RLS 与 publication。全局角色配置由同版本 Supabase 镜像与环境另行初始化。脚本支持用 `BACKUP_OFFSITE_DIR` 和 `BACKUP_AGE_RECIPIENT` 写出加密副本，两项须同时配置，私钥留在恢复端。只有在独立存储上核实副本并完成异机解密恢复，才可确认异机恢复能力。当前仅有同机隔离恢复的验收依据。
 
 在独立运维机先解密归档，再用 [隔离恢复脚本](../../infra/supabase-selfhost/scripts/restore-drill.sh) 演练。脚本启动无网络的临时容器，检查 Auth、RLS、授权、Realtime publication 和向量索引，结束后移除临时容器。Supabase 自带的 `issue_*` 事件触发器和一项 GraphQL 包装函数授权由服务栈初始化管理。保存归档时间、恢复耗时和验证结果。恢复窗口还需在隔离服务栈验证登录、Realtime 订阅与向量查询。
 
@@ -101,17 +104,25 @@ ssh zhijian-hk "bash ~/zhijian/supabase-selfhost/scripts/backup-db.sh"
 bash infra/supabase-selfhost/scripts/restore-drill.sh /secure/zhijian-pg-example.dump
 ```
 
-为演练设置 `RESTORE_REPORT_DIR` 时，脚本校验成功后会在该目录生成 `restore-drill.latest`。将这份记录放进 Agent 的 `/backups` 挂载目录，看板会分别显示最近本地归档和通过演练的归档。记录只包含时间和归档文件名。恢复脚本按 101 及以后版本核对列权限和后台读权限，空白镜像中为 Realtime 补齐不可登录的对象所有者，使用合成身份验证行级隔离和向量运算。备份脚本失败或演练回执超过 30 天会写本机系统日志 `zhijian-backup`，管理台将超过 30 小时的本机归档标为过期。
+设置 `RESTORE_REPORT_DIR` 后，脚本成功时生成 `restore-drill.latest`。把回执放入宿主机 `~/zhijian/backups/`，管理台分别显示最近本机归档与演练成功的归档。旧版 `personal_items.next_occurrence_id` 和新版 `next_occurrence_generated` 两列须恰有一列存在。脚本还用合成身份检查列权限、行级隔离和向量运算。备份失败或演练回执超过 30 天时脚本写入系统日志 `zhijian-backup`。看板将超过 30 小时的本机归档标为过期。
 
 ---
 
 ## 6. 日常发版与运维命令
 
+### 发布顺序与兼容性
+
+1. 记录当前 Web 链接目标、运行中的 Agent 镜像 ID、数据库已应用迁移和拟发布的提交。核对[迁移目录](../../supabase/migrations)与[现行结构](../architecture/README.md#数据库结构与迁移)。[101 版清单](RELEASE_101.json)仅作历史追溯。
+2. 涉及数据库时，先生成并校验备份，在恢复副本中按文件名顺序演练待执行迁移。核对数据保留条件、权限、受影响 RPC 和[并发测试](../../supabase/tests/README.md)。迁移若因旧数据不满足条件而停止，先核对数据归属与迁移方案，不能跳过检查。
+3. 在隔离环境验证目标镜像、网页构建和数据库组合。变更 RPC 签名、删除表或停用旧操作时，核对旧网页标签页、已分发 APK 和后台任务是否仍会调用旧接口。存在不兼容时先安排停写或维护窗口。
+4. 在兼容窗口只应用尚未执行的迁移。事务成功提交后执行 `NOTIFY pgrst, 'reload schema';`，核对目标 RPC，再切换已验证的 Agent 镜像和 Web 版本。单独发布某一组件时只执行相应步骤。
+5. 核对就绪检查、登录页、关键双账号流程与测试数据清理结果。记录实际版本、备份和验收边界。应用回退不会撤销数据库迁移，存在新写入时先在隔离副本核对恢复影响。
+
 ### 6.1 前端版本切换与回滚
 
 `~/zhijian/web` 是 Caddy 的固定挂载点。发布脚本先校验上传的版本和 Vite manifest，再原子替换 `.current` 链接。所有版本的 Vite 哈希资源保存在 `.immutable/assets/`，旧标签页和回滚都能继续加载。脚本保留历史版本和哈希文件，发版时可用 `du -sh ~/zhijian/web/{.releases,.immutable}` 查看占用。
 
-**首次迁移现有站点**。从项目根目录执行以下命令。`legacy` 是现有站点的回滚版本号。**务必先执行 `bootstrap legacy` 生成 `.current` 软链和 `.immutable/assets/`，确认成功后再上传和热重载 Caddyfile**（若跳过初始化直接重载 Caddy，会因 `/srv/web/.current` 尚未创建导致全站 404）。
+**首次初始化旧站点**。仅限尚未设置 `.current` 的旧环境。当前香港站已完成初始化，日常发布直接使用下一段。首次迁移时先执行 `bootstrap legacy`，确认 `.current` 和 `.immutable/assets/` 已就位，再部署新的 Caddy 路由。
 
 ```powershell
 scp scripts/publish-web.py zhijian-hk:~/zhijian/publish-web.py
@@ -140,40 +151,38 @@ if ($LASTEXITCODE -ne 0) { throw '构建产物上传失败' }
 ssh zhijian-hk "python3 ~/zhijian/publish-web.py publish '$release' '$staging/dist' && rm -rf -- '$staging'"
 ```
 
-平时切换版本无需热重载 Caddy。发布后持续刷新首页，检查旧标签页的懒加载，并用以下命令回滚到指定版本，再检查入口与静态资源。`legacy` 可替换为历史发布编号。
+日常切换无需重载 Caddy。发布前用下面第一条命令记录旧目标。发布后核对新目标和入口，再从旧标签页打开尚未加载的路由。需要回退时，先确认旧版本与现有数据库、Agent 兼容，再使用记录中的发布目录名。
 
 ```powershell
 ssh zhijian-hk 'readlink ~/zhijian/web/.current'
-ssh zhijian-hk 'python3 ~/zhijian/publish-web.py rollback legacy'
+# 仅在确认回退时执行，替换为已核验的旧发布编号
+# ssh zhijian-hk 'python3 ~/zhijian/publish-web.py rollback PREVIOUS_RELEASE_ID'
 ```
 
 ### 6.2 `agent-server` 后端发版
 
-`Dockerfile` 已拆分依赖层缓存，仅改业务代码重构建约 6 秒：
+从与目标提交一致的构建目录生成候选镜像。前端使用 `npm ci`，后端使用 `uv sync --locked`。在隔离库和独立端口完成验证后，确保香港服务器上有同一镜像 ID、匹配的[生产编排](../../agent-server/docker-compose.prod.yml)和[切换脚本](../../agent-server/scripts/deploy-verified.sh)。记录切换前的运行镜像。
 
-```powershell
-scp -r agent-server/app zhijian-hk:~/zhijian/agent-server/
-scp agent-server/Dockerfile agent-server/pyproject.toml agent-server/uv.lock agent-server/docker-compose.prod.yml zhijian-hk:~/zhijian/agent-server/
-scp agent-server/scripts/deploy-verified.sh zhijian-hk:~/zhijian/agent-server/scripts/
-# 在服务器的 agent-server 目录中，指定隔离测试通过的镜像 ID
-bash scripts/deploy-verified.sh "$VERIFIED_IMAGE_ID"
+下面的命令在香港服务器上执行，`VERIFIED_IMAGE_ID` 为本轮已验证的完整镜像 ID。
+
+```bash
+cd ~/zhijian/agent-server || exit 1
+docker inspect --format '{{.Image}}' zhijian-agent-server
+bash scripts/deploy-verified.sh "${VERIFIED_IMAGE_ID:?请先设置已验证的镜像 ID}" || exit 1
+docker inspect --format '{{.Image}}' zhijian-agent-server
 ```
 
-发版记录使用同一 Git 提交号关联 Web 发布编号、Agent 实际运行的镜像 ID 和数据库已执行的迁移版本。可用 `ssh zhijian-hk "docker inspect --format '{{.Image}}' zhijian-agent-server"` 查看运行镜像。数据库变更记录本次已应用的 [迁移文件](../../supabase/migrations)。
+切换脚本使用生产 Compose 项目，检查镜像、端口、网络和就绪状态。新镜像检查失败会尝试恢复上一镜像，需核对最终结果。Caddy 镜像或配置变更单独验证。依赖与测试范围以[项目工作流](../../.github/workflows/ci.yml)为准。
 
-本批 Web 发版前先应用迁移 `202612130079_plaza_and_drift_sea.sql`（广场与回声海表结构、严格 RLS 与安全 RPC）并执行 `NOTIFY pgrst, 'reload schema'`。香港 Agent 的 `agent-server/.env` 设 `LLM_MODEL=deepseek-flash`（后端对 `deepseek-flash` 自动附带 `thinking={"type":"disabled"}` 以保持 `openjiuwen==0.1.22` 的对话/工具调用协议），若同步更新了锁定摘要的 Caddy 镜像，可执行 `docker compose -f docker-compose.prod.yml up -d --build` 一并更新。后台记忆提炼按北京时间 00:30–08:30 调度，供应商按其独立计费时段结算。
-
-前端依赖由 `npm ci` 安装，Agent 依赖由 `uv.lock` 和 `uv sync --locked` 安装。2026-12-11 使用 npm 官方源复核时，生产依赖报告 0 项，完整开发工具链报告 6 项。React Router 已在原主版本内升级。开发侧剩余项涉及 Vitest 及其 Worker 依赖，以及打包工具的归档和文件匹配依赖。CI 用 [项目工作流](../../.github/workflows/ci.yml) 跑类型、Lint、浏览器、Python 和 PostgreSQL 15 完整迁移回归。
-
-### 6.3 内置零原文运维看板（`/admin`）
+### 6.3 运维看板（`/admin`）
 
 - 看板地址：`https://api.zhijianapp.online/admin`（零额外容器，直接由 `agent-server` 提供）。
-- 鉴权方式：校验请求头 `X-Admin-Secret` 与服务器 `~/zhijian/agent-server/.env` 中的 `ADMIN_DASHBOARD_SECRET`。
+- 管理接口校验 `X-Admin-Secret` 与 `ADMIN_DASHBOARD_SECRET`。正文预览默认关闭，另受 `ADMIN_ALLOW_CONTENT_PREVIEW` 与请求参数控制。内部调度入口 `/v1/internal/workers/run` 使用不同的 `X-Worker-Secret`。
 - 运行总览每分钟分别读取 `/ready` 和监控快照。刷新失败时显示上一次成功时间，统计连接不可用时将相关数据标为待确认。生产 Compose 默认显示「香港生产」，可通过 `ADMIN_ENVIRONMENT_LABEL` 配置。
 - 资源使用率达到 85%、备份超过 30 小时或调度心跳和队列等待达到两个调度间隔时进入关注清单。模型失败率在近一小时至少记录 10 次调用、至少失败 3 次且失败率达到 10% 时提示。DeepSeek 余额单独显示，数据通常缓存 5 分钟。
 - 任务页默认显示待处理和失败任务。预览只读取数据，实际执行单独确认。记忆与向量任务也会处理已到期的账号注销。用户、空间、记忆及业务趋势可在业务数据区查看。
 
-### 6.4 线上健康与 CDN 验收
+### 6.4 线上健康与直连验收
 
 - `/health` 反映 Agent 进程存活，同时返回配置摘要。
 - `/ready` 同时探测 Supabase Auth、PostgREST 的实际表读取，以及使用 `MEMORY_VECTOR_BACKEND=pgvector` 时的向量库。依赖不可用返回 `503` 和分项状态，单项超时 2 秒，进程内复用检查结果 5 秒。模型和 Embedding 配置可在 `/health` 查看。
@@ -181,16 +190,23 @@ bash scripts/deploy-verified.sh "$VERIFIED_IMAGE_ID"
 - **排障注意**：
   - 若 `agent-server` 启动瞬间因 PostgreSQL 短暂抖动导致 `DualDomainMemoryService.initialize()` 失败，`/ready` 的 `pgvector` 会保持 `unavailable`（容器标记 `unhealthy`）而非静默放行，确认数据库恢复后执行 `docker compose -f docker-compose.prod.yml restart agent-server` 即可恢复。
   - 后端 Supabase HTTP 桥接层采用 **fail-closed 重试策略**：仅对 `GET/HEAD` 与显式只读白名单 RPC 允许发送后重试；对带副作用的写 RPC，仅在建立连接前失败（`ConnectError`/`ConnectTimeout`/`PoolTimeout`）时重试，发送后若遇超时或 `502/503/504` 不重放，直接返回 `502 UPSTREAM_WRITE_UNCERTAIN` 避免重复写入。
-  - 若涉及数据库 RPC 签名变更，务必先预构建独立标签的新镜像并在隔离库验证。为数据库建立回退点，在兼容窗口以 `supabase_admin` 执行 SQL 迁移并 `NOTIFY pgrst, 'reload schema'`，随即运行 `bash scripts/deploy-verified.sh "$VERIFIED_IMAGE_ID"`。脚本固定生产配置、项目名和网络，校验端口与 `/ready`，失败时恢复上一镜像。数据库恢复需要独立判断，避免覆盖新写入。
+  - `HTTP 200` 只能证明收到响应头。应同时验证浏览器能显示登录框、主图和样式，必要时记录 DNS 结果、握手、首字节及下载完成时间。测试本机开启 VPN 时，单独记录测试流量实际走的出口。
 
 ```powershell
-# 前端与 CDN 命中检查
-curl.exe -sSI https://zhijianapp.online/ | Select-String -Pattern "HTTP/|server:|cf-cache-status|cache-control"
+# 在 Windows 上使用系统 DNS，检查主站、www、api、db 的实际地址
+foreach ($name in 'zhijianapp.online','www.zhijianapp.online','api.zhijianapp.online','db.zhijianapp.online') {
+  Resolve-DnsName -Name $name -Type A -DnsOnly | Select-Object Name, IPAddress, TTL
+}
+# 只对本次请求跳过 HTTP 代理，不改系统配置。预期主站 200，www 301 跳回主站
+curl.exe -q --noproxy '*' --max-time 15 -sS -D - -o NUL https://zhijianapp.online/
+curl.exe -q --noproxy '*' --max-time 15 -sS -D - -o NUL https://www.zhijianapp.online/
 # agent-server 健康检查
-curl.exe -sS https://api.zhijianapp.online/health
-curl.exe -si https://api.zhijianapp.online/ready
+curl.exe -q --noproxy '*' --max-time 15 -sS https://api.zhijianapp.online/health
+curl.exe -q --noproxy '*' --max-time 15 -si https://api.zhijianapp.online/ready
 # 自建 Supabase Auth 健康检查
-curl.exe -sS https://db.zhijianapp.online/auth/v1/health
+curl.exe -q --noproxy '*' --max-time 15 -sS https://db.zhijianapp.online/auth/v1/health
 # 服务器容器与资源状态
 ssh zhijian-hk "free -h && df -h / && docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}'"
 ```
+
+**验收范围。** 主站和 `www` 应解析到预期源站，响应中不应出现 Cloudflare 代理标记。解析切换期间按实际连接地址单独统计。页面加载成功后，用专用测试账号检查空间成员与笔记隔离、同意后撤权、旧请求重放、约定确认、流式回复、断线重连和实时提醒。退出时先清理测试业务数据，再删除测试账号，并核对残留。Android 验收见[设备检查](ANDROID_APK.md#设备验收)。

@@ -1,16 +1,30 @@
 # 知间 openJiuwen Agent Server
 
-基于 [openJiuwen (`agent-core==0.1.22`)](https://github.com/openJiuwen-ai/agent-core) 构建的 Python 3.12 后端服务，已完全承接知间的全部智能体引擎、业务接口与后台自治任务，线上部署于 `https://api.zhijianapp.online`（Docker 内网直连自建 Supabase `zhijian-sb-kong` 与 `zhijian-sb-db`）。
+基于 Python 3.12、FastAPI 与 [openJiuwen](https://github.com/openJiuwen-ai/agent-core) 构建，版本以 [pyproject.toml](pyproject.toml) 和 [uv.lock](uv.lock) 为准。正式接口使用 `https://api.zhijianapp.online`，通过香港 Caddy 反向代理。Agent 在 Docker 网络内访问自建 Supabase 的 Kong 和 PostgreSQL。
 
 ## 核心模块
 
-- **LLM 与 Embedding**（[app/llm.py](app/llm.py)）：基于 `openjiuwen.core.foundation.llm.Model`（默认 `deepseek-flash`）与 `OpenAIEmbedding`（SiliconFlow `BAAI/bge-m3`，1024 维）。
+- **对话和向量模型**。[模型适配](app/llm.py)读取[配置](app/config.py)。代码默认向量模型为 `BAAI/bge-m3`，2026-12-14 核对的香港环境使用 `LLM_MODEL=deepseek-flash`、`EMBEDDING_MODEL=text-embedding-v3`、`EMBEDDING_DIM=1024` 和 `MEMORY_VECTOR_BACKEND=pgvector`。切换模型前核对向量维度和既有索引。
 - **双域隐私记忆与混合检索**（[app/memory/](app/memory)）：`openjiuwen.core.memory.LongTermMemory` + `MemUpdateChecker` + `PGVectorBaseVectorStore`（PostgreSQL `pgvector` HNSW 索引），严格隔离 `personal:{user_id}` 与 `shared:{relationship_id}`。
 - **隐私防火墙护栏**（[app/rails/privacy_firewall.py](app/rails/privacy_firewall.py)）：标准 `openjiuwen.core.single_agent.rail.AgentRail`，防止跨成员原文泄露。
 - **私人陪伴助手**（[app/agents/personal_assistant.py](app/agents/personal_assistant.py)）：`ReActAgent` + `ContextEngine`（`DialogueCompressor` + `TiktokenCounter`）+ 按需记忆召回工具 `recall_my_memories`（仅主动调用时前端展示「已参考记忆」徽章）。
-- **客观第三方调解专家**（[app/agents/neutral_mediator.py](app/agents/neutral_mediator.py)）：`openjiuwen.core.workflow.Workflow`（`Start -> Sanitize -> NeutralMediate -> End`），零原文泄露审计。
-- **后台自治调度器**（[app/workers/background.py](app/workers/background.py)）：统一执行跨来源记忆提炼（72h + 北京夜间谷价窗口 + 最小新动态门禁）、增量 `pgvector` 向量同步、周期生活/情绪回顾、自进化关系建议、Mango 主动关怀（11:00/20:00 窗口 + 72h 冷却）以及 7 天冷静期到期账号注销清理。
-- **全量业务路由**（[app/main.py](app/main.py)）：`/v1/personal-agent`、`/v1/negotiation`、`/v1/relationships`、`/v1/wish-cards`、`/v1/advice/*`、`/v1/workers/run`、`/health`，完全替代原 Supabase Edge Functions。
+- **协商与隐私**。[调解工作流](app/agents/neutral_mediator.py)处理已授权的内容。共享同意绑定内容版本，双方达成共识后只读。心意卡约定保留双方确认流程。
+- **后台调度**。[调度器](app/workers/background.py)按配置检查个人记忆提炼、共享提取、向量同步、周期回顾、建议、Mango 关怀和账号注销。共享提取的读取凭据随队列项保存，关系建议的输入快照随任务保存。详见[数据结构与迁移](../docs/architecture/README.md#数据库结构与迁移)。
+
+## 接口与运行状态
+
+[路由定义](app/main.py)是接口路径和请求类型的依据。
+
+| 入口 | 用途 |
+| --- | --- |
+| `GET /health`、`GET /ready` | 前者检查进程和配置，后者探测依赖。生产容器使用 [就绪检查](app/readiness.py)。 |
+| `POST /v1/personal-agent` | 私人助手 SSE。验证断流和重试时，同时核对请求 ID、最终消息和计费调用次数。 |
+| `/v1/negotiation`、`/v1/relationships`、`/v1/wish-cards` | 协商、空间与心意卡的业务入口。 |
+| `/v1/memory/recall`、`/v1/memory/sync`、`/v1/advice/*` | 记忆召回、向量同步、建议反馈和规则读取。 |
+| `POST /v1/internal/workers/run` | 内部调度，使用 `X-Worker-Secret`。 |
+| `GET /admin`、`/v1/admin/*` | 看板页面与管理接口。管理接口通过 `X-Admin-Secret` 鉴权，手动运行入口为 `POST /v1/admin/workers/run`。 |
+
+后台任务先用 `dryRun` 预览，再核对实际执行范围。业务写入若返回 `UPSTREAM_WRITE_UNCERTAIN`，先读取最终状态，避免重复提交。
 
 ## 本地开发与测试
 
@@ -34,10 +48,4 @@ Copy-Item agent-server\.env.example agent-server\.env
 
 ## 生产 Docker 部署
 
-生产使用 [docker-compose.prod.yml](docker-compose.prod.yml) 和 [Caddyfile](Caddyfile)。生产切换使用已验证的镜像 ID，详见 [生产部署与运维手册](../docs/operations/DEPLOYMENT_AND_OPS.md)。开发环境使用独立的 `.env.development`、开发项目和本机端口 8001。
-
-```sh
-cd agent-server
-bash scripts/deploy-verified.sh "$VERIFIED_IMAGE_ID"
-curl https://api.zhijianapp.online/health
-```
+生产使用 [docker-compose.prod.yml](docker-compose.prod.yml) 和 [Caddyfile](Caddyfile)。在隔离环境验证镜像与数据库迁移后，按[运维手册](../docs/operations/DEPLOYMENT_AND_OPS.md#发布顺序与兼容性)执行[镜像切换](scripts/deploy-verified.sh)，复核实际运行镜像和 `/ready`。应用镜像回退与数据库恢复分别处理。开发用 Compose 保持独立配置和端口。
