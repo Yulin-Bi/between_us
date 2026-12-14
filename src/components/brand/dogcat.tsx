@@ -68,7 +68,7 @@ export function RelationshipScene({ type }: { type: Space["type"] }) {
 /** 场景小图（统一透明底轻量 WebP）。 */
 const scenes = {
   letter: { src: "scenes-new/dogcat-empty-notes-light.webp", w: 790, h: 585 },
-  garden: { src: "demo1-pastel/guide-03.webp", w: 440, h: 440 },
+  garden: { src: "crayon-guide/guide-03.webp", w: 560, h: 342 },
   meet: { src: "scenes-new/dogcat-empty-notes-light.webp", w: 790, h: 585 },
   plan: { src: "scenes-new/dogcat-empty-notes-light.webp", w: 790, h: 585 },
   words: { src: "scenes-new/dogcat-empty-notes-light.webp", w: 790, h: 585 },

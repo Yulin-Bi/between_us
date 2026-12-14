@@ -14,6 +14,8 @@ export function authErrorMessage(error: unknown, action: "signup" | "login" | "p
     return "这个昵称已经被别人用啦，换一个试试吧。";
   if (/NICKNAME_TOO_LONG/i.test(e?.message ?? "") && action === "profile")
     return "昵称最多 9 个字，请精简后再保存。";
+  if (/AVATAR_LOCKED/i.test(e?.message ?? "") && action === "profile")
+    return "该往期限定头像仅对已获赠用户开放，请选择其他头像。";
   if (e?.code === "invalid_credentials") return "邮箱或密码不正确，请检查后重试。";
   return action === "profile" ? "资料未能保存，修改内容已保留，请稍后重试。" : "请求未成功，请检查邮箱、密码及邮箱确认状态后重试。";
 }

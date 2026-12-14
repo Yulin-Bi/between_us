@@ -17,8 +17,8 @@
 
 .d1-avatar-tabs {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
   padding: 3.5px;
   border-radius: 13px;
   background: var(--surface-subtle);
@@ -35,14 +35,14 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 4px;
   height: 33px;
-  padding: 0 8px;
+  padding: 0 4px;
   border: 0;
   border-radius: 10px;
   background: transparent;
   color: var(--secondary);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 560;
   cursor: pointer;
   transition:
@@ -254,6 +254,25 @@
 :root[data-theme="dark"] .d1-avatar-limited-check {
   background: rgba(214, 236, 255, 0.1);
   border-color: rgba(214, 236, 255, 0.16);
+}
+
+.d1-avatar-limited-card.is-locked {
+  opacity: 0.68;
+  cursor: not-allowed;
+}
+
+.d1-avatar-limited-card.is-locked:active {
+  transform: none;
+}
+
+.d1-avatar-limited-card.is-locked .d1-avatar-limited-check {
+  background: rgba(34, 51, 41, 0.08);
+  color: var(--secondary);
+}
+
+:root[data-theme="dark"] .d1-avatar-limited-card.is-locked .d1-avatar-limited-check {
+  background: rgba(214, 236, 255, 0.08);
+  color: rgba(214, 236, 255, 0.62);
 }
 
 :root[data-theme="dark"] .d1-avatar-limited-card[aria-pressed="true"] .d1-avatar-limited-check {

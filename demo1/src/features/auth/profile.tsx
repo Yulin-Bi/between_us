@@ -11,6 +11,7 @@ import {
   avatarCatalog,
   avatarCategories,
   categoryOfAvatar,
+  isPastLimitedAvatar,
   limitedAvatarMeta,
   type AvatarCategoryId,
 } from "./avatar-catalog";
@@ -83,6 +84,9 @@ export function ProfileEditor() {
   const saving = useRef(false);
   const query = useProfile();
   const profile = query.data ?? fallback;
+  const unlockedAvatars: number[] = isPastLimitedAvatar(profile.avatar)
+    ? [profile.avatar]
+    : [];
   const editable = draft ?? profile;
   const activeCategoryId = selectedCategory ?? categoryOfAvatar(editable.avatar);
   const activeCategory =
@@ -141,6 +145,13 @@ export function ProfileEditor() {
           const parsed = schema.safeParse(editable);
           if (!parsed.success) {
             setMessage(`昵称需为 1–${NICKNAME_MAX} 个字，请检查后保存。`);
+            return;
+          }
+          if (
+            isPastLimitedAvatar(parsed.data.avatar) &&
+            !unlockedAvatars.includes(parsed.data.avatar)
+          ) {
+            setMessage("该往期限定头像仅对已获赠用户开放，请选择其他头像。");
             return;
           }
           saving.current = true;
@@ -228,15 +239,23 @@ export function ProfileEditor() {
                   tag: "限定",
                 };
                 const pressed = editable.avatar === index;
+                const locked =
+                  isPastLimitedAvatar(index) &&
+                  !unlockedAvatars.includes(index);
                 return (
                   <button
                     key={avatar}
                     type="button"
-                    disabled={disabled}
-                    aria-label={`头像 ${index + 1}`}
+                    disabled={disabled || locked}
+                    aria-label={
+                      locked ? `头像 ${index + 1}（已绝版）` : `头像 ${index + 1}`
+                    }
                     aria-pressed={pressed}
-                    className="d1-avatar-limited-card"
-                    onClick={() => setDraft({ ...editable, avatar: index })}
+                    className={`d1-avatar-limited-card${locked ? " is-locked" : ""}`}
+                    onClick={() => {
+                      if (locked) return;
+                      setDraft({ ...editable, avatar: index });
+                    }}
                   >
                     <span className="d1-avatar-limited-thumb">
                       <img src={avatar} alt="" width={72} height={72} />
@@ -249,7 +268,7 @@ export function ProfileEditor() {
                       <small>{meta.subtitle}</small>
                     </span>
                     <span className="d1-avatar-limited-check" aria-hidden="true">
-                      {pressed ? "已选" : "选用"}
+                      {locked ? "已绝版" : pressed ? "已选" : "选用"}
                     </span>
                   </button>
                 );

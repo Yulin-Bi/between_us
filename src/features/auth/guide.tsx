@@ -12,37 +12,37 @@ type Stage = {
 
 const stages: Stage[] = [
   {
-    art: "/assets/dogcat/demo1-pastel/guide-01.webp",
+    art: "/assets/dogcat/crayon-guide/guide-01.webp",
     title: "先把日常记下来",
     body: "待办、随记先留在你自己的个人备忘里。没有你的允许，它们不会进入任何关系空间。",
     hint: "个人域 · 默认不外发",
   },
   {
-    art: "/assets/dogcat/demo1-pastel/guide-02.webp",
+    art: "/assets/dogcat/crayon-guide/guide-02.webp",
     title: "也留意情绪从哪来",
-    body: "情绪海按天记录当下的感受。到了周末，可以把它整理成一封给自己的信，回看这一周发生了什么。",
+    body: "情绪海按天记录当下的感受。每两周，可以把它整理成一封给自己的信，回看这段时间发生了什么。",
     hint: "情绪海 · 周期回顾",
   },
   {
-    art: "/assets/dogcat/demo1-pastel/guide-03.webp",
+    art: "/assets/dogcat/crayon-guide/guide-03.webp",
     title: "再把话带到关系里",
     body: "一句心里话、一张邀请、一次一起决定。说出口的和需要回应的分开处理，不容易被误解。",
     hint: "共同空间 · 心愿与协商",
   },
   {
-    art: "/assets/dogcat/demo1-pastel/guide-04.webp",
+    art: "/assets/dogcat/crayon-guide/guide-04.webp",
     title: "慢慢长出两份记忆",
     body: "个人画像记录你的偏好和状态，共同记忆记录你们的相处模式。前者你确认后才生效，后者要双方都确认。",
     hint: "双域记忆 · 可追溯、可撤回",
   },
   {
-    art: "/assets/dogcat/demo1-pastel/guide-05.webp",
+    art: "/assets/dogcat/crayon-guide/guide-05.webp",
     title: "私人助手听得懂你们",
     body: "它会结合双方的性格、共同回忆和当下情境来回答；但只使用你授权过的内容，不会读取对方的私人原文。",
     hint: "空间私人助手 · 按授权取用",
   },
   {
-    art: "/assets/dogcat/demo1-pastel/guide-06.webp",
+    art: "/assets/dogcat/crayon-guide/guide-06.webp",
     title: "建议也是会长的",
     body: "画像和记忆随记录不断更新，关系建议因此越来越贴近你们：从「先陪着你」，到「这件事可以这样开口」。",
     hint: "关系建议 · 越用越准",

@@ -165,6 +165,18 @@ test("个人资料昵称 9 字上限、分析与回顾双周文案、空间卡�
   await page.reload();
   await expect(page.getByLabel("昵称", { exact: true })).toHaveValue("林间小猫");
 
+  // 往期限定分类展示且新增/未获赠用户不可选用
+  await page.getByRole("tab", { name: "往期限定" }).click();
+  const lockedCards = page.locator(".d1-avatar-limited-card.is-locked");
+  await expect(lockedCards).toHaveCount(2);
+  await expect(lockedCards.nth(0)).toBeDisabled();
+  await expect(lockedCards.nth(1)).toBeDisabled();
+
+  await page.goto("/guide");
+  await expect(
+    page.locator('img[src="/assets/dogcat/crayon-guide/guide-01.webp"]'),
+  ).toBeVisible();
+
   await page.goto("/settings/ai");
   await expect(page.getByText("每两周周六整理待办与随记成一封信")).toBeVisible();
   await expect(page.getByText("每两周周日整理情绪海中的记录")).toBeVisible();

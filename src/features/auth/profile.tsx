@@ -12,6 +12,7 @@ import {
   avatarCatalog,
   avatarCategories,
   categoryOfAvatar,
+  isPastLimitedAvatar,
   limitedAvatarMeta,
   type AvatarCategoryId,
 } from "./avatar-catalog";
@@ -38,9 +39,19 @@ export function useProfile() {
       const { data, error } = await client.auth.getUser(token);
       if (error || !current() || data.user.id !== user)
         throw error ?? Error("账号已切换。");
+      const parsedProfile = readProfile(data.user.user_metadata.zhijian_profile);
+      const rawUnlocked = Array.isArray(data.user.app_metadata?.unlocked_avatars)
+        ? data.user.app_metadata.unlocked_avatars.filter(
+            (n: unknown): n is number => typeof n === "number" && Number.isInteger(n),
+          )
+        : [];
+      const unlockedAvatars = isPastLimitedAvatar(parsedProfile.avatar)
+        ? Array.from(new Set([...rawUnlocked, parsedProfile.avatar]))
+        : rawUnlocked;
       return {
-        ...readProfile(data.user.user_metadata.zhijian_profile),
+        ...parsedProfile,
         email: data.user.email ?? "",
+        unlockedAvatars,
       };
     },
   });
@@ -82,7 +93,8 @@ export function ProfileEditor() {
   const [message, setMessage] = useState("");
   const saving = useRef(false);
   const query = useProfile();
-  const profile = query.data ?? fallback;
+  const profile = query.data ?? { ...fallback, email: "", unlockedAvatars: [] as number[] };
+  const unlockedAvatars = profile.unlockedAvatars ?? [];
   const editable = draft ?? profile;
   const activeCategoryId =
     selectedCategory ?? categoryOfAvatar(editable.avatar);
@@ -143,6 +155,13 @@ export function ProfileEditor() {
           const parsed = schema.safeParse(editable);
           if (!parsed.success) {
             setMessage(`昵称需为 1–${NICKNAME_MAX} 个字，请检查后保存。`);
+            return;
+          }
+          if (
+            isPastLimitedAvatar(parsed.data.avatar) &&
+            !unlockedAvatars.includes(parsed.data.avatar)
+          ) {
+            setMessage("该往期限定头像仅对已获赠用户开放，请选择其他头像。");
             return;
           }
           saving.current = true;
@@ -222,12 +241,8 @@ export function ProfileEditor() {
             if (!current()) return;
             cache.setQueryData(["account-profile", user], {
               ...next,
-              email:
-                (
-                  profile as {
-                    email?: string;
-                  }
-                ).email ?? "",
+              email: profile.email ?? "",
+              unlockedAvatars,
             });
             setDraft(undefined);
             setMessage("资料已保存");
@@ -299,15 +314,23 @@ export function ProfileEditor() {
                   tag: "限定",
                 };
                 const pressed = editable.avatar === index;
+                const locked =
+                  isPastLimitedAvatar(index) &&
+                  !unlockedAvatars.includes(index);
                 return (
                   <button
                     key={avatar}
                     type="button"
-                    disabled={disabled}
-                    aria-label={`头像 ${index + 1}`}
+                    disabled={disabled || locked}
+                    aria-label={
+                      locked ? `头像 ${index + 1}（已绝版）` : `头像 ${index + 1}`
+                    }
                     aria-pressed={pressed}
-                    className="d1-avatar-limited-card"
-                    onClick={() => setDraft({ ...editable, avatar: index })}
+                    className={`d1-avatar-limited-card${locked ? " is-locked" : ""}`}
+                    onClick={() => {
+                      if (locked) return;
+                      setDraft({ ...editable, avatar: index });
+                    }}
                   >
                     <span className="d1-avatar-limited-thumb">
                       <img src={avatar} alt="" width={72} height={72} />
@@ -325,7 +348,7 @@ export function ProfileEditor() {
                       className="d1-avatar-limited-check"
                       aria-hidden="true"
                     >
-                      {pressed ? "已选" : "选用"}
+                      {locked ? "已绝版" : pressed ? "已选" : "选用"}
                     </span>
                   </button>
                 );

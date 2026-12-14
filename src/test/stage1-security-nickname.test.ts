@@ -147,4 +147,43 @@ it("enforces max 9-char and case-insensitive unique nicknames in DB, trigger, RP
     )
   ).rows;
   expect(rows.map((r) => r.display_name)).toEqual(["Mango小狗", "晚风小橘"]);
+
+  // Archived past-limited avatars (17 & 18) cannot be claimed by new/ungranted users
+  await expect(
+    db.query("update auth.users set raw_user_meta_data=$1 where id=$2", [
+      { zhijian_profile: { nickname: "晚风小橘", avatar: 17 } },
+      B,
+    ]),
+  ).rejects.toThrow("AVATAR_LOCKED");
+
+  await expect(
+    db.query("update auth.users set raw_user_meta_data=$1 where id=$2", [
+      { zhijian_profile: { nickname: "晚风小橘", avatar: 18 } },
+      B,
+    ]),
+  ).rejects.toThrow("AVATAR_LOCKED");
+
+  // Granting avatar 17 to A allows A to equip 17, switch away, and re-equip 17 (but not 18)
+  await db.query(
+    "update public.profiles set unlocked_avatars = array[17] where id = $1",
+    [A],
+  );
+  await db.query("update auth.users set raw_user_meta_data=$1 where id=$2", [
+    { zhijian_profile: { nickname: "Mango小狗", avatar: 17 } },
+    A,
+  ]);
+  expect(
+    (
+      await db.query<{ avatar: number }>(
+        "select avatar from public.profiles where id=$1",
+        [A],
+      )
+    ).rows[0].avatar,
+  ).toBe(17);
+  await expect(
+    db.query("update auth.users set raw_user_meta_data=$1 where id=$2", [
+      { zhijian_profile: { nickname: "Mango小狗", avatar: 18 } },
+      A,
+    ]),
+  ).rejects.toThrow("AVATAR_LOCKED");
 });
