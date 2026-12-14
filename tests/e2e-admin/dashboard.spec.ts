@@ -24,13 +24,17 @@ const overview = {
   database: {
     connected: true,
     activity: { messagesTotal: 305 },
-    queues: { waiting: { reviews: { count: 2, oldestCst: now }, adviceSources: { count: 0 }, memoryEvents: { count: 1, oldestCst: now } } },
+    queues: {
+      waiting: { reviews: { count: 2, oldestCst: now }, adviceSources: { count: 0 }, memoryEvents: { count: 1, oldestCst: now } },
+      portraitChanges: { count: 7, byStatus: { queued: 4, retry_due: 2, backoff: 1 }, oldestCst: "2026-12-08 16:00 CST" },
+      workerState: { trackedUsers: 3, latestConsolidationCst: now },
+    },
     trend7d: [{ label: "12-11", fullDate: "2026-12-11", messages: 12 }],
   },
 };
 
 async function openDashboard(page: Page) {
-  const control = { snapshotFailed: false, databaseDown: false, probesDown: false, jobsView: "" };
+  const control = { snapshotFailed: false, databaseDown: false, probesDown: false, jobsView: "", queueMode: "visible" };
   const writes: boolean[] = [];
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -47,11 +51,27 @@ async function openDashboard(page: Page) {
     }
     if (url.pathname === "/v1/admin/overview") {
       if (control.snapshotFailed) return route.fulfill({ status: 503, json: { code: "fixture-down" } });
+      if (control.queueMode === "limited") {
+        const queues = { waiting: {}, portraitChanges: null, adviceJobs: null, workerState: null };
+        return route.fulfill({ json: { ...overview, database: { ...overview.database, queues } } });
+      }
       return route.fulfill({ json: control.databaseDown ? { ...overview, database: { connected: false } } : overview });
     }
     if (url.pathname === "/v1/admin/jobs") {
       control.jobsView = url.searchParams.get("view") ?? "";
-      return route.fulfill({ json: { connected: true, reviewJobs: [], adviceJobs: [], memoryBatches: [], deletionRequests: [] } });
+      const jobs = { connected: true, reviewJobs: [], adviceJobs: [], deletionRequests: [] };
+      if (control.queueMode === "legacy") return route.fulfill({ json: jobs });
+      if (control.queueMode === "limited") return route.fulfill({ json: { ...jobs, adviceJobsAvailable: false, memoryJobs: null } });
+      const memoryJobs = [
+        { kind: "portrait", status: "retry_due", count: 2 },
+        { kind: "shared", status: "expired", count: 1 },
+        ...(control.jobsView === "recent" ? [
+          { kind: "portrait", status: "queued", count: 4 },
+          { kind: "portrait", status: "backoff", count: 1 },
+          { kind: "purge", status: "done", count: 12 },
+        ] : []),
+      ].map((row) => ({ ...row, oldestCst: "2026-12-08 16:00 CST", newestCst: now, ownerId: "private-id" }));
+      return route.fulfill({ json: { ...jobs, memoryJobs } });
     }
     if (url.pathname === "/v1/admin/workers/run") {
       const request = route.request().postDataJSON();
@@ -107,6 +127,42 @@ test("shows the attention queue and keeps preview separate from execution", asyn
   await page.getByRole("button", { name: "确认执行" }).click();
   await expect(page.getByText("已清理账号 2", { exact: true })).toBeVisible();
   expect(writes).toEqual([true, false]);
+  expect(pageErrors).toEqual([]);
+});
+
+test("separates portrait changes from due events and groups memory queue states on narrow screens", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  const { pageErrors } = await openDashboard(page);
+  await expect(page.locator("#badge-jobs")).toHaveText("3");
+  await expect(page.getByText("画像变更积压")).toHaveCount(0);
+  await page.getByRole("button", { name: /任务与巡检/ }).click();
+  await expect(page.locator("#worker-summary-kv")).toContainText("7 条 · 等待重试 1 条");
+  await expect(page.locator("#worker-summary-kv .kv").filter({ hasText: "最近画像整理" })).toContainText("2026-12-11 21:32");
+  const queue = page.getByRole("region", { name: "记忆队列" });
+  await expect(queue.getByRole("row", { name: /画像变更.*可重试/ }).locator(".num")).toHaveText("2");
+  await expect(queue.getByRole("row", { name: /共同记忆提取.*执行超时/ })).toBeVisible();
+  await expect(queue).not.toContainText("待筛选");
+  await page.getByRole("button", { name: "最近任务" }).click();
+  await expect(queue.getByRole("row", { name: /画像变更.*待筛选/ })).toBeVisible();
+  await expect(queue.getByRole("row", { name: /记忆清理.*已完成/ }).locator(".num")).toHaveText("12");
+  await expect(queue).not.toContainText("private-id");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
+  expect(pageErrors).toEqual([]);
+});
+
+test("distinguishes a missing queue report and restricted access from empty queues", async ({ page }) => {
+  const { control, pageErrors } = await openDashboard(page);
+  control.queueMode = "legacy";
+  await page.getByRole("button", { name: /任务与巡检/ }).click();
+  await expect(page.locator("#memory-jobs-tbody")).toContainText("当前服务未提供记忆队列统计");
+  control.queueMode = "limited";
+  await page.getByRole("button", { name: "最近任务" }).click();
+  await expect(page.locator("#memory-jobs-tbody")).toContainText("当前连接无法完整读取记忆队列");
+  await expect(page.locator("#advice-jobs-tbody")).toContainText("当前连接无法完整读取建议任务");
+  await page.getByRole("button", { name: "运行总览", exact: true }).click();
+  await page.getByRole("button", { name: "刷新数据" }).click();
+  await expect(page.getByText("部分队列统计不可用", { exact: true })).toBeVisible();
+  await expect(page.locator("#badge-jobs")).toBeEmpty();
   expect(pageErrors).toEqual([]);
 });
 

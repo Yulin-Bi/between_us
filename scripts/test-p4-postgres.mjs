@@ -82,8 +82,20 @@ const user = (uid, text) =>
   `begin;set local role authenticated;set local "request.jwt.claim.sub"=${lit(uid)};${text};commit;`;
 
 async function fixture() {
+  // A claim, its context and competing sessions must share the same real
+  // Shanghai hour. Wait out a nearly closed window before seeding the case.
   await sql(
-    "update private.memory_consents set enabled=false where purpose='cross_user_advice';update private.advice_source_events set processed_at=now();update private.advice_jobs set status='invalid' where status='running';update private.advice_runtime set window_hour=extract(hour from clock_timestamp() at time zone 'Asia/Shanghai')::int,window_minutes=60",
+    `do $$
+    declare remaining numeric := 3600 - mod(extract(epoch from clock_timestamp()),3600);
+    begin
+      if remaining < 10 then perform pg_sleep(remaining + 0.05); end if;
+    end $$;
+    update private.memory_consents set enabled=false where purpose='cross_user_advice';
+    update private.advice_source_events set processed_at=now();
+    update private.advice_jobs set status='invalid' where status='running';
+    update private.advice_runtime
+       set window_hour=extract(hour from clock_timestamp() at time zone 'Asia/Shanghai')::int,
+           window_minutes=60`,
   );
   const a = randomUUID(),
     b = randomUUID(),
@@ -263,6 +275,22 @@ try {
     await fixture();
     const jobs = await Promise.all([claim(), claim()]);
     assert.equal(jobs.filter(Boolean).length, 1);
+  });
+  await test("concurrent retries replace the failed advice reservation only once", async () => {
+    const f = await prepared();
+    await sql(`select public.fail_advice_job(${lit(f.job.id)},${lit(f.job.token)});
+      update private.advice_source_events set retry_at=now()-interval '1 second'
+      where owner_id=${lit(f.a)}`);
+    const replacement = await behind("select public.claim_advice_job()", "select public.claim_advice_job()");
+    assert.ifError(replacement.error);
+    assert.equal(replacement.value, "");
+    assert.deepEqual(await scalar(`select jsonb_build_array(
+        count(*) filter (where id=${lit(f.job.id)} and status='failed' and window_start is null),
+        count(*) filter (where status='running' and window_start is not null),
+        count(*))
+      from private.advice_jobs where owner_id=${lit(f.a)} and relationship_id=${lit(f.rid)}`),
+      [1, 1, 2]);
+    await assert.rejects(sql(finish(f)), /STALE_CONTEXT/);
   });
   for (const kind of [
     "withdraw",

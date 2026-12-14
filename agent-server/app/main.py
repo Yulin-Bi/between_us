@@ -48,7 +48,9 @@ class PersonalChatRequest(BaseModel):
 
 
 class NegotiationRequest(BaseModel):
-    action: str
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["start", "join", "draft", "approve", "revoke", "cancel", "vote", "generate"]
     negotiationId: UUID | None = None
     relationshipId: UUID | None = None
     version: int | None = None
@@ -58,8 +60,6 @@ class NegotiationRequest(BaseModel):
     topic: str | None = None
     brief: str | None = None
     consent: bool | None = None
-    taskId: UUID | None = None
-    status: str | None = None
     briefRevision: UUID | None = None
     shareWithPeer: bool | None = None
     expectedAttempts: int = Field(default=0, ge=0)

@@ -266,7 +266,8 @@ it("paginates ongoing, done and archived negotiations separately", async () => {
   );
   await as(a);
   type Page = {
-    counts: { ongoing: number; done: number; negotiation: number };
+    counts: { ongoing: number; done: number; negotiation: number } | null;
+    clock: string | null;
     items: { id: string; origin: string; created_at: string; title: string }[];
   };
   const page = (filter: string, before?: Page["items"][number]) =>
@@ -279,16 +280,36 @@ it("paginates ongoing, done and archived negotiations separately", async () => {
     ]);
   const current = await page("ongoing");
   expect(current.counts).toMatchObject({ ongoing: 1, done: 21 });
-  expect(current.items.map((i) => i.title)).toEqual(["invite 1"]);
+  expect(current.clock).toBe(await one("public.agenda_clock($1)", [space]));
+  expect(current.items).toEqual([
+    {
+      id: expect.any(String),
+      title: "invite 1",
+      origin: "card",
+      created_at: expect.any(String),
+      done: false,
+      mine: false,
+      peer: true,
+      card_id: expect.any(String),
+      negotiation_id: null,
+    },
+  ]);
   const first = await page("done");
   const rest = await page("done", first.items.at(-1));
   expect(first.items).toHaveLength(20);
+  expect(rest.items).toHaveLength(1);
+  expect(rest.counts).toBeNull();
+  expect(rest.clock).toBeNull();
   expect(new Set([...first.items, ...rest.items].map((i) => i.id)).size).toBe(
     21,
   );
   expect((await page("negotiation")).items).toHaveLength(
-    current.counts.negotiation,
+    current.counts!.negotiation,
   );
+  await as(b);
+  expect((await page("ongoing")).items).toEqual([
+    { ...current.items[0], mine: true, peer: false },
+  ]);
 });
 
 it("starts writes independently of animation timers and reconciles only the last intent", async () => {

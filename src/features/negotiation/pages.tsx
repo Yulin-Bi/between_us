@@ -91,7 +91,6 @@ function useRefresh(scope: string, detail = false) {
     const result = await invoke("negotiation", body, user);
     void client.invalidateQueries({ queryKey: ["space-summary", user] });
     await client.invalidateQueries({ queryKey: ["negotiation"] });
-    await client.invalidateQueries({ queryKey: ["tasks"] });
     await client.invalidateQueries({ queryKey: ["agreements-page"] });
     await client.invalidateQueries({ queryKey: ["shared-memory"] });
     await client.invalidateQueries({ queryKey: ["shared-memory-overview"] });
@@ -1376,70 +1375,6 @@ export function Negotiation() {
           </div>,
           document.body,
         )}
-    </div>
-  );
-}
-
-export function CloudTasks() {
-  const { id = "" } = useParams();
-  const { user } = useApp();
-  const action = useRefresh(id);
-  const [error, setError] = useState("");
-  const query = useQuery({
-    queryKey: ["tasks", user, id],
-    queryFn: async () => {
-      const { data, error } = await requireClient()
-        .from("shared_tasks")
-        .select("id,title,status")
-        .eq("relationship_id", id)
-        .order("created_at");
-      if (error) throw error;
-      return z
-        .array(
-          z.object({
-            id: z.uuid(),
-            title: z.string(),
-            status: z.enum(["open", "done"]),
-          }),
-        )
-        .parse(data);
-    },
-  });
-  return (
-    <div className="negotiation-page">
-      <Link className="back" to={"/spaces/" + id}>
-        <Icon name="back" size={16} /> 回到空间
-      </Link>
-      <h1>我们的约定</h1>
-      <p>这些任务来自双方确认的同一版提案。</p>
-      {(error || query.error) && <p role="alert">{error || "任务读取失败"}</p>}
-      {query.isLoading && <Loading label="正在加载" />}
-      {!query.isLoading && !query.error && !query.data?.length && (
-        <div className="empty">
-          <BrandIllustration name="shared-plans" />
-          暂时没有来自协商提案的约定。
-        </div>
-      )}
-      {query.data?.map((t) => (
-        <label className="agreement-item checkbox" key={t.id}>
-          <input
-            type="checkbox"
-            checked={t.status === "done"}
-            onChange={async () => {
-              try {
-                await action({
-                  action: "task",
-                  taskId: t.id,
-                  status: t.status === "done" ? "open" : "done",
-                });
-              } catch {
-                setError("操作失败，请重试");
-              }
-            }}
-          />
-          {t.title}
-        </label>
-      ))}
     </div>
   );
 }

@@ -249,6 +249,14 @@ async def test_negotiation_and_invitation_revisions_survive_the_http_boundary() 
     revision = str(uuid.uuid4())
     async with app.router.lifespan_context(app):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test", headers=headers) as client:
+            for retired in (
+                {"action": "task"},
+                {"action": "task", "taskId": str(uuid.uuid4()), "status": "done"},
+                {**negotiation, "action": "join", "status": "open"},
+            ):
+                assert (await client.post("/v1/negotiation", json=retired)).status_code == 422
+            assert not bridge.user_rpcs
+            assert not bridge.admin_rpcs
             approval = {
                 **negotiation, "action": "approve", "brief": "synthetic",
                 "briefRevision": revision, "consent": True, "shareWithPeer": True,

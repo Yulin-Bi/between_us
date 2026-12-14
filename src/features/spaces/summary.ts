@@ -13,10 +13,7 @@ const spaceSummarySchema = z.object({
   emotionCount: z.number().int().nonnegative().default(0),
 });
 
-/**
- * 单次 RPC 聚合拉取空间概览（成员数、待完成约定、未回应小邀请、情绪记录数），
- * 替代原先每张空间卡片 4 次并行 PostgREST 请求并移除对已退役表 shared_tasks 的扫描。
- */
+/** 一次查询返回成员数、待完成约定、未回应小邀请和情绪记录数。 */
 export function useSpaceSummary(id: string) {
   const { user } = useApp();
   return useQuery({

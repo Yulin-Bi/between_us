@@ -8,7 +8,7 @@ import { hapticLight } from "../lib/native-ux";
 export interface AgreementRowItem {
   id: string;
   title: string;
-  origin: "decision" | "card" | "negotiation";
+  origin: "card" | "negotiation";
   created_at: string;
   mine: boolean | null;
   peer: boolean | null;
@@ -342,10 +342,7 @@ export function AgreementTodoCard<T extends AgreementRowItem>({
     if (disabled || item.origin === "negotiation" || item.mine === null) return;
     const current = pendingState[item.id]?.nextMine ?? item.mine;
     const nextMine = !current;
-    const nextDone =
-      item.origin === "card" && !isCompanion
-        ? nextMine && !!item.peer
-        : nextMine;
+    const nextDone = nextMine && (isCompanion || !!item.peer);
     const willExit =
       (exitOnComplete && nextDone) || (exitOnReopen && !nextDone);
     const timers: number[] = [];
@@ -441,21 +438,17 @@ export function AgreementTodoCard<T extends AgreementRowItem>({
 
           const subtitle = isConsensus
             ? "协商共识 · 双方已确认"
-            : agreement.origin === "card"
-              ? isCompanion
-                ? done
-                  ? "小邀请 · 已完成"
-                  : "小邀请 · 进行中"
-                : done
-                  ? "小邀请 · 双方已完成"
-                  : checked
-                    ? "小邀请 · 你已完成，等待对方"
-                    : agreement.peer
-                      ? "小邀请 · 对方已完成"
-                      : "小邀请 · 待双方完成"
+            : isCompanion
+              ? done
+                ? "小邀请 · 已完成"
+                : "小邀请 · 进行中"
               : done
-                ? "协商行动 · 已完成"
-                : "协商行动 · 进行中";
+                ? "小邀请 · 双方已完成"
+                : checked
+                  ? "小邀请 · 你已完成，等待对方"
+                  : agreement.peer
+                    ? "小邀请 · 对方已完成"
+                    : "小邀请 · 待双方完成";
 
           const isLong =
             displayTitle.length > 26 || displayTitle.includes("\n");
@@ -562,25 +555,20 @@ export function AgreementTodoCard<T extends AgreementRowItem>({
             liveItem.origin === "card"
               ? splitInviteMeta(liveItem.title).text
               : liveItem.title;
-          const originLabel =
-            liveItem.origin === "negotiation"
-              ? "协商共识"
-              : liveItem.origin === "card"
-                ? "小邀请"
-                : "协商行动";
+          const originLabel = isConsensus ? "协商共识" : "小邀请";
           const statusLabel = isConsensus
             ? "双方已确认"
-            : done
-              ? isCompanion || liveItem.origin !== "card"
+            : isCompanion
+              ? done
                 ? "已完成"
-                : "双方已完成"
-              : liveItem.origin === "card" && !isCompanion
-                ? checked
+                : "进行中"
+              : done
+                ? "双方已完成"
+                : checked
                   ? "你已完成 · 等待对方"
                   : liveItem.peer
                     ? "对方已完成"
-                    : "待双方完成"
-                : "进行中";
+                    : "待双方完成";
           const createdDate = liveItem.created_at
             ? new Date(liveItem.created_at).toLocaleDateString("zh-CN")
             : "";

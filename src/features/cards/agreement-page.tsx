@@ -20,7 +20,7 @@ const PAGE_SIZE = 20;
 const agreementSchema = z.object({
   id: z.uuid(),
   title: z.string(),
-  origin: z.enum(["decision", "card", "negotiation"]),
+  origin: z.enum(["card", "negotiation"]),
   created_at: z.string(),
   mine: z.boolean().nullable(),
   peer: z.boolean().nullable(),
@@ -100,7 +100,7 @@ export function useSpaceAgreements(
   };
   const toggle = useCallback(
     async (item: AgreementRowItem) => {
-      if (!user || item.origin === "negotiation" || item.mine === null)
+      if (!user || item.origin !== "card" || !item.card_id || item.mine === null)
         return false;
       setError("");
       const key = [user, relationshipId, item.origin, item.id].join(":");
@@ -112,27 +112,15 @@ export function useSpaceAgreements(
             .session;
           if (session?.user.id !== user)
             throw Error("账号已切换，请重新打开约定。");
-          if (item.origin === "card") {
-            await invoke(
-              "wish-cards",
-              {
-                action: "complete",
-                cardId: item.card_id,
-                done: !item.mine,
-              },
-              user,
-            );
-          } else {
-            await invoke(
-              "negotiation",
-              {
-                action: "task",
-                taskId: item.id,
-                status: item.mine ? "open" : "done",
-              },
-              user,
-            );
-          }
+          await invoke(
+            "wish-cards",
+            {
+              action: "complete",
+              cardId: item.card_id,
+              done: !item.mine,
+            },
+            user,
+          );
         },
         async (failure) => {
           setError(failure ? "更新未确认，已重新读取约定。请核对后重试。" : "");

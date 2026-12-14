@@ -10,6 +10,7 @@ import logging
 import os
 import shutil
 import time
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,53 @@ BEIJING_TZ = timezone(timedelta(hours=8))
 _SYSTEM_BOT_USER_ID = "00000000-0000-4000-8000-0000000000a1"
 _BALANCE_CACHE_TTL_SECONDS = 300.0
 
+# A role subject to RLS may see an empty queue even when work is pending.
+_QUEUE_ACCESS_SQL = """
+    SELECT
+      has_table_privilege('private.advice_jobs', 'SELECT')
+        AND NOT row_security_active('private.advice_jobs'::regclass) AS advice,
+      has_table_privilege('private.portrait_changes', 'SELECT')
+        AND NOT row_security_active('private.portrait_changes'::regclass)
+        AND has_table_privilege('private.user_worker_state', 'SELECT')
+        AND NOT row_security_active('private.user_worker_state'::regclass)
+        AND has_table_privilege('private.memory_outbox', 'SELECT')
+        AND NOT row_security_active('private.memory_outbox'::regclass) AS memory
+"""
+
+# Portrait entries are changes awaiting selection, not one executable job each.
+# The worker checks thresholds, consent and scheduling separately. Only project
+# counts and timestamps, never source IDs, authorization snapshots or content.
+_MEMORY_QUEUE_SQL = """
+    WITH events AS (
+      SELECT 'portrait' AS kind,
+             CASE WHEN w.memory_retry_at > now() THEN 'backoff'
+                  WHEN w.memory_failures > 0 THEN 'retry_due'
+                  WHEN q.continuation THEN 'continuation'
+                  ELSE 'queued' END AS status,
+             q.queued_at
+      FROM private.portrait_changes q
+      LEFT JOIN private.user_worker_state w ON w.user_id = q.owner_id
+      UNION ALL
+      SELECT CASE WHEN event_type = 'purge' THEN 'purge' ELSE 'shared' END,
+             CASE WHEN event_type = 'upsert' AND attempts >= 3
+                       AND (status = 'pending' OR (status = 'running' AND lease_until <= now())) THEN 'retry_limit'
+                  WHEN status = 'running' AND lease_until <= now() THEN 'expired'
+                  WHEN event_type = 'upsert' AND status = 'pending' AND retry_at > now() THEN 'backoff'
+                  ELSE status END,
+             created_at
+      FROM private.memory_outbox
+      WHERE (event_type = 'purge'
+             OR (event_type = 'upsert' AND p3_kind = 'extract'
+                 AND authorization_snapshot->>'scope_type' = 'shared'))
+        AND (status IN ('pending', 'running') OR created_at >= now() - interval '7 days')
+    )
+    SELECT kind, status, count(*) AS cnt, min(queued_at) AS oldest, max(queued_at) AS newest
+    FROM events
+    WHERE NOT :attention_only OR status IN ('pending', 'expired', 'failed', 'retry_due', 'retry_limit')
+    GROUP BY kind, status
+    ORDER BY max(queued_at) DESC, kind, status
+"""
+
 
 def _normalize_async_db_url(raw_url: str) -> str:
     url = raw_url.strip()
@@ -43,6 +91,13 @@ def _fmt_cst(ts: datetime | None) -> str | None:
     if ts.tzinfo is None:
         ts = ts.replace(tzinfo=timezone.utc)
     return ts.astimezone(BEIJING_TZ).strftime("%Y-%m-%d %H:%M CST")
+
+
+def _memory_summary(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    return {
+        "count": sum(int(row["cnt"]) for row in rows),
+        "oldestCst": _fmt_cst(min((row["oldest"] for row in rows), default=None)),
+    }
 
 
 def _read_linux_meminfo() -> dict[str, Any] | None:
@@ -359,36 +414,36 @@ class AdminMonitorService:
                         )
                     )
                 ).mappings().all()
+                access = (await conn.execute(text(_QUEUE_ACCESS_SQL))).mappings().one()
                 advice_jobs = (
                     await conn.execute(
                         text("SELECT status, count(*) AS cnt FROM private.advice_jobs GROUP BY status")
                     )
-                ).mappings().all()
-                memory_batches = (
-                    await conn.execute(
-                        text("SELECT status, count(*) AS cnt FROM private.memory_daily_batches GROUP BY status")
-                    )
-                ).mappings().all()
+                ).mappings().all() if access["advice"] else []
                 waiting = (await conn.execute(text("""
                     select 'reviews' as queue, count(*) as count, min(created_at) as oldest
                     from public.review_jobs where status = 'pending' and retry_at <= now()
                     union all
                     select 'adviceSources', count(*), min(created_at)
                     from private.advice_source_events where processed_at is null and retry_at <= now()
-                    union all
-                    select 'memoryEvents', count(*), min(created_at)
-                    from private.memory_outbox
-                    where status = 'pending'
-                      and retry_at <= now()
-                      and (
-                        event_type = 'purge'
-                        or (
-                          event_type = 'upsert'
-                          and authorization_snapshot->>'scope_type' = 'shared'
-                          and p3_kind = 'extract'
-                        )
-                      )
                 """))).mappings().all()
+                waiting_summary = {
+                    row["queue"]: {"count": int(row["count"]), "oldestCst": _fmt_cst(row["oldest"])}
+                    for row in waiting
+                }
+                portrait_summary = None
+                if access["memory"]:
+                    memory_rows = (
+                        await conn.execute(text(_MEMORY_QUEUE_SQL), {"attention_only": False})
+                    ).mappings().all()
+                    portraits = [row for row in memory_rows if row["kind"] == "portrait"]
+                    portrait_summary = {
+                        **_memory_summary(portraits),
+                        "byStatus": {row["status"]: int(row["cnt"]) for row in portraits},
+                    }
+                    waiting_summary["memoryEvents"] = _memory_summary(
+                        [row for row in memory_rows if row["status"] in ("pending", "expired")]
+                    )
                 worker_state_row = (
                     await conn.execute(
                         text(
@@ -401,7 +456,7 @@ class AdminMonitorService:
                             """
                         )
                     )
-                ).mappings().one()
+                ).mappings().one() if access["memory"] else None
 
                 plaza_mod_row: dict[str, int] = {"reports": 0, "hiddenPosts": 0}
                 try:
@@ -527,10 +582,7 @@ class AdminMonitorService:
                     "playbooksTotal": int(biz_row["playbooks_total"]),
                 },
                 "queues": {
-                    "waiting": {
-                        row["queue"]: {"count": int(row["count"]), "oldestCst": _fmt_cst(row["oldest"])}
-                        for row in waiting
-                    },
+                    "waiting": waiting_summary,
                     "reviewJobs": {r["status"]: int(r["cnt"]) for r in review_jobs},
                     "recentReviewErrors": [
                         {
@@ -540,15 +592,15 @@ class AdminMonitorService:
                         }
                         for r in recent_review_errors
                     ],
-                    "adviceJobs": {r["status"]: int(r["cnt"]) for r in advice_jobs},
-                    "memoryDailyBatches": {r["status"]: int(r["cnt"]) for r in memory_batches},
+                    "adviceJobs": {r["status"]: int(r["cnt"]) for r in advice_jobs} if access["advice"] else None,
+                    "portraitChanges": portrait_summary,
                     "workerState": {
                         "trackedUsers": int(worker_state_row["tracked_users"]),
                         "latestConsolidationCst": _fmt_cst(
                             worker_state_row["latest_consolidation_at"]
                         ),
                         "latestMangoEvalCst": _fmt_cst(worker_state_row["latest_mango_eval_at"]),
-                    },
+                    } if worker_state_row is not None else None,
                 },
                 "trendDays": safe_days,
                 "trend7d": [
@@ -1034,7 +1086,7 @@ class AdminMonitorService:
                 "connected": False,
                 "reviewJobs": [],
                 "adviceJobs": [],
-                "memoryBatches": [],
+                "memoryJobs": [],
                 "deletionRequests": [],
             }
 
@@ -1070,6 +1122,7 @@ class AdminMonitorService:
                 )
             ).mappings().all()
 
+            access = (await conn.execute(text(_QUEUE_ACCESS_SQL))).mappings().one()
             advice_rows = (
                 await conn.execute(
                     text(
@@ -1091,29 +1144,13 @@ class AdminMonitorService:
                     ),
                     {"limit": safe_limit, "attention_only": attention_only},
                 )
-            ).mappings().all()
+            ).mappings().all() if access["advice"] else []
 
-            batch_rows = (
+            memory_rows = (
                 await conn.execute(
-                    text(
-                        """
-                        SELECT
-                          event_id::text AS id,
-                          scope_key,
-                          status,
-                          window_end,
-                          created_at
-                        FROM private.memory_daily_batches
-                        WHERE NOT :attention_only
-                           OR (status = 'running' AND lease_until <= now())
-                           OR (status = 'failed' AND created_at >= now() - interval '7 days')
-                        ORDER BY created_at DESC
-                        LIMIT :limit
-                        """
-                    ),
-                    {"limit": safe_limit, "attention_only": attention_only},
+                    text(_MEMORY_QUEUE_SQL), {"attention_only": attention_only},
                 )
-            ).mappings().all()
+            ).mappings().all() if access["memory"] else []
 
             del_rows = (
                 await conn.execute(
@@ -1150,6 +1187,7 @@ class AdminMonitorService:
                 }
                 for r in review_rows
             ],
+            "adviceJobsAvailable": access["advice"],
             "adviceJobs": [
                 {
                     "id": r["id"],
@@ -1160,16 +1198,16 @@ class AdminMonitorService:
                 }
                 for r in advice_rows
             ],
-            "memoryBatches": [
+            "memoryJobs": [
                 {
-                    "id": r["id"],
-                    "scopeKey": r["scope_key"],
+                    "kind": r["kind"],
                     "status": r["status"],
-                    "windowEndCst": _fmt_cst(r["window_end"]),
-                    "createdAtCst": _fmt_cst(r["created_at"]),
+                    "count": int(r["cnt"]),
+                    "oldestCst": _fmt_cst(r["oldest"]),
+                    "newestCst": _fmt_cst(r["newest"]),
                 }
-                for r in batch_rows
-            ],
+                for r in memory_rows[:safe_limit]
+            ] if access["memory"] else None,
             "deletionRequests": [
                 {
                     "userId": r["user_id"],

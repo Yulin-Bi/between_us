@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from collections import Counter
+from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.admin import AdminMonitorService, _inspect_backups
@@ -114,6 +117,75 @@ def test_admin_job_view_passes_attention_filter(monkeypatch):
         assert client.get("/v1/admin/jobs?view=recent", headers=headers).status_code == 200
         assert client.get("/v1/admin/jobs?view=other", headers=headers).status_code == 422
     assert [call.kwargs["attention_only"] for call in list_jobs.await_args_list] == [True, False]
+
+
+def _queue_monitor(monkeypatch, *, visible: bool):
+    service = AdminMonitorService(Settings(_env_file=None, database_url=""))
+    engine = MagicMock()
+    monkeypatch.setattr(service, "_get_engine", lambda: engine)
+    stamp = datetime(2026, 12, 14, 6, 30, tzinfo=timezone.utc)
+    calls = []
+
+    async def execute(statement, params=None):
+        sql = str(statement)
+        result = MagicMock()
+        rows = result.mappings.return_value
+        rows.one.return_value = Counter()
+        rows.all.return_value = []
+        result.scalar_one.return_value = False
+        if "row_security_active" in sql:
+            rows.one.return_value = {"advice": visible, "memory": visible}
+        elif "private.portrait_changes" in sql:
+            calls.append(params["attention_only"])
+            groups = [("portrait", "retry_due", 2), ("shared", "expired", 1), ("purge", "pending", 3)]
+            if not params["attention_only"]:
+                groups += [("portrait", "queued", 8), ("shared", "backoff", 12)]
+            rows.all.return_value = [
+                dict(kind=k, status=s, cnt=n, oldest=stamp, newest=stamp, source_id="private")
+                for k, s, n in groups
+            ]
+        elif "private.user_worker_state" in sql:
+            assert visible
+            rows.one.return_value = dict(
+                tracked_users=2, latest_consolidation_at=stamp, latest_mango_eval_at=None,
+            )
+        elif "private.advice_jobs" in sql:
+            assert visible
+        return result
+
+    engine.connect.return_value.__aenter__.return_value.execute = execute
+    return service, calls
+
+
+@pytest.mark.asyncio
+async def test_admin_memory_queue_is_grouped_and_separate_from_ready_events(monkeypatch):
+    service, calls = _queue_monitor(monkeypatch, visible=True)
+    queues = (await service.collect_database_metrics())["queues"]
+    assert queues["waiting"]["memoryEvents"] == {"count": 4, "oldestCst": "2026-12-14 14:30 CST"}
+    assert queues["portraitChanges"] == {
+        "count": 10, "oldestCst": "2026-12-14 14:30 CST", "byStatus": {"queued": 8, "retry_due": 2},
+    }
+    assert queues["workerState"]["latestConsolidationCst"] == "2026-12-14 14:30 CST"
+    jobs = await service.list_jobs(attention_only=True, limit=1)
+    assert jobs["memoryJobs"] == [{
+        "kind": "portrait", "status": "retry_due", "count": 2,
+        "oldestCst": "2026-12-14 14:30 CST", "newestCst": "2026-12-14 14:30 CST",
+    }]
+    assert len((await service.list_jobs())["memoryJobs"]) == 5
+    assert calls == [False, True, False]
+
+
+@pytest.mark.asyncio
+async def test_admin_does_not_report_rls_filtered_queues_as_empty(monkeypatch):
+    service, calls = _queue_monitor(monkeypatch, visible=False)
+    queues = (await service.collect_database_metrics())["queues"]
+    assert "memoryEvents" not in queues["waiting"]
+    assert queues["portraitChanges"] is queues["workerState"] is queues["adviceJobs"] is None
+    jobs = await service.list_jobs()
+    assert jobs["connected"]
+    assert jobs["adviceJobsAvailable"] is False
+    assert jobs["memoryJobs"] is None
+    assert calls == []
 
 
 def test_restore_record_is_independent_of_the_latest_backup(tmp_path: Path):

@@ -162,7 +162,14 @@ describe("协商、聊天权限与事务门禁", () => {
       ).rows,
     ).toHaveLength(0);
   });
-  it("失败释放占用；同版双人投票才建任务；重试不重复", async () => {
+  it("失败后可重试，同版双人确认仅产生一条只读共识", async () => {
+    const agreements = async () =>
+      (
+        await db.query<{ page: { items: unknown[] } }>(
+          "select public.list_relationship_agreements($1,'all') as page",
+          [rid],
+        )
+      ).rows[0].page;
     const nid = await start();
     await approve(nid, A);
     await approve(nid, B);
@@ -191,14 +198,7 @@ describe("协商、聊天权限与事务门禁", () => {
       decision: "accept",
     });
     await user(A);
-    expect(
-      (
-        await db.query(
-          "select * from public.shared_tasks where proposal_id=$1",
-          [pid],
-        )
-      ).rows,
-    ).toHaveLength(0);
+    expect((await agreements()).items).toEqual([]);
     await expect(
       action(C, "vote", {
         negotiationId: nid,
@@ -220,15 +220,27 @@ describe("协商、聊天权限与事务门禁", () => {
       decision: "accept",
     });
     await user(A);
-    // 达成一致后不再自动生成 shared_tasks（migration 018）。
+    expect(await agreements()).toEqual({
+      counts: { ongoing: 0, done: 0, negotiation: 1 },
+      clock: expect.any(String),
+      items: [
+        {
+          id: nid,
+          title: "完成了关于「共同安排」的协商",
+          origin: "negotiation",
+          created_at: expect.any(String),
+          done: true,
+          mine: null,
+          peer: null,
+          card_id: null,
+          negotiation_id: nid,
+        },
+      ],
+    });
     expect(
-      (
-        await db.query(
-          "select * from public.shared_tasks where proposal_id=$1",
-          [pid],
-        )
-      ).rows,
-    ).toHaveLength(0);
+      (await db.query("select tasks_json from public.proposals where id=$1", [pid]))
+        .rows,
+    ).toEqual([{ tasks_json: proposal.tasks }]);
     expect(
       (
         await db.query<{ status: string }>(
@@ -238,9 +250,11 @@ describe("协商、聊天权限与事务门禁", () => {
       ).rows[0]?.status,
     ).toBe("AGREED");
     await user(C);
-    expect(
-      (await db.query("select * from public.shared_tasks")).rows,
-    ).toHaveLength(0);
+    expect(await agreements()).toEqual({
+      counts: { ongoing: 0, done: 0, negotiation: 0 },
+      clock: null,
+      items: [],
+    });
   });
   it("要求修改会作废旧版并清除授权，旧版不能投票", async () => {
     const nid = await start();

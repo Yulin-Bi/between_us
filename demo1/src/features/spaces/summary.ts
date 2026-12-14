@@ -9,18 +9,11 @@ export function useSpaceSummary(id: string) {
     refetchInterval: 15000,
     queryFn: async () => {
       const db = requireClient();
-      const [members, tasks, agreements, cards] = await Promise.all([
+      const [members, agreements, cards] = await Promise.all([
         db
           .from("relationship_members")
           .select("user_id")
           .eq("relationship_id", id),
-        db
-          .from("shared_tasks")
-          .select("id,title", { count: "exact" })
-          .eq("relationship_id", id)
-          .eq("status", "open")
-          .order("created_at", { ascending: false })
-          .limit(3),
         db
           .from("lightweight_agreements")
           .select("id,title", { count: "exact" })
@@ -36,13 +29,13 @@ export function useSpaceSummary(id: string) {
           .eq("status", "sent")
           .eq("kind", "invitation"),
       ]);
-      if ([members, tasks, agreements, cards].some((result) => result.error))
+      if ([members, agreements, cards].some((result) => result.error))
         throw Error("空间概览暂时不可用");
       return {
         members: members.data!.length,
-        open: (tasks.count ?? 0) + (agreements.count ?? 0),
+        open: agreements.count ?? 0,
         received: cards.count ?? 0,
-        upcoming: [...tasks.data!, ...agreements.data!].slice(0, 3),
+        upcoming: agreements.data!,
       };
     },
   });

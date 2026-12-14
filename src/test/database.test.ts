@@ -103,11 +103,28 @@ describe("PostgreSQL 实际 RLS / A B C", () => {
       "negotiation_contributions",
       "proposals",
       "proposal_votes",
-      "shared_tasks",
     ])
       expect((await as(C, `select * from public.${table}`)).rows).toHaveLength(
         0,
       );
+  });
+  it("共享任务表和相关数据库函数引用都已退役", async () => {
+    expect(
+      (await as(A, "select to_regclass('public.shared_tasks') as legacy")).rows,
+    ).toEqual([{ legacy: null }]);
+    expect(
+      (
+        await as(
+          A,
+          `select proname from pg_proc
+           where pronamespace in ('public'::regnamespace,'private'::regnamespace)
+             and prosrc ~* '\\mshared_tasks\\M'`,
+        )
+      ).rows,
+    ).toEqual([]);
+    await expect(
+      as(A, "select public.negotiation_action('task','{}')"),
+    ).rejects.toThrow("INVALID_ACTION");
   });
   it("邀请哈希和审计对客户端完全关闭", async () => {
     expect((await as(A, "select to_regclass('public.audit_events') as audit, to_regclass('public.private_insights') as legacy")).rows).toEqual([{audit:null,legacy:null}]);
@@ -158,7 +175,6 @@ describe("PostgreSQL 实际 RLS / A B C", () => {
       "negotiation_contributions",
       "proposals",
       "proposal_votes",
-      "shared_tasks",
     ])
       await expect(as(A, `delete from public.${table}`)).rejects.toThrow();
   });

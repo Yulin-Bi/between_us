@@ -55,12 +55,12 @@ test("真实 A/B/C 权限与双浏览器完整协商（需要测试项目，调�
     await login(b, emails[1], passwords[1]);
     await expect(a.getByText("DEMO MODE", { exact: false })).toHaveCount(0);
     const name = "验收-" + Date.now();
-    await a.getByRole("button", { name: "新的空间", exact: true }).click();
+    await a.getByRole("button", { name: /建立新的关系空间/ }).click();
     await a.getByLabel("空间名称").fill(name);
     await a.getByRole("button", { name: "创建空间", exact: true }).click();
     await a.getByRole("link", { name: new RegExp(name) }).click();
     const rid = a.url().split("/").pop()!;
-    await a.getByText("邀请与空间设置", { exact: true }).click();
+    await a.getByRole("link", { name: /还没有邀请对方/ }).click();
     await a.getByRole("button", { name: "生成一次性邀请" }).click();
     const link = await a.getByLabel("或复制邀请链接发送给对方").inputValue();
     await b.goto(link);
@@ -71,17 +71,17 @@ test("真实 A/B/C 权限与双浏览器完整协商（需要测试项目，调�
     expect([400, 403, 409]).toContain(reuse.status);
     await a.goto("/spaces/" + rid + "/notes");
     await a.getByLabel("此刻的想法").fill("E2E fixture: 我希望有一些休息时间");
-    await a.getByRole("button", { name: "保存给自己" }).click();
+    await a.getByRole("button", { name: "保存", exact: true }).click();
     await expect(a.getByLabel("此刻的想法")).toHaveValue("");
     await expect(
       a
-        .locator("article.journal-entry p")
+        .locator(".d1-emotion-card-content")
         .filter({ hasText: "E2E fixture: 我希望有一些休息时间" }),
     ).toBeVisible();
     await a.reload();
     await expect(
       a
-        .locator("article.journal-entry p")
+        .locator(".d1-emotion-card-content")
         .filter({ hasText: "E2E fixture: 我希望有一些休息时间" }),
     ).toBeVisible();
     const own = await clients[0]
@@ -103,65 +103,63 @@ test("真实 A/B/C 权限与双浏览器完整协商（需要测试项目，调�
     await a.goto("/spaces/" + rid + "/assistant");
     await a.setViewportSize({ width: 390, height: 844 });
     await a.getByLabel("给私人助手的话").fill("请帮我整理希望休息的想法");
-    await a.getByRole("checkbox").first().check();
-    await a.getByRole("button", { name: "发送给私人助手" }).click();
-    await expect(a.locator(".chat-assistant")).toBeVisible({
+    await a.getByRole("button", { name: "发送", exact: true }).click();
+    await expect(a.locator(".chat-assistant:not(.is-live):not(.is-pending)")).toBeVisible({
       timeout: 60000,
     });
     await a.screenshot({ path: "docs/screenshots/review-v3/live-chat-390.png", fullPage: true });
     await a.goto("/spaces/" + rid + "/negotiations");
+    await a.getByRole("link", { name: "发起商量" }).click();
     await a.getByLabel("商量的主题").fill("周末共同安排");
-    await a.getByRole("button", { name: "发起议题" }).click();
-    await a.getByRole("link", { name: /周末共同安排/ }).click();
-    const discussion = a.url();
-    await b.goto(discussion);
-    await b.getByRole("button", { name: "我愿意参与讨论" }).click();
-    await expect(b.getByLabel("我愿意授权的内容")).toBeVisible();
+    await a.getByRole("button", { name: "发起", exact: true }).click();
+    await a.getByRole("link", { name: /周末共同安排/ }).first().click();
+    await expect(a).toHaveURL(/\/negotiations\/[0-9a-f-]{36}$/);
+    await b.goto(a.url());
+    await b.getByRole("button", { name: "愿意参与" }).click();
+    await expect(b.getByLabel("我的想法", { exact: true })).toBeVisible();
     await a.reload();
-    await expect(a.locator('[aria-current="step"]')).toHaveText(/私人摘要与授权/);
+    await expect(a.locator('[aria-current="step"]')).toHaveText(/想法/);
     await a.screenshot({ path: "docs/screenshots/review-v3/live-consent-390.png", fullPage: true });
     await a
-      .getByLabel("我愿意授权的内容")
+      .getByLabel("我的想法", { exact: true })
       .fill("希望周末留有一些休息时间，也愿意一起活动");
-    await a
-      .getByLabel("我自愿授权本次摘要给协调 AI，了解生成结果双方可见。")
-      .check();
-    await a.getByRole("button", { name: "确认本次授权" }).click();
-    await expect(a.getByLabel("我愿意授权的内容")).toBeDisabled({ timeout: 20000 });
-    await expect(a.getByRole("button", { name: "生成共同提案" })).toHaveCount(
-      0,
-    );
+    await a.getByRole("button", { name: "提交想法" }).click();
+    await expect(a.locator(".d1-brief-card")).toBeVisible({ timeout: 20000 });
+    await expect(a.getByRole("button", { name: "愿意", exact: true })).toHaveCount(0);
     await b
-      .getByLabel("我愿意授权的内容")
+      .getByLabel("我的想法", { exact: true })
       .fill("希望有一次轻松的共同活动，时间可以商量");
-    await b
-      .getByLabel("我自愿授权本次摘要给协调 AI，了解生成结果双方可见。")
-      .check();
-    await b.getByRole("button", { name: "确认本次授权" }).click();
-    await expect(b.getByRole("button", { name: "生成共同提案" })).toBeVisible({ timeout: 20000 });
-    await a.reload();
-    // Respect the server's per-user five-second AI request budget.
+    // The second submission starts generation automatically. Respect the
+    // five-second AI budget after the earlier assistant turn.
     await a.waitForTimeout(5100);
-    await a.getByRole("button", { name: "生成共同提案" }).click();
-    await expect(a.getByRole("button", { name: "接受这一版本" })).toBeVisible({
-      timeout: 60000,
-    });
-    await a.getByRole("button", { name: "接受这一版本" }).click();
-    await expect(a.getByText(/你已接受这一版本/)).toBeVisible();
-    await b.reload();
-    await b.getByRole("button", { name: "接受这一版本" }).click();
-    await expect(b.getByRole("link", { name: "查看我们的约定" })).toBeVisible();
-    await a.goto("/spaces/" + rid + "/tasks");
-    await b.goto("/spaces/" + rid + "/tasks");
-    await expect(a.getByRole("checkbox").first()).toBeVisible();
-    await expect(b.getByRole("checkbox").first()).toBeVisible();
+    await b.getByRole("button", { name: "提交想法" }).click();
+    const accept = (page: Page) => page.getByRole("button", { name: "愿意", exact: true });
+    await expect(accept(b)).toBeVisible({ timeout: 90000 });
     await a.reload();
-    await expect(a.getByRole("checkbox").first()).toBeVisible();
-    const hidden = await clients[2]
-      .from("shared_tasks")
-      .select("id")
-      .eq("relationship_id", rid);
-    expect(hidden.data).toHaveLength(0);
+    await accept(a).click();
+    await expect(a.getByText(/你已同意这一版/)).toBeVisible();
+    await b.reload();
+    await accept(b).click();
+    await expect(b.getByRole("link", { name: "查看我们的约定" })).toBeVisible();
+    for (const page of [a, b]) {
+      await page.goto("/spaces/" + rid + "/tasks");
+      await page.getByRole("button", { name: /^协商/ }).click();
+      const consensus = page.locator(".d1-agreement-todo-item.is-consensus");
+      await expect(consensus).toHaveCount(1);
+      await expect(consensus).toContainText("周末共同安排");
+      await expect(consensus).toContainText("协商共识 · 双方已确认");
+      await expect(page.getByRole("checkbox")).toHaveCount(0);
+    }
+    const hidden = await clients[2].rpc("list_relationship_agreements", {
+      p_relationship: rid,
+      p_filter: "all",
+    });
+    expect(hidden.error).toBeNull();
+    expect(hidden.data).toEqual({
+      items: [],
+      counts: { ongoing: 0, done: 0, negotiation: 0 },
+      clock: null,
+    });
   } finally {
     await Promise.allSettled(clients.map((c) => c.auth.signOut()));
     await Promise.allSettled(contexts.map((c) => c.close()));

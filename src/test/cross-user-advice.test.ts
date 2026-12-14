@@ -201,7 +201,7 @@ it("keeps both questionnaires outside the cross-user suggestion prompt", async (
   expect(input.emotions).toHaveLength(3);
   expect(JSON.stringify(input)).not.toMatch(/绝密接收方答案|虚构秘密目标|听我说完/);
   expect(await v(
-    "select m.items v from private.advice_input_snapshots s join private.memory_context_snapshots m on m.id=s.memory_snapshot where s.id=$1",
+    "select m.items v from private.advice_jobs s join private.memory_context_snapshots m on m.id=s.memory_snapshot where s.id=$1",
     [j.id],
   )).toEqual([]);
   expect(JSON.stringify(input)).not.toContain(a);
@@ -330,7 +330,7 @@ it.each([
     );
   else if (kind === "window")
     await db.query(
-      "update private.advice_input_snapshots set window_end=now()-interval '1 second' where id=$1",
+      "update private.advice_jobs set window_end=now()-interval '1 second' where id=$1",
       [j.id],
     );
   else
@@ -344,7 +344,7 @@ it.each([
 it("48h delivery spacing and 7d same-action suppression", async () => {
   const j = await prepared();
   await finish(j);
-  await db.query("delete from private.advice_input_snapshots where id=$1", [
+  await db.query("delete from private.advice_jobs where id=$1", [
     j.id,
   ]);
   await notes();
@@ -423,7 +423,7 @@ it("receiver not-now pauses only their enhanced deliveries, without changing A's
       [a],
     ),
   ).toEqual(before);
-  await db.query("delete from private.advice_input_snapshots where id=$1", [
+  await db.query("delete from private.advice_jobs where id=$1", [
     j.id,
   ]);
   await db.query(
@@ -436,7 +436,7 @@ it("receiver not-now pauses only their enhanced deliveries, without changing A's
 it("roles cannot read private snapshots, signals or operator policy controls", async () => {
   await as(b);
   for (const table of [
-    "advice_input_snapshots",
+    "advice_jobs",
     "advice_deliveries",
     "advice_runtime",
     "advice_policies",
@@ -533,6 +533,68 @@ it.each([49,50,51])("selects the only second-day event among %i events",async co
   expect((await context(j)).emotions).toHaveLength(10);
   expect(await v("select $2::uuid=any(array(select source_id from private.advice_source_events e join private.advice_jobs j on e.id=any(j.event_ids) where j.id=$1)) v",[j.id,tail[1]])).toBe(true);
 });
+it("checks lease expiry after waiting even when a transaction started before the deadline", async () => {
+  await ready();
+  const job = (await claim())!;
+  await db.exec("begin");
+  try {
+    await db.query(
+      "update private.advice_jobs set lease_until=now()+interval '1 millisecond' where id=$1",
+      [job.id],
+    );
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(await v(`select lease_until>now() and lease_until<clock_timestamp() v
+      from private.advice_jobs where id=$1`, [job.id])).toBe(true);
+    expect(await v("select private.advice_input_valid($1,$2) v", [job.id, job.token])).toBe(false);
+    await db.query("select public.fail_advice_job($1,$2)", [job.id, job.token]);
+    expect(await v("select status v from private.advice_jobs where id=$1", [job.id])).toBe("running");
+    await expect(context(job)).rejects.toThrow("STALE_CONTEXT");
+  } finally {
+    await db.exec("rollback");
+  }
+});
+it.each(["failed", "expired"])(
+  "keeps a %s lease through backoff and replaces its window only on a successful retry",
+  async (reason) => {
+    const old = await prepared();
+    if (reason === "expired") {
+      await db.query("update private.advice_jobs set lease_until=now()-interval '1 second' where id=$1", [old.id]);
+      expect(await v("select public.worker_due()->'advice' v")).toBe(true);
+    } else {
+      await db.query("select public.fail_advice_job($1,$2)", [old.id, old.token]);
+    }
+    expect(await claim()).toBeNull();
+    expect(await v("select public.worker_due()->'advice' v")).toBe(false);
+    const reserved = () => v(`select status='failed' and window_start is not null
+      and memory_snapshot is not null v from private.advice_jobs where id=$1`, [old.id]);
+    expect(await reserved()).toBe(true);
+    expect(await v(`select array_agg(attempts) v from private.advice_source_events
+      where owner_id=$1 and processed_at is null`, [a])).toEqual([1, 1, 1]);
+    await db.query("update private.advice_source_events set retry_at=now()-interval '1 second' where owner_id=$1", [a]);
+    await db.exec("begin");
+    try {
+      await db.exec(`create function private.simulate_claim_error() returns trigger language plpgsql
+        as $$begin raise exception 'TEST_REPLACEMENT_FAILED'; end$$;
+        create trigger reject_replacement before insert on private.advice_jobs
+        for each row execute function private.simulate_claim_error()`);
+      await expect(claim()).rejects.toThrow("TEST_REPLACEMENT_FAILED");
+    } finally {
+      await db.exec("rollback");
+    }
+    expect(await reserved()).toBe(true);
+    const next = (await claim())!;
+    expect(next.id).not.toBe(old.id);
+    expect(await v(`select status='failed' and window_start is null and memory_snapshot is null
+      and runtime_snapshot is null and cardinality(event_ids)=3 v
+      from private.advice_jobs where id=$1`, [old.id])).toBe(true);
+    await expect(context(old)).rejects.toThrow("STALE_CONTEXT");
+    await expect(finish(old)).rejects.toThrow("STALE_CONTEXT");
+    expect(await claim()).toBeNull();
+    await context(next);
+    expect(await finish(next)).toBe(true);
+    expect(await finish(next)).toBe(false);
+  },
+);
 it("retries only leased events and acknowledges exactly the ten inputs of an evolved suggestion",async()=>{
   await ready();
   await notes(10);
@@ -559,7 +621,7 @@ it("one protocol preserves unprocessed pages and checked no-output commits",asyn
   expect(await finish(j,{shouldSuggest:false,action:'none',tone:'gentle'})).toBe(false);
   expect(await v("select count(*)::int v from private.advice_source_events where owner_id=$1 and processed_at is null and event_type='upsert'",[a])).toBe(3);
   expect(await claim()).toBeNull();
-  await db.query("update private.advice_input_snapshots set window_start=window_start-interval '1 day' where id=$1",[j.id]);
+  await db.query("update private.advice_jobs set window_start=window_start-interval '1 day' where id=$1",[j.id]);
   const next=(await claim())!;expect((await context(next)).emotions).toHaveLength(3);
   expect(await finish(next)).toBe(true);
 });
@@ -568,14 +630,14 @@ it("the second task protocol and free-text publisher are retired",async()=>{
   await expect(v("select public.enhanced_advice_context($1,$2) v",[crypto.randomUUID(),crypto.randomUUID()])).rejects.toThrow(/does not exist/);
   await expect(v("select public.publish_relationship_advice($1,$2,'private text','private text') v",[crypto.randomUUID(),crypto.randomUUID()])).rejects.toThrow(/does not exist/);
 });
-it("post-publish withdrawal invalidates derived context even after the job snapshot is purged", async () => {
+it("post-publish withdrawal invalidates derived context even after the completed job is purged", async () => {
   const j = await prepared();
   await finish(j);
   const id = await v<string>(
     "select id v from public.relationship_advice where source_user_id=$1",
     [a],
   );
-  await db.query("delete from private.advice_input_snapshots where id=$1", [
+  await db.query("delete from private.advice_jobs where id=$1", [
     j.id,
   ]);
   expect(
@@ -698,6 +760,7 @@ it("account deletion clears receiver feedback and new delivery state", async () 
     [b],
   );
   await v("select public.execute_account_deletion($1) v", [b]);
+  expect(await v("select count(*)::int v from private.advice_jobs where target_id=$1 or owner_id=$1", [b])).toBe(0);
   expect(
     await v(
       "select count(*)::int v from public.advice_feedback where user_id=$1",

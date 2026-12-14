@@ -4,6 +4,47 @@ import { fixture, owner, space, stamp, source } from "../e2e-shared/memory-fixtu
 const headers = { "access-control-allow-origin": "*" };
 const rpc = "http://127.0.0.1:54321/rest/v1/rpc/";
 
+test("小邀请可以标记完成，协商共识在列表和详情中只读", async ({ page }) => {
+  await fixture(page);
+  const topic = "50000000-0000-4000-8000-000000000001";
+  const card = "60000000-0000-4000-8000-000000000001";
+  await page.route(rpc + "**", async (route) => {
+    const request = route.request();
+    if (request.method() !== "POST") return route.fallback();
+    if (request.url().endsWith("/agenda_clock"))
+      return route.fulfill({ headers, json: "1" });
+    if (!request.url().endsWith("/list_relationship_agreements"))
+      return route.fallback();
+    const filter = request.postDataJSON().p_filter;
+    const items = filter === "negotiation"
+      ? [{
+          id: topic, title: "完成了关于「周末安排」的协商", origin: "negotiation",
+          mine: null, peer: null, done: true, card_id: null, negotiation_id: topic,
+          created_at: stamp,
+        }]
+      : [{
+          id: source, title: "一起散步", origin: "card", mine: false, peer: true,
+          done: false, card_id: card, negotiation_id: null, created_at: stamp,
+        }];
+    return route.fulfill({
+      headers,
+      json: { items, clock: "1", counts: { ongoing: 1, done: 0, negotiation: 1 } },
+    });
+  });
+  await page.goto("/spaces/" + space + "/tasks");
+  await expect(page.getByRole("checkbox", { name: "完成约定：一起散步" })).toBeEnabled();
+  await page.getByText("一起散步", { exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "约定详情" });
+  await expect(dialog.getByRole("button", { name: "标记已完成" })).toBeEnabled();
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+  await page.getByRole("button", { name: /^协商/ }).click();
+  await expect(page.getByText("协商共识 · 双方已确认")).toBeVisible();
+  await expect(page.getByRole("checkbox")).toHaveCount(0);
+  await page.getByText("完成了关于「周末安排」的协商").click();
+  await expect(dialog).toContainText("双方已确认");
+  await expect(dialog.getByRole("button", { name: /完成/ })).toHaveCount(0);
+});
+
 test("已达成的商量断网后清除原文，重新核对后才显示，到期立即关闭", async ({ page }) => {
   await page.clock.install();
   await fixture(page);
