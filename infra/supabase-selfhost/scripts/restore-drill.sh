@@ -81,11 +81,18 @@ do $$ declare
   k text := gen_random_uuid()::text;
   v extensions.vector(1024) := array_fill(1::real, array[1024])::extensions.vector;
   d float8;
+  occurrence_column name;
 begin
+  -- Migration 111 replaced the next item ID with an issuance flag.
+  -- Exactly one of these must exist, including when restoring older archives.
+  select attname into strict occurrence_column from pg_catalog.pg_attribute
+    where attrelid='public.personal_items'::regclass and not attisdropped
+      and attname in ('next_occurrence_id','next_occurrence_generated');
   if has_table_privilege('anon', 'public.personal_items', 'TRUNCATE')
-    or has_column_privilege('authenticated','public.personal_items','next_occurrence_id','UPDATE')
+    or has_column_privilege('authenticated','public.personal_items',occurrence_column,'UPDATE')
+    or has_column_privilege('authenticated','public.personal_items',occurrence_column,'INSERT')
     or not has_table_privilege('service_role','public.deletion_requests','SELECT') then
-    raise exception 'Restored client or worker grants differ from migration 101';
+    raise exception 'Unexpected client or worker grants after restore';
   end if;
   insert into private.openjiuwen_memory_vectors(collection_name,doc_id,embedding)
     values (k,k,v);

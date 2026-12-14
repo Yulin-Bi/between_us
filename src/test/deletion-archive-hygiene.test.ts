@@ -555,6 +555,49 @@ describe("073 deletion, archive restore, and pgvector hygiene", () => {
     expect(await claim()).toMatchObject({ claimed: false, duplicate: true });
   });
 
+  it("keeps note deletion events but completes erasure when a companion space cascades", async () => {
+    const uid = await createUser();
+    const { rows: [space] } = await db.query<{ id: string }>(
+      "select public.ensure_companion_space() as id",
+    );
+    const direct = crypto.randomUUID();
+    const cascaded = crypto.randomUUID();
+    for (const id of [direct, cascaded]) {
+      await db.query("select public.create_private_note($1, $2, $3, 'fixture', 'fine')", [
+        uid, id, space.id,
+      ]);
+    }
+    await db.query("delete from public.private_notes where id=$1", [direct]);
+    await root();
+    const events = await db.query<{ event_type: string }>(
+      "select event_type from private.advice_source_events where source_id=$1 order by revision",
+      [direct],
+    );
+    expect(events.rows.map((e) => e.event_type)).toEqual(["upsert", "delete"]);
+
+    await asUser(uid);
+    await db.query("select public.request_account_deletion()");
+    await root();
+    await db.query(
+      "update public.deletion_requests set scheduled_at=now()-interval '1 second' where user_id=$1",
+      [uid],
+    );
+    await db.exec("set role service_role");
+    await db.query("select public.execute_account_deletion($1)", [uid]);
+    await db.query("select public.complete_account_deletion($1)", [uid]);
+    await root();
+    const { rows: [state] } = await db.query(
+      `select
+        exists(select from private.account_deletion_fences where user_id=$1 and completed) as complete,
+        exists(select from public.relationships where id=$2) as space,
+        exists(select from public.private_notes where owner_id=$1) as notes,
+        exists(select from private.advice_source_events where relationship_id=$2) as events,
+        exists(select from private.portrait_changes where owner_id=$1) as queued`,
+      [uid, space.id],
+    );
+    expect(state).toEqual({ complete: true, space: false, notes: false, events: false, queued: false });
+  });
+
   it("074 P0-04 & P1-10: blocks direct deletion_requests tampering, prevents withdrawal race, and sets review_runtime ready", async () => {
     const uid = await createUser();
     await db.query("select public.request_account_deletion()");
