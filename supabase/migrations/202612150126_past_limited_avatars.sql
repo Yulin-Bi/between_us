@@ -12,6 +12,16 @@ set local lock_timeout = '5s';
 alter table public.profiles
   add column if not exists unlocked_avatars integer[] not null default '{}';
 
+-- Keep the table-level check at the 24-char legacy ceiling so existing pre-limit
+-- nicknames (>9 chars) can update avatar / unlocked_avatars without being blocked,
+-- while private.validate_profile_identity() & private.sync_auth_profile() strictly
+-- enforce the <= 9-char rule on every newly created or modified nickname.
+alter table public.profiles
+  drop constraint if exists profiles_display_name_check;
+alter table public.profiles
+  add constraint profiles_display_name_check
+  check (char_length(btrim(display_name)) <= 24);
+
 create or replace function private.validate_profile_identity() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
