@@ -1,14 +1,40 @@
 -- Past-limited exclusive avatars (indices 17 & 18):
 -- 1) Add non-client-writable public.profiles.unlocked_avatars array column.
--- 2) Enforce in private.sync_auth_profile() that only users who own an archived
+-- 2) Allow unchanged pre-existing legacy nicknames (> 9 chars) when only avatar
+--    or unlocked_avatars changes, while still rejecting any new/edited > 9-char name.
+-- 3) Enforce in private.sync_auth_profile() that only users who own an archived
 --    past-limited avatar (17 or 18) in public.profiles.unlocked_avatars can set it.
--- 3) Grant & equip avatar 17 (小国王) to the founding 136* account and avatar 18
+-- 4) Grant & equip avatar 17 (小国王) to the founding 136* account and avatar 18
 --    (秋日柠檬) to the founding @qq.com account on existing live deployments.
 begin;
 set local lock_timeout = '5s';
 
 alter table public.profiles
   add column if not exists unlocked_avatars integer[] not null default '{}';
+
+create or replace function private.validate_profile_identity() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  new.display_name := btrim(new.display_name);
+  if new.display_name = '已注销用户'
+     and current_setting('role', true) is distinct from 'authenticated'
+     and exists(select from public.deletion_requests where user_id = new.id and status = 'executing')
+  then
+    new.avatar := null;
+    return new;
+  end if;
+  perform private.assert_account_writable(new.id);
+  if new.display_name in ('已注销用户','知间朋友') then raise exception 'NICKNAME_RESERVED'; end if;
+  if new.display_name = '' and current_setting('role', true) = 'authenticated' then
+    raise exception 'NICKNAME_EMPTY';
+  end if;
+  if char_length(new.display_name) > 9
+     and (tg_op = 'INSERT' or new.display_name is distinct from btrim(old.display_name)) then
+    raise exception 'NICKNAME_TOO_LONG';
+  end if;
+  return new;
+end $$;
+revoke all on function private.validate_profile_identity() from public,anon,authenticated,service_role;
 
 create or replace function private.sync_auth_profile()
 returns trigger
@@ -18,6 +44,7 @@ set search_path = ''
 as $$
 declare
   raw_nick text;
+  old_nick text;
   nickname text;
   v_avatar int;
   is_unlocked boolean := false;
@@ -27,11 +54,15 @@ begin
        (old.raw_user_meta_data -> 'zhijian_profile') then
       return new;
     end if;
+    if jsonb_typeof(old.raw_user_meta_data -> 'zhijian_profile' -> 'nickname') = 'string' then
+      old_nick := btrim(old.raw_user_meta_data -> 'zhijian_profile' ->> 'nickname');
+    end if;
   end if;
 
   if jsonb_typeof(new.raw_user_meta_data -> 'zhijian_profile' -> 'nickname') = 'string' then
     raw_nick := btrim(new.raw_user_meta_data -> 'zhijian_profile' ->> 'nickname');
-    if char_length(raw_nick) > 9 then
+    if char_length(raw_nick) > 9
+       and (tg_op = 'INSERT' or raw_nick is distinct from old_nick) then
       raise exception 'NICKNAME_TOO_LONG' using errcode = '22001';
     end if;
     if char_length(raw_nick) >= 1 then
@@ -59,19 +90,24 @@ begin
 
   if nickname is not null then
     begin
-      insert into public.profiles(id, display_name, avatar)
-      values (new.id, nickname, v_avatar)
-      on conflict (id) do update
-        set display_name = excluded.display_name,
-            avatar = coalesce(excluded.avatar, profiles.avatar);
+      update public.profiles
+         set display_name = nickname,
+             avatar = coalesce(v_avatar, public.profiles.avatar)
+       where id = new.id;
+      if not found then
+        insert into public.profiles(id, display_name, avatar)
+        values (new.id, nickname, v_avatar);
+      end if;
     exception
       when unique_violation then
         raise exception 'NICKNAME_TAKEN' using errcode = '23505';
     end;
   elsif v_avatar is not null then
-    insert into public.profiles(id, display_name, avatar)
-    values (new.id, '', v_avatar)
-    on conflict (id) do update set avatar = excluded.avatar;
+    update public.profiles set avatar = v_avatar where id = new.id;
+    if not found then
+      insert into public.profiles(id, display_name, avatar)
+      values (new.id, '', v_avatar);
+    end if;
   end if;
 
   return new;
@@ -100,13 +136,16 @@ begin
     limit 1;
 
     if u136 is not null then
-      insert into public.profiles(id, display_name, avatar, unlocked_avatars)
-      values (u136, '', 17, array[17])
-      on conflict (id) do update
-        set unlocked_avatars = (
-          select array_agg(distinct v order by v)
-          from unnest(coalesce(public.profiles.unlocked_avatars, '{}') || array[17]) as v
-        );
+      update public.profiles
+         set unlocked_avatars = (
+           select array_agg(distinct v order by v)
+           from unnest(coalesce(public.profiles.unlocked_avatars, '{}') || array[17]) as v
+         )
+       where id = u136;
+      if not found then
+        insert into public.profiles(id, display_name, avatar, unlocked_avatars)
+        values (u136, '', 17, array[17]);
+      end if;
 
       update auth.users
       set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb)
@@ -129,13 +168,16 @@ begin
     limit 1;
 
     if uqq is not null then
-      insert into public.profiles(id, display_name, avatar, unlocked_avatars)
-      values (uqq, '', 18, array[18])
-      on conflict (id) do update
-        set unlocked_avatars = (
-          select array_agg(distinct v order by v)
-          from unnest(coalesce(public.profiles.unlocked_avatars, '{}') || array[18]) as v
-        );
+      update public.profiles
+         set unlocked_avatars = (
+           select array_agg(distinct v order by v)
+           from unnest(coalesce(public.profiles.unlocked_avatars, '{}') || array[18]) as v
+         )
+       where id = uqq;
+      if not found then
+        insert into public.profiles(id, display_name, avatar, unlocked_avatars)
+        values (uqq, '', 18, array[18]);
+      end if;
 
       update auth.users
       set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb)
