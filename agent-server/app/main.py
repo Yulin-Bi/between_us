@@ -11,7 +11,7 @@ import re
 import secrets
 from contextlib import aclosing, asynccontextmanager
 from time import monotonic
-from typing import Annotated, Any, AsyncIterator, Literal, Union
+from typing import Annotated, Any, AsyncIterator, Callable, Literal, Union
 from uuid import UUID
 
 import anyio
@@ -21,6 +21,8 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from starlette.requests import ClientDisconnect
+from starlette.types import Receive
 
 from app.admin import AdminMonitorService
 
@@ -32,10 +34,12 @@ from app.agents.recap_engine import CrossDomainRecapEngine
 from app.auth import SupabaseBridge, SupabaseRpcError, extract_bearer_token
 from app.chat_metrics import ChatTiming
 from app.config import Settings, get_settings
+from app.foreground_ai import AIBusy, ForegroundAI
 from app.memory.consolidation import MemoryConsolidationService
 from app.memory.dual_domain import DualDomainMemoryService
 from app.model_metrics import start_model_metrics
 from app.readiness import Readiness
+from app.traffic_metrics import TrafficMetricsMiddleware
 from app.workers.background import BackgroundWorkerOrchestrator
 
 logger = logging.getLogger(__name__)
@@ -252,12 +256,85 @@ class AppRuntime:
             self.advice_engine,
             self.mango_care_engine,
         )
-        self.admin_monitor = admin_monitor or AdminMonitorService(settings)
+        self.foreground_ai = ForegroundAI(settings)
+        self.admin_monitor = admin_monitor or AdminMonitorService(settings, foreground_ai=self.foreground_ai)
 
 
 _CHAT_BUDGET_SECONDS = 80.0
 _CHAT_SEND_TIMEOUT_SECONDS = 10.0
 _CHAT_PROGRESS_MS = 600
+_AI_JSON_BUDGET_SECONDS = 100.0  # Within the two-minute negotiation snapshot.
+_AI_CLAIM_SECONDS = 15.0
+
+
+class _PeerGone(Exception):
+    """An explicit http.disconnect, including before response headers."""
+
+
+@asynccontextmanager
+async def _watch_disconnect(receive: Receive) -> AsyncIterator[None]:
+    """Listen only after FastAPI consumed the body, with one reader per request."""
+    with anyio.CancelScope() as scope:
+        async def listen() -> None:
+            while True:
+                if (await receive())["type"] == "http.disconnect":
+                    scope.cancel()
+                    return
+
+        listener = asyncio.create_task(listen())
+        try:
+            yield
+        finally:
+            listener.cancel()
+            with anyio.CancelScope(shield=True):
+                await asyncio.gather(listener, return_exceptions=True)
+    if scope.cancel_called:
+        raise _PeerGone
+
+
+async def _admit(request: Request) -> Callable[[], None]:
+    gate: ForegroundAI = request.app.state.runtime.foreground_ai
+    release = None
+    try:
+        if gate.busy:
+            async with _watch_disconnect(request.receive):
+                release = await gate.acquire()
+        else:
+            release = await gate.acquire()
+        # Catch disconnects during authentication or the queue hand-off.
+        if await request.is_disconnected():
+            raise _PeerGone
+        return release
+    except BaseException:
+        if release is not None:
+            release()
+        raise
+
+
+@asynccontextmanager
+async def _json_ai(request: Request) -> AsyncIterator[None]:
+    release = await _admit(request)
+    try:
+        async with _watch_disconnect(request.receive), asyncio.timeout(_AI_JSON_BUDGET_SECONDS):
+            yield
+    except TimeoutError as exc:
+        raise HTTPException(
+            status_code=504, detail={"code": "AI_TIMEOUT", "message": "生成超时，请刷新后重试。"},
+        ) from exc
+    finally:
+        release()
+
+
+async def _release_ai_lease(rt: AppRuntime, rpc: str, params: dict[str, Any]) -> None:
+    # Each RPC checks its original lease/request ID. Never mask cancellation
+    # or retry an uncertain commit with another generation.
+    with anyio.move_on_after(3, shield=True) as cleanup:
+        try:
+            await rt.supabase.rpc_as_admin(rpc, params)
+        except Exception:
+            logger.warning("Could not release %s lease; it will expire", rpc)
+    if cleanup.cancel_called:
+        logger.warning("Timed out releasing %s lease; it will expire", rpc)
 
 
 class _ChatResponse(StreamingResponse):
@@ -278,7 +355,18 @@ class _ChatResponse(StreamingResponse):
                 raise OSError("Chat response write timed out") from exc
 
         try:
-            await super().__call__(scope, receive, send_frame)
+            # ASGI 2.4's send-only detection otherwise misses disconnects while
+            # the model is silent. There must never be two receive() readers.
+            async with _watch_disconnect(receive):
+                await anyio.lowlevel.checkpoint()
+                await self.stream_response(send_frame)
+            if self.background is not None:
+                await self.background()
+        except _PeerGone:
+            # The peer is gone, so no final error frame can be delivered.
+            return
+        except OSError as exc:
+            raise ClientDisconnect from exc
         finally:
             with anyio.CancelScope(shield=True):
                 try:
@@ -318,13 +406,27 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         version="0.1.0",
         lifespan=lifespan,
     )
+    app.add_middleware(TrafficMetricsMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["Retry-After"],
     )
+
+    @app.exception_handler(AIBusy)
+    async def _busy(_req: Request, _exc: AIBusy) -> JSONResponse:
+        return JSONResponse(
+            status_code=503,
+            content={"code": "AI_BUSY", "message": "AI 服务繁忙，请稍后重试。"},
+            headers={"Retry-After": "2", "Cache-Control": "no-store"},
+        )
+
+    @app.exception_handler(_PeerGone)
+    async def _disconnected(_req: Request, _exc: _PeerGone) -> JSONResponse:
+        return JSONResponse(status_code=499, content={"code": "CLIENT_DISCONNECTED"})
 
     @app.exception_handler(SupabaseRpcError)
     async def _handle_rpc_error(_req: Request, exc: SupabaseRpcError) -> JSONResponse:
@@ -389,22 +491,36 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             )
         rt: AppRuntime = request.app.state.runtime
         token = extract_bearer_token(request)
-        user = await rt.supabase.verify_jwt(token)
-
         req_id = str(body.requestId)
         rel_id = str(body.relationshipId)
-        claim = await rt.supabase.rpc_as_user(
-            token,
-            "begin_chat_request",
-            {
-                "p_request": req_id,
-                "p_relationship": rel_id,
-                "p_thread": str(body.threadId) if body.threadId else None,
-                "p_message": body.message.strip(),
-            },
-        )
+        # begin_chat_request charges a new ID and validates the input for a
+        # replay. Never issue it speculatively or replay an uncertain write.
+        release_slot = None
+        try:
+            async with asyncio.timeout_at(deadline):
+                user = await rt.supabase.verify_jwt(token)
+                release_slot = await _admit(request)
+                async with asyncio.timeout(_AI_CLAIM_SECONDS):
+                    claim = await rt.supabase.rpc_as_user(
+                        token,
+                        "begin_chat_request",
+                        {
+                            "p_request": req_id,
+                            "p_relationship": rel_id,
+                            "p_thread": str(body.threadId) if body.threadId else None,
+                            "p_message": body.message.strip(),
+                        },
+                    )
+                lease_token = claim.get("token") if claim.get("claimed") else None
+        except BaseException as exc:
+            if release_slot is not None:
+                release_slot()
+            if isinstance(exc, TimeoutError):
+                raise SupabaseRpcError("AI_TIMEOUT", "请求超时，请重试恢复结果。", 504) from exc
+            raise
 
-        lease_token = claim.get("token") if claim.get("claimed") else None
+        if not lease_token:
+            release_slot()  # Replays and pending notifications do no model work.
         timing.claim_ms = timing.elapsed_ms()
         lease = {"p_owner": user.user_id, "p_request": req_id, "p_token": lease_token}
         settled = not bool(lease_token)
@@ -413,21 +529,19 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             nonlocal settled
             if settled:
                 return
-            # A disconnected ASGI request may already be in a cancelled scope.
-            # Only this lease may transition a running request, never a saved one.
-            with anyio.move_on_after(3, shield=True):
-                try:
-                    await rt.supabase.rpc_as_admin("fail_chat_request", {**lease, "p_code": code})
-                    settled = True
-                except Exception:
-                    logger.warning("Could not release chat request")
+            # The event stream and ASGI finalizer share a single cleanup budget.
+            settled = True
+            await _release_ai_lease(rt, "fail_chat_request", {**lease, "p_code": code})
 
         async def close_response() -> None:
             # Called once even on a failed header write. Replays and polls
             # did not generate an answer, so never enter the timing window.
-            await release()
-            if lease_token:
-                timing.record()
+            try:
+                await release()
+                if lease_token:
+                    timing.record()
+            finally:
+                release_slot()
 
         async def generate(mode: str) -> AsyncIterator[str]:
             nonlocal settled
@@ -522,6 +636,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 raise RuntimeError("Chat result is unavailable")
             timing.save_ms = timing.elapsed_ms(save_started)
             settled = True
+            release_slot()  # A slow reader must not occupy a slot after commit.
             # The client handles gradual reveal. A single committed frame
             # avoids per-24-character writes and puts the answer ahead of metadata.
             timing.buffered = not streamed_any
@@ -603,22 +718,33 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 detail={"code": "INVALID_INPUT", "message": "缺少协商编号、版本或请求编号。"},
             )
 
+        async with _json_ai(request):
+            return await _generate_proposal(rt, body, user.user_id)
+
+    async def _generate_proposal(rt: AppRuntime, body: NegotiationRequest, actor: str) -> JSONResponse:
         params = {
-            "actor": user.user_id,
+            "actor": actor,
             "nid": str(body.negotiationId),
             "version": body.version,
             "request_id": str(body.requestId),
         }
-        claim = await rt.supabase.rpc_as_admin(
-            "start_negotiation_generation", {**params, "expected_attempts": body.expectedAttempts}
-        )
-        if isinstance(claim, dict) and claim.get("existing"):
+        # Let the claim return its ownership proof even if the peer disconnects.
+        with anyio.CancelScope(shield=True):
+            async with asyncio.timeout(_AI_CLAIM_SECONDS):
+                claim = await rt.supabase.rpc_as_admin(
+                    "start_negotiation_generation", {**params, "expected_attempts": body.expectedAttempts}
+                )
+        if not isinstance(claim, dict):
+            raise HTTPException(status_code=502, detail="无法读取协商生成状态。")
+        if claim.get("existing"):
             return JSONResponse(content={"existing": True})
 
+        committed = False
         try:
+            await anyio.lowlevel.checkpoint()
             mediation = await rt.mediator_engine.generate_proposal(
-                briefs=claim.get("briefs") if isinstance(claim, dict) else [],
-                shared_facts=(claim.get("shared_facts") or []) if isinstance(claim, dict) else [],
+                briefs=claim.get("briefs"),
+                shared_facts=claim.get("shared_facts") or [],
                 revision_feedback=body.revisionFeedback or "",
             )
             raw_prop = mediation.proposal
@@ -641,6 +767,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 "generation_action",
                 {"action": "finish", **params, "result": db_proposal},
             )
+            committed = True
             if isinstance(saved, dict):
                 saved = {
                     **saved,
@@ -651,18 +778,21 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 }
             return JSONResponse(content=saved)
         except PermissionError as exc:
-            await rt.supabase.rpc_as_admin("generation_action", {"action": "fail", **params})
             raise HTTPException(
                 status_code=422,
-                detail={"code": "PRIVACY_DISCLOSURE_BLOCKED", "message": str(exc)},
+                detail={"code": "PRIVACY_DISCLOSURE_BLOCKED", "message": "建议未通过隐私检查。"},
             ) from exc
+        except SupabaseRpcError:
+            raise
         except Exception as exc:
-            await rt.supabase.rpc_as_admin("generation_action", {"action": "fail", **params})
-            logger.exception("negotiation generation failed")
+            logger.warning("Negotiation generation failed (%s)", type(exc).__name__)
             raise HTTPException(
                 status_code=502,
                 detail={"code": "MODEL_UNAVAILABLE", "message": "生成建议失败，请稍后重试。"},
             ) from exc
+        finally:
+            if not committed:
+                await _release_ai_lease(rt, "generation_action", {"action": "fail", **params})
 
     @app.post("/v1/relationships")
     async def relationships(body: RelationshipRequest, request: Request) -> JSONResponse:
@@ -777,6 +907,17 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         token = extract_bearer_token(request)
         user = await rt.supabase.verify_jwt(token)
         await _require_relationship_member(rt, token, body.relationshipId)
+        if rt.settings.supabase_configured and body.adviceId is None:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "ADVICE_ID_REQUIRED", "message": "缺少对应的建议编号"},
+            )
+        async with _json_ai(request):
+            return await _record_feedback(rt, body, token, user.user_id)
+
+    async def _record_feedback(
+        rt: AppRuntime, body: AdviceFeedbackRequest, token: str, user_id: str,
+    ) -> dict[str, Any]:
         relationship_id = str(body.relationshipId)
         if not rt.settings.supabase_configured:
             return await rt.advice_engine.record_feedback(
@@ -786,18 +927,14 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 suggestion_text=body.suggestionText,
                 reason=body.reason,
             )
-        if body.adviceId is None:
-            raise HTTPException(
-                status_code=400,
-                detail={"code": "ADVICE_ID_REQUIRED", "message": "缺少对应的建议编号"},
-            )
-
         advice_id = str(body.adviceId)
-        claim = await rt.supabase.rpc_as_user(
-            token,
-            "claim_advice_feedback_evolution",
-            {"p_advice": advice_id, "p_relationship": relationship_id},
-        )
+        with anyio.CancelScope(shield=True):
+            async with asyncio.timeout(_AI_CLAIM_SECONDS):
+                claim = await rt.supabase.rpc_as_user(
+                    token,
+                    "claim_advice_feedback_evolution",
+                    {"p_advice": advice_id, "p_relationship": relationship_id},
+                )
         if not isinstance(claim, dict):
             raise HTTPException(status_code=502, detail="无法读取建议反馈状态。")
         if claim.get("duplicate") is True:
@@ -808,7 +945,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 detail={"code": "FEEDBACK_IN_PROGRESS", "message": "建议反馈正在处理中，请稍后重试。"},
             )
 
-        lease = {"p_advice": advice_id, "p_user": user.user_id, "p_token": claim["token"]}
+        lease = {"p_advice": advice_id, "p_user": user_id, "p_token": claim["token"]}
 
         async def commit(rules: list[ACEMemory]) -> None:
             await rt.supabase.rpc_as_admin(
@@ -817,6 +954,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             )
 
         try:
+            await anyio.lowlevel.checkpoint()
             return await rt.advice_engine.record_feedback(
                 relationship_id=relationship_id,
                 vote=claim["vote"],
@@ -826,10 +964,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 commit=commit,
             )
         except (Exception, asyncio.CancelledError):
-            try:
-                await rt.supabase.rpc_as_admin("release_advice_feedback_evolution", lease)
-            except Exception:
-                logger.warning("Could not release advice feedback lease; it will expire")
+            await _release_ai_lease(rt, "release_advice_feedback_evolution", lease)
             raise
 
     @app.get("/v1/advice/playbook/{relationship_id}")

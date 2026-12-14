@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import { useSpaces } from "../spaces/service";
 import { useRealtimeActive } from "../../lib/realtime-active";
+import { watchRealtimeQueries } from "../../lib/realtime-postgres";
 import {
   useInfiniteQuery,
   useQuery,
@@ -56,38 +57,16 @@ function useRefresh(scope: string, detail = false) {
   const client = useQueryClient();
   const active = useRealtimeActive();
   useEffect(() => {
-    if (!active || !supabase || !detail || !user) return;
-    let timer: number | undefined;
-    const refresh = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        void client.invalidateQueries({
-          queryKey: ["negotiation", "detail", user, scope],
-        });
-        void client.invalidateQueries({ queryKey: ["space-summary", user] });
-      }, 120);
-    };
-    const channel = supabase
-      .channel("negotiation-" + scope)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "negotiations",
-          filter: "id=eq." + scope,
-        },
-        refresh,
-      )
-      .subscribe((status) => {
-        if (status === "SUBSCRIBED") refresh();
-      });
-    window.addEventListener("online", refresh);
-    return () => {
-      window.clearTimeout(timer);
-      void supabase?.removeChannel(channel);
-      window.removeEventListener("online", refresh);
-    };
+    if (!active || !supabase || !detail || !user || !scope) return;
+    return watchRealtimeQueries(
+      supabase, client, user,
+      [{ table: "negotiations", filter: "id=eq." + scope }],
+      [
+        ["negotiation", "detail", user, scope],
+        ["space-summary", user],
+      ],
+      { refreshOnOnline: true },
+    );
   }, [active, scope, client, detail, user]);
   return async (body: Record<string, unknown>) => {
     const result = await invoke("negotiation", body, user);

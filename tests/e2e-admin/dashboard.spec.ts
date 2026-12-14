@@ -49,7 +49,7 @@ const overview = {
 };
 
 async function openDashboard(page: Page) {
-  const control = { snapshotFailed: false, databaseDown: false, probesDown: false, jobsView: "", queueMode: "visible", timings: "available" };
+  const control = { busy: false, snapshotFailed: false, databaseDown: false, probesDown: false, jobsView: "", queueMode: "visible", timings: "available" };
   const writes: boolean[] = [];
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -66,6 +66,12 @@ async function openDashboard(page: Page) {
     }
     if (url.pathname === "/v1/admin/overview") {
       if (control.snapshotFailed) return route.fulfill({ status: 503, json: { code: "fixture-down" } });
+      if (control.busy) return route.fulfill({ json: {
+        ...overview,
+        agentTraffic: { active: 10, completed: 90, peakPerSecond: 8, limited: 2, interrupted: 1, serverErrors: 3, samples: 90, p95Ms: 903 },
+        foregroundAI: { active: 8, limit: 8, waiting: 2, queue_limit: 16, peak_active: 8, peak_waiting: 6, rejected: 3, timed_out: 1 },
+        database: { ...overview.database, db: { totalConnections: 66, activeConnections: 8, connectionLimit: 80, reservedConnections: 3, lockWaits: 1 } },
+      } });
       if (control.timings === "missing") return route.fulfill({ json: { ...overview, chatTimings: undefined } });
       if (control.timings === "empty") return route.fulfill({ json: {
         ...overview, chatTimings: { ...overview.chatTimings, stream: { completed: 0 }, buffered: { completed: 0 } },
@@ -202,6 +208,23 @@ test("reports streamed and committed timings separately and never invents missin
   control.timings = "missing";
   await page.getByRole("button", { name: "刷新数据" }).click();
   await expect(panel).toContainText("当前服务未提供耗时统计");
+  expect(pageErrors).toEqual([]);
+});
+
+test("shows capacity warnings and preserves unknown traffic measurements", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  const { control, pageErrors } = await openDashboard(page);
+  await expect(page.locator("#infra-kv")).toContainText("暂无样本");
+  await expect(page.getByText("数据库连接接近上限", { exact: true })).toHaveCount(0);
+  control.busy = true;
+  await page.getByRole("button", { name: "刷新数据" }).click();
+  await expect(page.getByText("数据库连接接近上限", { exact: true })).toBeVisible();
+  await expect(page.getByText("前台 AI 请求排队中", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "基础设施", exact: true }).click();
+  await expect(page.locator("#infra-kv")).toContainText("66 / 80");
+  await expect(page.locator("#infra-kv")).toContainText("903 ms（90 次）");
+  await expect(page.locator("#provider-kv")).toContainText("2 / 16");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
   expect(pageErrors).toEqual([]);
 });
 

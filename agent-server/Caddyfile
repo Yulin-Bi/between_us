@@ -22,7 +22,9 @@
             @missing not file
             header @existing Cache-Control "public, max-age=31536000, immutable"
             header @missing Cache-Control "no-store"
-            file_server
+            file_server {
+                precompressed br gzip
+            }
         }
         handle /assets/* {
             header Cache-Control "public, max-age=600"

@@ -4,15 +4,22 @@
 import argparse
 import fcntl
 import filecmp
+import gzip
 import json
 import os
 import re
 import shutil
 import sys
 import tempfile
+import zlib
 from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
+
+try:
+    import brotli
+except ModuleNotFoundError:
+    brotli = None  # gzip and Caddy's dynamic encoder remain available on a fresh host.
 
 RELEASE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
 # Must match the hashed asset route in agent-server/Caddyfile.
@@ -88,6 +95,36 @@ def copy_build(source: Path, site: Path, *, bootstrap: bool) -> None:
     validate_build(site, require_manifest=not bootstrap)
 
 
+def precompress(path: Path, staging: Path) -> None:
+    """Generate variants from the verified immutable file, never trust uploaded sidecars."""
+    if path.suffix not in {".js", ".css"} or path.stat().st_size < 1024:
+        return
+    source = path.read_bytes()
+    for ext in ("gz", "br"):
+        variant = path.with_name(f"{path.name}.{ext}")
+        if ext == "br" and brotli is None:
+            # Without a decoder we cannot verify an existing variant.
+            variant.unlink(missing_ok=True)
+            continue
+        if variant.is_file():
+            decode_errors = (OSError, EOFError, zlib.error) if ext == "gz" else (brotli.error,)
+            try:
+                decoded = gzip.decompress(variant.read_bytes()) if ext == "gz" else brotli.decompress(variant.read_bytes())
+            except decode_errors:
+                # An invalid cached variant is safe to replace using the original.
+                decoded = None
+            if decoded == source:
+                continue
+        encoded = (gzip.compress(source, compresslevel=9, mtime=0)
+                   if ext == "gz" else brotli.compress(source, quality=9))
+        if len(encoded) >= len(source):
+            variant.unlink(missing_ok=True)
+            continue
+        temporary = staging / "variant"
+        temporary.write_bytes(encoded)
+        os.replace(temporary, variant)
+
+
 def retain_hashed_assets(site: Path, shared: Path, staging: Path) -> None:
     assets_dir = site / "assets"
     if not assets_dir.is_dir():
@@ -100,10 +137,11 @@ def retain_hashed_assets(site: Path, shared: Path, staging: Path) -> None:
         if target.exists():
             if not filecmp.cmp(path, target, shallow=False):
                 raise ValueError(f"Hashed asset already exists with different content: {path.name}")
-            continue
-        temporary = staging / "asset"
-        shutil.copyfile(path, temporary)
-        os.replace(temporary, target)
+        else:
+            temporary = staging / "asset"
+            shutil.copyfile(path, temporary)
+            os.replace(temporary, target)
+        precompress(target, staging)
 
 
 def activate(root: Path, release: Path, staging: Path) -> None:

@@ -46,19 +46,37 @@ export function useRealtimeActive() {
   return useSyncExternalStore(subscribe, snapshot, () => false);
 }
 
-// Reconcile events missed while paused once the server confirms the join.
-// Fall back to HTTP if the socket is unavailable. A subsequent successful
-// reconnect must still cover events missed after that fallback.
-export function onRealtimeJoin(resumed: boolean, refresh: () => void) {
-  let joined = false;
+// Realtime 2.34 sends SUBSCRIBED before it installs the Postgres filters.
+// A new Postgres subscription can also follow a CDC restart without a new
+// socket join. Always reconcile on its system acknowledgement, even if a
+// slow/offline connection already triggered the one-shot HTTP fallback.
+export function onRealtimeJoin(refresh: () => void) {
   let disposed = false;
-  const fallback = resumed ? window.setTimeout(refresh, 1200) : undefined;
+  let ready = false;
+  let fallback: number | undefined;
+  const wait = () => {
+    if (disposed || fallback !== undefined) return;
+    ready = false;
+    fallback = window.setTimeout(() => {
+      fallback = undefined;
+      if (!disposed) refresh();
+    }, 1200);
+  };
+  wait();
   return {
     status(status: string) {
-      if (disposed || status !== "SUBSCRIBED") return;
+      if (ready || status === "SUBSCRIBED") wait();
+    },
+    system(payload: { extension: string; status: string }) {
+      if (disposed || payload.extension !== "postgres_changes") return;
+      if (payload.status !== "ok") {
+        if (ready) wait();
+        return;
+      }
       window.clearTimeout(fallback);
-      if (resumed || joined) refresh();
-      joined = true;
+      fallback = undefined;
+      ready = true;
+      refresh();
     },
     dispose() {
       disposed = true;

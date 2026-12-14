@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
-import { onRealtimeJoin, useRealtimeActive } from "../../lib/realtime-active";
+import { useEffect } from "react";
+import { useRealtimeActive } from "../../lib/realtime-active";
+import { watchRealtimeQueries } from "../../lib/realtime-postgres";
 import { requireClient, invoke } from "../../lib/api";
 import { supabase } from "../../lib/client";
 import { spaceInput, type Space } from "../../lib/domain";
@@ -58,15 +59,6 @@ export function useSpaceMembers(id: string) {
     },
   });
 }
-// Multiple mounted views share a channel until the last view leaves.
-const spacesChannels = new Map<string, { refs: number; close: () => void }>();
-function releaseSpaces(key: string) {
-  const entry = spacesChannels.get(key);
-  if (entry && --entry.refs === 0) {
-    spacesChannels.delete(key);
-    entry.close();
-  }
-}
 const companionEnsuredUsers = new Set<string>();
 const spaceRowSchema = spaceInput.extend({
   id: z.uuid(),
@@ -77,7 +69,6 @@ export function useSpaces() {
   const { user } = useApp();
   const client = useQueryClient();
   const active = useRealtimeActive();
-  const paused = useRef(false);
   const query = useQuery({
     queryKey: ["spaces", user],
     enabled: !!user,
@@ -112,44 +103,18 @@ export function useSpaces() {
     },
   });
   useEffect(() => {
-    if (!supabase || !user) return;
-    if (!active) {
-      paused.current = true;
-      return;
-    }
-    const channelKey = "spaces-" + user;
-    const existing = spacesChannels.get(channelKey);
-    const resumed = paused.current;
-    paused.current = false;
-    if (existing) {
-      existing.refs++;
-      return () => releaseSpaces(channelKey);
-    }
-    let disposed = false;
-    const refresh = () => {
-      if (disposed) return;
-      for (const key of ["spaces", "space-members", "space-summary", "shared-memory", "shared-memory-overview"]) {
-        void client.invalidateQueries({ queryKey: [key, user] });
-      }
-    };
-    const onJoin = onRealtimeJoin(resumed, refresh);
-    const channel = supabase
-      .channel(channelKey)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "relationship_members" },
-        refresh,
-      )
-      .subscribe(onJoin.status);
-    spacesChannels.set(channelKey, {
-      refs: 1,
-      close: () => {
-        disposed = true;
-        onJoin.dispose();
-        void supabase?.removeChannel(channel);
-      },
-    });
-    return () => releaseSpaces(channelKey);
+    if (!active || !supabase || !user) return;
+    return watchRealtimeQueries(
+      supabase, client, user, [{ table: "relationship_members" }],
+      [
+        ["spaces", user],
+        ["space-members", user],
+        ["member-names", user],
+        ["space-summary", user],
+        ["shared-memory", user],
+        ["shared-memory-overview", user],
+      ],
+    );
   }, [active, client, user]);
   return {
     spaces: query.data ?? [],

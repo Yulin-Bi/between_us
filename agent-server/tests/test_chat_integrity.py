@@ -17,6 +17,7 @@ from app import auth, chat_metrics, main
 from app.agents import personal_assistant as assistant
 from app.auth import AuthUser, SupabaseBridge, SupabaseRpcError
 from app.config import Settings
+from app.foreground_ai import ForegroundAI
 from app.memory.dual_domain import DualDomainMemoryService
 from app.rails.privacy_firewall import audit_private_disclosure
 
@@ -49,7 +50,8 @@ def setup_chat(stream, *, history=None, reject=False, context_mode="stream"):
         rpc_as_user=AsyncMock(return_value={"claimed": True, "mode": "stream", "token": lease}),
         rpc_as_admin=admin,
     )
-    rt = SimpleNamespace(settings=settings(), supabase=bridge,
+    config = settings()
+    rt = SimpleNamespace(settings=config, supabase=bridge, foreground_ai=ForegroundAI(config),
                          personal_engine=SimpleNamespace(stream_turn=stream))
     app = main.create_app(rt)
     app.state.runtime = rt
@@ -213,6 +215,7 @@ async def test_asgi_send_times_successful_writes_and_finalizes_only_a_running_le
         await asyncio.wait_for(app(scope, incoming.get, send), 3)
     except (ClientDisconnect, OSError):
         pass
+    assert app.state.runtime.foreground_ai.snapshot()["active"] == 0
     if cut is None:
         assert seen[-1] == "done"
         assert timings()["stream"]["firstAnswer"]["p50Ms"] == 25

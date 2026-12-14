@@ -66,6 +66,10 @@ def test_admin_overview_enforces_secret():
         assert body["database"]["connected"] is False
         assert "llm" in body["providers"]
         assert "embedding" in body["providers"]
+        assert body["agentTraffic"]["active"] == 0
+        assert body["foregroundAI"]["limit"] == 8
+        assert body["foregroundAI"]["queue_limit"] == 16
+        assert body["foregroundAI"]["waiting"] == 0
         assert body["chatTimings"]["windowMinutes"] == 60
         assert set(body["chatTimings"]["buffered"]["firstAnswer"]) == {"samples", "p50Ms", "p95Ms"}
 

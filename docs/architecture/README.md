@@ -1,6 +1,6 @@
 # 知间 · 系统架构
 
-2026-12-14 核对，数据库迁移到 124。本文描述正式 Web、Android 客户端与香港后端。部署和恢复步骤见[运维手册](../operations/DEPLOYMENT_AND_OPS.md)。
+2026-12-14 核对，数据库迁移到 127。本文描述正式 Web、Android 客户端与香港后端。部署和恢复步骤见[运维手册](../operations/DEPLOYMENT_AND_OPS.md)。
 
 ## 总体拓扑
 
@@ -62,6 +62,7 @@ between_project_tokyo/
   - [全局 QueryClient](../../src/main.tsx) 默认 `staleTime: 120s`、`gcTime: 15min`，关闭窗口聚焦及重新连接时的全局重取。应用按场景处理前台恢复、写入后的缓存失效和实时推送。
   - [个人记忆](../../src/features/memory/service.ts)和[来源记录](../../src/features/memory/source-records.tsx)单独设置缓存回收。切换身份时，写入必须与发起时的账号一致，见[会话边界](../../src/lib/session-boundary.ts)。
   - [空间列表及首页](../../src/features/spaces/summary.ts)分别请求 `space_card_list` 和 `space_home`。列表只读取卡片所需信息。首页一次读取计数、版本和最多三条待完成约定，详情页单独分页。旧 `space_cards` 保留兼容响应。
+  - [数据库实时订阅](../../src/lib/realtime-postgres.ts)在同一登录会话内复用相同过滤条件。频道加入后，数据库过滤器可能仍在注册。收到 `postgres_changes` 的就绪消息后补读，迟迟未收到时先在 1.2 秒后补读一次。空间、心意卡和协商视图合并短时间内的多次变更。恢复的是当前可见状态，断线期间的每个中间状态可能无法重放。
   - 记录按[北京时间](../../src/lib/date-groups.ts)分组，按日期筛选使用[日历组件](../../src/components/calendar-picker.tsx)。
 
 ## 后端服务与业务路由
@@ -69,6 +70,8 @@ between_project_tokyo/
 ### 1. `agent-server`（`api.zhijianapp.online`）
 
 后端基于 `FastAPI` 和 `openjiuwen==0.1.22`。完整路径和请求模型见[路由定义](../../agent-server/app/main.py)。
+
+私人助手、协商生成与建议反馈共用[前台 AI 队列](../../agent-server/app/foreground_ai.py)。认证后先取得名额，再认领数据库任务。流式请求占用名额至发送结束或清理完成。排队超时或队列满时返回 `503 AI_BUSY` 和 `Retry-After`。新聊天收到此明确拒绝时保留输入，旧请求和结果不明的网关错误仍走状态恢复。后台任务、向量同步及其他进程单独计算。
 
 | 路由前缀 | 职责 | 底层能力 |
 | --- | --- | --- |
@@ -90,7 +93,7 @@ between_project_tokyo/
 
 ## 数据库结构与迁移
 
-截至迁移 124，正式库的 `public` 有 33 张业务实体表，`private` 有 39 张，合计 72 张。统计不含视图、认证表、框架独立 schema。此时[迁移目录](../../supabase/migrations)有 119 个 SQL 文件，124 是最新编号。升级时按目标环境的已应用记录和文件名排序核对，不能按文件数量推算版本。
+截至迁移 127，正式库的 `public` 有 33 张业务实体表，`private` 有 39 张，合计 72 张。统计不含视图、认证表、框架独立 schema。此时[迁移目录](../../supabase/migrations)有 122 个 SQL 文件，127 是最新编号。升级时按目标环境的已应用记录和文件名排序核对，不能按文件数量推算版本。
 
 | 迁移 | 现行行为与验证重点 |
 | --- | --- |
@@ -100,6 +103,9 @@ between_project_tokyo/
 | [120](../../supabase/migrations/202612140120_advice_job_inputs.sql)–[121](../../supabase/migrations/202612140121_compact_history.sql) | 建议输入快照和时间窗由 `advice_jobs` 管理，清理被替代的历史元数据，保留撤权、重试与防重复投递所需信息。 |
 | [122](../../supabase/migrations/202612140122_space_previews.sql) | 空间卡片和首页按有效成员范围取数，首页摘要与约定预览使用同一快照。 |
 | [123](../../supabase/migrations/202612140123_personal_insert_gates.sql)–[124](../../supabase/migrations/202612140124_idle_work.sql) | 不同账号可并行新增个人记录。同账号写入仍按顺序处理，编辑、删除、成员变动与撤权保留互斥。新增记录无旧依赖时跳过失效检查，继续处理画像和建议。运行中的建议任务使用租约索引。 |
+| [125](../../supabase/migrations/202612140125_update_drift_bottle_moods.sql) | 漂流瓶统一为 15 种心情，迁移历史标签并同步关怀判断。 |
+| [126](../../supabase/migrations/202612140126_space_preview_plans.sql) | 连接内复用空间预览、列表与议程版本的查询计划。各次请求仍按当前用户和数据库快照读取。 |
+| [127](../../supabase/migrations/202612140127_source_revision_lookups.sql) | 版本触发器按与索引一致的类型和排序规则查询来源表名，让联合主键两列都能参与定位。保留原有互斥、所有者和已退役编号检查。 |
 
 ## 后台任务与大模型调用
 

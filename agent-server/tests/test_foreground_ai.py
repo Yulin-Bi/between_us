@@ -1,0 +1,244 @@
+"""Offline concurrency checks. No provider or database connections."""
+
+import asyncio
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import httpx
+import pytest
+
+from app import main
+from app.agents.personal_assistant import PersonalChatResult
+from app.foreground_ai import AIBusy, ForegroundAI
+from tests.test_chat_integrity import settings, setup_chat
+
+
+def capacity(limit=1, queue=1, wait=2):
+    cfg = settings()
+    cfg.foreground_ai_concurrency = limit
+    cfg.foreground_ai_queue_limit = queue
+    cfg.foreground_ai_wait_seconds = wait
+    return ForegroundAI(cfg)
+
+
+async def until(condition):
+    async with asyncio.timeout(2):
+        while not condition():
+            await asyncio.sleep(0)
+
+
+async def test_full_queue_timeout_and_cancellation_during_handoff():
+    gate = capacity(wait=0.03)
+    release = await gate.acquire()
+    with pytest.raises(AIBusy):
+        await gate.acquire()
+    assert gate.snapshot()["timed_out"] == 1
+    assert gate.snapshot()["waiting"] == 0
+    waiter = asyncio.create_task(gate.acquire())
+    await until(lambda: gate.snapshot()["waiting"] == 1)
+    release()
+    release()
+    waiter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiter
+    (await gate.acquire())()
+    assert gate.snapshot()["active"] == gate.snapshot()["waiting"] == 0
+
+
+def client(app):
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://fixture",
+        headers={"Authorization": "Bearer fixture", "Origin": "http://127.0.0.1:5173"},
+    )
+
+
+def proposal():
+    return {"action": "generate", "negotiationId": str(uuid4()), "version": 1,
+            "requestId": str(uuid4()), "expectedAttempts": 2}
+
+
+async def test_burst_uses_shared_bounded_queue_before_paid_claims():
+    release = asyncio.Event()
+    active = peak = 0
+    order = []
+
+    async def stream(**params):
+        nonlocal active, peak
+        order.append(params["request_id"])
+        active += 1
+        peak = max(peak, active)
+        try:
+            await release.wait()
+            yield {"type": "result", "result": PersonalChatResult(answer="ok")}
+        finally:
+            active -= 1
+
+    app, body, calls = setup_chat(stream)
+    rt = app.state.runtime
+    rt.foreground_ai = gate = capacity(2, 3)
+    bodies = [dict(body, requestId=str(uuid4())) for _ in range(5)]
+    async with client(app) as http:
+        pending = []
+        for index, payload in enumerate(bodies):
+            pending.append(asyncio.create_task(http.post("/v1/personal-agent", json=payload)))
+            await until(lambda: len(order) + gate.snapshot()["waiting"] == index + 1)
+        overflow = await asyncio.gather(
+            *(http.post("/v1/personal-agent", json=dict(body, requestId=str(uuid4()))) for _ in range(20)),
+            http.post("/v1/negotiation", json=proposal()),
+        )
+        for response in overflow:
+            assert response.status_code == 503 and response.json()["code"] == "AI_BUSY"
+            assert response.headers["retry-after"] == "2"
+            assert "retry-after" in response.headers["access-control-expose-headers"].lower()
+        assert rt.supabase.rpc_as_user.await_count == 2
+        assert [name for name, _ in calls] == ["chat_request_context"] * 2
+        assert gate.snapshot()["rejected"] == 21
+        assert (await http.post("/v1/negotiation", json={"action": "join"})).status_code == 200
+        release.set()
+        results = await asyncio.gather(*pending)
+        assert all('"type": "done"' in r.text for r in results)
+    assert peak == gate.snapshot()["peak_active"] == 2
+    assert order == [payload["requestId"] for payload in bodies]
+    assert gate.snapshot()["active"] == gate.snapshot()["waiting"] == 0
+    assert gate.snapshot()["peak_waiting"] == 3
+    assert all(isinstance(value, (float, int)) for value in gate.snapshot().values())
+
+
+async def raw_post(app, path, payload, incoming, sent):
+    await incoming.put({"type": "http.request", "body": json.dumps(payload).encode()})
+    scope = {
+        "type": "http", "asgi": {"version": "3.0", "spec_version": "2.4"},
+        "method": "POST", "path": path, "scheme": "http", "query_string": b"",
+        "headers": [(b"authorization", b"Bearer fixture"), (b"content-type", b"application/json")],
+    }
+
+    async def send(message):
+        sent.append(message)
+
+    await app(scope, incoming.get, send)
+
+
+@pytest.mark.parametrize("queued", [True, False])
+async def test_disconnect_while_waiting_or_silent_stream(queued):
+    running = asyncio.Event()
+    stopped = asyncio.Event()
+
+    async def stream(**kwargs):
+        try:
+            running.set()
+            await asyncio.Event().wait()
+            yield {}
+        finally:
+            stopped.set()
+
+    app, body, calls = setup_chat(stream)
+    rt = app.state.runtime
+    rt.foreground_ai = gate = capacity()
+    if queued:
+        release = await gate.acquire()
+    incoming, sent = asyncio.Queue(), []
+    task = asyncio.create_task(raw_post(app, "/v1/personal-agent", body, incoming, sent))
+    await until(lambda: gate.snapshot()["waiting"] if queued else running.is_set())
+    await incoming.put({"type": "http.disconnect"})
+    await asyncio.wait_for(task, 2)
+    if queued:
+        release()
+        rt.supabase.rpc_as_user.assert_not_called()
+        assert sent[0]["status"] == 499
+    else:
+        assert stopped.is_set()
+        assert [name for name, _ in calls] == ["chat_request_context", "fail_chat_request"]
+        assert calls[-1][1]["p_code"] == "CANCELLED"
+    assert gate.snapshot()["active"] == gate.snapshot()["waiting"] == 0
+
+
+@pytest.mark.parametrize("end", ["cancel", "disconnect", "timeout", "existing"])
+async def test_negotiation_releases_only_its_own_lease(monkeypatch, end):
+    app, _, _ = setup_chat(None)
+    rt = app.state.runtime
+    started = asyncio.Event()
+
+    async def generate(**kwargs):
+        started.set()
+        await asyncio.Event().wait()
+
+    rt.mediator_engine = SimpleNamespace(generate_proposal=generate)
+    rt.supabase.rpc_as_admin = AsyncMock(return_value={"existing": end == "existing", "briefs": []})
+    incoming, sent, payload = asyncio.Queue(), [], proposal()
+    if end == "timeout":
+        monkeypatch.setattr(main, "_AI_JSON_BUDGET_SECONDS", 0.04)
+    task = asyncio.create_task(raw_post(app, "/v1/negotiation", payload, incoming, sent))
+    if end == "cancel":
+        await asyncio.wait_for(started.wait(), 2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    else:
+        if end == "disconnect":
+            await asyncio.wait_for(started.wait(), 2)
+            await incoming.put({"type": "http.disconnect"})
+        await asyncio.wait_for(task, 2)
+        assert sent[0]["status"] == {"timeout": 504, "existing": 200, "disconnect": 499}[end]
+    calls = rt.supabase.rpc_as_admin.await_args_list
+    assert rt.foreground_ai.snapshot()["active"] == 0
+    if end == "existing":
+        assert len(calls) == 1 and not started.is_set()
+    else:
+        assert len(calls) == 2
+        assert calls[-1].args == ("generation_action", {
+            "action": "fail", "request_id": payload["requestId"], "nid": payload["negotiationId"],
+            "actor": rt.supabase.verify_jwt.return_value.user_id, "version": 1,
+        })
+
+
+async def test_claim_timeout_never_retries_or_guesses_a_lease(monkeypatch):
+    app, body, calls = setup_chat(None)
+    rt = app.state.runtime
+    monkeypatch.setattr(main, "_AI_CLAIM_SECONDS", 0.03)
+
+    async def blocked(*args):
+        await asyncio.Event().wait()
+
+    rt.supabase.rpc_as_user.side_effect = blocked
+    async with client(app) as http:
+        response = await http.post("/v1/personal-agent", json=body)
+    assert response.status_code == 504
+    rt.supabase.rpc_as_user.assert_awaited_once()
+    assert not calls and rt.foreground_ai.snapshot()["active"] == 0
+
+
+async def test_disconnect_during_feedback_claim_releases_returned_token_without_model():
+    app, body, _ = setup_chat(None)
+    rt = app.state.runtime
+    incoming, sent = asyncio.Queue(), []
+    resolved = asyncio.Event()
+    pending = asyncio.Event()
+
+    async def claim(_token, name, params):
+        if name == "verify_relationship_membership":
+            return True
+        assert name == "claim_advice_feedback_evolution"
+        pending.set()
+        await resolved.wait()
+        return {"claimed": True, "token": "ticket", "reason": "private", "vote": "helpful",
+                "suggestion_text": "private", "applied_rule_ids": []}
+
+    rt.advice_engine = SimpleNamespace(record_feedback=AsyncMock(return_value={}))
+    rt.supabase.rpc_as_user.side_effect = claim
+    rt.supabase.rpc_as_admin = AsyncMock()
+    payload = {"adviceId": str(uuid4()), "relationshipId": body["relationshipId"], "vote": "helpful"}
+    task = asyncio.create_task(raw_post(app, "/v1/advice/feedback", payload, incoming, sent))
+    await asyncio.wait_for(pending.wait(), 2)
+    await incoming.put({"type": "http.disconnect"})
+    await until(incoming.empty)
+    resolved.set()
+    await asyncio.wait_for(task, 2)
+    rt.advice_engine.record_feedback.assert_not_called()
+    rt.supabase.rpc_as_admin.assert_awaited_once_with("release_advice_feedback_evolution", {
+        "p_user": rt.supabase.verify_jwt.return_value.user_id,
+        "p_token": "ticket", "p_advice": payload["adviceId"],
+    })
+    assert sent[0]["status"] == 499
+    assert rt.foreground_ai.snapshot()["active"] == 0

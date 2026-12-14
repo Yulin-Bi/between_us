@@ -187,6 +187,10 @@ export async function executeChatRequest(
           res.json().catch(() => null),
           lifetime,
         );
+        // Only the Agent's explicit pre-claim rejection is conclusive. A
+        // gateway 503 could arrive after a successful database commit.
+        if (res.status === 503 && body?.code === "AI_BUSY")
+          throw new ChatRequestError("AI 服务繁忙，请稍后重试。", true, true);
         throw new Error(body?.message ?? "发送失败，请重试");
       }
       reader = res.body.getReader();

@@ -9,6 +9,26 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it.each([
+  ["new", "AI_BUSY", 0],
+  ["new", "GATEWAY_ERROR", 1],
+  ["resume", "AI_BUSY", 2],
+] as const)("reconciles %s requests on %s only when needed", async (intent, code, calls) => {
+  const status = vi.fn().mockResolvedValue({ status: "missing" });
+  const send = vi.fn(async () => Response.json({ code }, { status: 503 }));
+  const turn = executeChatRequest(
+    { requestId: "r", relationshipId: "s", message: "fixture" },
+    { status, send },
+    new AbortController().signal,
+    vi.fn(), vi.fn(), undefined, undefined, intent,
+  );
+  if (code === "AI_BUSY")
+    await expect(turn).rejects.toMatchObject({ terminal: true, rejected: true });
+  else await expect(turn).rejects.toThrow("发送失败");
+  expect(status).toHaveBeenCalledTimes(calls);
+  expect(send).toHaveBeenCalledOnce();
+});
+
 it("keeps the committed answer and later tool metadata in a single buffered response", async () => {
   const answer = "已校验的回复".repeat(200);
   const toolCalls = [{ tool: "read_my_memos", count: 1 }];

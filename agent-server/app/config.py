@@ -2,6 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
@@ -35,6 +36,11 @@ class Settings(BaseSettings):
     llm_max_tokens: int = 2048
     llm_timeout_seconds: float = 90.0
     llm_verify_ssl: bool = True
+
+    # Per API process. Keep the queue within the client's first-response budget.
+    foreground_ai_concurrency: int = Field(default=8, ge=1, le=1024)
+    foreground_ai_queue_limit: int = Field(default=16, ge=0, le=4096)
+    foreground_ai_wait_seconds: float = Field(default=2.0, ge=0, le=15)
 
     # Embedding configuration (OpenAI-compatible, e.g. SiliconFlow BGE-M3 / DashScope)
     embedding_api_key: str = ""

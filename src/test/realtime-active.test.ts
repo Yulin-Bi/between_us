@@ -59,32 +59,41 @@ it("keeps brief tab switches connected, pauses all consumers and resumes on visi
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it("reconciles a resumed channel once, retries on reconnect, ignores stale join callbacks", () => {
+const ready = { extension: "postgres_changes", status: "ok" };
+
+it("waits for Postgres on first join, reconnect and CDC-only restart", () => {
   const refresh = vi.fn();
-  const fresh = onRealtimeJoin(false, refresh);
+  const fresh = onRealtimeJoin(refresh);
   fresh.status("SUBSCRIBED");
+  fresh.system({ extension: "system", status: "ok" });
+  fresh.system({ extension: "postgres_changes", status: "error" });
   expect(refresh).not.toHaveBeenCalled();
-  fresh.status("SUBSCRIBED");
-  fresh.dispose();
+  fresh.system(ready);
+  vi.advanceTimersByTime(2_000);
   expect(refresh).toHaveBeenCalledTimes(1);
-  const resumed = onRealtimeJoin(true, refresh);
-  resumed.status("SUBSCRIBED");
+  fresh.status("CHANNEL_ERROR");
+  fresh.status("SUBSCRIBED");
+  fresh.system(ready);
   vi.advanceTimersByTime(2_000);
   expect(refresh).toHaveBeenCalledTimes(2);
-  resumed.dispose();
-  resumed.status("SUBSCRIBED");
-  expect(refresh).toHaveBeenCalledTimes(2);
+  fresh.system(ready);
+  fresh.dispose();
+  fresh.status("SUBSCRIBED");
+  fresh.system(ready);
+  expect(refresh).toHaveBeenCalledTimes(3);
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it("restores state over HTTP when rejoin is slow and cancels on unmount", () => {
   const refresh = vi.fn();
-  const retry = onRealtimeJoin(true, refresh);
+  const retry = onRealtimeJoin(refresh);
   retry.status("CHANNEL_ERROR");
   vi.advanceTimersByTime(1200);
   expect(refresh).toHaveBeenCalledTimes(1);
   retry.status("SUBSCRIBED");
+  retry.system(ready);
   retry.dispose();
-  onRealtimeJoin(true, refresh).dispose();
+  onRealtimeJoin(refresh).dispose();
   vi.advanceTimersByTime(1300);
   expect(refresh).toHaveBeenCalledTimes(2);
 });

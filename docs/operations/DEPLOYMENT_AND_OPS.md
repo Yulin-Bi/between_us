@@ -1,6 +1,6 @@
 # 知间 · 生产部署、域名与运维配置
 
-2026-12-14 核对香港正式环境。Web 当前指向 `.releases/perf124-swxi7dzt`，数据库迁移至 124。域名已切换为仅 DNS。下次发版先核实实际版本，不能按历史清单直接回退。
+2026-12-14 核对香港正式环境。Web 当前指向 `.releases/cap127-ck3ueced`，数据库迁移至 127。域名已切换为仅 DNS。下次发版先核实实际版本，不能按历史清单直接回退。
 
 > 安全约定：本文档不存放任何明文密码、API Key、SMTP 授权码或数据库口令；所有敏感配置仅位于服务器 `.env` 与本机 `.env.local`。
 
@@ -122,6 +122,8 @@ bash infra/supabase-selfhost/scripts/restore-drill.sh /secure/zhijian-pg-example
 
 `~/zhijian/web` 是 Caddy 的固定挂载点。发布脚本先校验上传的版本和 Vite manifest，再原子替换 `.current` 链接。所有版本的 Vite 哈希资源保存在 `.immutable/assets/`，旧标签页和回滚都能继续加载。脚本保留历史版本和哈希文件，发版时可用 `du -sh ~/zhijian/web/{.releases,.immutable}` 查看占用。
 
+[发布脚本](../../scripts/publish-web.py)在 Linux 上为至少 1 KiB 的哈希 JS、CSS 生成更小的 gzip 副本，安装 Python `brotli` 后也生成 Brotli 副本。旧副本解压后与原文件一致才复用。Caddy 按 `Accept-Encoding` 协商并保留原文件回退。换机时运行 `python3 -m unittest discover -s scripts/tests`，用 `br`、`gzip`、`identity` 分别验收同一资源的响应、缓存头和解压内容。
+
 **首次初始化旧站点**。仅限尚未设置 `.current` 的旧环境。当前香港站已完成初始化，日常发布直接使用下一段。首次迁移时先执行 `bootstrap legacy`，确认 `.current` 和 `.immutable/assets/` 已就位，再部署新的 Caddy 路由。
 
 ```powershell
@@ -179,6 +181,9 @@ docker inspect --format '{{.Image}}' zhijian-agent-server
 - 看板地址：`https://api.zhijianapp.online/admin`（零额外容器，直接由 `agent-server` 提供）。
 - 管理接口校验 `X-Admin-Secret` 与 `ADMIN_DASHBOARD_SECRET`。正文预览默认关闭，另受 `ADMIN_ALLOW_CONTENT_PREVIEW` 与请求参数控制。内部调度入口 `/v1/internal/workers/run` 使用不同的 `X-Worker-Secret`。
 - 运行总览每分钟分别读取 `/ready` 和监控快照。刷新失败时显示上一次成功时间，统计连接不可用时将相关数据标为待确认。生产 Compose 默认显示「香港生产」，可通过 `ADMIN_ENVIRONMENT_LABEL` 配置。
+- 基础设施页统计单进程最近 60 秒的 Agent 业务请求，排除预检、运维和内部任务。P95 取窗口内最近 4096 个完整响应，流式回复算至结束。HTTP 错误、中途断开与流内模型错误需结合对话指标看。前端直连 PostgREST 和 Realtime 的流量不计入该数值。
+- 前台 AI 每个进程默认允许 8 个运行、16 个排队、最长等 2 秒。对应环境变量为 `FOREGROUND_AI_CONCURRENCY`、`FOREGROUND_AI_QUEUE_LIMIT`、`FOREGROUND_AI_WAIT_SECONDS`。队列上限或等待时间设为 0 会关闭等待。峰值、拒绝及超时数在进程重启后重置。增加进程会同步扩大总预算，调整前先检查模型配额、实际耗时和数据库连接余量。
+- 看板提示当前前台 AI 排队，以及 PostgreSQL 客户端连接占用达到扣除超级用户预留后上限的 85% 的情况。活跃连接统计排除本次监控查询，同时显示等锁数量。
 - 资源使用率达到 85%、备份超过 30 小时或调度心跳和队列等待达到两个调度间隔时进入关注清单。模型失败率在近一小时至少记录 10 次调用、至少失败 3 次且失败率达到 10% 时提示。DeepSeek 余额单独显示，数据通常缓存 5 分钟。
 - 任务页默认显示待处理和失败任务。预览只读取数据，实际执行单独确认。记忆与向量任务也会处理已到期的账号注销。用户、空间、记忆及业务趋势可在业务数据区查看。
 

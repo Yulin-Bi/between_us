@@ -1032,6 +1032,17 @@
         if (backup?.latest?.stale) put("warn", "本地备份已超时", `上次生成于 ${count(backup.latest.ageHours)} 小时前。`, "system", "backup-detail");
         else if (backup && !backup.latest) put("warn", "未找到本地备份", backup.available ? "备份目录没有归档。" : "备份目录不可用。", "system", "backup-detail");
         const calls = data.modelCalls || {};
+        const ai = data.foregroundAI;
+        if (ai?.waiting > 0) {
+          put("warn", "前台 AI 请求排队中", `当前等待 ${count(ai.waiting)}，处理中 ${count(ai.active)} / ${count(ai.limit)}。`, "system", "model-detail");
+        }
+        const capacity = db.db;
+        if (db.connected && capacity?.connectionLimit > 0) {
+          const usable = capacity.connectionLimit - (capacity.reservedConnections || 0);
+          if (usable > 0 && capacity.totalConnections >= usable * 0.85) {
+            put("warn", "数据库连接接近上限", `已用 ${count(capacity.totalConnections)}，扣除管理员预留后上限为 ${count(usable)}。`, "system", "infra-detail");
+          }
+        }
         if (elevatedModelFailures(calls)) {
           put("warn", "模型调用失败率偏高", `近 ${calls.windowMinutes} 分钟失败 ${count(calls.failed)} / ${count(calls.calls)} 次。`, "system", "model-detail");
         }
@@ -1155,11 +1166,18 @@
         gauge("内存", mem, `${count(mem?.usedMb)} / ${count(mem?.totalMb)} MiB`) || '<p class="sub">暂无资源数据</p>';
       $("resource-gauges").innerHTML = gauges;
       $("infra-gauges").innerHTML = gauges;
+      const traffic = data.agentTraffic;
+      const ai = data.foregroundAI;
       $("infra-kv").innerHTML = kvHtml([
         ["CPU 负载 · 1 / 5 / 15 分钟", esc(sys.loadAvg?.join(" / "))],
         ["交换分区", mem ? `${count(mem.swapUsedMb)} / ${count(mem.swapTotalMb)} MiB` : "—"],
         ["PostgreSQL 库体积", db.connected ? qty(db.db?.sizeMb, "MB") : "—"],
-        ["PostgreSQL 活跃 / 总连接", db.connected && db.db ? `${count(db.db.activeConnections)} / ${count(db.db.totalConnections)}` : "—"],
+        ["数据库连接 · 使用 / 上限", db.connected && db.db ? `${count(db.db.totalConnections)} / ${count(db.db.connectionLimit)}` : "—"],
+        ["数据库 · 活跃 / 等锁", db.connected && db.db ? `${count(db.db.activeConnections)} / ${count(db.db.lockWaits)}` : "—"],
+        ["Agent 业务请求 · 处理中", traffic ? count(traffic.active) : "—"],
+        ["近 60 秒 · 完成 / 单秒峰值", traffic ? `${count(traffic.completed)} / ${count(traffic.peakPerSecond)}` : "—"],
+        ["近 60 秒 · 5xx / 429 / 中断", traffic ? `${count(traffic.serverErrors)} / ${count(traffic.limited)} / ${count(traffic.interrupted)}` : "—"],
+        ["Agent 整次响应 P95 · 近 60 秒", traffic?.samples ? `${count(traffic.p95Ms)} ms（${count(traffic.samples)} 次）` : "暂无样本"],
       ]);
       const available = balance?.balances?.map((item) => `${item.currency} ${item.total}`).join(" · ");
       const balanceText = balance?.status === "available" ? available || "有额度，暂无金额明细"
@@ -1167,6 +1185,10 @@
       const modelCalls = data.modelCalls || {};
       $("provider-kv").innerHTML = kvHtml([
         ["对话模型", esc(model.model || "待确认")],
+        ["前台 AI · 使用 / 上限", ai ? `${count(ai.active)} / ${count(ai.limit)}` : "—"],
+        ["排队 · 等待 / 上限", ai ? `${count(ai.waiting)} / ${count(ai.queue_limit)}` : "—"],
+        ["启动以来 · 峰值并发 / 峰值排队", ai ? `${count(ai.peak_active)} / ${count(ai.peak_waiting)}` : "—"],
+        ["启动以来 · 拒绝总数 / 其中等待超时", ai ? `${count(ai.rejected)} / ${count(ai.timed_out)}` : "—"],
         ["模型调用失败率", Number.isFinite(modelCalls.failureRate) && modelCalls.calls ? `${(modelCalls.failureRate * 100).toFixed(1)}%（${count(modelCalls.failed)} / ${count(modelCalls.calls)} 次）` : "暂无样本"],
         ["DeepSeek 余额", esc(balanceText)],
         ["余额查询时间", esc(data.providers?.cachedAtCst?.replace(/ CST$/, ""))],

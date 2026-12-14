@@ -13,7 +13,7 @@ import time
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
 from sqlalchemy import text
@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from app.chat_metrics import chat_metrics
 from app.config import Settings
 from app.model_metrics import model_metrics
+from app.traffic_metrics import traffic
 
 logger = logging.getLogger(__name__)
 
@@ -190,11 +191,16 @@ def _inspect_backups(backup_dir: str) -> dict[str, Any]:
     }
 
 
+class _ForegroundMonitor(Protocol):
+    def snapshot(self) -> Mapping[str, int | float]: ...
+
+
 class AdminMonitorService:
     """Collects infrastructure, aggregate business, drill-down, worker, and balance metrics."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, *, foreground_ai: _ForegroundMonitor | None = None) -> None:
         self._settings = settings
+        self._foreground_ai = foreground_ai
         self._started_at = time.monotonic()
         self._engine: AsyncEngine | None = None
         self._balance_cache: dict[str, Any] | None = None
@@ -336,8 +342,13 @@ class AdminMonitorService:
                             """
                             SELECT
                               pg_database_size(current_database()) AS db_bytes,
-                              (SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()) AS total_conns,
-                              (SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state = 'active') AS active_conns
+                              current_setting('max_connections')::int AS connection_limit,
+                              current_setting('superuser_reserved_connections')::int AS reserved_conns,
+                              count(*) AS total_conns,
+                              count(*) FILTER (WHERE state = 'active' AND pid <> pg_backend_pid()) AS active_conns,
+                              count(*) FILTER (WHERE wait_event_type = 'Lock') AS lock_waits
+                            FROM pg_stat_activity
+                            WHERE backend_type = 'client backend'
                             """
                         )
                     )
@@ -536,6 +547,9 @@ class AdminMonitorService:
                     "sizeMb": round(int(db_row["db_bytes"]) / (1024 * 1024), 2),
                     "totalConnections": int(db_row["total_conns"]),
                     "activeConnections": int(db_row["active_conns"]),
+                    "connectionLimit": int(db_row["connection_limit"]),
+                    "reservedConnections": int(db_row["reserved_conns"]),
+                    "lockWaits": int(db_row["lock_waits"]),
                 },
                 "users": {
                     "total": int(biz_row["users_total"]),
@@ -1242,6 +1256,8 @@ class AdminMonitorService:
             "providers": providers,
             "modelCalls": model_metrics(),
             "chatTimings": chat_metrics(),
+            "agentTraffic": traffic.snapshot(),
+            "foregroundAI": dict(self._foreground_ai.snapshot()) if self._foreground_ai is not None else None,
             "scheduler": {
                 "enabled": self._settings.enable_background_workers,
                 "heartbeatMinutes": self._settings.worker_interval_minutes,
