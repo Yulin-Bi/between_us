@@ -15,6 +15,7 @@ export const MessageBubble = memo(function MessageBubble({
   pending,
   insight,
   relationshipId,
+  draftsSuperseded = false,
 }: {
   messageId?: string;
   role: "user" | "assistant";
@@ -22,6 +23,7 @@ export const MessageBubble = memo(function MessageBubble({
   pending?: boolean;
   insight?: ChatInsight;
   relationshipId?: string;
+  draftsSuperseded?: boolean;
 }) {
   const showThought = role === "assistant" && hasVisibleThought(insight);
   const showDrafts =
@@ -41,6 +43,7 @@ export const MessageBubble = memo(function MessageBubble({
             messageId={messageId}
             draftStates={insight.draftStates}
             relationshipId={relationshipId}
+            superseded={draftsSuperseded}
           />
         )}
       </div>

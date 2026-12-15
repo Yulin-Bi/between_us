@@ -67,7 +67,7 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
   const isCompanion = !!space?.is_companion;
   const needsInvite = !space?.pairing_locked && !isCompanion && summary.data?.members === 1;
 
-  if (loading) return <Loading label="正在读取空间" />;
+  if (loading) return <Loading variant="detail" label="正在读取空间" />;
   if (error || !space)
     return (
       <div role="alert">
@@ -302,12 +302,12 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
             <Button
               type="submit"
               disabled={
-                nameBusy ||
                 !name.trim() ||
                 name.trim() === space.name
               }
+              loading={nameBusy}
             >
-              {nameBusy ? "保存中…" : "保存"}
+              保存
             </Button>
           </div>
         </form>

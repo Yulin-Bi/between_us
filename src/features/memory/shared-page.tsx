@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Button } from "../../components/ui/button";
 import { Icon } from "../../components/ui/icons";
+import { Loading } from "../../components/ui/loading";
 import { useSpaces } from "../spaces/service";
 import { useSharedMemory } from "./shared-service";
 import { MemoryEntryCard } from "./entry-card";
@@ -85,11 +86,7 @@ export function SharedMemoryPage() {
           </Button>
         </div>
       ) : !state ? (
-        <div className="memory-loading" role="status">
-          <span className="memory-loading-line" />
-          <span className="memory-loading-line" />
-          <p>正在取回你们的共同记忆…</p>
-        </div>
+        <Loading variant="cards" label="正在取回你们的共同记忆" />
       ) : !ready ? (
         <div className="portrait-empty d1-surface-card">
           <img

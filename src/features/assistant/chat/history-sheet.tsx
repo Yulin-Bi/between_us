@@ -88,7 +88,7 @@ export function ChatHistorySheet({
 
       <div className="d1-history-list">
         {loading ? (
-          <Loading label="正在读取历史对话" />
+          <Loading variant="list" label="正在读取历史对话" />
         ) : threads.length === 0 ? (
           <p className="d1-history-empty">
             还没有历史对话，开始一段新的聊天吧。

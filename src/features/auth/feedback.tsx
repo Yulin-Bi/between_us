@@ -129,7 +129,7 @@ export function FeedbackPage() {
           )}
         </LetterSheet>
       ) : (
-        <Loading label="正在展开信纸" />
+        <Loading variant="detail" label="正在展开信纸" />
       )}
 
       {notices.length > 1 && (

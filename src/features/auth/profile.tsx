@@ -372,8 +372,8 @@ export function ProfileEditor() {
             </div>
           )}
         </fieldset>
-        <Button className="d1-profile-save" disabled={disabled}>
-          {busy ? "正在保存…" : "保存资料"}
+        <Button className="d1-profile-save" disabled={disabled} loading={busy}>
+          保存资料
         </Button>
       </form>
       {message && (

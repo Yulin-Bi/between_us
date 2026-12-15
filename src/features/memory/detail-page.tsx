@@ -52,7 +52,10 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
   const cache = useQueryClient();
   const navigate = useNavigate();
   const confirm = useConfirm();
-  const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<
+    "confirm" | "archive" | "forget" | "replace" | "restore" | "correct" | null
+  >(null);
+  const busy = busyAction !== null;
   const [error, setError] = useState("");
   const [editing, setEditing] = useState(false);
   const [correction, setCorrection] = useState("");
@@ -84,7 +87,7 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
         "归档这条画像？",
       ],
       forget: [
-        "停止使用这条画像，并停止从它关联的原记录中继续提炼记忆。原记录不会删除，可在「已停止记忆的来源」重新允许。",
+        "停止使用这条画像，并停止从它关联的原记录中继续提炼记忆。原记录本身不会被删除。",
         "不再记忆这些来源？",
       ],
       replace: [
@@ -105,7 +108,7 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
       ))
     )
       return;
-    setBusy(true);
+    setBusyAction(action);
     setError("");
     try {
       if (shared) {
@@ -127,7 +130,7 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
     } catch {
       setError("这条记忆或来源可能已更新，请刷新后重试。");
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   };
 
@@ -158,7 +161,7 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
       </header>
 
       {query.isPending ? (
-        <Loading label="正在读取记忆详情" />
+        <Loading variant="detail" label="正在读取记忆详情" />
       ) : query.isError ? (
         <div role="alert" className="memory-error">
           <p>暂时无法读取这条记忆。</p>
@@ -227,7 +230,7 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
                       ))
                     )
                       return;
-                    setBusy(true);
+                    setBusyAction("correct");
                     setError("");
                     try {
                       const r = await requireClient().rpc("correct_memory", {
@@ -241,7 +244,7 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
                     } catch {
                       setError("更正失败，输入已保留，请刷新后重试。");
                     } finally {
-                      setBusy(false);
+                      setBusyAction(null);
                     }
                   }}
                 >
@@ -270,6 +273,7 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
                       <Button
                         className="d1-mem-save-btn"
                         disabled={busy || paused || !correction.trim()}
+                        loading={busyAction === "correct"}
                       >
                         保存更正
                       </Button>
@@ -282,6 +286,7 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
                     <Button
                       className="d1-mem-confirm-btn"
                       disabled={busy || paused}
+                      loading={busyAction === "confirm"}
                       onClick={() => void manage("confirm")}
                     >
                       <Icon name="check" size={16} />
@@ -338,24 +343,27 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
           )}
 
           {archived && (
-            <section className="d1-mem-actions">
-              <div className="d1-mem-secondary-row">
-                <Button
-                  className="d1-mem-confirm-btn"
-                  disabled={busy || paused}
-                  onClick={() => void manage("restore")}
-                >
-                  恢复使用
-                </Button>
-                <button
-                  type="button"
-                  className="d1-mem-sec-btn is-danger"
-                  disabled={busy || paused}
-                  onClick={() => void manage("forget")}
-                >
-                  不再记忆
-                </button>
-              </div>
+            <section
+              className="d1-mem-actions d1-mem-archived-actions"
+              aria-label="管理已归档画像"
+            >
+              <Button
+                className="d1-mem-confirm-btn"
+                disabled={busy || paused}
+                loading={busyAction === "restore"}
+                onClick={() => void manage("restore")}
+              >
+                <Icon name="check" size={16} />
+                恢复使用
+              </Button>
+              <button
+                type="button"
+                className="d1-mem-sec-btn is-danger is-full"
+                disabled={busy || paused}
+                onClick={() => void manage("forget")}
+              >
+                不再记忆
+              </button>
               <p className="d1-mem-archive-note">
                 这条画像已归档，不再用于建议；若原记录仍在，可随时恢复使用。
               </p>

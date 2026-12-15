@@ -296,10 +296,11 @@ function FeedbackEditor({
         </p>
         <Button
           variant="outline"
-          disabled={disabled || busy || !feedback}
+          disabled={disabled || !feedback}
+          loading={busy}
           onClick={() => void submit()}
         >
-          {busy ? "保存中…" : "保存反馈"}
+          保存反馈
         </Button>
       </div>
       {error && <p role="alert">{error}</p>}

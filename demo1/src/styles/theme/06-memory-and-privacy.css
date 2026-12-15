@@ -792,6 +792,16 @@
   border-color: rgba(194, 75, 58, 0.14);
 }
 
+.d1-mem-sec-btn.is-full {
+  width: 100%;
+  min-height: 44px;
+  border-radius: 14px;
+}
+
+.d1-mem-archived-actions {
+  gap: 10px;
+}
+
 :root[data-theme="dark"] .d1-mem-sec-btn {
   background: var(--surface);
   border-color: rgba(236, 242, 236, 0.11);

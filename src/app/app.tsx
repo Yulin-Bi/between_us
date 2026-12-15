@@ -216,7 +216,7 @@ function Guard() {
   const { user, loading } = useApp();
   const location = useLocation();
   return loading ? (
-    <Loading label="正在恢复登录" />
+    <Loading variant="spinner" label="正在恢复登录" />
   ) : user ? (
     <>
       <Outlet />
@@ -237,7 +237,7 @@ export function App() {
         <ConfirmationProvider>
           <CrayonSvgDefs />
           <PageBoundary>
-            <Suspense fallback={<Loading label="正在打开页面" />}>
+            <Suspense fallback={<Loading variant="page" label="正在打开页面" />}>
               <Routes>
                 <Route element={<Layout />}>
                   <Route path="/welcome" element={<Welcome />} />

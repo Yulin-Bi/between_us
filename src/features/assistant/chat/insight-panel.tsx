@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Icon } from "../../../components/ui/icons";
+import { InlineSpinner } from "../../../components/ui/loading";
 import { requireClient } from "../../../lib/api";
 import type { ChatInsight, DraftAction } from "../../../lib/agent-client";
 
@@ -210,11 +211,13 @@ function DraftSlip({
         ) : (
           <button
             type="button"
-            className="chat-draft-confirm"
+            className={`chat-draft-confirm${busy ? " is-loading" : ""}`}
             disabled={busy}
+            aria-busy={busy || undefined}
             onClick={() => void resolveDraft("todo")}
           >
-            {busy ? "保存中…" : "+ 加入待办"}
+            <span className="chat-draft-confirm-label">+ 加入待办</span>
+            {busy && <InlineSpinner size="sm" />}
           </button>
         )}
         <button
@@ -235,17 +238,20 @@ function DraftSlip({
   );
 }
 
-/** 嵌入在助手气泡底部的精致便签式草案确认区。 */
+/** 嵌入在助手气泡底部的精致便签式草案确认区。
+ *  一旦用户继续发出新消息（superseded=true），未点确认的旧草案默认视为丢弃不再展示；已保存的仍保留回执。 */
 export function AssistantDraftSlips({
   drafts,
   messageId,
   draftStates,
   relationshipId,
+  superseded = false,
 }: {
   drafts: DraftAction[];
   messageId?: string;
   draftStates?: Record<string, "saved" | "dismissed">;
   relationshipId?: string;
+  superseded?: boolean;
 }) {
   const [dismissed, setDismissed] = useState<number[]>([]);
   const active = drafts
@@ -258,6 +264,7 @@ export function AssistantDraftSlips({
       ({ draft, index, state }) =>
         state !== "dismissed" &&
         !dismissed.includes(index) &&
+        (!superseded || state === "saved") &&
         (draft.kind !== "wish_card" || !!relationshipId),
     );
   if (!active.length) return null;

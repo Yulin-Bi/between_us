@@ -312,7 +312,7 @@ export function Cards() {
   );
 
   if (!space) {
-    if (spacesLoading) return <Loading label="正在加载空间" />;
+    if (spacesLoading) return <Loading variant="page" label="正在加载空间" />;
     return (
       <div className="empty" role="alert">
         空间不存在或暂时无法访问。<Link to="/spaces">回到关系空间</Link>
@@ -565,7 +565,7 @@ export function Cards() {
                           </div>
                           <span className="d1-heart-stamp" aria-hidden="true">
                             <MoodSticker
-                              mood={isMsg ? "肯定" : "期待"}
+                              mood={c.mood ?? (isMsg ? "平静" : "期待")}
                               decorative
                             />
                           </span>
@@ -720,7 +720,7 @@ export function Cards() {
                       </time>
                       <span className="d1-heart-stamp" aria-hidden="true">
                         <MoodSticker
-                          mood={isMsg ? "肯定" : "期待"}
+                          mood={detailCard.mood ?? (isMsg ? "平静" : "期待")}
                           decorative
                         />
                       </span>
@@ -1264,6 +1264,7 @@ export function CardComposer() {
               aria-pressed={seal === m}
               onClick={() => {
                 setSeal(m);
+                setRequestId(crypto.randomUUID());
                 setSealOpen(false);
               }}
             >
@@ -1367,7 +1368,7 @@ export function CardComposer() {
           </p>
           {error && <p role="alert">{error}</p>}
           <Button
-            disabled={busy}
+            loading={busy}
             onClick={async () => {
               setBusy(true);
               try {
@@ -1391,6 +1392,7 @@ export function CardComposer() {
                   true,
                   invite ? "invitation" : "message",
                   source,
+                  seal,
                 );
                 if (source) {
                   void queryClient.invalidateQueries({
@@ -1413,13 +1415,11 @@ export function CardComposer() {
               }
             }}
           >
-            {busy
-              ? "正在送出…"
-              : invite
-                ? isCompanion
-                  ? "确认并发送给 Mango"
-                  : "确认发出邀请"
-                : "确认送出心里话"}
+            {invite
+              ? isCompanion
+                ? "确认并发送给 Mango"
+                : "确认发出邀请"
+              : "确认送出心里话"}
           </Button>
           <Button
             variant="ghost"

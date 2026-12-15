@@ -18,14 +18,39 @@ export function Button({
   className,
   variant,
   asChild = false,
+  loading = false,
+  disabled,
+  children,
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> &
-  VariantProps<typeof variants> & { asChild?: boolean }) {
-  const Comp = asChild ? Slot : "button";
+  VariantProps<typeof variants> & { asChild?: boolean; loading?: boolean }) {
+  if (asChild) {
+    return (
+      <Slot
+        className={twMerge(clsx(variants({ variant }), className))}
+        {...props}
+      >
+        {children}
+      </Slot>
+    );
+  }
   return (
-    <Comp
-      className={twMerge(clsx(variants({ variant }), className))}
+    <button
+      className={twMerge(
+        clsx(variants({ variant }), loading && "is-loading", className),
+      )}
+      disabled={disabled || loading}
+      aria-busy={loading || props["aria-busy"] || undefined}
       {...props}
-    />
+    >
+      {loading ? (
+        <>
+          <span className="btn-content">{children}</span>
+          <span className="btn-spinner" aria-hidden="true" />
+        </>
+      ) : (
+        children
+      )}
+    </button>
   );
 }

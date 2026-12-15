@@ -167,7 +167,7 @@ export function Spaces() {
             </select>
           </label>
           {failure && <p role="alert">{failure}</p>}
-          <Button disabled={busy}>{busy ? "正在创建…" : "创建空间"}</Button>
+          <Button loading={busy}>创建空间</Button>
         </form>
       </dialog>
 
@@ -236,8 +236,8 @@ export function Spaces() {
             加入后可共同交换心意与商量决定；你的私人备忘与情绪记录仍仅自己可见。
           </p>
           {joinFailure && <p role="alert">{joinFailure}</p>}
-          <Button disabled={joinBusy || !isValidShortCode(joinCode)}>
-            {joinBusy ? "正在加入…" : "加入这个空间"}
+          <Button disabled={!isValidShortCode(joinCode)} loading={joinBusy}>
+            加入这个空间
           </Button>
         </form>
       </dialog>
@@ -255,7 +255,7 @@ export function SpaceHome() {
   const openAgreements = summary?.items ?? [];
   const { toggle: toggleAgreement, error: agreementError } = useAgreementToggle(id);
 
-  if (loading) return <Loading label="正在加载空间" />;
+  if (loading) return <Loading variant="page" label="正在加载空间" />;
   if (!space || error || summary === null)
     return (
       <div className="empty" role="alert">
@@ -365,7 +365,7 @@ export function SpaceHome() {
         </div>
         {agreementError && <p role="alert">{agreementError}</p>}
         {home.isLoading ? (
-          <Loading label="正在读取约定" />
+          <Loading variant="list" count={2} label="正在读取约定" />
         ) : home.isError ? (
           <p role="alert">约定读取失败，请稍后重试。</p>
         ) : openAgreements.length ? (

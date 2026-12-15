@@ -193,7 +193,7 @@ export function ReviewsPage() {
         </p>
       )}
       {(query.isLoading || selected.isFetching) && (
-        <Loading label="正在取回你的生活来信" />
+        <Loading variant="detail" label="正在取回你的生活来信" />
       )}
       {(query.error || selected.error) && (
         <p role="alert">
@@ -221,13 +221,13 @@ export function ReviewsPage() {
         letterFontReady ? (
           <WelcomeLetter scope={scope} joined={joinedDate} />
         ) : (
-          <Loading label="正在展开信纸" />
+          <Loading variant="detail" label="正在展开信纸" />
         )
       ) : review && permission?.enabled ? (
         letterFontReady ? (
           <ReviewPostcard review={review} />
         ) : (
-          <Loading label="正在展开信纸" />
+          <Loading variant="detail" label="正在展开信纸" />
         )
       ) : (
         !query.isLoading &&
@@ -418,7 +418,7 @@ export function LifeCalendar() {
             待办优先按计划日期，其他按记录日期。
           </p>
           {(query.isLoading || agenda.isLoading) && (
-            <Loading label={query.isLoading ? "正在翻开这个月" : "正在读取当天记录"} />
+            <Loading variant="list" label={query.isLoading ? "正在翻开这个月" : "正在读取当天记录"} />
           )}
           {(query.error || dayError || toggleError) && (
             <p role="alert">

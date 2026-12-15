@@ -279,7 +279,7 @@ export function DriftSeaPage() {
         </p>
       )}
 
-      {driftLoading && <Loading label="正在听海潮声" />}
+      {driftLoading && <Loading variant="spinner" label="正在听海潮声" />}
 
       {/* 3 天冷静期提示卡 */}
       {isCoolingDown && (
@@ -303,8 +303,16 @@ export function DriftSeaPage() {
       {/* 冷海面温柔兜底明信片（诚实署名为狗猫，绝不伪装陌生人） */}
       {calmSeaOpen && !hasPendingReply && !isCoolingDown && (
         <section className="d1-drift-calm-card" role="status">
-          <div className="d1-drift-calm-head">
-            <span className="d1-drift-calm-badge">狗猫 · 海边留声</span>
+          <div className="d1-drift-calm-top">
+            <div className="d1-drift-calm-lead">
+              <span className="d1-drift-calm-sticker" aria-hidden="true">
+                <MoodSticker mood="平静" decorative />
+              </span>
+              <div className="d1-drift-calm-copy">
+                <span className="d1-drift-calm-badge">狗猫 · 海边留声</span>
+                <strong>此刻海面很安静</strong>
+              </div>
+            </div>
             <button
               type="button"
               className="d1-drift-calm-close"
@@ -314,30 +322,31 @@ export function DriftSeaPage() {
               <Icon name="close" size={14} />
             </button>
           </div>
-          <div className="d1-drift-calm-body">
-            <div className="d1-drift-calm-copy">
-              <strong>此刻海面很安静</strong>
-              <p>
-                潮汐刚退下去，这片海里暂时还没有其他旅人漂来的瓶子。今天的捞瓶机会不会消耗，你可以待会再来听潮，或者先扔下今晚的第一只瓶子，等远方的人捞到它。
-              </p>
-            </div>
-            <span className="d1-drift-mood-stamp" aria-hidden="true">
-              <MoodSticker mood="平静" decorative />
-            </span>
-          </div>
-          {canThrow && (
-            <div className="d1-drift-calm-actions">
+          <p className="d1-drift-calm-desc">
+            暂时还没有其他旅人漂来的瓶子，今日捞瓶机会未消耗。你可以稍后再来听潮，或先匿名扔下一只。
+          </p>
+          <div className="d1-drift-calm-actions">
+            {canThrow && (
               <Button
                 type="button"
+                className="d1-drift-calm-primary"
                 onClick={() => {
                   setCalmSeaOpen(false);
                   throwDialog.current?.showModal();
                 }}
               >
-                我来扔第一只瓶子
+                <Icon name="anonymous" size={15} />
+                <span>先扔一只漂流瓶</span>
               </Button>
-            </div>
-          )}
+            )}
+            <button
+              type="button"
+              className="d1-drift-calm-dismiss"
+              onClick={() => setCalmSeaOpen(false)}
+            >
+              知道了
+            </button>
+          </div>
         </section>
       )}
 
@@ -441,9 +450,10 @@ export function DriftSeaPage() {
               <Button
                 type="submit"
                 className="d1-drift-reply-send"
-                disabled={busy || (!replyDraft.trim() && !replySeal)}
+                disabled={!replyDraft.trim() && !replySeal}
+                loading={busy}
               >
-                {busy ? "正在送出…" : "送出回音"}
+                送出回音
               </Button>
             </div>
           </form>
@@ -490,7 +500,7 @@ export function DriftSeaPage() {
             <button className="text-action" type="button" onClick={() => void receipts.retry()}>重试</button>
           </p>
         )}
-        {historyLoading ? <Loading label="正在读取漂流记录" /> : historyTab === "picked" ? (
+        {historyLoading ? <Loading variant="list" count={3} label="正在读取漂流记录" /> : historyTab === "picked" ? (
           state.pickedHistory.length === 0 ? (
             <p className="d1-plaza-empty">
               还没有捞过漂流瓶，今天可以先捞一只听听远方的心声。
@@ -804,9 +814,10 @@ export function DriftSeaPage() {
           <Button
             type="submit"
             className="d1-plaza-submit-btn"
-            disabled={busy || !throwBody.trim() || !canThrow}
+            disabled={!throwBody.trim() || !canThrow}
+            loading={busy}
           >
-            {busy ? "正在封口…" : "封口扔进海里"}
+            封口扔进海里
           </Button>
         </form>
       </dialog>

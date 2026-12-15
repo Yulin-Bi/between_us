@@ -344,7 +344,7 @@ export function AgreementsPage() {
         ))}
       </div>
 
-      {loading && <Loading label="正在读取约定" />}
+      {loading && <Loading variant="list" label="正在读取约定" />}
       {queryError && (
         <p role="alert">
           {queryError.message}

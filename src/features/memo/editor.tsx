@@ -52,7 +52,7 @@ function MemoEditorSession({ itemId }: { itemId?: string }) {
   if (!initial && item.data) setInitial(item.data);
   const original = initial ?? item.data;
   if (itemId && !original && item.isLoading)
-    return <Loading label="正在读取记录" />;
+    return <Loading variant="detail" label="正在读取记录" />;
   if (itemId && !original)
     return (
       <div role="alert">
@@ -292,9 +292,10 @@ function MemoForm({
           <div className="d1-journal-bar-right">
             <Button
               className="d1-journal-save"
-              disabled={busy || needsChoice || !content.trim() || overLimit}
+              disabled={needsChoice || !content.trim() || overLimit}
+              loading={busy}
             >
-              {busy ? "保存中…" : editing ? "保存修改" : "保存"}
+              {editing ? "保存修改" : "保存"}
             </Button>
           </div>
         </div>

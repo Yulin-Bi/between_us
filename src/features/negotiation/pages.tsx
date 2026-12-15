@@ -239,9 +239,10 @@ export function Negotiations({ compose = false }: { compose?: boolean }) {
               <div className="d1-journal-bar-right">
                 <Button
                   className="d1-journal-save"
-                  disabled={busy || !topic.trim() || needsPeer}
+                  disabled={!topic.trim() || needsPeer}
+                  loading={busy}
                 >
-                  {busy ? "发起中…" : "发起"}
+                  发起
                 </Button>
               </div>
             </div>
@@ -598,7 +599,7 @@ export function Negotiation() {
     query.error,
   ]);
 
-  if (query.isLoading) return <Loading label="正在读取议题" />;
+  if (query.isLoading) return <Loading variant="detail" label="正在读取议题" />;
   if (query.error || !query.data)
     return (
       <p role="alert">
@@ -1053,6 +1054,7 @@ export function Negotiation() {
         ) : n.status === "READY" || n.status === "GENERATING" ? (
           <div className="negotiation-generating">
             <Loading
+              variant="spinner"
               label={
                 n.status === "READY"
                   ? "双方已就绪，正在生成共同建议"

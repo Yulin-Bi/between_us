@@ -135,7 +135,7 @@ function InviteForm({ id, hideHeading }: { id: string; hideHeading: boolean }) {
       {!hideHeading && <h3>邀请对方加入空间</h3>}
       <p>邀请 24 小时内有效，仅可使用一次。生成新邀请会自动撤销旧邀请。</p>
       <Button
-        disabled={busy}
+        loading={busy}
         onClick={async () => {
           setBusy(true);
           setMessage("");
@@ -166,7 +166,7 @@ function InviteForm({ id, hideHeading }: { id: string; hideHeading: boolean }) {
           }
         }}
       >
-        {busy ? "正在处理…" : hasPending ? "重新生成邀请码" : "生成一次性邀请"}
+        {hasPending ? "重新生成邀请码" : "生成一次性邀请"}
       </Button>
 
       {activeShortCode && (
@@ -224,7 +224,7 @@ function InviteForm({ id, hideHeading }: { id: string; hideHeading: boolean }) {
       )}
       {
         <>
-          {invitations.isLoading && <Loading label="正在读取邀请状态" />}
+          {invitations.isLoading && <Loading variant="list" count={2} label="正在读取邀请状态" />}
           {invitations.error && (
             <p role="alert">
               {invitations.error.message}
@@ -389,8 +389,8 @@ function JoinForm({ hash }: { hash: string }) {
         </label>
       )}
 
-      <Button disabled={busy || !canSubmit} onClick={() => void handleJoin()}>
-        {busy ? "正在加入…" : "我愿意加入这个空间"}
+      <Button disabled={!canSubmit} loading={busy} onClick={() => void handleJoin()}>
+        我愿意加入这个空间
       </Button>
       {message && <p role="alert">{message}</p>}
       <Link to="/spaces" className="join-decline">

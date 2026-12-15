@@ -441,7 +441,7 @@ export function PlazaPage() {
 
       {/* 广场发言流 */}
       {postsLoading ? (
-        <Loading label="正在打开广场" />
+        <Loading variant="feed" label="正在打开广场" />
       ) : visiblePosts.length === 0 && !hasMorePosts ? (
         <div className="d1-plaza-empty-card">
           <img
@@ -677,9 +677,10 @@ export function PlazaPage() {
           <Button
             type="submit"
             className="d1-plaza-submit-btn"
-            disabled={busy || !composeBody.trim()}
+            disabled={!composeBody.trim()}
+            loading={busy}
           >
-            {busy ? "正在发布…" : "发布到广场"}
+            发布到广场
           </Button>
         </form>
       </dialog>
@@ -699,7 +700,7 @@ export function PlazaPage() {
         {!activePost && (
           <div className="d1-plaza-sheet-form">
             <h2 id="plaza-detail-title" className="d1-editorial-title">发言详情</h2>
-            {activityId && target.isLoading ? <Loading label="正在打开互动" /> : (
+            {activityId && target.isLoading ? <Loading variant="detail" label="正在打开互动" /> : (
               <p role="alert">{target.error?.message ?? "这条发言已删除或暂时不可见。"}</p>
             )}
             <Button type="button" variant="ghost" onClick={() => detailDialog.current?.close()}>
@@ -796,7 +797,7 @@ export function PlazaPage() {
                       </button>
                     )}
                     {replies.isLoading ? (
-                      <Loading label="正在读取评论" />
+                      <Loading variant="list" count={2} label="正在读取评论" />
                     ) : replies.isError && !comments.length ? (
                       <button type="button" className="text-action" onClick={() => void replies.refetch()}>
                         评论读取失败，点击重试
@@ -1030,9 +1031,10 @@ export function PlazaPage() {
           <Button
             type="submit"
             className="d1-plaza-submit-btn"
-            disabled={busy || !throwBody.trim() || !canThrow}
+            disabled={!throwBody.trim() || !canThrow}
+            loading={busy}
           >
-            {busy ? "正在封口…" : "封口扔进海里"}
+            封口扔进海里
           </Button>
         </form>
       </dialog>

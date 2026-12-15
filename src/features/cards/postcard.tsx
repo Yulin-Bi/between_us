@@ -138,7 +138,7 @@ export function Postcard({
           )}
         </div>
         <span className="d1-heart-stamp" aria-hidden="true">
-          <MoodSticker mood={mood ?? (invite ? "期待" : "肯定")} decorative />
+          <MoodSticker mood={mood ?? (invite ? "期待" : "平静")} decorative />
         </span>
       </div>
     </article>

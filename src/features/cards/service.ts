@@ -15,6 +15,8 @@ import { forOwner, sessionGuard } from "../../lib/session-boundary";
 import { useMemberProfiles } from "../spaces/service";
 import { fetchCalendarActiveDays } from "../../lib/calendar";
 import { beijingDayRangeUtc } from "../../lib/date-groups";
+export const wishMoodSchema = z.enum(["平静", "肯定", "期待", "想念"]);
+export type WishMood = z.infer<typeof wishMoodSchema>;
 export const wishSchema = z.object({
   id: z.string(),
   relationship_id: z.string(),
@@ -26,6 +28,7 @@ export const wishSchema = z.object({
   adjustment_round: z.string().nullable().optional(),
   status: z.enum(["sent", "accepted", "revise", "declined", "withdrawn"]),
   kind: z.enum(["invitation", "message"]).default("invitation"),
+  mood: wishMoodSchema.nullable().optional(),
   created_at: z.string(),
 });
 export type Wish = z.infer<typeof wishSchema>;
@@ -149,6 +152,7 @@ export function useCards(
       confirm: boolean,
       kind: "invitation" | "message" = "invitation",
       source?: { sourceMessageId: string; draftIndex: number },
+      mood?: WishMood,
     ) => {
       if (!confirm) throw Error("请先确认共享内容");
       if (!current()) throw Error("账号已切换，请重新操作。");
@@ -162,6 +166,7 @@ export function useCards(
           content: text,
           confirm: true,
           kind,
+          ...(mood ? { mood } : {}),
           ...source,
         },
         user,

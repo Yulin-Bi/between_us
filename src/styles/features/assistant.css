@@ -1063,6 +1063,7 @@
   margin-top: 4px;
 }
 .chat-draft-confirm {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1076,6 +1077,17 @@
   font-weight: 600;
   cursor: pointer;
   transition: opacity 150ms ease, transform 150ms ease;
+}
+.chat-draft-confirm.is-loading {
+  cursor: progress;
+}
+.chat-draft-confirm.is-loading .chat-draft-confirm-label {
+  opacity: 0;
+}
+.chat-draft-confirm.is-loading .btn-spinner {
+  position: absolute;
+  inset: 0;
+  margin: auto;
 }
 .chat-draft-confirm:hover:not(:disabled) {
   opacity: 0.92;

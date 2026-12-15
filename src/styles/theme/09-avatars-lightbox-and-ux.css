@@ -1467,10 +1467,11 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 16px;
+  padding: 16px 18px;
   border-radius: 22px;
   background: var(--surface);
   border: 0.5px solid var(--art-hairline);
+  box-shadow: var(--art-elevated-shadow);
 }
 
 :root[data-theme="dark"] .d1-drift-calm-card {
@@ -1478,65 +1479,133 @@
   border-color: rgba(168, 204, 240, 0.16);
 }
 
-.d1-drift-calm-head {
+.d1-drift-calm-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.d1-drift-calm-lead {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.d1-drift-calm-sticker {
+  flex: 0 0 46px;
+  width: 46px;
+  height: 46px;
+  border-radius: 15px;
+  background: var(--surface-subtle);
+  border: 0.5px solid var(--art-hairline);
+  display: grid;
+  place-items: center;
+}
+
+:root[data-theme="dark"] .d1-drift-calm-sticker {
+  background: rgba(168, 204, 240, 0.12);
+  border-color: rgba(168, 204, 240, 0.2);
+}
+
+.d1-drift-calm-sticker .mood-sticker {
+  width: 38px;
+  height: 38px;
+}
+
+.d1-drift-calm-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
 }
 
 .d1-drift-calm-badge {
   display: inline-flex;
   align-items: center;
-  padding: 4px 10px;
-  border-radius: 999px;
+  align-self: flex-start;
   font-size: 11.5px;
   font-weight: 600;
-  background: var(--surface-subtle);
-  color: var(--secondary);
+  letter-spacing: 0.02em;
+  color: var(--accent);
+}
+
+.d1-drift-calm-copy strong {
+  display: block;
+  font-size: 16px;
+  font-weight: 680;
+  line-height: 1.3;
+  color: var(--text);
 }
 
 .d1-drift-calm-close {
   width: 28px;
   height: 28px;
+  flex: 0 0 28px;
   border: 0;
   border-radius: 50%;
-  background: transparent;
+  background: var(--surface-subtle);
   color: var(--secondary);
   display: grid;
   place-items: center;
   cursor: pointer;
 }
 
-.d1-drift-calm-body {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.d1-drift-calm-copy {
-  flex: 1;
-  min-width: 0;
-}
-
-.d1-drift-calm-copy strong {
-  display: block;
-  font-size: 15.5px;
-  margin-bottom: 6px;
-  color: var(--text);
-}
-
-.d1-drift-calm-copy p {
+.d1-drift-calm-desc {
   margin: 0;
-  font-size: 13.8px;
-  line-height: 1.68;
+  font-size: 13.5px;
+  line-height: 1.65;
   color: var(--secondary);
 }
 
 .d1-drift-calm-actions {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.d1-drift-calm-primary {
+  flex: 1 1 auto;
+  min-height: 42px;
+  padding: 0 16px;
+  border-radius: 14px;
+  font-size: 14px;
+  font-weight: 620;
+  gap: 6px;
+}
+
+.d1-drift-calm-dismiss {
+  flex: 0 0 auto;
+  min-height: 42px;
+  padding: 0 18px;
+  border-radius: 14px;
+  border: 0.5px solid var(--art-hairline);
+  background: var(--surface-subtle);
+  color: var(--secondary);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 560;
+  cursor: pointer;
+  transition: transform 100ms ease-out, color 140ms ease, background 140ms ease;
+}
+
+.d1-drift-calm-dismiss:active {
+  transform: scale(0.97);
+}
+
+:root[data-theme="dark"] .d1-drift-calm-dismiss {
+  background: rgba(168, 204, 240, 0.1);
+  border-color: rgba(168, 204, 240, 0.18);
+  color: var(--text);
+}
+
+.d1-drift-calm-actions:has(> .d1-drift-calm-dismiss:only-child)
+  .d1-drift-calm-dismiss {
+  flex: 1 1 auto;
 }
 
 /* ============================================================================

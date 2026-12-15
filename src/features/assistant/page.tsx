@@ -244,6 +244,41 @@ export function Assistant() {
       const captured = result.insight;
       setInsightsByMessageId((prev) => ({ ...prev, [assistantId]: captured }));
     }
+    const priorPages =
+      client.getQueryData<InfiniteData<MessagePage>>(targetKey)?.pages ?? [];
+    const staleDrafts: Array<{ messageId: string; index: number }> = [];
+    for (const page of priorPages) {
+      for (const msg of page.items) {
+        if (
+          msg.role !== "assistant" ||
+          msg.id === assistantId ||
+          msg.id.startsWith("local-")
+        )
+          continue;
+        const msgInsight = msg.insight ?? insightsByMessageId[msg.id];
+        const actions = msgInsight?.draftActions ?? [];
+        for (let i = 0; i < actions.length; i += 1) {
+          if (!msgInsight?.draftStates?.[String(i)]) {
+            staleDrafts.push({ messageId: msg.id, index: i });
+          }
+        }
+      }
+    }
+    if (staleDrafts.length > 0) {
+      const db = requireClient();
+      for (const item of staleDrafts) {
+        void db
+          .rpc("resolve_agent_draft", {
+            p_message: item.messageId,
+            p_index: item.index,
+            p_action: "dismiss",
+          })
+          .then(
+            () => {},
+            () => {},
+          );
+      }
+    }
     void client.cancelQueries({ queryKey: targetKey, exact: true });
     client.setQueryData<InfiniteData<MessagePage>>(targetKey, (previous) => {
       const pages = previous?.pages ?? [{ items: [], nextCursor: undefined }];
@@ -539,7 +574,7 @@ export function Assistant() {
 
   const notice = streamNotice ?? loadNotice;
   const empty = isLoading ? (
-    <Loading label="正在恢复私人会话" />
+    <Loading variant="chat" label="正在恢复私人会话" />
   ) : !loadFailed && !messages.length && stream.status === "idle" ? (
     <div className="chat-empty d1-chat-empty">
       <BrandIllustration name="private-writing" />

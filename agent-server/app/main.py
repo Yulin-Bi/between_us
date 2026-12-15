@@ -174,6 +174,7 @@ class WishCardSendReq(BaseModel):
     content: _TrimmedCardText
     confirm: Literal[True]
     kind: Literal["invitation", "message"] = "invitation"
+    mood: Literal["平静", "肯定", "期待", "想念"] | None = None
     sourceMessageId: UUID | None = None
     draftIndex: int | None = Field(default=None, ge=0)
 

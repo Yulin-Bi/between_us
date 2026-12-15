@@ -248,6 +248,9 @@ export function MessageList({
                     : undefined
                 }
                 relationshipId={relationshipId}
+                draftsSuperseded={
+                  idx < messages.length - 1 || showPendingUser || showLiveStream
+                }
               />
             </Fragment>
           );

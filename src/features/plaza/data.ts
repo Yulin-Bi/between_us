@@ -108,18 +108,32 @@ export function todayDateKey(now = Date.now()): string {
   return `${y}-${m}-${d}`;
 }
 
-export function formatRelativeTime(ts: number, now = Date.now()): string {
-  const diff = Math.max(0, now - ts);
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return "刚刚";
-  if (mins < 60) return `${mins} 分钟前`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs} 小时前`;
-  const days = Math.floor(hrs / 24);
-  if (days < 7) return `${days} 天前`;
-  const d = new Date(ts);
-  return `${d.getMonth() + 1}月${d.getDate()}日`;
+const BEIJING_DATE_FMT = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Shanghai",
+  year: "numeric",
+  month: "numeric",
+  day: "numeric",
+});
+
+function beijingDateParts(ms: number) {
+  const parts = BEIJING_DATE_FMT.formatToParts(new Date(ms));
+  return {
+    y: Number(parts.find((p) => p.type === "year")?.value ?? 2026),
+    m: Number(parts.find((p) => p.type === "month")?.value ?? 1),
+    d: Number(parts.find((p) => p.type === "day")?.value ?? 1),
+  };
 }
+
+/** 广场与回声海统一纯日期格式：今年 `12月15日`，跨年 `2025年12月15日`（北京时间）。 */
+export function formatPlazaDate(ts: number, now = Date.now()): string {
+  const target = beijingDateParts(ts);
+  const current = beijingDateParts(now);
+  return target.y === current.y
+    ? `${target.m}月${target.d}日`
+    : `${target.y}年${target.m}月${target.d}日`;
+}
+
+export const formatRelativeTime = formatPlazaDate;
 
 export function formatRemainingDuration(ms: number): string {
   if (ms <= 0) return "0 分钟";

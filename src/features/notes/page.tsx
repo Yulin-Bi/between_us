@@ -289,10 +289,11 @@ function SpaceNotes({ id }: { id: string }) {
             <Button
               className="d1-journal-save"
               disabled={
-                busy || !content.trim() || recordLength(content) > RECORD_LIMIT
+                !content.trim() || recordLength(content) > RECORD_LIMIT
               }
+              loading={busy}
             >
-              {busy ? "保存中…" : edit ? "保存修改" : "保存"}
+              {edit ? "保存修改" : "保存"}
             </Button>
           </div>
         </div>

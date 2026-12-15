@@ -12,7 +12,6 @@ import {
   usePreferenceState,
 } from "./service";
 import { PreferenceDeck } from "./preference-deck";
-import { SuppressedSources } from "./suppressed-sources";
 import { groupPortraits } from "./portrait-model";
 import { MemoryEntryCard } from "./entry-card";
 
@@ -240,12 +239,14 @@ export function PortraitPage() {
         </div>
       )}
       {current.hasNextPage && (
-        <Button variant="ghost" disabled={current.isFetchingNextPage}
-          onClick={() => void current.fetchNextPage()}>
+        <Button
+          variant="ghost"
+          loading={current.isFetchingNextPage}
+          onClick={() => void current.fetchNextPage()}
+        >
           {current.isFetchNextPageError ? "加载失败，重试" : "加载更多画像"}
         </Button>
       )}
-      <SuppressedSources />
     </div>
   );
 }
