@@ -65,12 +65,12 @@ export const limitedAvatarMeta: Readonly<
     tag: "限定",
   },
   17: {
-    title: "小国王",
+    title: "大王",
     subtitle: "往期限定 · 仅早期已获赠用户可佩戴",
     tag: "往期限定",
   },
   18: {
-    title: "秋日柠檬",
+    title: "秋柠",
     subtitle: "往期限定 · 仅早期已获赠用户可佩戴",
     tag: "往期限定",
   },

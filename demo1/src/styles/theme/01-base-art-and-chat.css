@@ -376,7 +376,8 @@
 }
 
 .settings-home .profile-summary-card .profile-summary-avatar {
-  padding: 5px;
+  padding: 0;
+  overflow: hidden;
   border-radius: 50%;
   background: #ffffff;
   border: 1px solid rgba(34, 51, 41, 0.08);
@@ -384,7 +385,9 @@
 }
 
 .settings-home .profile-summary-card .profile-summary-avatar img {
-  object-fit: contain;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 :root[data-theme="dark"] .settings-home .profile-summary-card .profile-summary-avatar {
@@ -481,12 +484,12 @@
 .d1-avatar-stack img {
   width: 26px;
   height: 26px;
-  padding: 2px;
+  padding: 0;
   box-sizing: border-box;
   border-radius: 50%;
   border: 1.5px solid var(--surface);
   background: #ffffff;
-  object-fit: contain;
+  object-fit: cover;
 }
 
 :root[data-theme="dark"] .d1-avatar-stack img {
