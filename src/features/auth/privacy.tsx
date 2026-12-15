@@ -1,4 +1,4 @@
-import { exportPages, savePrivateExport } from "../../lib/private-export";
+import { exportPages, PagedMemoryExport, savePrivateExport } from "../../lib/private-export";
 import { forOwner, sessionGuard } from "../../lib/session-boundary";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -149,12 +149,17 @@ export function PrivacyControls() {
                 if (error) throw error;
                 return data ?? [];
               });
-            const { data: personalMemory, error: memoryError } = await forOwner(
-              db,
-              user,
-              db.rpc("get_personal_memory").abortSignal(signal),
-            );
-            if (memoryError) throw memoryError;
+            const personalMemory = new PagedMemoryExport(async (after) => {
+              if (!current()) throw Error("导出中断");
+              const { data, error } = await forOwner(
+                db,
+                user,
+                db.rpc("export_personal_memory_page", { p_after: after })
+                  .abortSignal(signal),
+              );
+              if (error) throw error;
+              return data;
+            });
             const result = await savePrivateExport(
               {
                 personalItems: collect(

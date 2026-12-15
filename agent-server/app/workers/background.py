@@ -160,6 +160,7 @@ class BackgroundWorkerOrchestrator:
         self.last_scheduler_success_at: datetime | None = None
         self._lock = asyncio.Lock()
         self._model_slots = asyncio.Semaphore(2)
+        self._deletion_after: str | None = None
 
     async def run_account_deletion_cycle(
         self,
@@ -170,11 +171,16 @@ class BackgroundWorkerOrchestrator:
         """Execute expired 7-day grace-period account deletions idempotently."""
         stats: dict[str, Any] = {"due": 0, "deleted": 0, "failed": 0}
         now_iso = (now or datetime.now(timezone.utc)).isoformat()
+        # Failed rows remain due. Advance past them during this pass, then
+        # revisit them on the next one. The DB still checks every deadline.
+        params = {
+            "select": "user_id", "scheduled_at": f"lte.{now_iso}",
+            "order": "user_id.asc", "limit": "5",
+        }
+        if not dry_run and self._deletion_after:
+            params["user_id"] = f"gt.{self._deletion_after}"
         try:
-            due_rows = await self._supabase.select_as_admin(
-                "deletion_requests",
-                {"select": "user_id", "scheduled_at": f"lte.{now_iso}", "limit": "5"},
-            )
+            due_rows = await self._supabase.select_as_admin("deletion_requests", params)
         except Exception as exc:
             logger.warning("Failed to inspect deletion_requests: %s", exc)
             return stats
@@ -195,6 +201,7 @@ class BackgroundWorkerOrchestrator:
             except Exception as exc:
                 logger.warning("Account deletion execution failed for %s: %s", uid[:8], exc)
                 stats["failed"] += 1
+        self._deletion_after = due_rows[-1]["user_id"] if len(due_rows) == 5 else None
         return stats
 
     async def run_memory_cycle(
@@ -271,6 +278,20 @@ class BackgroundWorkerOrchestrator:
                 purged = await self._supabase.rpc_as_admin("purge_memory_batch", {"p_limit": 100})
                 if isinstance(purged, int):
                     stats["purged"] = purged
+                if part == "maintenance":
+                    # A cleared thread may leave thousands of disabled nodes.
+                    # Release the DB fence between pages and yield to foreground work.
+                    loop = asyncio.get_running_loop()
+                    deadline = loop.time() + 8
+                    stats["extra_chat_nodes_pruned"] = 0
+                    for _ in range(30):
+                        if loop.time() >= deadline:
+                            break
+                        removed = await self._supabase.rpc_as_admin("prune_chat_backlog", {})
+                        if type(removed) is not int or removed <= 0:
+                            break
+                        stats["extra_chat_nodes_pruned"] += removed
+                        await asyncio.sleep(0.15)
             except Exception as exc:
                 logger.warning("maintain/purge memory batch skipped: %s", exc)
                 stats["errors"].append(f"maintain:{type(exc).__name__}")
@@ -882,7 +903,9 @@ class BackgroundWorkerOrchestrator:
                 or (name == "extract" and sum(result.get(k, 0) for k in (
                     "shared_jobs_done", "shared_jobs_failed", "shared_batches_skipped",
                 )) == 3)
-                or (name == "deletion" and result.get("deleted", 0) == 5)
+                # A partial failure should not block the rest of the queue.
+                # If every row fails, wait until the next scheduler tick.
+                or (name == "deletion" and result.get("due") == 5 and result.get("deleted", 0) > 0)
                 or (name == "cross_source"
                     and (result.get("batches_completed", 0) or result.get("batches_deferred", 0))
                     and (result.get("cross_source_users", 0) >= 15 or result.get("continuation")))

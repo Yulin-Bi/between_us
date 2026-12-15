@@ -154,10 +154,23 @@ describe("073 deletion, archive restore, and pgvector hygiene", () => {
       "select public.get_personal_memory() as res",
     );
     expect(active1.rows[0].res.memories.map((m) => m.id)).toContain(memId);
+    const exported = async () => {
+      const { rows } = await db.query<{
+        page: { state: Omit<PersonalMemory, "memories">; memories: MemoryItem[]; next: string | null };
+      }>("select public.export_personal_memory_page(null) as page");
+      return rows[0].page;
+    };
+    const { state, memories, next } = await exported();
+    expect({ ...state, memories }).toEqual(active1.rows[0].res);
+    expect(next).toBeNull();
+    await asUser(stranger);
+    expect((await exported()).memories).toEqual([]);
+    await asUser(uid);
     expect((await page(false)).rows[0].list.map((m) => m.id)).toEqual([memId]);
 
     // Archive again, then delete the backing source -> restore must fail with STALE_CONTEXT
     await db.query("select public.manage_memory($1, 'archive')", [memId]);
+    expect((await exported()).memories).toEqual([]);
     await db.query("delete from public.personal_items where id = $1", [itemId]);
     expect((await page(true)).rows[0].list).toEqual([]);
     await expect(sources()).rejects.toThrow("STALE_CONTEXT");

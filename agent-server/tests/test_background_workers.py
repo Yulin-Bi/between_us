@@ -516,6 +516,67 @@ async def test_account_deletion_cycle_executes_idempotently() -> None:
 
 
 @pytest.mark.asyncio
+async def test_failing_deletions_do_not_starve_later_accounts() -> None:
+    ids = [f"99999999-0000-0000-0000-{i:012d}" for i in range(13)]
+    remaining = set(ids)
+    blocked = set(ids[:6])
+    anonymized = []
+
+    class Queue:
+        async def select_as_admin(self, table, params):
+            assert table == "deletion_requests" and params["order"] == "user_id.asc"
+            assert params["scheduled_at"].startswith("lte.")
+            after = params.get("user_id", "").removeprefix("gt.")
+            return [{"user_id": u} for u in sorted(remaining) if u > after][:int(params["limit"])]
+
+        async def rpc_as_admin(self, fn, params):
+            uid = params["p_user"]
+            if fn == "execute_account_deletion":
+                if uid in blocked:
+                    raise RuntimeError("fixture")
+            else:
+                assert fn == "complete_account_deletion" and uid in anonymized
+                remaining.remove(uid)
+
+        async def anonymize_auth_user(self, uid):
+            assert uid not in blocked and uid not in anonymized
+            anonymized.append(uid)
+
+    worker = BackgroundWorkerOrchestrator(Settings(), Queue(), None, None, None, None, None)
+    assert (await worker.run_account_deletion_cycle())["failed"] == 5
+    assert (await worker.run_account_deletion_cycle(dry_run=True))["due"] == 5
+    assert not anonymized
+    assert await worker.run_account_deletion_cycle() == {"failed": 1, "deleted": 4, "due": 5}
+    assert (await worker.run_account_deletion_cycle())["deleted"] == 3
+    assert remaining == blocked
+    blocked.clear()
+    assert (await worker.run_account_deletion_cycle())["deleted"] == 5
+    assert (await worker.run_account_deletion_cycle())["deleted"] == 1
+    assert not remaining
+
+
+@pytest.mark.asyncio
+async def test_chat_maintenance_continues_short_pages_and_bounds_backlog(monkeypatch) -> None:
+    replies = iter([100, 92, 2, 0])
+
+    class Maintenance(FakeWorkerSupabase):
+        async def rpc_as_admin(self, fn_name, params):
+            if fn_name == "prune_chat_backlog":
+                return next(replies, 100)
+            return await super().rpc_as_admin(fn_name, params)
+
+    async def pause(delay):
+        assert delay == 0.15
+
+    monkeypatch.setattr(background.asyncio, "sleep", pause)
+    worker = BackgroundWorkerOrchestrator(Settings(), Maintenance(), None, None, None, None, None)
+    for expected in (194, 3000):
+        result = await worker.run_memory_cycle(part="maintenance")
+        assert result["extra_chat_nodes_pruned"] == expected
+        assert not result["errors"]
+
+
+@pytest.mark.asyncio
 async def test_recap_cycle_skips_when_below_biweekly_record_gate() -> None:
     class SparseRecapSupabase(FakeWorkerSupabase):
         async def rpc_as_admin(self, fn_name: str, params: dict[str, Any]):

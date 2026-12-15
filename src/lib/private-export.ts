@@ -15,13 +15,52 @@ function paged(value: unknown): value is AsyncIterable<readonly unknown[]> {
   );
 }
 
-async function* jsonFragments(fields: Record<string, unknown>) {
+type MemoryPage = {
+  state?: Record<string, unknown>;
+  memories: readonly { id: string }[];
+  next: string | null;
+};
+
+// Start the read only once the output reaches personalMemory. Keep the
+// existing nested JSON shape without assembling the entire memory array.
+export class PagedMemoryExport {
+  constructor(private readonly read: (after: string | null) => Promise<MemoryPage>) {}
+
+  async fields() {
+    const first = await this.read(null);
+    if (!first?.state || !Array.isArray(first.state.entries))
+      throw Error("导出偏好数据无效");
+    return { ...first.state, memories: this.pages(first) };
+  }
+
+  private async *pages(page: MemoryPage) {
+    let previous = "";
+    for (;;) {
+      if (!Array.isArray(page?.memories)) throw Error("导出记忆数据无效");
+      for (const row of page.memories) {
+        if (typeof row?.id !== "string" || row.id <= previous)
+          throw Error("导出记忆顺序无效");
+        previous = row.id;
+      }
+      yield page.memories;
+      if (page.next === null) return;
+      if (!page.memories.length || page.next !== previous)
+        throw Error("导出游标无效");
+      page = await this.read(page.next);
+    }
+  }
+}
+
+async function* jsonFragments(fields: Record<string, unknown>): AsyncGenerator<string> {
   yield "{";
   let first = true;
   for (const [key, value] of Object.entries(fields)) {
     yield (first ? "" : ",") + JSON.stringify(key) + ":";
     first = false;
-    if (paged(value)) {
+    if (value instanceof PagedMemoryExport) {
+      yield* jsonFragments(await value.fields());
+      yield "}";
+    } else if (paged(value)) {
       yield "[";
       let comma = "";
       for await (const batch of value) {

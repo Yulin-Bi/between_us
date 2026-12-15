@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { exportPages, savePrivateExport } from "../lib/private-export";
+import { exportPages, PagedMemoryExport, savePrivateExport } from "../lib/private-export";
 import { inviteCheckCode } from "../lib/invitation-check";
 
 const plugin = vi.hoisted(() => ({
@@ -32,6 +32,36 @@ it("does not write on Android cancellation", async () => {
   plugin.choose.mockResolvedValue({ cancelled: true });
   expect(await savePrivateExport({})).toBe("cancelled");
   expect(plugin.write).not.toHaveBeenCalled();
+});
+
+it("streams nested memory pages, follows short pages and keeps the original schema", async () => {
+  plugin.getPlatform.mockReturnValue("android");
+  plugin.choose.mockResolvedValue({ ticket: "one" });
+  const first = { id: "a", content: "🌱".repeat(40000) };
+  const second = { id: "b", content: "第二页" };
+  const state = { version: 1, entries: [], paused: false };
+  const read = vi.fn(async (after: string | null) => {
+    if (after === null) return { state, memories: [first], next: "a" };
+    expect(plugin.write).toHaveBeenCalled();
+    return { memories: [second], next: null };
+  });
+  await savePrivateExport({ personalMemory: new PagedMemoryExport(read), end: true });
+  expect(read.mock.calls).toEqual([[null], ["a"]]);
+  const json = plugin.write.mock.calls.map(([part]) => part.chunk).join("");
+  expect(JSON.parse(json)).toEqual({ personalMemory: { ...state, memories: [first, second] }, end: true });
+});
+
+it("aborts malformed or repeated memory pages and never reads after picker cancellation", async () => {
+  plugin.getPlatform.mockReturnValue("android");
+  plugin.choose.mockResolvedValueOnce({ cancelled: true }).mockResolvedValue({ ticket: "two" });
+  plugin.abort.mockResolvedValue(undefined);
+  const read = vi.fn(async () => ({ state: { entries: [] }, memories: [{ id: "same" }], next: "same" }));
+  const payload = { personalMemory: new PagedMemoryExport(read) };
+  expect(await savePrivateExport(payload)).toBe("cancelled");
+  expect(read).not.toHaveBeenCalled();
+  await expect(savePrivateExport(payload)).rejects.toThrow("顺序");
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(plugin.abort).toHaveBeenCalledWith({ ticket: "two" });
 });
 
 it("waits for the last UTF-8 chunk and handles a surrogate on the boundary", async () => {
