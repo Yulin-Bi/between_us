@@ -8,6 +8,7 @@ import { ReviewEntrypoints } from "../reviews/entrypoints";
 import { FeatureRow } from "../../components/page-primitives";
 import { Icon } from "../../components/ui/icons";
 import { ThemeSetting } from "./appearance";
+import { ModelSettingsRow } from "../assistant/chat/model-settings";
 import { useConfirm } from "../../components/confirmation";
 
 export function PrivacyPage() {
@@ -143,6 +144,7 @@ export function Settings() {
           title="分析与回顾"
           description="开启或关闭 AI 分析与来信"
         />
+        <ModelSettingsRow />
         <FeatureRow
           to="/settings/privacy"
           icon="lock"

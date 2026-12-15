@@ -31,7 +31,11 @@ import {
   type PromptStatusKind,
 } from "./chat/chat-composer";
 import { ChatHistorySheet } from "./chat/history-sheet";
-import { ModelSettings, readSelection, type Selection } from "./chat/model-settings";
+import {
+  ModelSettings,
+  useModelSelection,
+  type Selection,
+} from "./chat/model-settings";
 import {
   deleteAllChatThreads,
   deleteChatThread,
@@ -67,8 +71,8 @@ export function Assistant() {
     string | null | undefined
   >(undefined);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [model, setModel] = useState(() => ({ owner: user, value: readSelection(user) }));
-  const selected = model.owner === user ? model.value : readSelection(user);
+  const [modelOpen, setModelOpen] = useState(false);
+  const [selected, setSelected] = useModelSelection(user);
   const [historyError, setHistoryError] = useState("");
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deletingAll, setDeletingAll] = useState(false);
@@ -467,6 +471,19 @@ export function Assistant() {
             ? "没有可恢复的回复，原文未保存在本机，请重新输入。"
             : stream.error || "回复中断了，可以再试一次"}
         </span>
+        {user &&
+          stream.error &&
+          (stream.error.includes("个人 Key") ||
+            stream.error.includes("个人模型") ||
+            stream.error.includes("模型设置")) && (
+            <button
+              type="button"
+              className="text-action"
+              onClick={() => setModelOpen(true)}
+            >
+              模型设置
+            </button>
+          )}
         {stream.recovery === "retry" && (
           <button type="button" className="text-action" onClick={stream.retry}>
             {stream.pendingText ? "重试" : "恢复回复"}
@@ -552,8 +569,17 @@ export function Assistant() {
           <Icon name="back" size={17} /> 回到空间
         </Link>
         <div className="d1-chat-header-actions">
-          {user && <ModelSettings key={user} owner={user} busy={stream.busy}
-            value={selected} onSelect={(value: Selection | null) => setModel({ owner: user, value })} />}
+          {user && (
+            <ModelSettings
+              key={user}
+              owner={user}
+              busy={stream.busy}
+              value={selected}
+              onSelect={(value: Selection | null) => setSelected(value)}
+              open={modelOpen}
+              onOpenChange={setModelOpen}
+            />
+          )}
           <button
             type="button"
             className="d1-icon-circle is-compact"
