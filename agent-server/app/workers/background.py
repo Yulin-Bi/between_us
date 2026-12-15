@@ -204,6 +204,28 @@ class BackgroundWorkerOrchestrator:
         self._deletion_after = due_rows[-1]["user_id"] if len(due_rows) == 5 else None
         return stats
 
+    async def _prune_backlog(self, rpc: str, metric: str, stats: dict[str, Any]) -> None:
+        # One transaction per call. A short page can expose more parents or
+        # purge work, so only zero progress ends a pass early.
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 8
+        stats[metric] = 0
+        for _ in range(30):
+            if loop.time() >= deadline:
+                break
+            try:
+                changed = await self._supabase.rpc_as_admin(rpc, {})
+                if type(changed) is not int or changed < 0:
+                    raise ValueError("Invalid maintenance count")
+            except Exception as exc:
+                logger.warning("%s stopped (%s)", rpc, type(exc).__name__)
+                stats["errors"].append(f"{rpc}:{type(exc).__name__}")
+                break
+            if not changed:
+                break
+            stats[metric] += changed
+            await asyncio.sleep(0.15)
+
     async def run_memory_cycle(
         self,
         *,
@@ -279,19 +301,11 @@ class BackgroundWorkerOrchestrator:
                 if isinstance(purged, int):
                     stats["purged"] = purged
                 if part == "maintenance":
-                    # A cleared thread may leave thousands of disabled nodes.
-                    # Release the DB fence between pages and yield to foreground work.
-                    loop = asyncio.get_running_loop()
-                    deadline = loop.time() + 8
-                    stats["extra_chat_nodes_pruned"] = 0
-                    for _ in range(30):
-                        if loop.time() >= deadline:
-                            break
-                        removed = await self._supabase.rpc_as_admin("prune_chat_backlog", {})
-                        if type(removed) is not int or removed <= 0:
-                            break
-                        stats["extra_chat_nodes_pruned"] += removed
-                        await asyncio.sleep(0.15)
+                    # Give each backlog its own budget under the maintenance
+                    # lease. Neither a large thread nor a failed page starves
+                    # the other queue. Manual runs retain their single page.
+                    await self._prune_backlog("prune_chat_backlog", "extra_chat_nodes_pruned", stats)
+                    await self._prune_backlog("prune_retention_backlog", "extra_retention_changes", stats)
             except Exception as exc:
                 logger.warning("maintain/purge memory batch skipped: %s", exc)
                 stats["errors"].append(f"maintain:{type(exc).__name__}")

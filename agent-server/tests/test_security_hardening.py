@@ -127,6 +127,7 @@ async def test_dry_run_is_strictly_read_only_across_all_workers():
         "maintain_memory_batch",
         "purge_memory_batch",
         "prune_chat_backlog",
+        "prune_retention_backlog",
         "claim_extraction_job",
         "process_shared_extraction",
         "claim_review_job",

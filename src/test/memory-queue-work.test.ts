@@ -38,7 +38,8 @@ beforeAll(async () => {
       file === "202612150136_shared_extraction_rpc.sql" ||
       file === "202612150137_vector_batch_validation.sql" ||
       file === "202612150138_batch_consent_invalidation.sql" ||
-      file === "202612150146_shared_extraction_checks.sql"
+      file === "202612150146_shared_extraction_checks.sql" ||
+      file === "202612150147_bounded_retention.sql"
     )
       await db.exec(sql(file));
   }
@@ -640,6 +641,84 @@ it("visits the tail behind a valid page and wraps despite deletions, ties and ne
   await sweep();
   expect(
     await value("not exists(select from private.memory_outbox_sweep)"),
+  ).toBe(true);
+});
+
+const pruneHistory = () => value<number>("public.prune_retention_backlog()");
+
+it("limits retention to service callers and does not expose internal page helpers", async () => {
+  for (const role of ["anon", "authenticated", "service_role"]) {
+    for (const rpc of [
+      "public.prune_retention_backlog()",
+      "private.maintain_retention_page()",
+      "private.prune_history_page()",
+    ]) {
+      expect(
+        await value("has_function_privilege($1,$2,'execute')", [role, rpc]),
+      ).toBe(role === "service_role" && rpc.startsWith("public."));
+    }
+  }
+});
+
+it("bounds terminal evidence and keeps retention independent of the authorization sweep", async () => {
+  await stale(1, 540);
+  await db.exec(`
+    update private.memory_outbox set created_at=now()-interval '31 days';
+    update private.memory_outbox set status='done',context_token=gen_random_uuid(),
+      created_at=now()-interval '8 days' where generation_key::int<=501;
+  `);
+  await sweep();
+  expect(await count("context_token is not null")).toBe(1);
+  const marker = () => value("select next_id from private.memory_outbox_sweep");
+  const next = await marker();
+  expect(next).toBeTruthy();
+  // The sweep cancelled 32 expired invalid events. The history page
+  // removes those rows plus one leftover token, without visiting new work.
+  expect(await count("status='cancelled'")).toBe(32);
+  expect(await pruneHistory()).toBe(33);
+  expect(await count("status='cancelled'")).toBe(0);
+  expect(await marker()).toBe(next);
+  expect(await count("status='pending'")).toBe(7);
+  expect(await count("status='done'")).toBe(501);
+  expect(await pruneHistory()).toBe(0);
+});
+
+it("caps each history page, detaches replay references and preserves exact cutoffs", async () => {
+  await db.exec(`
+    insert into private.chat_input_snapshots(owner_id,relationship_id,history_ids,
+        membership_epoch,processing_epoch,expires_at)
+      select '${owner}','${space}','{}',1,1,now()-interval '8 days' from generate_series(1,501);
+    insert into private.chat_requests(owner_id,request_id,relationship_id,mode,
+        lease_until,snapshot_id,status)
+      select owner_id,id,relationship_id,'stream',now(),id,'completed'
+      from private.chat_input_snapshots;
+    insert into private.memory_context_snapshots(owner_id,scene,items,expires_at)
+      values('${owner}','personal_chat','[]',now()-interval '7 days');
+    insert into private.memory_audit(operation,status,created_at)
+      values ('old','done',now()-interval '366 days'),('boundary','done',now()-interval '365 days');
+    insert into private.memory_outbox(event_type,generation_key,status,created_at)
+      values ('upsert','running','running',now()-interval '31 days'),
+        ('upsert','boundary','failed',now()-interval '30 days'),
+        ('upsert','expired','cancelled',now()-interval '31 days');
+    set local role service_role;
+  `);
+  expect(await pruneHistory()).toBe(502);
+  expect(await pruneHistory()).toBe(1);
+  expect(await pruneHistory()).toBe(0);
+  await db.exec("reset role");
+  expect(
+    await value(
+      "select count(*)::int from private.chat_requests where snapshot_id is null",
+    ),
+  ).toBe(501);
+  expect(
+    await value("select count(*)::int from private.memory_context_snapshots"),
+  ).toBe(1);
+  expect(await count("generation_key in ('running','boundary')")).toBe(2);
+  expect(
+    await value(
+      "exists(select from private.memory_audit where operation='boundary')",
+    ),
   ).toBe(true);
 });
 

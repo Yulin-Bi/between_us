@@ -63,6 +63,8 @@ class FakeWorkerSupabase:
             return None
         if fn_name == "purge_memory_batch":
             return 2
+        if fn_name in ("prune_retention_backlog", "prune_chat_backlog"):
+            return 0
         if fn_name == "process_shared_extraction":
             return None
         if fn_name == "vector_ledger_page":
@@ -574,6 +576,65 @@ async def test_chat_maintenance_continues_short_pages_and_bounds_backlog(monkeyp
         result = await worker.run_memory_cycle(part="maintenance")
         assert result["extra_chat_nodes_pruned"] == expected
         assert not result["errors"]
+
+
+@pytest.mark.asyncio
+async def test_retention_budget_and_recovery_are_independent_of_chat(monkeypatch) -> None:
+    calls = []
+    responses = iter([500, 3, TimeoutError(), 1, 0])
+
+    class Retention(FakeWorkerSupabase):
+        async def rpc_as_admin(self, name, params):
+            calls.append(name)
+            if name == "prune_chat_backlog":
+                raise RuntimeError("synthetic chat failure")
+            if name == "prune_retention_backlog":
+                answer = next(responses, 500)
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+            return await super().rpc_as_admin(name, params)
+
+    async def pause(delay):
+        assert delay == 0.15
+
+    monkeypatch.setattr(background.asyncio, "sleep", pause)
+    worker = BackgroundWorkerOrchestrator(Settings(), Retention(), None, None, None, None, None)
+    await worker.run_memory_cycle(part="maintenance", dry_run=True)
+    assert not calls
+    result = await worker.run_memory_cycle(part="maintenance")
+    assert result["extra_retention_changes"] == 503
+    assert result["errors"] == ["prune_chat_backlog:RuntimeError", "prune_retention_backlog:TimeoutError"]
+    result = await worker.run_memory_cycle(part="maintenance")
+    assert result["purged"] == 2 and result["extra_retention_changes"] == 1
+    result = await worker.run_memory_cycle(part="maintenance")
+    assert result["extra_retention_changes"] == 30 * 500
+    assert calls.count("prune_retention_backlog") == 35
+    assert calls.count("maintain_memory_batch") == calls.count("purge_memory_batch") == 3
+
+
+@pytest.mark.asyncio
+async def test_retention_stops_launching_pages_at_deadline(monkeypatch) -> None:
+    now = 0.0
+
+    class Retention(FakeWorkerSupabase):
+        async def rpc_as_admin(self, name, params):
+            nonlocal now
+            if name == "prune_retention_backlog":
+                now += 3.9
+                return 12
+            return await super().rpc_as_admin(name, params)
+
+    async def pause(delay):
+        nonlocal now
+        now += delay
+
+    fake = SimpleNamespace(sleep=pause, get_running_loop=lambda: SimpleNamespace(time=lambda: now))
+    worker = BackgroundWorkerOrchestrator(Settings(), Retention(), None, None, None, None, None)
+    monkeypatch.setattr(background, "asyncio", fake)
+    result = await worker.run_memory_cycle(part="maintenance")
+    assert result["extra_retention_changes"] == 24
+    assert not result["errors"]
 
 
 @pytest.mark.asyncio
