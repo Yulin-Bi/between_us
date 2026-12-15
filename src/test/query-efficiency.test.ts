@@ -274,6 +274,97 @@ const verifyVersions = (ids: string[]) =>
     JSON.stringify(ids.map((id) => ({ id, version: 1 }))),
   ]);
 
+const overviewCount = () => value<number>(
+  "select (public.personal_memory_state(true,true)->>'portrait_count')::int v",
+);
+
+async function checkCount(expected?: number) {
+  const prior = await value<number>(`
+    select count(*)::int v from private.memory_units m
+     where owner_id=auth.uid() and scope_type='personal' and lifecycle_state='active'
+       and content is not null and not exists(
+         select from private.memory_sources s where s.memory_id=m.id and s.source_table='profile_entries')
+       and private.memory_unit_valid(m.id)`);
+  expect(await overviewCount()).toBe(prior);
+  if (expected !== undefined) expect(prior).toBe(expected);
+}
+
+it("counts visible portraits across pages and reuses only equivalent source grants", async () => {
+  for (const role of ["anon", "authenticated", "service_role"]) {
+    expect(await value("select has_function_privilege($1,'private.personal_portrait_count(uuid)','execute') v", [role])).toBe(false);
+  }
+  await db.exec(`
+    create temp sequence grant_checks;
+    alter function private.memory_source_authorization(text,uuid) rename to original_authorization;
+    create function private.memory_source_authorization(p_table text,p_source uuid)
+    returns jsonb language plpgsql stable security definer set search_path='' as $$
+    begin
+      perform nextval('pg_temp.grant_checks'::regclass);
+      return private.original_authorization(p_table,p_source);
+    end $$;
+    set local role authenticated;
+  `);
+  expect(await value("select public.personal_memory_state(true,false)->'portrait_count' v")).toBeNull();
+  expect(await value("select public.personal_memory_state(false,false)->'portrait_count' v")).toBeNull();
+  expect(await overviewCount()).toBe(40);
+  await db.exec("reset role");
+  expect(await value("select last_value::int v from pg_temp.grant_checks")).toBe(1);
+  await db.exec(`
+    update private.memory_units set valid_until=now()-interval '1 second' where id=(select mid from samples where n=1);
+    update private.memory_sources set source_version=source_version+1 where memory_id=(select mid from samples where n=2);
+    update private.memory_sources set source_authorization='{}' where memory_id=(select mid from samples where n=3);
+    insert into private.memory_suppressions(owner_id,source_table,source_id)
+      select '${user}','personal_items',sid from samples where n=4;
+    update private.memory_units set confirmation_state='candidate' where id=(select mid from samples where n=5);
+    update private.memory_units set lifecycle_state='archived' where id=(select mid from samples where n=6);
+    update private.source_revisions set forget_epoch=forget_epoch+1 where source_table='personal_items'
+      and source_id=(select sid from samples where n=7);
+    update private.source_revisions set deleted=true where source_table='personal_items'
+      and source_id=(select sid from samples where n=8);
+    update private.source_revisions set origin_at='1990-01-01' where source_table='personal_items'
+      and source_id=(select sid from samples where n=9);
+  `);
+  await checkCount(32);
+  const rows = await value<number>(`
+    with first_page as (select public.personal_portraits(false,null,null,null)->'memories' as items)
+    select jsonb_array_length(items)+jsonb_array_length(public.personal_portraits(
+      false,(items->-1->>'updated_at')::timestamptz,(items->-1->>'id')::uuid,null)->'memories') v
+    from first_page`);
+  expect(rows).toBe(32);
+  await db.exec(`set local request.jwt.claim.sub='${other}'`);
+  await checkCount(0);
+  await db.exec(`set local request.jwt.claim.sub='${user}';
+    update private.memory_consents set enabled=false where owner_id='${user}' and purpose='source_memory'`);
+  await checkCount(0);
+});
+
+it("checks each mixed source even when tables share an ID and comparison inputs expire", async () => {
+  await db.exec(`
+    insert into public.private_notes(id,owner_id,relationship_id,content)
+    select sid,'${user}',r.id,'note' from samples cross join
+      (select id from public.relationships where created_by='${user}' limit 1) r where n=1;
+    insert into private.memory_sources(memory_id,source_table,source_id,source_version,source_authorization)
+      select mid,'private_notes',v.source_id,v.revision,private.memory_source_authorization('private_notes',v.source_id)
+        from samples cross join private.source_revisions v where n<=3 and v.source_table='private_notes';
+    update private.memory_units set authorization_snapshot='{}' where id=(select mid from samples where n=1);
+    insert into private.memory_comparison_dependencies(memory_id,input_memory_id,input_version)
+      select a.mid,b.mid,1 from samples a join samples b on a.n=b.n+1 where a.n in (4,5,6);
+  `);
+  await checkCount(40);
+  await db.exec(`update private.memory_sources set source_authorization='{}'
+    where source_table='private_notes' and memory_id=(select mid from samples where n=2)`);
+  await checkCount(39);
+  await db.exec(`update private.memory_units set valid_until=now()-interval '1 minute'
+    where id=(select mid from samples where n=3)`);
+  await checkCount(35);
+  await db.exec(`insert into private.memory_suppressions(owner_id,source_table,source_id)
+    select '${user}','private_notes',sid from samples where n=1`);
+  await checkCount(34);
+  await db.exec(`insert into private.memory_comparison_dependencies(memory_id,input_memory_id,input_version)
+    select a.mid,b.mid,1 from samples a,samples b where (a.n,b.n) in ((7,8),(8,7))`);
+  await checkCount(32);
+});
+
 it("requeues the retained evidence of mixed portraits without revoking unrelated notes", async () => {
   const note = randomUUID();
   await db.exec(`
