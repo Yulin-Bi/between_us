@@ -1,6 +1,6 @@
 # 知间 · 系统架构
 
-2026-12-15 核对，数据库迁移到 137。本文描述正式 Web、Android 客户端与香港后端。部署和恢复步骤见[运维手册](../operations/DEPLOYMENT_AND_OPS.md)。
+2026-12-15 核对，数据库迁移到 138。本文描述正式 Web、Android 客户端与香港后端。部署和恢复步骤见[运维手册](../operations/DEPLOYMENT_AND_OPS.md)。
 
 ## 总体拓扑
 
@@ -95,7 +95,7 @@ between_project_tokyo/
 
 ## 数据库结构与迁移
 
-截至迁移 137，正式库的 `public` 有 33 张业务实体表，`private` 有 40 张，合计 73 张。`private.memory_outbox_sweep` 只记录一轮扫描的下一位置和终点，最多一行。统计不含视图、认证表、框架独立 schema。此时[迁移目录](../../supabase/migrations)有 133 个 SQL 文件，137 是最新编号。升级时按目标环境的已应用记录和文件名排序核对，不能按文件数量推算版本。
+截至迁移 138，正式库的 `public` 有 33 张业务实体表，`private` 有 40 张，合计 73 张。`private.memory_outbox_sweep` 只记录一轮扫描的下一位置和终点，最多一行。统计不含视图、认证表、框架独立 schema。此时[迁移目录](../../supabase/migrations)有 134 个 SQL 文件，138 是最新编号。升级时按目标环境的已应用记录和文件名排序核对，不能按文件数量推算版本。
 
 | 迁移 | 现行行为与验证重点 |
 | --- | --- |
@@ -119,6 +119,7 @@ between_project_tokyo/
 | [135](../../supabase/migrations/202612150135_memory_wake.sql) | 在符合条件的共享提取任务和已到期的向量票据写入后，用 `zhijian_memory_work` 发送空通知。领取租约、回滚和未到期的任务不触发通知。 |
 | [136](../../supabase/migrations/202612150136_shared_extraction_rpc.sql) | 共享事实的领取、上下文校验和完成合并为一次服务端调用。向量写入前先按本批 ID 和版本筛出候选，再在同一事务的共享锁内校验授权和依赖。 |
 | [137](../../supabase/migrations/202612150137_vector_batch_validation.sql) | 向量领取和写回各自按批校验。每条 SQL 内按记忆 ID 复用依赖节点、按来源表和 ID 复用当前授权。保留每条依赖的版本和每个来源的授权快照，写回在共享锁内重新校验。 |
+| [138](../../supabase/migrations/202612150138_batch_consent_invalidation.sql) | 批量撤销记忆授权时合并失效更新、递归上下文遍历和清理入队。按来源单独处理个人画像，直接授权已覆盖的记忆不重复核对快照。涉及共享来源的比较子项保留逐条处理，保证必要的重新提取。 |
 
 ## 后台任务与大模型调用
 

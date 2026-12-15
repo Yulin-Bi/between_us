@@ -274,6 +274,74 @@ const verifyVersions = (ids: string[]) =>
     JSON.stringify(ids.map((id) => ({ id, version: 1 }))),
   ]);
 
+it("requeues the retained evidence of mixed portraits without revoking unrelated notes", async () => {
+  const note = randomUUID();
+  await db.exec(`
+    insert into public.private_notes(id,owner_id,relationship_id,content)
+      select '${note}','${user}',id,'note' from public.relationships where created_by='${user}' limit 1;
+    delete from private.memory_sources where memory_id in (select mid from samples where n in (2,3));
+    insert into private.memory_sources(memory_id,source_table,source_id,source_version,source_authorization)
+      select mid,'private_notes','${note}',v.revision,private.memory_source_authorization('private_notes','${note}')
+        from samples cross join private.source_revisions v
+       where n<=3 and v.source_table='private_notes' and v.source_id='${note}';
+    insert into private.memory_comparison_dependencies(memory_id,input_memory_id,input_version)
+      select a.mid,b.mid,1 from samples a,samples b where a.n=2 and b.n=1;
+    delete from private.portrait_changes where source_id='${note}';
+    update private.memory_consents set source_tables=array['private_notes']
+      where owner_id='${user}' and purpose='source_memory';
+  `);
+  expect(await value(`select array_agg(m.lifecycle_state order by n) v
+    from samples join private.memory_units m on m.id=mid where n<=3`))
+    .toEqual(["inactive", "inactive", "active"]);
+  expect(await value(`select count(*)::int v from private.portrait_changes
+    where owner_id='${user}' and source_table='private_notes' and source_id='${note}'`)).toBe(1);
+  expect(await value(`select count(*)::int v from private.portrait_changes
+    where owner_id='${user}' and source_table='personal_items'`)).toBe(0);
+});
+
+it("revokes a source in one pass through shared context, blocked bridges and cycles", async () => {
+  const [root, bridge, leaf] = [randomUUID(), randomUUID(), randomUUID()];
+  await db.exec(`
+    insert into private.context_artifacts(artifact_kind,artifact_id,owner_id,context_allowed)
+    values ('cache','${root}','${user}',true), ('cache','${bridge}','${user}',false),
+           ('cache','${leaf}','${user}',true), ('agent_message','${leaf}','${other}',true);
+    insert into private.context_dependencies(artifact_kind,artifact_id,dependency_kind,dependency_table,dependency_id)
+      select 'cache','${root}','memory','memory_units',mid from samples;
+    insert into private.context_dependencies(artifact_kind,artifact_id,dependency_kind,dependency_table,dependency_id)
+    values ('cache','${bridge}','artifact','cache','${root}'),
+           ('cache','${leaf}','artifact','cache','${bridge}'),
+           ('cache','${root}','artifact','cache','${leaf}');
+    create temp sequence context_writes;
+    create function pg_temp.count_write() returns trigger language plpgsql as $$
+      begin perform nextval('pg_temp.context_writes'); return null; end $$;
+    create trigger count_write after update on private.context_artifacts
+      for each row execute function pg_temp.count_write();
+    insert into private.memory_comparison_dependencies(memory_id,input_memory_id,input_version)
+      select a.mid,b.mid,1 from samples a,samples b where a.n=1 and b.n=2;
+    update private.memory_units set lifecycle_state=case when s.n=3 then 'paused' else 'archived' end
+      from samples s where id=s.mid and s.n in (3,4);
+    insert into private.memory_outbox(event_type,memory_id,generation_key,status)
+      select 'purge',mid,mid::text,'done' from samples where n=5;
+    set local role authenticated;
+    select public.apply_memory_consents('${user}',jsonb_build_array(jsonb_build_object(
+      'scope','source_memory','sources','{"personal_items":false}'::jsonb,
+      'expected_version',(select (c->>'version')::bigint from jsonb_array_elements(
+        public.list_memory_consents()) c where c->>'purpose'='source_memory'))));
+    reset role;
+  `);
+  expect(await value("select last_value::int v from pg_temp.context_writes")).toBe(2);
+  expect(await value(`select array_agg(artifact_kind) v from private.context_artifacts
+    where context_allowed and artifact_id in ('${root}','${bridge}','${leaf}')`)).toEqual(["agent_message"]);
+  expect(await value(`select count(*)::int v from samples s join private.memory_units m on m.id=s.mid
+    where version=2 and lifecycle_state='inactive'`)).toBe(40);
+  expect(await value(`select count(*)::int v from private.memory_outbox o join samples s on s.mid=o.memory_id
+    where event_type='purge' and generation_key=s.mid::text and (s.n<>5 or status='done')`)).toBe(40);
+  expect(await value("select count(*)::int v from private.vector_changes join samples on mid=memory_id")).toBe(0);
+  expect(await value(`select count(*)::int v from private.memory_audit a join samples s on a.memory_id=s.mid
+    where operation='memory_change' and change_summary->>'to_version'='2'`)).toBe(40);
+  expect(await value(`select lifecycle_state v from private.memory_units where id='${priorId}'`)).toBe("active");
+});
+
 it("shares each source check inside a vector batch and rechecks it on the next statement", async () => {
   const [a, b, c, d, leaf] = await value<string[]>(
     "select array_agg(mid order by n) v from samples where n<=5",

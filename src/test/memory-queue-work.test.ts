@@ -36,7 +36,8 @@ beforeAll(async () => {
       file === "202612150134_memory_worker_due.sql" ||
       file === "202612150135_memory_wake.sql" ||
       file === "202612150136_shared_extraction_rpc.sql" ||
-      file === "202612150137_vector_batch_validation.sql"
+      file === "202612150137_vector_batch_validation.sql" ||
+      file === "202612150138_batch_consent_invalidation.sql"
     )
       await db.exec(sql(file));
   }
@@ -94,6 +95,7 @@ const processShared = () => value("public.process_shared_extraction()");
 it("keeps batch validation and formatting private and preserves guarded shared text", async () => {
   for (const name of [
     "private.valid_vector_roots(uuid[])",
+    "private.invalidate_consent_memories(uuid[])",
     "private.format_validated_shared_memory(private.memory_units)",
   ]) {
     for (const role of ["anon", "authenticated", "service_role"]) {
@@ -118,6 +120,58 @@ it("keeps batch validation and formatting private and preserves guarded shared t
   expect(await value("public.verify_confirmed_memory_versions($1::jsonb)", [
     JSON.stringify([{ id, version: 1 }]),
   ])).toEqual([]);
+});
+
+it("preserves shared comparison re-extraction when both roots lose validity", async () => {
+  const ids: string[] = [];
+  for (const text of ["parent", "child"]) {
+    const source = await card(text);
+    expect(await processShared()).toEqual({ done: true });
+    ids.push(await value<string>(
+      "select result_id from private.memory_outbox where source_id=$1 and status='done'",
+      [source],
+    ));
+  }
+  await db.query("insert into private.memory_comparison_dependencies values ($2,$1,1)", ids);
+  await db.query("select private.invalidate_consent_memories($1::uuid[])", [ids]);
+  expect(await count(`generation_key like '%:comparison:${ids[0]}:2' and event_type='upsert'`)).toBe(1);
+  expect(await count("event_type='purge'")).toBe(2);
+  expect(await value(`select count(*)::int from private.memory_units
+    where lifecycle_state='inactive' and version=2`)).toBe(2);
+});
+
+it("covers direct and snapshot-only grants without letting old aggregate snapshots overrule current sources", async () => {
+  const ids: string[] = [];
+  for (const text of ["direct", "missing edge", "current"]) {
+    const source = await card(text);
+    expect(await processShared()).toEqual({ done: true });
+    ids.push(await value<string>(
+      "select result_id from private.memory_outbox where source_id=$1 and status='done'",
+      [source],
+    ));
+  }
+  await db.exec(`
+    delete from private.memory_dependencies where memory_id in ('${ids[1]}','${ids[2]}');
+    update private.memory_sources set source_authorization=case when memory_id='${ids[2]}'
+      then private.memory_source_authorization(source_table,source_id) else null end;
+    update private.memory_units set authorization_snapshot='{}'
+      where id in ('${ids[1]}','${ids[2]}');
+    -- Prepare one current source snapshot for the next consent version
+    -- without repairing its deliberately stale aggregate snapshot.
+    update private.memory_sources s set source_authorization=(
+      select jsonb_set(s.source_authorization,'{consents}',jsonb_agg(
+        case when e->>'id'=c.id::text then jsonb_set(e,'{version}',to_jsonb(c.version+1))
+        else e end order by pos))
+      from private.memory_consents c,
+        jsonb_array_elements(s.source_authorization->'consents') with ordinality a(e,pos)
+      where c.owner_id='${peer}' and c.relationship_id='${space}' and c.purpose='space_memory'
+    ) where s.memory_id='${ids[2]}';
+    update private.memory_consents set enabled=true
+      where owner_id='${peer}' and relationship_id='${space}' and purpose='space_memory';
+  `);
+  expect(await value(`select array_agg(lifecycle_state order by pos)
+    from unnest($1::uuid[]) with ordinality r(id,pos) join private.memory_units using(id)`,
+    [ids])).toEqual(["inactive", "inactive", "active"]);
 });
 
 it("processes one source per service call and keeps the lease and evidence in PostgreSQL", async () => {
