@@ -142,11 +142,13 @@ export function useSpaces(withBadges = false) {
   });
   useEffect(() => {
     if (!active || !supabase || !user) return;
+    // The server signals both members, including a user who just left or
+    // joined elsewhere. Always read the current authorized projections.
     return watchRealtimeQueries(
       supabase,
       client,
       user,
-      [{ table: "relationship_members" }],
+      [{ table: "membership_signals", filter: "user_id=eq." + user }],
       [
         ["spaces", user],
         ["member-names", user],

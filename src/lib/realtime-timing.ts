@@ -1,8 +1,9 @@
-// Supabase's socket backoff steps are 1, 2, 5 and 10 s. Keep their order
-// and upper bound, spreading retries across a new window on each failure.
+// Reopening a socket immediately rejoins all its channels. Spread the first
+// retry across five seconds even after a short outage. Initial page loads
+// don't use this delay. Keep the ten-second ceiling on longer outages.
 export function reconnectAfterMs(tries: number) {
-  const base = [1000, 2000, 5000][tries - 1] ?? 10_000;
-  return Math.round(base * (0.75 + Math.random() * 0.25));
+  const floor = [750, 1500, 3750][tries - 1] ?? 5000;
+  return floor + Math.round(Math.random() * 5000);
 }
 
 // Per mounted observer, spread the first poll, then keep the one-minute

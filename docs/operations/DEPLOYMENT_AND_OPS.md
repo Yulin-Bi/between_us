@@ -1,6 +1,6 @@
 # 知间 · 生产部署、域名与运维配置
 
-2026-12-15 核对香港正式环境。Web 当前指向 `.releases/143-cuqixjdc-b`，数据库迁移至 143，Agent 镜像摘要前缀为 `94a787ee9212`。网页保留限定头像、名称与裁切样式，Agent 镜像已包含 `23a5646` 的管理台页面。域名仅使用 DNS 解析。下次发版先核实实际版本。
+2026-12-15 核对香港正式环境。Web 当前指向 `.releases/rt16-yvm2mx9j`，数据库迁移至 145，Agent 镜像摘要前缀为 `94a787ee9212`。域名仅使用 DNS 解析。下次发版先核实实际版本。
 
 发布目录 `~/zhijian/releaseP15.CuQixJDc/` 保存数据库备份、恢复演练记录、网页与后台源码备份、校验清单及 `reverse.sql`。如需回退，先备份并核对线上文件、结构指纹 `applied.meta` 和后续依赖。检查 `before.sha`、`layout.sha` 和回退镜像的文件清单，等在途任务结束。网页可切回 `142-lsuhwikj`，Agent 使用 `previous.id` 指向的镜像（摘要前缀 `eba452c1173a`），先移走本次新增的 `app/agents/chat_transport.py` 和 `app/personal_keys.py`，再从 `previous.tar.gz` 恢复 `agent-server/app`、`Dockerfile`、`pyproject.toml` 和 `uv.lock`。
 
@@ -70,6 +70,7 @@ Caddy、Agent 使用 `agent-server_default`，五个 Supabase 服务使用 `supa
 - `/assets/*`：Vite 哈希资源从跨版本目录读取，成功响应带 `public, max-age=31536000, immutable`。缺失的哈希文件返回 `404` 和 `no-store`。非哈希资源与图标从当前版本读取，缓存 600 秒。
 - 其他 SPA 路由由 Caddy 在文件不存在时回退到 `/index.html`，入口使用 `Cache-Control: no-cache`，新请求需要重新验证。
 - `api` 和 `db` 反向代理设 `flush_interval -1`，验收时分别检查 SSE 流式响应和 Realtime 订阅。
+- [Realtime 容量与回退](../../infra/supabase-selfhost/README.md#实时连接容量)单独管理，已初始化的租户上限为 320 个连接。第 144 号迁移将发布表从 `relationship_members` 换为 `membership_signals`。第 145 号迁移移除未使用的投票、心意卡回复和关系建议实时发布，保留原有查询。切换后通知用户刷新旧页面，旧客户端仍可按权限查询成员，但须升级才能接收新的成员通知。回退容量或网页时保持成员原表退出发布，禁止为兼容旧版重新广播成员删除主键。用两个账号实测加入、退出、双方通知、断线期间补读及恢复后推送。
 
 ---
 

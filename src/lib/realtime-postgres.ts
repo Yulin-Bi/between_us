@@ -32,21 +32,45 @@ export function watchPostgres(
     const notify = () => {
       if (current()) for (const listener of listeners) listener();
     };
-    const join = onRealtimeJoin(notify);
+    const join = onRealtimeJoin(notify, current);
     let channel: ReturnType<Database["channel"]> | undefined;
-    // Spread simultaneous foreground joins and skip short-lived mounts.
-    const start = window.setTimeout(() => {
+    let retry = 2000;
+    const open = () => {
       if (!current() || !listeners.size) return;
-      channel = db.channel("changes-" + ++channelId);
+      const next = db.channel("changes-" + ++channelId);
+      channel = next;
+      const started = Date.now();
       for (const filter of filters) {
-        channel.on(
+        next.on(
           "postgres_changes",
           { event: "*", schema: "public", ...filter },
-          notify,
+          () => {
+            if (channel === next) notify();
+          },
         );
       }
-      channel.on("system", {}, join.system).subscribe(join.status);
-    }, Math.random() * 200);
+      next
+        .on("system", {}, (payload) => {
+          if (channel === next) join.system(payload);
+        })
+        .subscribe((status) => {
+          if (channel !== next) return;
+          join.status(status);
+          // Phoenix retries errors and timeouts itself. CLOSED removes the
+          // channel entirely, so only this terminal state needs a new topic.
+          if (status !== "CLOSED") return;
+          channel = undefined;
+          // A server close before the join reply can leave a timeout behind.
+          next.teardown();
+          if (!current()) return;
+          // A flapping channel can acknowledge every join before closing.
+          if (Date.now() - started >= 60_000) retry = 2000;
+          start = window.setTimeout(open, retry * (1 + 2 * Math.random()));
+          retry = Math.min(15_000, retry * 2);
+        });
+    };
+    // Spread simultaneous foreground joins and skip short-lived mounts.
+    let start = window.setTimeout(open, Math.random() * 200);
     entry = {
       current,
       listeners,
@@ -54,7 +78,10 @@ export function watchPostgres(
         listeners.clear();
         join.dispose();
         window.clearTimeout(start);
-        if (channel) void db.removeChannel(channel);
+        const leaving = channel;
+        // Unsubscribe also emits CLOSED, sometimes synchronously.
+        channel = undefined;
+        if (leaving) void db.removeChannel(leaving);
       },
     };
     channels.set(key, entry);

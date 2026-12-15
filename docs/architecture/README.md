@@ -1,6 +1,6 @@
 # 知间 · 系统架构
 
-2026-12-15 核对，数据库迁移到 143。本文描述正式 Web、Android 客户端与香港后端。部署和恢复步骤见[运维手册](../operations/DEPLOYMENT_AND_OPS.md)。
+2026-12-15 核对，数据库迁移到 145。本文描述正式 Web、Android 客户端与香港后端。部署和恢复步骤见[运维手册](../operations/DEPLOYMENT_AND_OPS.md)。
 
 ## 总体拓扑
 
@@ -62,7 +62,9 @@ between_project_tokyo/
   - [全局 QueryClient](../../src/main.tsx) 默认 `staleTime: 120s`、`gcTime: 15min`，关闭窗口聚焦及重新连接时的全局重取。应用按场景处理前台恢复、写入后的缓存失效和实时推送。
   - [个人记忆](../../src/features/memory/service.ts)和[来源记录](../../src/features/memory/source-records.tsx)单独设置缓存回收。切换身份时，写入必须与发起时的账号一致，见[会话边界](../../src/lib/session-boundary.ts)。
   - [空间列表及首页](../../src/features/spaces/summary.ts)分别请求 `space_card_list` 和 `space_home`。列表只读取卡片所需信息。首页一次读取计数、版本和最多三条待完成约定，详情页单独分页。旧 `space_cards` 保留兼容响应。
-  - [数据库实时订阅](../../src/lib/realtime-postgres.ts)在同一登录会话内复用相同过滤条件。频道加入后，数据库过滤器可能仍在注册。收到 `postgres_changes` 的就绪消息后补读，迟迟未收到时先在 1.2 秒后补读一次。空间、心意卡和协商视图合并短时间内的多次变更。恢复的是当前可见状态，断线期间的每个中间状态可能无法重放。
+  - [数据库实时订阅](../../src/lib/realtime-postgres.ts)在同一登录会话内复用相同过滤条件。空间、心意卡和协商视图合并短时间内的多次变更。页面持续隐藏 30 秒后退订，最后一个频道退出后再等 2 秒释放空连接。
+  - [断线重连](../../src/lib/realtime-timing.ts)的首次等待随机分布在 0.75–5.75 秒，后续等待最长 10 秒。SDK 处理网络错误和超时。服务端单独关闭频道时，网页仅为仍在使用的频道退避重订，退订或切换账号后旧订阅不会复活。
+  - [补读机制](../../src/lib/realtime-active.ts)区分频道加入与数据库过滤器就绪。首次挂载等 1.2 秒，已就绪的频道中断后随机等 1.2–5.2 秒。如果仍未就绪，先补读一次，此后每隔 30–60 秒补读。每次收到 `postgres_changes` 就绪确认都停止兜底并补读最新状态。断线期间的每个中间状态可能无法重放。
   - 记录按[北京时间](../../src/lib/date-groups.ts)分组，按日期筛选使用[日历组件](../../src/components/calendar-picker.tsx)。
 
 ## 后端服务与业务路由
@@ -95,7 +97,9 @@ between_project_tokyo/
 
 ## 数据库结构与迁移
 
-截至迁移 143，正式库的 `public` 有 33 张业务实体表，`private` 有 40 张，合计 73 张。`private.memory_outbox_sweep` 只记录一轮扫描的下一位置和终点，最多一行。统计不含视图、认证表、框架独立 schema。此时[迁移目录](../../supabase/migrations)有 139 个 SQL 文件，143 是最新编号。升级时按目标环境的已应用记录和文件名排序核对，不能按文件数量推算版本。
+截至迁移 145，正式库的 `public` 有 34 张业务实体表，`private` 有 40 张，合计 74 张。`private.memory_outbox_sweep` 只记录一轮扫描的下一位置和终点，最多一行。统计不含视图、认证表、框架独立 schema。此时[迁移目录](../../supabase/migrations)有 141 个 SQL 文件，145 是最新编号。升级时按目标环境的已应用记录和文件名排序核对，不能按文件数量推算版本。
+
+空间成员变化由 `private.signal_membership_change()` 在原事务内写入 `public.membership_signals`。每个受影响的账号最多一行，包含随机主键、本人 ID 和变更时间。空间成员原表仍用于有权限的查询，已从实时发布列表移除，避免删除事件暴露成员复合主键。通知按本人过滤，行级权限再次限制读取范围。退出者也会收到刷新通知，账号删除时通知随之清理。系统陪伴账号不接收通知。
 
 | 迁移 | 现行行为与验证重点 |
 | --- | --- |
@@ -125,6 +129,8 @@ between_project_tokyo/
 | [141](../../supabase/migrations/202612150141_chat_history_window.sql) | 私人助手按会话选取近期原文和早期摘录。遇到失效历史时，批量检查依赖并向后传播失效结果。保存时省去已由更新消息覆盖的直接依赖，仍保留完整的撤权路径。 |
 | [142](../../supabase/migrations/202612150142_account_retention_export.sql) | 删除前批量解除聊天结果引用，删除私人来源时跳过没有记录的依赖路径。按当前授权分页导出个人记忆。用部分索引定位停用聊天节点和可导出记录，按日期给四张历史表加 BRIN 索引。 |
 | [143](../../supabase/migrations/202612150143_personal_chat_queue.sql) | 私人助手通过排队控制高峰负载。新对话与续聊不再消耗其他功能的 AI 次数，仍以请求 ID 防止重复生成。 |
+| [144](../../supabase/migrations/202612150144_membership_signals.sql) | 成员变更仅向受影响的账号发送刷新通知，列表和成员信息仍按当前权限读取。 |
+| [145](../../supabase/migrations/202612150145_realtime_publication.sql) | 仅发布成员刷新通知、协商、心意卡和轻量约定。移除投票、卡片回复和关系建议的实时发布，原表、权限与查询保留。 |
 
 ## 数据导出、删除与回收
 

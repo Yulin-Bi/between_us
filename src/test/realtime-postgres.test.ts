@@ -21,6 +21,7 @@ beforeEach(() => {
 afterEach(() => {
   client.clear();
   setSessionOwner(null);
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -28,6 +29,7 @@ afterEach(() => {
 function fixture() {
   const channels: Channel[] = [];
   class Channel {
+    teardown = vi.fn();
     change = () => {};
     system: (payload: typeof ready) => void = () => {};
     status: (status: string) => void = () => {};
@@ -76,6 +78,123 @@ it("shares filters until the last view leaves and never reuses a leaving channel
   three();
   expect(removeChannel).toHaveBeenCalledTimes(2);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("leaves socket errors to the SDK and polls slowly until Postgres confirms", () => {
+  const { db, channels } = fixture();
+  vi.spyOn(Math, "random").mockReturnValue(0.5);
+  const read = vi.fn();
+  const stop = watchPostgres(db, "A", filters, read);
+  vi.advanceTimersByTime(200);
+  const ch = channels[0];
+  ch.status("CHANNEL_ERROR");
+  ch.status("TIMED_OUT");
+  vi.advanceTimersByTime(1000);
+  expect(read).toHaveBeenCalledOnce();
+  ch.status("SUBSCRIBED");
+  ch.system({ ...ready, status: "error" });
+  vi.advanceTimersByTime(44_999);
+  expect(read).toHaveBeenCalledOnce();
+  vi.advanceTimersByTime(1);
+  expect(read).toHaveBeenCalledTimes(2);
+  vi.advanceTimersByTime(45_000);
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(channels).toHaveLength(1);
+  ch.system(ready);
+  expect(read).toHaveBeenCalledTimes(4);
+  vi.advanceTimersByTime(120_000);
+  expect(read).toHaveBeenCalledTimes(4);
+  ch.system({ ...ready, status: "error" });
+  vi.advanceTimersByTime(3200);
+  expect(read).toHaveBeenCalledTimes(5);
+  stop();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each([
+  [0, 1200],
+  [0.5, 3200],
+  [0.99999, 5200],
+])("spreads only the post-confirmation fallback (random %s, delay %i)", (random, delay) => {
+  const { db, channels } = fixture();
+  vi.spyOn(Math, "random").mockReturnValue(random);
+  const read = vi.fn();
+  const stop = watchPostgres(db, "A", filters, read);
+  vi.advanceTimersByTime(1199);
+  expect(read).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(read).toHaveBeenCalledOnce();
+  const ch = channels[0];
+  ch.system(ready);
+  expect(read).toHaveBeenCalledTimes(2);
+  ch.status("CHANNEL_ERROR");
+  vi.advanceTimersByTime(delay - 1);
+  ch.status("SUBSCRIBED");
+  expect(read).toHaveBeenCalledTimes(2);
+  vi.advanceTimersByTime(1);
+  expect(read).toHaveBeenCalledTimes(3);
+  ch.system(ready);
+  expect(read).toHaveBeenCalledTimes(4);
+  expect(vi.getTimerCount()).toBe(0);
+  stop();
+});
+
+it("replaces only the closed channel with backoff and ignores old callbacks", () => {
+  const { db, channels, removeChannel } = fixture();
+  vi.spyOn(Math, "random").mockReturnValue(0);
+  const read = vi.fn();
+  const stop = watchPostgres(db, "A", filters, read);
+  vi.advanceTimersByTime(0);
+  channels[0].system(ready);
+  for (let i = 0; i < 10; ++i) channels[0].status("CLOSED");
+  expect(channels[0].teardown).toHaveBeenCalledOnce();
+  vi.advanceTimersByTime(1999);
+  expect(channels).toHaveLength(1);
+  expect(read).toHaveBeenCalledTimes(2); // Initial ACK and short fallback.
+  vi.advanceTimersByTime(1);
+  expect(channels).toHaveLength(2);
+  channels[0].system(ready);
+  channels[0].change();
+  channels[0].status("CLOSED");
+  expect(read).toHaveBeenCalledTimes(2);
+  channels[1].system(ready);
+  channels[1].change();
+  expect(read).toHaveBeenCalledTimes(4);
+  channels[1].status("CLOSED");
+  vi.advanceTimersByTime(3999);
+  expect(channels).toHaveLength(2);
+  vi.advanceTimersByTime(1);
+  expect(channels).toHaveLength(3);
+  channels[2].system(ready);
+  vi.advanceTimersByTime(60_000);
+  channels[2].status("CLOSED");
+  vi.advanceTimersByTime(2000);
+  expect(channels).toHaveLength(4);
+  removeChannel.mockImplementationOnce(() => channels[3].status("CLOSED"));
+  stop();
+  channels[3].status("CLOSED");
+  expect(removeChannel).toHaveBeenCalledTimes(1);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("never revives a pending subscription on unmount or account change", () => {
+  const { db, channels } = fixture();
+  const read = vi.fn();
+  const stop = watchPostgres(db, "A", filters, read);
+  vi.advanceTimersByTime(200);
+  channels[0].status("CLOSED");
+  stop();
+  expect(vi.getTimerCount()).toBe(0);
+  const old = watchPostgres(db, "A", filters, read);
+  vi.advanceTimersByTime(200);
+  channels[1].status("CLOSED");
+  setSessionOwner("B");
+  setSessionOwner("A");
+  vi.advanceTimersByTime(120_000);
+  expect(channels).toHaveLength(2);
+  expect(read).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(0);
+  old();
 });
 
 it("covers a missed write while the initial request is in flight and coalesces bursts", async () => {

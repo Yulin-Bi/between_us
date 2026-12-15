@@ -48,36 +48,41 @@ export function useRealtimeActive() {
 
 // Realtime 2.34 sends SUBSCRIBED before it installs the Postgres filters.
 // A new Postgres subscription can also follow a CDC restart without a new
-// socket join. Always reconcile on its system acknowledgement, even if a
-// slow/offline connection already triggered the one-shot HTTP fallback.
-export function onRealtimeJoin(refresh: () => void) {
+// socket join. Always reconcile on its system acknowledgement, even if
+// a slow/offline connection already triggered an HTTP fallback.
+export function onRealtimeJoin(refresh: () => void, current = () => true) {
   let disposed = false;
-  let ready = false;
   let fallback: number | undefined;
-  const wait = () => {
-    if (disposed || fallback !== undefined) return;
-    ready = false;
-    fallback = window.setTimeout(() => {
-      fallback = undefined;
-      if (!disposed) refresh();
-    }, 1200);
+  const poll = () => {
+    if (disposed || !current()) return;
+    // Some pages have no periodic read. Keep a single slow, jittered poll
+    // until Postgres actually confirms the filters, even across retries.
+    fallback = window.setTimeout(poll, 30_000 + Math.random() * 30_000);
+    refresh();
   };
-  wait();
+  const wait = (initial = false) => {
+    if (disposed || !current() || fallback !== undefined) return;
+    // Keep the first page read prompt. A common outage can disconnect
+    // hundreds of already-confirmed subscriptions at the same instant.
+    const delay = initial ? 1200 : 1200 + Math.round(Math.random() * 4000);
+    fallback = window.setTimeout(poll, delay);
+  };
+  wait(true);
   return {
     status(status: string) {
       // A delayed SUBSCRIBED after the HTTP fallback still belongs to the
       // same gap. Only a new gap can arm a fresh fallback.
-      if (ready && status) wait();
+      if (status) wait();
     },
     system(payload: { extension: string; status: string }) {
-      if (disposed || payload.extension !== "postgres_changes") return;
+      if (disposed || !current() || payload.extension !== "postgres_changes")
+        return;
       if (payload.status !== "ok") {
-        if (ready) wait();
+        wait();
         return;
       }
       window.clearTimeout(fallback);
       fallback = undefined;
-      ready = true;
       refresh();
     },
     dispose() {
