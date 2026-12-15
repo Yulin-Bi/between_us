@@ -21,7 +21,7 @@ import {
 import { GlassDock } from "./glass/dock";
 import { brandLogos } from "../lib/brand-images";
 import { nativeLinkTarget } from "../lib/native-links";
-import { createForegroundThrottle } from "../lib/native-ux";
+import { watchConnection } from "../lib/connection-recovery";
 import { refreshForeground, restartLists } from "../lib/foreground-refresh";
 
 // Capacitor keeps returning the original launch URL on subsequent calls,
@@ -32,7 +32,6 @@ export function Layout() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const navigateRef = useRef(navigate);
-  const foregroundThrottle = useRef(createForegroundThrottle(15_000));
   useEffect(() => {
     navigateRef.current = navigate;
   }, [navigate]);
@@ -194,50 +193,28 @@ export function Layout() {
     };
   }, []);
   useEffect(() => {
-    let reconnectTimer: number | undefined;
-    const onOffline = () => {
-      window.clearTimeout(reconnectTimer);
-      setReconnected(false);
-      setOnline(false);
-    };
-    const onOnline = () => {
-      setOnline(true);
-      setReconnected(true);
-      foregroundThrottle.current.markSynced();
-      void refreshActive();
-      window.clearTimeout(reconnectTimer);
-      reconnectTimer = window.setTimeout(() => setReconnected(false), 2600);
-    };
-    window.addEventListener("online", onOnline);
-    window.addEventListener("offline", onOffline);
+    let banner: number | undefined;
+    const sync = watchConnection(
+      (reconnected) => {
+        if (reconnected) {
+          setReconnected(true);
+          banner = window.setTimeout(() => setReconnected(false), 2600);
+        }
+        void refreshActive();
+      },
+      (connected) => {
+        window.clearTimeout(banner);
+        setReconnected(false);
+        setOnline(connected);
+      },
+    );
+    const listener = Capacitor.isNativePlatform()
+      ? CapApp.addListener("appStateChange", ({ isActive }) => sync.appState(isActive))
+      : null;
     return () => {
-      window.clearTimeout(reconnectTimer);
-      window.removeEventListener("online", onOnline);
-      window.removeEventListener("offline", onOffline);
-    };
-  }, [refreshActive]);
-
-  // 切回前台静默同步：桌面端切回标签页 / 手机 APK 从后台恢复且距上次同步 >= 15s 时刷新活跃数据
-  useEffect(() => {
-    const syncActiveQueries = () => {
-      if (!navigator.onLine) return;
-      if (!foregroundThrottle.current.shouldSync()) return;
-      void refreshActive();
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") syncActiveQueries();
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-
-    let capListener: Promise<{ remove: () => Promise<void> }> | null = null;
-    if (Capacitor.isNativePlatform()) {
-      capListener = CapApp.addListener("appStateChange", ({ isActive }) => {
-        if (isActive) syncActiveQueries();
-      });
-    }
-    return () => {
-      document.removeEventListener("visibilitychange", onVisibility);
-      if (capListener) void capListener.then((handle) => handle.remove());
+      sync.dispose();
+      window.clearTimeout(banner);
+      if (listener) void listener.then((handle) => handle.remove());
     };
   }, [refreshActive]);
   const items: {

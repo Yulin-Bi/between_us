@@ -6,7 +6,8 @@ import {
   Outlet,
   useLocation,
 } from "react-router-dom";
-import React, { Suspense, lazy } from "react";
+import React, { Suspense } from "react";
+import { lazyPage } from "./lazy-page";
 import { Provider, useApp } from "./provider";
 import { formatErrorCode } from "../lib/native-ux";
 
@@ -15,9 +16,15 @@ import { formatErrorCode } from "../lib/native-ux";
  * 生产环境绝不向用户裸露 JS 堆栈或内部报错文本，仅附带简短排查码；
  * 仅在本地开发环境（DEV）折叠展示调试堆栈。
  */
+function PageBoundary({ children }: { children: React.ReactNode }) {
+  const { key } = useLocation();
+  return <DebugErrorBoundary routeKey={key}>{children}</DebugErrorBoundary>;
+}
+
 class DebugErrorBoundary extends React.Component<
   {
     children: React.ReactNode;
+    routeKey: string;
   },
   {
     error: Error | null;
@@ -26,6 +33,11 @@ class DebugErrorBoundary extends React.Component<
   state = { error: null as Error | null };
   static getDerivedStateFromError(error: Error) {
     return { error };
+  }
+  componentDidUpdate(previous: { routeKey: string }, state: { error: Error | null }) {
+    // Recover on Back without remounting the shell on successful navigation.
+    if (state.error && this.state.error && previous.routeKey !== this.props.routeKey)
+      this.setState({ error: null });
   }
   render() {
     if (this.state.error) {
@@ -36,7 +48,7 @@ class DebugErrorBoundary extends React.Component<
           <div className="d1-error-boundary-card">
             <h2>页面遇到一点小波动</h2>
             <p>
-              可能是网络短暂中断或刚刚发布了新版本。刷新一下即可恢复，你的记录都安全保存在云端。
+              请检查网络后重新加载，或返回上一页。尚未保存的内容可能没有同步。
             </p>
             <div className="d1-error-boundary-actions">
               <button
@@ -79,122 +91,122 @@ import { PasswordReset, Welcome } from "../features/auth/public-auth";
 
 // Guard mounts this sibling of the active page only after session recovery.
 // The same Suspense boundary waits for the stylesheet before revealing either.
-const MemberOnboarding = lazy(async () => {
+const MemberOnboarding = React.lazy(async () => {
   const [onboarding] = await Promise.all([
     import("../features/memory/preference-onboarding"),
     import("../styles/member.css"),
   ]);
   return { default: onboarding.PreferenceOnboarding };
 });
-const Spaces = lazy(() =>
+const Spaces = lazyPage(() =>
   import("../features/spaces/hub").then((m) => ({ default: m.Spaces })),
 );
-const PersonalHub = lazy(() =>
+const PersonalHub = lazyPage(() =>
   import("../features/memo/page").then((m) => ({ default: m.PersonalHub })),
 );
-const PlazaPage = lazy(() =>
+const PlazaPage = lazyPage(() =>
   import("../features/plaza/page").then((m) => ({ default: m.PlazaPage })),
 );
-const DriftSeaPage = lazy(() =>
+const DriftSeaPage = lazyPage(() =>
   import("../features/plaza/drift-sea-page").then((m) => ({
     default: m.DriftSeaPage,
   })),
 );
-const Settings = lazy(() =>
+const Settings = lazyPage(() =>
   import("../features/auth/pages").then((m) => ({ default: m.Settings })),
 );
-const SpaceHome = lazy(() =>
+const SpaceHome = lazyPage(() =>
   import("../features/spaces/hub").then((m) => ({ default: m.SpaceHome })),
 );
-const Notes = lazy(() =>
+const Notes = lazyPage(() =>
   import("../features/notes/page").then((m) => ({ default: m.Notes })),
 );
-const PrivacyPage = lazy(() =>
+const PrivacyPage = lazyPage(() =>
   import("../features/auth/pages").then((m) => ({ default: m.PrivacyPage })),
 );
-const ProfilePage = lazy(() =>
+const ProfilePage = lazyPage(() =>
   import("../features/auth/pages").then((m) => ({ default: m.ProfilePage })),
 );
-const Negotiations = lazy(() =>
+const Negotiations = lazyPage(() =>
   import("../features/negotiation/pages").then((m) => ({
     default: m.Negotiations,
   })),
 );
-const Negotiation = lazy(() =>
+const Negotiation = lazyPage(() =>
   import("../features/negotiation/pages").then((m) => ({
     default: m.Negotiation,
   })),
 );
-const Assistant = lazy(() =>
+const Assistant = lazyPage(() =>
   import("../features/assistant/page").then((m) => ({ default: m.Assistant })),
 );
-const Join = lazy(() =>
+const Join = lazyPage(() =>
   import("../features/spaces/invite").then((m) => ({ default: m.Join })),
 );
-const Cards = lazy(() =>
+const Cards = lazyPage(() =>
   import("../features/cards/page").then((m) => ({ default: m.Cards })),
 );
-const CardComposer = lazy(() =>
+const CardComposer = lazyPage(() =>
   import("../features/cards/page").then((m) => ({ default: m.CardComposer })),
 );
-const AgreementsPage = lazy(() =>
+const AgreementsPage = lazyPage(() =>
   import("../features/cards/agreement-page").then((m) => ({
     default: m.AgreementsPage,
   })),
 );
-const MemoEditor = lazy(() =>
+const MemoEditor = lazyPage(() =>
   import("../features/memo/editor").then((m) => ({ default: m.MemoEditor })),
 );
-const SpaceSettings = lazy(() =>
+const SpaceSettings = lazyPage(() =>
   import("../features/spaces/settings").then((m) => ({
     default: m.SpaceSettings,
   })),
 );
-const AISettings = lazy(() =>
+const AISettings = lazyPage(() =>
   import("../features/auth/ai-settings").then((m) => ({
     default: m.AISettings,
   })),
 );
-const FeedbackPage = lazy(() =>
+const FeedbackPage = lazyPage(() =>
   import("../features/auth/feedback").then((m) => ({
     default: m.FeedbackPage,
   })),
 );
-const Guide = lazy(() =>
+const Guide = lazyPage(() =>
   import("../features/auth/guide").then((m) => ({ default: m.Guide })),
 );
-const ReviewsPage = lazy(() =>
+const ReviewsPage = lazyPage(() =>
   import("../features/reviews/pages").then((m) => ({ default: m.ReviewsPage })),
 );
-const LifeCalendar = lazy(() =>
+const LifeCalendar = lazyPage(() =>
   import("../features/reviews/pages").then((m) => ({
     default: m.LifeCalendar,
   })),
 );
-const PersonalMemoryPage = lazy(() =>
+const PersonalMemoryPage = lazyPage(() =>
   import("../features/memory/pages").then((m) => ({
     default: m.PersonalMemoryPage,
   })),
 );
-const PreferencesPage = lazy(() =>
+const PreferencesPage = lazyPage(() =>
   import("../features/memory/pages").then((m) => ({
     default: m.PreferencesPage,
   })),
 );
-const PortraitPage = lazy(() =>
+const PortraitPage = lazyPage(() =>
   import("../features/memory/pages").then((m) => ({ default: m.PortraitPage })),
 );
-const MemoryDetailPage = lazy(() =>
+const MemoryDetailPage = lazyPage(() =>
   import("../features/memory/detail-page").then((m) => ({
     default: m.MemoryDetailPage,
   })),
 );
-const SharedMemoryPage = lazy(() =>
+const SharedMemoryPage = lazyPage(() =>
   import("../features/memory/shared-page").then((m) => ({
     default: m.SharedMemoryPage,
   })),
 );
-const SpaceMemoriesPage = lazy(() =>
+const SpaceMemoriesPage = lazyPage(() =>
   import("../features/memory/spaces-page").then((m) => ({
     default: m.SpaceMemoriesPage,
   })),
@@ -224,7 +236,7 @@ export function App() {
       <Provider>
         <ConfirmationProvider>
           <CrayonSvgDefs />
-          <DebugErrorBoundary>
+          <PageBoundary>
             <Suspense fallback={<Loading label="正在打开页面" />}>
               <Routes>
                 <Route element={<Layout />}>
@@ -238,9 +250,9 @@ export function App() {
                     <Route
                       path="/memo"
                       element={
-                        <DebugErrorBoundary>
+                        <PageBoundary>
                           <PersonalHub />
-                        </DebugErrorBoundary>
+                        </PageBoundary>
                       }
                     />
                     <Route path="/memo/new" element={<MemoEditor />} />
@@ -327,7 +339,7 @@ export function App() {
                 </Route>
               </Routes>
             </Suspense>
-          </DebugErrorBoundary>
+          </PageBoundary>
         </ConfirmationProvider>
       </Provider>
     </BrowserRouter>

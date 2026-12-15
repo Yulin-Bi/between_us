@@ -16,7 +16,8 @@ export function usePreferenceState(mode: "startup" | "edit" | "overview" = "star
     enabled: !!user,
     gcTime: 0,
     refetchOnWindowFocus: false,
-    refetchOnReconnect: "always",
+    // The shell rechecks active personal-memory grants after a stable reconnect.
+    refetchOnReconnect: false,
     queryFn: async (): Promise<PreferenceState> => {
       const { data, error } = await requireClient().rpc("personal_memory_state", {
         p_preferences: mode !== "startup",

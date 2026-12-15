@@ -70,13 +70,48 @@ it("shares filters until the last view leaves and never reuses a leaving channel
   expect(removeChannel).not.toHaveBeenCalled();
   two();
   const three = watchPostgres(db, "A", filters, b);
-  vi.advanceTimersByTime(200);
+  vi.advanceTimersByTime(450);
   expect(channel.mock.calls[1][0]).not.toBe(channel.mock.calls[0][0]);
   channels[0].change();
   channels[0].system(ready);
   expect(b).toHaveBeenCalledOnce();
   three();
   expect(removeChannel).toHaveBeenCalledTimes(2);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("skips transient pages, leaves immediately and reconciles the final page", () => {
+  const { db, channels, removeChannel } = fixture();
+  vi.spyOn(Math, "random").mockReturnValue(0);
+  const read = vi.fn();
+  const first = watchPostgres(db, "A", filters, read);
+  vi.advanceTimersByTime(150);
+  first();
+  expect(removeChannel).toHaveBeenCalledOnce();
+  const transient = watchPostgres(db, "A", [{ table: "notes" }], read);
+  vi.advanceTimersByTime(170);
+  transient();
+  const last = watchPostgres(db, "A", filters, read);
+  vi.advanceTimersByTime(249);
+  expect(channels).toHaveLength(1);
+  vi.advanceTimersByTime(1);
+  expect(channels).toHaveLength(2);
+  channels[0].change();
+  channels[1].system(ready);
+  expect(read).toHaveBeenCalledOnce();
+  last();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("bounds repeated deferrals well before the SDK idle socket timeout", () => {
+  const { db, channels } = fixture();
+  vi.spyOn(Math, "random").mockReturnValue(0);
+  for (let i = 0; i < 10; ++i) {
+    const stop = watchPostgres(db, "A", filters, vi.fn());
+    vi.advanceTimersByTime(100);
+    stop();
+  }
+  expect(channels).toHaveLength(2);
   expect(vi.getTimerCount()).toBe(0);
 });
 
@@ -186,7 +221,7 @@ it("never revives a pending subscription on unmount or account change", () => {
   stop();
   expect(vi.getTimerCount()).toBe(0);
   const old = watchPostgres(db, "A", filters, read);
-  vi.advanceTimersByTime(200);
+  vi.advanceTimersByTime(450);
   channels[1].status("CLOSED");
   setSessionOwner("B");
   setSessionOwner("A");

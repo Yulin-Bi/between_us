@@ -11,6 +11,7 @@ type Subscription = {
   close: () => void;
 };
 const subscriptions = new WeakMap<Database, Map<string, Subscription>>();
+const timing = new WeakMap<Database, { lastJoin: number; deferUntil: number }>();
 let channelId = 0;
 
 // Share only identical filters within the same login. Supabase returns an
@@ -33,6 +34,8 @@ export function watchPostgres(
       if (current()) for (const listener of listeners) listener();
     };
     const join = onRealtimeJoin(notify, current);
+    const clock = timing.get(db) ?? { lastJoin: 0, deferUntil: 0 };
+    timing.set(db, clock);
     let channel: ReturnType<Database["channel"]> | undefined;
     let retry = 2000;
     const open = () => {
@@ -40,6 +43,7 @@ export function watchPostgres(
       const next = db.channel("changes-" + ++channelId);
       channel = next;
       const started = Date.now();
+      clock.lastJoin = started;
       for (const filter of filters) {
         next.on(
           "postgres_changes",
@@ -69,12 +73,20 @@ export function watchPostgres(
           retry = Math.min(15_000, retry * 2);
         });
     };
-    // Spread simultaneous foreground joins and skip short-lived mounts.
-    let start = window.setTimeout(open, Math.random() * 200);
+    // After a short visit let rapid navigation settle before opening another
+    // topic. Never hold the old channel open or postpone the HTTP fallback.
+    const mounted = Date.now();
+    const delay = Math.max(0, Math.min(250, clock.deferUntil - mounted));
+    let start = window.setTimeout(open, delay + Math.random() * 200);
     entry = {
       current,
       listeners,
       close() {
+        const now = Date.now();
+        // Bound deferral across many quick pages so the SDK's 2 s empty
+        // socket timeout doesn't force a fresh handshake every few pages.
+        if (now - mounted < 400)
+          clock.deferUntil = Math.min(now + 250, clock.lastJoin + 1000);
         listeners.clear();
         join.dispose();
         window.clearTimeout(start);

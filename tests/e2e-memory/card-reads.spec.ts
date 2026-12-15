@@ -36,6 +36,8 @@ async function sockets(page: Page) {
       const filters = payload.config.postgres_changes.map(
         (f: object, i: number) => ({ ...f, id: i + 1 }),
       );
+      if (filters[0].table === "membership_signals")
+        expect(filters[0].filter).toBe("user_id=eq." + owner);
       const send = (ref: string | null, event: string, payload: unknown) =>
         ws.send(
           JSON.stringify(
@@ -119,7 +121,7 @@ test("心意卡冷启动合并读取，补回订阅空档，成员撤权后隐�
   expect(calls.filter((x) => x === "relationships")).toHaveLength(2);
   expect(calls.length, calls.join(", ")).toBeLessThanOrEqual(8);
   revoked = true;
-  ready.get("relationship_members")!();
+  ready.get("membership_signals")!();
   await expect(page.getByRole("alert")).toContainText(
     "空间不存在或暂时无法访问",
   );

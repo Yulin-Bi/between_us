@@ -61,8 +61,9 @@ between_project_tokyo/
 - **缓存与分页**：
   - [全局 QueryClient](../../src/main.tsx) 默认 `staleTime: 120s`、`gcTime: 15min`，关闭窗口聚焦及重新连接时的全局重取。应用按场景处理前台恢复、写入后的缓存失效和实时推送。
   - [个人记忆](../../src/features/memory/service.ts)和[来源记录](../../src/features/memory/source-records.tsx)单独设置缓存回收。切换身份时，写入必须与发起时的账号一致，见[会话边界](../../src/lib/session-boundary.ts)。
-  - [空间列表及首页](../../src/features/spaces/summary.ts)分别请求 `space_card_list` 和 `space_home`。列表只读取卡片所需信息。首页一次读取计数、版本和最多三条待完成约定，详情页单独分页。旧 `space_cards` 保留兼容响应。
-  - [数据库实时订阅](../../src/lib/realtime-postgres.ts)在同一登录会话内复用相同过滤条件。空间、心意卡和协商视图合并短时间内的多次变更。页面持续隐藏 30 秒后退订，最后一个频道退出后再等 2 秒释放空连接。
+  - [空间列表](../../src/features/spaces/service.ts)通过 `space_directory` 一次读取空间和卡片摘要，其他页面按需读取 `relationships`。成员变更时仅订阅当前账号的 `membership_signals`，收到通知后重新核对权限。[空间首页](../../src/features/spaces/summary.ts)通过 `space_home` 一次读取计数、版本和最多三条待完成约定，详情页单独分页。
+  - [联网与前台恢复](../../src/lib/connection-recovery.ts)在页面可见且联网稳定 350 毫秒后[复核当前权限和数据](../../src/lib/foreground-refresh.ts)，包括个人记忆状态。普通前台切换保留 15 秒间隔，待处理的联网复核不受此限制。网页离线时暂缓首次[加载新路由](../../src/app/lazy-page.tsx)，联网后仅打开仍停留的页面。不会自动重放写入。
+  - [数据库实时订阅](../../src/lib/realtime-postgres.ts)在同一登录会话内复用相同过滤条件。最后一位订阅者退出时立即退订。若频道从挂载到退出不足 400 毫秒，新订阅在原有 0–200 毫秒随机等待外最多再等 250 毫秒。连续切页时额外等待以最近一次发起订阅后 1 秒为限，补读计时独立。页面隐藏后启动 30 秒退订计时，最后一个频道退出后 SDK 再启动 2 秒空连接释放计时。浏览器调度和退订确认可能延长实际等待。
   - [断线重连](../../src/lib/realtime-timing.ts)的首次等待随机分布在 0.75–5.75 秒，后续等待最长 10 秒。SDK 处理网络错误和超时。服务端单独关闭频道时，网页仅为仍在使用的频道退避重订，退订或切换账号后旧订阅不会复活。
   - [补读机制](../../src/lib/realtime-active.ts)区分频道加入与数据库过滤器就绪。首次挂载等 1.2 秒，已就绪的频道中断后随机等 1.2–5.2 秒。如果仍未就绪，先补读一次，此后每隔 30–60 秒补读。每次收到 `postgres_changes` 就绪确认都停止兜底并补读最新状态。断线期间的每个中间状态可能无法重放。
   - 记录按[北京时间](../../src/lib/date-groups.ts)分组，按日期筛选使用[日历组件](../../src/components/calendar-picker.tsx)。

@@ -10,6 +10,10 @@ test("加载、错误与空态互斥，重试能恢复", async ({ page }) => {
   await expect(page.getByText("等待对方开启")).toHaveCount(0);
   app.fail(true);
   release();
+  // Let the missing subscription's HTTP fallback run while the server is
+  // still failing, so that automatic recovery cannot race the manual retry.
+  await expect.poll(() => app.calls.filter((c) => c === "GET relationships").length)
+    .toBeGreaterThanOrEqual(2);
   // The request may pass through both the transport and query retry budgets.
   await expect(page.getByRole("alert")).toContainText("暂时没能读到共同记忆", { timeout: 15_000 });
   await expect(page.getByText("相处的默契，慢慢长出来")).toHaveCount(0);

@@ -1,6 +1,10 @@
 # 知间 · 生产部署、域名与运维配置
 
-2026-12-15 核对香港正式环境。Web 当前指向 `.releases/rt16-yvm2mx9j`，数据库迁移至 147，Agent 镜像摘要前缀为 `46154077da26`。域名仅使用 DNS 解析。下次发版先核实实际版本。
+2026-12-15 核对香港正式环境。Web 当前指向 `.releases/mob19-7qpyrbjn`，数据库迁移至 147，Agent 镜像摘要前缀为 `46154077da26`。本次只切换正式网页，未发布 Android 安装包。域名仅使用 DNS 解析。下次发版先核实实际版本。
+
+第十九阶段的备份和演练记录位于 `~/zhijian/releaseP19.7QPYrbJN/`。`previous-web.tgz` 保存旧网页，`pre/` 保存数据库备份和恢复演练记录。核对 `before.sha`、`rehearsed.sha`、`published.ok` 和线上版本后，如需撤回本次发布，按第 6.1 节切回 `rt16-yvm2mx9j` 并复核入口和旧资源。数据库和 Agent 无需回退。
+
+**历史记录，仅适用于第十五阶段的版本组合。** 以下两段涉及聊天额度与个人密钥的变更，不适用于当前网页回退。
 
 发布目录 `~/zhijian/releaseP15.CuQixJDc/` 保存数据库备份、恢复演练记录、网页与后台源码备份、校验清单及 `reverse.sql`。如需回退，先备份并核对线上文件、结构指纹 `applied.meta` 和后续依赖。检查 `before.sha`、`layout.sha` 和回退镜像的文件清单，等在途任务结束。网页可切回 `142-lsuhwikj`，Agent 使用 `previous.id` 指向的镜像（摘要前缀 `eba452c1173a`），先移走本次新增的 `app/agents/chat_transport.py` 和 `app/personal_keys.py`，再从 `previous.tar.gz` 恢复 `agent-server/app`、`Dockerfile`、`pyproject.toml` 和 `uv.lock`。
 
