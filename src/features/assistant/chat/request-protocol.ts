@@ -2,6 +2,7 @@ import type { ChatInsight } from "../../../lib/agent-client";
 export type { ChatInsight } from "../../../lib/agent-client";
 
 export type ChatRequest = {
+  personalTicket?: string;
   requestId: string;
   relationshipId: string;
   threadId?: string;
@@ -55,7 +56,7 @@ function checkTerminal(state: RequestState) {
   if (["failed", "cancelled", "unavailable"].includes(state.status))
     throw new ChatRequestError(
       state.code === "RATE_LIMITED"
-        ? "今日额度已用完或请求过于频繁"
+        ? "模型暂时繁忙，请稍后重试"
         : state.code === "STALE_CONTEXT"
           ? "偏好或授权已变化，请重新发送"
           : state.code === "THREAD_BUSY"
@@ -177,7 +178,7 @@ export async function executeChatRequest(
         if ([400, 401, 403, 404, 413, 422, 429].includes(res.status)) {
           const message =
             res.status === 429
-              ? "今日额度已用完或请求过于频繁，请稍后再发送。"
+              ? "模型暂时繁忙，请稍后再发送。"
               : res.status === 401
                 ? "登录已过期，请重新登录。"
                 : "这次请求未被接受，请检查输入和访问权限。";
@@ -189,6 +190,8 @@ export async function executeChatRequest(
         );
         // Only the Agent's explicit pre-claim rejection is conclusive. A
         // gateway 503 could arrive after a successful database commit.
+        if (res.status === 409 && body?.detail === "KEY_EXPIRED")
+          throw new ChatRequestError("个人 Key 连接已失效，请在模型设置中重新连接或切回知间", true, true);
         if (res.status === 503 && body?.code === "AI_BUSY")
           throw new ChatRequestError("AI 服务繁忙，请稍后重试。", true, true);
         throw new Error(body?.message ?? "发送失败，请重试");
@@ -258,7 +261,9 @@ export async function executeChatRequest(
             if (latestInsight) result.insight = latestInsight;
             onRestore(result.answer);
             return result;
-          } else if (event.type === "error")
+          } else if (event.type === "error" && event.code === "PERSONAL_MODEL_UNAVAILABLE")
+            throw new ChatRequestError("个人模型暂时不可用，请检查 Key、余额或稍后再试", true, true);
+          else if (event.type === "error")
             throw new Error("回复中断，正在恢复");
         }
       }

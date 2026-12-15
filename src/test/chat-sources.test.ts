@@ -337,6 +337,24 @@ it("rejects revoked leases before tool reads and denies old independent metadata
   ).rejects.toThrow("permission denied");
 });
 
+it("chat accepts consecutive claims even with other AI features at quota", async () => {
+  await db.exec("reset role; delete from private.ai_usage");
+  await db.query(
+    "insert into private.ai_usage(user_id,calls,last_call) values($1,30,now())",
+    [owner],
+  );
+  await as(owner);
+  const begin = () => value<{ claimed: boolean }>(
+    "select public.begin_chat_request($1,$2,null,'fixture') v",
+    [crypto.randomUUID(), rid],
+  );
+  expect((await begin()).claimed).toBe(true);
+  expect((await begin()).claimed).toBe(true);
+  await expect(db.query("select public.charge_ai()")).rejects.toThrow("RATE_LIMITED");
+  await db.exec("reset role");
+  expect(await value("select sum(calls)::int v from private.ai_usage")).toBe(30);
+});
+
 it("fences a delayed POST only when an ID-only recovery is still missing", async () => {
   const missing = crypto.randomUUID();
   await db.exec("reset role; delete from private.ai_usage");
@@ -360,7 +378,7 @@ it("fences a delayed POST only when an ID-only recovery is still missing", async
   await as(owner);
   expect(await recover(active)).toMatchObject({ status: "completed" });
   await db.exec("reset role");
-  expect(await value("select sum(calls)::int v from private.ai_usage")).toBe(1);
+  expect(await value("select count(*)::int v from private.ai_usage")).toBe(0);
 });
 
 it("serializes turns per thread, replays the same claim and allows other threads", async () => {
@@ -383,7 +401,7 @@ it("serializes turns per thread, replays the same claim and allows other threads
     code: "THREAD_BUSY",
   });
   await db.exec("reset role");
-  expect(await value("select sum(calls)::int v from private.ai_usage")).toBe(1);
+  expect(await value("select count(*)::int v from private.ai_usage")).toBe(0);
   await finish(await claim(b.threadId));
   await finish(first);
   await as(owner);

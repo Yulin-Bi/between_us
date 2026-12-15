@@ -171,7 +171,7 @@ try {
     create schema auth;create table auth.users(id uuid primary key,raw_user_meta_data jsonb default '{}');create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;grant usage on schema auth to authenticated;grant execute on function auth.uid() to authenticated;`);
   for (const file of readdirSync("supabase/migrations").sort())
     await sql(readFileSync(`supabase/migrations/${file}`, "utf8"));
-  await test("simultaneous identical request claims charge once and return one lease", async () => {
+  await test("simultaneous identical request claims produce one ledger entry and return one lease", async () => {
     const f = await fixture(),
       p = await held(
         begin(f)
@@ -184,7 +184,7 @@ try {
     assert.equal(JSON.parse(await second).claimed, false);
     assert.equal(
       await scalar(
-        `select to_jsonb(calls) from private.ai_usage where user_id=${lit(f.owner)}`,
+        `select to_jsonb(count(*)::int) from private.chat_requests where owner_id=${lit(f.owner)} and request_id=${lit(f.id)}`,
       ),
       1,
     );

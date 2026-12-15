@@ -6,6 +6,13 @@ let generation = 0;
 export function setSessionOwner(owner: string | null) {
   if (active === owner) return false;
   const leavingAccount = active !== null;
+  if (active) {
+    try {
+      sessionStorage.removeItem("assistant-model:" + active);
+    } catch {
+      // A restricted browser may disable storage. Tickets are also session-bound.
+    }
+  }
   active = owner;
   generation++;
   return leavingAccount;

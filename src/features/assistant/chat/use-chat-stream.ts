@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { agentServerUrl, requireClient } from "../../../lib/api";
+import type { Selection } from "./model-settings";
 import { forOwner, sessionGuard } from "../../../lib/session-boundary";
 import {
   ChatRequestError,
@@ -28,6 +29,7 @@ function shortConsultedName(status: string): string {
 }
 
 export function useChatStream(config: {
+  selection?: Selection | null;
   userId: string | null;
   relationshipId: string;
   threadId: string | undefined;
@@ -145,17 +147,40 @@ export function useChatStream(config: {
                 throw new Error("回复状态读取失败，请重试恢复");
               return response.data as RequestState;
             },
-            send: (r, signal) =>
-              fetch(AGENT_URL, {
+            send: async (r, signal) => {
+              const { personalTicket, ...payload } = r;
+              const own = personalTicket !== undefined;
+              if (own && !personalTicket)
+                throw new ChatRequestError("个人 Key 需要重新连接，请打开模型设置", true, true);
+              const auth = "Bearer " + session.access_token;
+              let pending = true;
+              const timer = setTimeout(() => {
+                if (!alive() || signal.aborted) return;
+                void fetch(AGENT_URL + "/queue/" + encodeURIComponent(r.requestId), {
+                  signal, cache: "no-store", headers: { Authorization: auth },
+                }).then(async (res) => {
+                  if (res.ok && (await res.json()).waiting && pending && alive() && !signal.aborted)
+                    setStatusText("高峰期排队中，轮到你会自动开始…");
+                }).catch(() => {});
+              }, 800);
+              try {
+                return await fetch(own ? AGENT_URL + "/own" : AGENT_URL, {
                 method: "POST",
                 signal,
+                redirect: "error",
                 headers: {
                   "Content-Type": "application/json",
                   apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
-                  Authorization: `Bearer ${session.access_token}`,
+                  Authorization: auth,
                 },
-                body: JSON.stringify({ ...r, consent: true }),
-              }),
+                body: JSON.stringify({ ...payload, ...(own ? { ticket: personalTicket } : {}), consent: true }),
+                });
+              } finally {
+                pending = false;
+                clearTimeout(timer);
+                if (alive()) setStatusText("");
+              }
+            },
           },
           controller.signal,
           (text) => {
@@ -251,6 +276,7 @@ export function useChatStream(config: {
         requestId: crypto.randomUUID(),
         relationshipId: configRef.current.relationshipId,
         threadId: configRef.current.threadId,
+        personalTicket: configRef.current.selection?.ticket,
         message,
       }, "new");
       return true;

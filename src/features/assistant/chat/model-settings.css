@@ -1,0 +1,29 @@
+.d1-chat-header .assistant-model-button {
+  display: inline-flex; align-items: center; gap: 4px; padding: 7px 10px;
+  color: var(--text); background: var(--surface); border: 1px solid var(--art-hairline);
+  border-radius: 18px; font-size: 13px; white-space: nowrap; cursor: pointer;
+}
+.assistant-model-dialog {
+  box-sizing: border-box; margin: auto; padding: 22px; color: var(--text);
+  background: var(--surface); border: 1px solid var(--art-hairline);
+  width: min(420px, calc(100vw - 28px)); max-height: 88dvh; overflow-y: auto;
+  border-radius: 24px; box-shadow: var(--art-elevated-shadow); text-align: left;
+}
+.assistant-model-dialog::backdrop { background: rgb(29 33 30 / 38%); backdrop-filter: blur(4px); }
+.assistant-model-dialog .model-heading { display: flex; align-items: center; justify-content: space-between; }
+.assistant-model-dialog h2 { font-size: 20px; margin: 0; }
+.assistant-model-dialog button { border: none; cursor: pointer; }
+.assistant-model-dialog button:disabled { opacity: .58; cursor: wait; }
+.assistant-model-dialog .model-heading button { color: inherit; background: transparent; font-size: 24px; width: 36px; }
+.assistant-model-dialog p, .assistant-model-dialog small { display:block; font-size: 13px; line-height: 1.65; margin: 5px 0 0; opacity: .82; }
+.assistant-model-dialog fieldset { min-width: 0; margin: 18px 0; padding: 0; border: 0; }
+.assistant-model-dialog legend { font-size: 12px; opacity: .8; }
+.assistant-model-dialog .model-source { display: flex; flex-direction: row; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--art-hairline); margin-top: 8px; border-radius: 15px; cursor: pointer; font-size: 14px; }
+.assistant-model-dialog .model-source small { font-weight: 400; }
+.assistant-model-dialog .model-source:has(:checked) { border-color: var(--accent); background: var(--surface-subtle); }
+.assistant-model-dialog [type=radio] { width: 16px; height: 16px; min-height: 16px; flex: none; padding: 0; margin: 3px 0 0; accent-color: var(--accent); appearance: auto; }
+.assistant-model-dialog .model-secret { margin: 16px 0; font-size: 14px; }
+.assistant-model-dialog .model-secret label { display: block; margin-top: 8px; font-weight: 600; }
+.assistant-model-dialog input[type=password] { box-sizing: border-box; display: block; width: 100%; margin: 6px 0 12px; border: 1px solid var(--art-hairline); background: var(--surface-subtle); color: inherit; border-radius: 12px; font-size: 16px; padding: 11px; }
+.assistant-model-dialog [role=alert] { color: var(--danger, #b84f3a); margin-bottom: 12px; }
+.assistant-model-dialog .model-save { background: var(--accent); color: white; border-radius: 24px; min-height: 44px; width: 100%; font-weight: 600; }

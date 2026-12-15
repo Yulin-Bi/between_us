@@ -31,6 +31,7 @@ import {
   type PromptStatusKind,
 } from "./chat/chat-composer";
 import { ChatHistorySheet } from "./chat/history-sheet";
+import { ModelSettings, readSelection, type Selection } from "./chat/model-settings";
 import {
   deleteAllChatThreads,
   deleteChatThread,
@@ -66,6 +67,8 @@ export function Assistant() {
     string | null | undefined
   >(undefined);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [model, setModel] = useState(() => ({ owner: user, value: readSelection(user) }));
+  const selected = model.owner === user ? model.value : readSelection(user);
   const [historyError, setHistoryError] = useState("");
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deletingAll, setDeletingAll] = useState(false);
@@ -293,6 +296,7 @@ export function Assistant() {
 
   const stream = useChatStream({
     userId: user,
+    selection: selected,
     relationshipId: id,
     threadId: activeThreadId,
     onFinish,
@@ -548,6 +552,8 @@ export function Assistant() {
           <Icon name="back" size={17} /> 回到空间
         </Link>
         <div className="d1-chat-header-actions">
+          {user && <ModelSettings key={user} owner={user} busy={stream.busy}
+            value={selected} onSelect={(value: Selection | null) => setModel({ owner: user, value })} />}
           <button
             type="button"
             className="d1-icon-circle is-compact"

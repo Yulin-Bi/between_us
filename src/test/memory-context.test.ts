@@ -205,10 +205,10 @@ it("only this owner's confirmed questionnaire entries enter chat; request replay
     ),
   ).toBe(1);
   expect(
-    await v("select calls::int v from private.ai_usage where user_id=$1", [
+    await v("select count(*)::int v from private.ai_usage where user_id=$1", [
       owner,
     ]),
-  ).toBe(1);
+  ).toBe(0);
 });
 it("same key cannot be rebound to changed text, thread or space; status is owner/space authenticated", async () => {
   await fixture();

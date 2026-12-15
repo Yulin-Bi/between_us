@@ -77,7 +77,8 @@ def test_admin_overview_enforces_secret():
         assert all(type(value) is int and value >= 0 for value in calls.values())
         assert body["agentTraffic"]["active"] == 0
         assert body["foregroundAI"]["limit"] == 8
-        assert body["foregroundAI"]["queue_limit"] == 16
+        assert body["foregroundAI"]["queue_limit"] == 32
+        assert body["foregroundAI"]["lane_limit"] == 16
         assert body["foregroundAI"]["waiting"] == 0
         assert set(body["requestTimings"]) == {"auth", "aiQueue"}
         for row in body["requestTimings"].values():

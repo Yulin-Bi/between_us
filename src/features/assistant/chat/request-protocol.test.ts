@@ -57,6 +57,19 @@ it("skips the status round trip only on a fresh send and recovers a lost done", 
   expect(interrupted.send).toHaveBeenCalledTimes(1);
   expect(interrupted.status).toHaveBeenCalledTimes(1);
 });
+it("never puts a model ticket in recovery data or retries an expired ticket", async () => {
+  const personal = { ...request, personalTicket: "synthetic-ticket" };
+  const setItem = vi.fn();
+  savePending({ setItem }, "owner", personal);
+  expect(setItem.mock.calls[0][1]).not.toContain("synthetic-ticket");
+  const db = backend(async () => Response.json({ detail: "KEY_EXPIRED" }, { status: 409 }));
+  await expect(executeChatRequest(
+    personal, db, new AbortController().signal, () => {}, () => {}, undefined, undefined, "new",
+  )).rejects.toMatchObject({ terminal: true, rejected: true, message: expect.stringContaining("重新连接") });
+  expect(db.send).toHaveBeenCalledTimes(1);
+  expect(db.status).not.toHaveBeenCalled();
+});
+
 it("a fresh explicit 429 releases the request even when the status endpoint is down", async () => {
   const db = backend(async () => new Response(null, { status: 429 }));
   await expect(executeChatRequest(

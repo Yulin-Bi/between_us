@@ -1,10 +1,10 @@
 # 知间 · 生产部署、域名与运维配置
 
-2026-12-15 核对香港正式环境。Web 当前指向 `.releases/142-lsuhwikj`，数据库迁移至 142，Agent 镜像摘要前缀为 `eba452c1173a`。网页保留限定头像、名称与裁切样式，Agent 镜像已包含 `23a5646` 的管理台页面。域名仅使用 DNS 解析。下次发版先核实实际版本。
+2026-12-15 核对香港正式环境。Web 当前指向 `.releases/143-cuqixjdc-b`，数据库迁移至 143，Agent 镜像摘要前缀为 `94a787ee9212`。网页保留限定头像、名称与裁切样式，Agent 镜像已包含 `23a5646` 的管理台页面。域名仅使用 DNS 解析。下次发版先核实实际版本。
 
-发布目录 `~/zhijian/releaseP14.LSuHwiKJ/` 保存数据库备份、恢复演练记录、网页与后台源码备份、校验清单及 `reverse.sql`。如需回退，先备份并核对线上文件、结构指纹 `applied.meta` 和后续依赖。检查 `before.sha` 和回退镜像的文件清单，等在途任务结束。网页可切回 `140-j9g8gsum`，Agent 使用 `previous.id` 指向的镜像（摘要前缀 `8c8c0a38383b`），从 `previous.tar.gz` 恢复 `agent-server/app` 和 `agent-server/Dockerfile`。
+发布目录 `~/zhijian/releaseP15.CuQixJDc/` 保存数据库备份、恢复演练记录、网页与后台源码备份、校验清单及 `reverse.sql`。如需回退，先备份并核对线上文件、结构指纹 `applied.meta` 和后续依赖。检查 `before.sha`、`layout.sha` 和回退镜像的文件清单，等在途任务结束。网页可切回 `142-lsuhwikj`，Agent 使用 `previous.id` 指向的镜像（摘要前缀 `eba452c1173a`），先移走本次新增的 `app/agents/chat_transport.py` 和 `app/personal_keys.py`，再从 `previous.tar.gz` 恢复 `agent-server/app`、`Dockerfile`、`pyproject.toml` 和 `uv.lock`。
 
-若需回退数据库，先确认没有客户端仍依赖 142 的分页导出接口，再在低峰执行逆向脚本，恢复 141 版函数并移除两个新接口、六个索引。比对 `baseline.meta`，复核账号隔离、删除重放、宽限期和导出。版本回退无法恢复已完成的匿名化或已删除的用户数据。
+若需回退数据库，在低峰运行逆向脚本，恢复 142 版的 `begin_chat_request`，重新启用原有扣次逻辑。比对 `baseline.meta`，复核账号隔离和聊天请求重放。服务切换会使个人密钥票据失效，旧页面需刷新。
 
 > 安全约定：本文档不存放任何明文密码、API Key、SMTP 授权码或数据库口令；所有敏感配置仅位于服务器 `.env` 与本机 `.env.local`。
 
@@ -188,7 +188,7 @@ docker inspect --format '{{.Image}}' zhijian-agent-server
 - 管理接口校验 `X-Admin-Secret` 与 `ADMIN_DASHBOARD_SECRET`。正文预览默认关闭，另受 `ADMIN_ALLOW_CONTENT_PREVIEW` 与请求参数控制。内部调度入口 `/v1/internal/workers/run` 使用不同的 `X-Worker-Secret`。
 - 运行总览每分钟分别读取 `/ready` 和监控快照。刷新失败时显示上一次成功时间，统计连接不可用时将相关数据标为待确认。生产 Compose 默认显示「香港生产」，可通过 `ADMIN_ENVIRONMENT_LABEL` 配置。
 - 基础设施页统计单进程最近 60 秒的 Agent 业务请求，排除预检、运维和内部任务。P95 取窗口内最近 4096 个完整响应，流式回复算至结束。HTTP 错误、中途断开与流内模型错误需结合对话指标看。前端直连 PostgREST 和 Realtime 的流量不计入该数值。
-- 前台 AI 每个进程默认允许 8 个运行、16 个排队、最长等 2 秒。对应环境变量为 `FOREGROUND_AI_CONCURRENCY`、`FOREGROUND_AI_QUEUE_LIMIT`、`FOREGROUND_AI_WAIT_SECONDS`。队列上限或等待时间设为 0 会关闭等待。峰值、拒绝及超时数在进程重启后重置。增加进程会同步扩大总预算，调整前先检查模型配额、实际耗时和数据库连接余量。
+- 前台 AI 每进程默认共用 8 个执行位，平台和个人队列各最多等待 16 个。私人助手最多排队 12 秒，其他前台任务 2 秒。对应配置为 `FOREGROUND_AI_CONCURRENCY`、`FOREGROUND_AI_QUEUE_LIMIT`（每条队列）、`CHAT_QUEUE_WAIT_SECONDS` 和 `FOREGROUND_AI_WAIT_SECONDS`。队列上限或等待时间设为 0 会关闭等待。峰值、拒绝及超时数在进程重启后重置。增加进程会同步扩大总预算，调整前先检查模型配额、实际耗时和数据库连接余量。
 - 管理台分别显示远程认证和前台 AI 实际排队的 P95，按进程保留近一小时各自最近 4096 个样本。认证计入重试，不含缓存命中和合并等待者。排队包括等待超时，跳过直接获准、立即拒绝和取消。无样本时显示“暂无样本”。模型生成和提交耗时另计。
 - 134 起，`worker_due()` 约每 40 秒检查全部任务，其间仅查询 `memory_worker_due()` 的共享提取和向量标记。空闲间隔约 10 秒，有任务时约 2 秒。检查失败后等待 40 秒再试。提取或向量处理抛出异常时，只延迟失败的通道。任务自身的租约与重试限制保持有效。
 - 迁移 135 后，[队列监听器](../../agent-server/app/workers/memory_wake.py)通过 `DATABASE_URL` 独占一个 PostgreSQL 会话，应用名为 `zhijian-memory-wake`。数据库支持直连且启用后台任务时，`MEMORY_WAKE_ENABLED` 默认开启。使用事务连接池时设为 `false` 并重建 Agent，继续按原周期轮询。监听不可用不会阻断启动。失联后按 2 至 60 秒间隔退避重连，重新订阅后检查积压。每分钟检查一次连接。通知仅打断空闲等待。每 250 毫秒新到至少 5 条通知时，调度器继续为密集写入让出时间，累计最多 3 秒且不推迟原定轮询。
@@ -201,6 +201,7 @@ docker inspect --format '{{.Image}}' zhijian-agent-server
 - 139 起，`personal_memory_state` 仅在 `p_count` 为真时调用 `private.personal_portrait_count`。对个人事项和私密笔记逐条检查版本、删除、授权起点和屏蔽状态后，才按同一账号、来源表、空间和遗忘版本复用当前授权。新加来源级权限条件时，须同步复核分组条件并对照 `memory_unit_valid` 回归。含比较依赖的画像每批最多 64 条，使用 `private.valid_vector_roots` 复核。授权结果不跨查询保留。
 - 140 起，广场发帖与评论分别限制为每人每 60 秒 2 帖和 5 评。同一账号同类请求串行，不同账号仍可并行。同一帖的互动计数继续受帖子行锁保护。检查并发行为可运行 [PostgreSQL 并发测试](../../scripts/test-p4-postgres.mjs)。
 - 141 起，私人助手区分日常和长回顾请求，详见[历史窗口](../architecture/README.md#私人助手的长会话)。镜像须包含校验通过的 `cl100k_base` 词表。离线验收要验证首次加载、实际发往模型的内容和早期来源失效处理。管理台 `chatTimings` 区分模型首次输出、用户收到正文和整轮耗时，含可撤权历史的正文会等提交成功后交付。
+- 143 起，票据仅适用于当前单进程部署。重启后需重新连接。扩为多进程前须解决票据和排队状态的进程归属。不得记录密钥、请求体或加密票据。验证个人账号隔离、过期、断开、排队取消、模型失败无自动切换和旧客户端平台聊天。升级 SDK 时须重新校验发送给模型的历史内容和密钥不进入共享连接池。
 - 142 起，先迁移数据库并确认 PostgREST 已刷新，再发布服务和网页。用登录账号核对 `export_personal_memory_page` 的多页结果，用服务角色检查 `prune_chat_backlog`。观察到期未完成的注销请求、历史表清理耗时和停用消息积压。详见[数据导出、删除与回收](../architecture/README.md#数据导出删除与回收)。
 - 管理台概览按表合并业务计数。趋势图按北京时间的自然日汇总，覆盖今天和此前 6、13 或 29 天，空日补零。业务概览的最近 7 天和 24 小时仍使用滚动窗口。备忘搜索的纯汉字关键词使用 `LIKE`，其他关键词继续使用 `ILIKE`，保留转义、账号过滤和分页游标。
 - 有效同意记录按每位相关成员查找一次，此优化也适用于其他调用同一来源授权函数的路径。调整授权规则时，请同时检查单条与批量校验，运行 `query-efficiency.test.ts` 和 `memory-queue-work.test.ts`，覆盖共享依赖、过期版本、撤权、重复来源与私有函数权限。

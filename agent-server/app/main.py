@@ -25,6 +25,7 @@ from starlette.requests import ClientDisconnect
 from starlette.types import Receive
 
 from app.admin import AdminMonitorService
+from app.personal_keys import PersonalModel, TicketStore, binding, read_secret
 
 from app.agents.advice_engine import ACEMemory, FeedbackVote, SelfEvolvingAdviceEngine
 from app.agents.mango_care import MangoCareEngine
@@ -52,6 +53,14 @@ class PersonalChatRequest(BaseModel):
     threadId: UUID | None = None
     message: str = Field(..., min_length=1, max_length=2000)
     consent: bool
+
+
+class ModelTicket(BaseModel):
+    ticket: str = Field(min_length=40, max_length=512, repr=False)
+
+
+class PersonalKeyChat(PersonalChatRequest, ModelTicket):
+    pass
 
 
 class NegotiationRequest(BaseModel):
@@ -293,15 +302,15 @@ async def _watch_disconnect(receive: Receive) -> AsyncIterator[None]:
         raise _PeerGone
 
 
-async def _admit(request: Request) -> Callable[[], None]:
+async def _admit(request: Request, *, chat=False, personal=False) -> Callable[[], None]:
     gate: ForegroundAI = request.app.state.runtime.foreground_ai
     release = None
     try:
         if gate.busy:
             async with _watch_disconnect(request.receive):
-                release = await gate.acquire()
+                release = await gate.acquire(chat=chat, personal=personal)
         else:
-            release = await gate.acquire()
+            release = await gate.acquire(chat=chat, personal=personal)
         # Catch disconnects during authentication or the queue hand-off.
         if await request.is_disconnected():
             raise _PeerGone
@@ -382,6 +391,8 @@ def _sse_frame(payload: dict[str, Any]) -> str:
 
 def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
     settings = runtime_override.settings if runtime_override else get_settings()
+    tickets = TicketStore()
+    waiting: set[tuple[str, str]] = set()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -484,8 +495,37 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             headers={"Cache-Control": "no-store"},
         )
 
+    async def model_owner(request: Request):
+        token = extract_bearer_token(request)
+        user = await request.app.state.runtime.supabase.verify_jwt(token, fresh=True)
+        return binding(user.user_id, token)
+
+    @app.post("/v1/personal-agent/key")
+    async def connect_key(request: Request):
+        owner = await model_owner(request)
+        result = await tickets.issue(owner, await read_secret(request))
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+    @app.post("/v1/personal-agent/key/remove")
+    async def remove_key(body: ModelTicket, request: Request):
+        tickets.revoke(await model_owner(request), body.ticket)
+        return {"ok": True}
+
+    @app.get("/v1/personal-agent/queue/{request_id}")
+    async def queue_status(request_id: UUID, request: Request):
+        user = await request.app.state.runtime.supabase.verify_jwt(extract_bearer_token(request))
+        return JSONResponse({"waiting": (user.user_id, str(request_id)) in waiting},
+                            headers={"Cache-Control": "no-store"})
+
+    @app.post("/v1/personal-agent/own")
+    async def own_chat(body: PersonalKeyChat, request: Request) -> StreamingResponse:
+        return await start_chat(body, request, body.ticket)
+
     @app.post("/v1/personal-agent")
     async def personal_agent(body: PersonalChatRequest, request: Request) -> StreamingResponse:
+        return await start_chat(body, request, None)
+
+    async def start_chat(body: PersonalChatRequest, request: Request, ticket: str | None) -> StreamingResponse:
         timing = ChatTiming()
         deadline = asyncio.get_running_loop().time() + _CHAT_BUDGET_SECONDS
         if body.consent is not True:
@@ -497,13 +537,23 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         token = extract_bearer_token(request)
         req_id = str(body.requestId)
         rel_id = str(body.relationshipId)
-        # begin_chat_request charges a new ID and validates the input for a
-        # replay. Never issue it speculatively or replay an uncertain write.
+        # Claim an ID once after admission. Never replay an uncertain write.
         release_slot = None
+        personal = None
         try:
             async with asyncio.timeout_at(deadline):
-                user = await rt.supabase.verify_jwt(token)
-                release_slot = await _admit(request)
+                user = await rt.supabase.verify_jwt(token, fresh=True) if ticket else await rt.supabase.verify_jwt(token)
+                if ticket:
+                    personal = PersonalModel(tickets, binding(user.user_id, token), ticket)
+                    personal.check()
+                pending = (user.user_id, req_id)
+                waiting.add(pending)
+                try:
+                    release_slot = await _admit(request, chat=True, personal=personal is not None)
+                finally:
+                    waiting.discard(pending)
+                if personal:
+                    personal.check()
                 async with asyncio.timeout(_AI_CLAIM_SECONDS):
                     claim = await rt.supabase.rpc_as_user(
                         token,
@@ -572,6 +622,8 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 confirmed_memories=confirmed_memories,
                 expanded_history=ctx.get("expanded_history") is True,
             )
+            if personal:
+                params["personal_model"] = personal
             result = None
             streamed_any = False
             progress_sent = False
@@ -686,6 +738,8 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             except Exception as exc:
                 timing.outcome = "failed"
                 code = exc.code if isinstance(exc, SupabaseRpcError) else "MODEL_UNAVAILABLE"
+                if personal and code == "MODEL_UNAVAILABLE":
+                    code = "PERSONAL_MODEL_UNAVAILABLE"
                 logger.warning("Chat request failed (%s)", code)
                 await release(code)
                 yield _sse_frame({"type": "error", "code": code})

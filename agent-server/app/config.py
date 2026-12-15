@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     foreground_ai_concurrency: int = Field(default=8, ge=1, le=1024)
     foreground_ai_queue_limit: int = Field(default=16, ge=0, le=4096)
     foreground_ai_wait_seconds: float = Field(default=2.0, ge=0, le=15)
+    chat_queue_wait_seconds: float = Field(default=12.0, ge=0, le=15)
 
     # Embedding configuration (OpenAI-compatible, e.g. SiliconFlow BGE-M3 / DashScope)
     embedding_api_key: str = ""
