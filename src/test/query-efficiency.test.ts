@@ -269,6 +269,100 @@ type Lease = { id: string; ticket: string; content: string | null };
 const claim = (owner: string | null, limit = 32) =>
   value<Lease[]>("select public.claim_vector_changes($1,$2) v", [owner, limit]);
 
+const verifyVersions = (ids: string[]) =>
+  value<string[]>("select public.verify_confirmed_memory_versions($1::jsonb) v", [
+    JSON.stringify(ids.map((id) => ({ id, version: 1 }))),
+  ]);
+
+it("shares each source check inside a vector batch and rechecks it on the next statement", async () => {
+  const [a, b, c, d, leaf] = await value<string[]>(
+    "select array_agg(mid order by n) v from samples where n<=5",
+  );
+  await db.exec(`
+    update private.memory_sources set source_id = (select sid from samples where n=1)
+      where memory_id='${b}';
+    insert into private.memory_comparison_dependencies(memory_id,input_memory_id,input_version) values
+      ('${a}','${c}',1), ('${a}','${d}',1), ('${b}','${d}',1),
+      ('${c}','${leaf}',1), ('${d}','${leaf}',1);
+    create temp sequence source_checks;
+    alter function private.memory_source_authorization(text,uuid) rename to original_authorization;
+    create function private.memory_source_authorization(p_table text, p_source uuid)
+    returns jsonb language plpgsql stable security definer set search_path='' as $$
+    begin
+      perform nextval('pg_temp.source_checks'::regclass);
+      return private.original_authorization(p_table,p_source);
+    end $$;
+  `);
+  const roots = [a, b];
+  const compare = async (expected: string[]) => {
+    const actual = await verifyVersions(roots);
+    const scalar = await value<string[]>(
+      `select array(select id from unnest($1::uuid[]) r(id)
+                    where private.memory_unit_valid(id) order by id) v`,
+      [roots],
+    );
+    expect(actual).toEqual(scalar);
+    expect(actual).toEqual([...expected].sort());
+  };
+  expect(await verifyVersions(roots)).toEqual([...roots].sort());
+  // Five distinct memories, with one source shared by both roots.
+  expect(await value("select last_value::int v from pg_temp.source_checks")).toBe(4);
+  await compare(roots);
+  await db.query(
+    "update private.memory_sources set source_authorization='{}' where memory_id=$1",
+    [b],
+  );
+  await compare([a]);
+  await db.query(
+    "update private.memory_sources set source_authorization=null where memory_id=$1",
+    [b],
+  );
+  // The diamond reaches the same leaf through two different versions.
+  await db.query(
+    "update private.memory_comparison_dependencies set input_version=2 where memory_id=$1",
+    [c],
+  );
+  await compare([b]);
+  await db.query(
+    "update private.memory_comparison_dependencies set input_version=1 where memory_id=$1",
+    [c],
+  );
+  await db.query(
+    "insert into private.memory_comparison_dependencies values ($1,$2,1)",
+    [c, a],
+  );
+  await compare([b]);
+  await db.query(
+    "update private.memory_units set valid_until=now()-interval '1 hour' where id=$1",
+    [leaf],
+  );
+  await compare([]);
+});
+
+it("filters invalid dependencies on lease and rechecks consent before vector writes", async () => {
+  const [a, b, leaf] = await value<string[]>(
+    "select array_agg(mid order by n) v from samples where n<=3",
+  );
+  await db.query("delete from private.vector_changes where memory_id not in ($1,$2)", [a, b]);
+  await db.query(
+    "insert into private.memory_comparison_dependencies values ($1,$3,1),($2,$3,2)",
+    [a, b, leaf],
+  );
+  await db.exec("set local role service_role");
+  const batch = await claim(user);
+  expect(batch).toHaveLength(2);
+  expect(batch.find((x) => x.id === a)).toMatchObject({ content: "memory-1" });
+  expect(batch.find((x) => x.id === b)).toMatchObject({ content: null });
+  expect(await verifyVersions([a, b])).toEqual([a]);
+  await db.exec("reset role");
+  await db.query(
+    "update private.memory_consents set enabled=false where owner_id=$1 and purpose='source_memory'",
+    [user],
+  );
+  await db.exec("set local role service_role");
+  expect(await verifyVersions([a, b])).toEqual([]);
+});
+
 it("preserves an existing lease and fills routing for maintenance inserts", async () => {
   expect(
     await value(

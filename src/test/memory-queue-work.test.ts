@@ -35,7 +35,8 @@ beforeAll(async () => {
       file === "202612150132_memory_queue_work.sql" ||
       file === "202612150134_memory_worker_due.sql" ||
       file === "202612150135_memory_wake.sql" ||
-      file === "202612150136_shared_extraction_rpc.sql"
+      file === "202612150136_shared_extraction_rpc.sql" ||
+      file === "202612150137_vector_batch_validation.sql"
     )
       await db.exec(sql(file));
   }
@@ -89,6 +90,35 @@ async function card(content = "weekend walk") {
 }
 
 const processShared = () => value("public.process_shared_extraction()");
+
+it("keeps batch validation and formatting private and preserves guarded shared text", async () => {
+  for (const name of [
+    "private.valid_vector_roots(uuid[])",
+    "private.format_validated_shared_memory(private.memory_units)",
+  ]) {
+    for (const role of ["anon", "authenticated", "service_role"]) {
+      expect(await value("has_function_privilege($1,$2,'execute')", [role, name])).toBe(false);
+    }
+  }
+  await card();
+  expect(await processShared()).toEqual({ done: true });
+  const id = await value<string>("select result_id from private.memory_outbox where status='done'");
+  const text = await value<string>("private.shared_memory_text($1)", [id]);
+  expect(text).toContain("weekend walk");
+  await db.exec("set local role service_role");
+  expect(await value("public.claim_vector_changes(null,1)")).toMatchObject([
+    { id, content: text, version: 1 },
+  ]);
+  await db.exec("reset role");
+  await value(
+    "public.set_memory_consent('space_memory',false,$1,array['relationship_wish_cards'],now())",
+    [space],
+  );
+  expect(await value("private.shared_memory_text($1)", [id])).toBeNull();
+  expect(await value("public.verify_confirmed_memory_versions($1::jsonb)", [
+    JSON.stringify([{ id, version: 1 }]),
+  ])).toEqual([]);
+});
 
 it("processes one source per service call and keeps the lease and evidence in PostgreSQL", async () => {
   for (const role of ["anon", "authenticated", "service_role"]) {
