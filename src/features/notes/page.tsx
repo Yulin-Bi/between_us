@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { Link, useParams } from "react-router-dom";
+import { SheetModal } from "../../components/ui/sheet-modal";
 import { BrandIllustration } from "../../components/brand/assets";
 import { MoodSticker, moods } from "../../components/brand/dogcat";
 import { Icon } from "../../components/ui/icons";
@@ -299,60 +299,38 @@ function SpaceNotes({ id }: { id: string }) {
         {error && <p role="alert">{error}</p>}
       </form>
 
-      {picker &&
-        typeof document !== "undefined" &&
-        createPortal(
-          <div
-            className="calendar-modal-backdrop"
-            role="presentation"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setPicker(false);
-            }}
-          >
-            <div
-              className="calendar-modal d1-mood-modal"
-              role="dialog"
-              aria-modal="true"
-              aria-label="选择此刻的心情"
+      <SheetModal
+        open={picker}
+        onClose={() => setPicker(false)}
+        variant="center"
+        title="选择此刻的心情"
+        closeLabel="关闭表情选择"
+        className="calendar-modal d1-mood-modal"
+      >
+        <div
+          className="d1-mood-modal-grid"
+          role="listbox"
+          aria-label="心情表情"
+        >
+          {Object.keys(moods).map((m) => (
+            <button
+              key={m}
+              type="button"
+              className="d1-mood-option"
+              aria-label={m}
+              title={m}
+              aria-pressed={mood === m}
+              onClick={() => {
+                setDraft((current) => ({ ...current, mood: m }));
+                setPicker(false);
+              }}
             >
-              <header className="calendar-modal-head">
-                <h3>选择此刻的心情</h3>
-                <button
-                  type="button"
-                  className="calendar-modal-close"
-                  aria-label="关闭表情选择"
-                  onClick={() => setPicker(false)}
-                >
-                  ×
-                </button>
-              </header>
-              <div
-                className="d1-mood-modal-grid"
-                role="listbox"
-                aria-label="心情表情"
-              >
-                {Object.keys(moods).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    className="d1-mood-option"
-                    aria-label={m}
-                    title={m}
-                    aria-pressed={mood === m}
-                    onClick={() => {
-                      setDraft((current) => ({ ...current, mood: m }));
-                      setPicker(false);
-                    }}
-                  >
-                    <MoodSticker mood={m} decorative />
-                    <span>{m}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>,
-          document.body,
-        )}
+              <MoodSticker mood={m} decorative />
+              <span>{m}</span>
+            </button>
+          ))}
+        </div>
+      </SheetModal>
 
       <div className="section-heading">
         <h2>我的情绪记录</h2>
@@ -394,93 +372,73 @@ function SpaceNotes({ id }: { id: string }) {
         </div>
       )}
 
-      {calOpen &&
-        typeof document !== "undefined" &&
-        createPortal(
-          <div
-            className="calendar-modal-backdrop"
-            role="presentation"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setCalOpen(false);
-            }}
-          >
-            <div
-              className="calendar-modal"
-              role="dialog"
-              aria-modal="true"
-              aria-label="按日期筛选情绪记录"
+      <SheetModal
+        open={calOpen}
+        onClose={() => setCalOpen(false)}
+        variant="center"
+        title="选择日期"
+        closeLabel="关闭日历"
+        className="calendar-modal"
+        headerActions={
+          <>
+            <button
+              type="button"
+              className="text-action"
+              onClick={() => {
+                setSelectedDate(today);
+                setCalOpen(false);
+              }}
             >
-              <header className="calendar-modal-head">
-                <h3>选择日期</h3>
-                <div className="calendar-modal-actions">
-                  <button
-                    type="button"
-                    className="text-action"
-                    onClick={() => {
-                      setSelectedDate(today);
-                      setCalOpen(false);
-                    }}
-                  >
-                    今天
-                  </button>
-                  {selectedDate && (
-                    <button
-                      type="button"
-                      className="text-action"
-                      onClick={() => {
-                        setSelectedDate(undefined);
-                        setCalOpen(false);
-                      }}
-                    >
-                      查看全部
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="calendar-modal-close"
-                    aria-label="关闭日历"
-                    onClick={() => setCalOpen(false)}
-                  >
-                    ×
-                  </button>
-                </div>
-              </header>
-              {noteActiveDays.error && (
-                <p role="alert">
-                  记录日期读取失败。
-                  <button
-                    type="button"
-                    className="text-action"
-                    onClick={() => void noteActiveDays.refetch()}
-                  >
-                    重试
-                  </button>
-                </p>
-              )}
-              <CalendarSheet
-                month={calMonth}
-                selected={selectedDate}
-                today={today}
-                loading={noteActiveDays.isFetching}
-                activeDays={noteActiveDays.isFetching || noteActiveDays.error ? undefined : noteActiveDays.data}
-                onMonthChange={setCalMonth}
-                onSelect={(day) => {
-                  setSelectedDate(day);
+              今天
+            </button>
+            {selectedDate && (
+              <button
+                type="button"
+                className="text-action"
+                onClick={() => {
+                  setSelectedDate(undefined);
                   setCalOpen(false);
                 }}
-                legend={
-                  <div className="calendar-legend">
-                    <span>
-                      <i className="dot-record" />
-                      有情绪记录的日期
-                    </span>
-                  </div>
-                }
-              />
-            </div>
-          </div>,
-          document.body,
+              >
+                查看全部
+              </button>
+            )}
+          </>
+        }
+      >
+        {noteActiveDays.error && (
+          <p role="alert">
+            记录日期读取失败。
+            <button
+              type="button"
+              className="text-action"
+              onClick={() => void noteActiveDays.refetch()}
+            >
+              重试
+            </button>
+          </p>
         )}
+        <CalendarSheet
+          month={calMonth}
+          selected={selectedDate}
+          today={today}
+          loading={noteActiveDays.isFetching}
+          activeDays={noteActiveDays.isFetching || noteActiveDays.error ? undefined : noteActiveDays.data}
+          onMonthChange={setCalMonth}
+          onSelect={(day) => {
+            setSelectedDate(day);
+            setCalOpen(false);
+          }}
+          legend={
+            <div className="calendar-legend">
+              <span>
+                <i className="dot-record" />
+                有情绪记录的日期
+              </span>
+            </div>
+          }
+        />
+      </SheetModal>
 
       {loading && <Loading label="正在读取记录" />}
       {loadError && <p role="alert">笔记读取失败，请刷新重试。</p>}

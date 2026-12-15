@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, type PointerEvent } from "react";
-import { createPortal } from "react-dom";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
+import { SheetModal } from "../../components/ui/sheet-modal";
 import { useSpaces } from "../spaces/service";
 import { useRealtimeActive } from "../../lib/realtime-active";
 import { watchRealtimeQueries } from "../../lib/realtime-postgres";
@@ -1313,49 +1313,28 @@ export function Negotiation() {
         </div>
       )}
 
-      {reader &&
-        typeof document !== "undefined" &&
-        createPortal(
-          <div
-            className="calendar-modal-backdrop"
-            role="presentation"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setReader(null);
-            }}
-          >
-            <div
-              className="calendar-modal d1-reader-modal"
-              role="dialog"
-              aria-modal="true"
-              aria-label={reader.title}
-            >
-              <header className="calendar-modal-head">
-                <span className="d1-reader-eyebrow">{reader.eyebrow}</span>
-                <button
-                  type="button"
-                  className="calendar-modal-close"
-                  aria-label="关闭完整记录"
-                  onClick={() => setReader(null)}
-                >
-                  ×
-                </button>
-              </header>
-              <h3 className="d1-reader-title">{reader.title}</h3>
-              <div className="d1-reader-scroll">
-                <p
-                  className="d1-reader-body"
-                  style={{ whiteSpace: "pre-wrap" }}
-                >
-                  {reader.content}
-                </p>
-              </div>
-              {reader.footnote && (
-                <footer className="d1-reader-foot">{reader.footnote}</footer>
-              )}
-            </div>
-          </div>,
-          document.body,
+      <SheetModal
+        open={!!reader}
+        onClose={() => setReader(null)}
+        variant="sheet"
+        title={reader?.title ?? ""}
+        subtitle={reader?.eyebrow}
+        closeLabel="关闭完整记录"
+        className="d1-reader-modal"
+        footer={
+          reader?.footnote ? (
+            <footer className="d1-reader-foot">{reader.footnote}</footer>
+          ) : undefined
+        }
+      >
+        {reader && (
+          <div className="d1-reader-scroll">
+            <p className="d1-reader-body" style={{ whiteSpace: "pre-wrap" }}>
+              {reader.content}
+            </p>
+          </div>
         )}
+      </SheetModal>
     </div>
   );
 }

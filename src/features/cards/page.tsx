@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { SheetModal } from "../../components/ui/sheet-modal";
 import {
   Link,
   useLocation,
@@ -241,94 +241,75 @@ export function Cards() {
     setCalOpen(true);
   };
 
-  const calendarModal =
-    calOpen && typeof document !== "undefined"
-      ? createPortal(
-          <div
-            className="calendar-modal-backdrop"
-            role="presentation"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setCalOpen(false);
+  const calendarModal = (
+    <SheetModal
+      open={calOpen}
+      onClose={() => setCalOpen(false)}
+      variant="center"
+      title="选择日期"
+      closeLabel="关闭日历"
+      className="calendar-modal"
+      headerActions={
+        <>
+          <button
+            type="button"
+            className="text-action"
+            onClick={() => {
+              setSelectedDate(today);
+              setCalOpen(false);
             }}
           >
-            <div
-              className="calendar-modal"
-              role="dialog"
-              aria-modal="true"
-              aria-label="按日期筛选心意卡"
+            今天
+          </button>
+          {selectedDate && (
+            <button
+              type="button"
+              className="text-action"
+              onClick={() => {
+                setSelectedDate(undefined);
+                setCalOpen(false);
+              }}
             >
-              <header className="calendar-modal-head">
-                <h3>选择日期</h3>
-                <div className="calendar-modal-actions">
-                  <button
-                    type="button"
-                    className="text-action"
-                    onClick={() => {
-                      setSelectedDate(today);
-                      setCalOpen(false);
-                    }}
-                  >
-                    今天
-                  </button>
-                  {selectedDate && (
-                    <button
-                      type="button"
-                      className="text-action"
-                      onClick={() => {
-                        setSelectedDate(undefined);
-                        setCalOpen(false);
-                      }}
-                    >
-                      查看全部
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="calendar-modal-close"
-                    aria-label="关闭日历"
-                    onClick={() => setCalOpen(false)}
-                  >
-                    ×
-                  </button>
-                </div>
-              </header>
-              {cardActiveDays.error && (
-                <p role="alert">
-                  心意卡日期读取失败。
-                  <button
-                    type="button"
-                    className="text-action"
-                    onClick={() => void cardActiveDays.refetch()}
-                  >
-                    重试
-                  </button>
-                </p>
-              )}
-              <CalendarSheet
-                month={calMonth}
-                selected={selectedDate}
-                today={today}
-                loading={cardActiveDays.isFetching}
-                activeDays={cardActiveDays.isFetching || cardActiveDays.error ? undefined : cardActiveDays.data}
-                onMonthChange={setCalMonth}
-                onSelect={(day) => {
-                  setSelectedDate(day);
-                  setCalOpen(false);
-                }}
-                legend={
-                  <div className="calendar-legend">
-                    <span>
-                      <i className="dot-record" />
-                      有心意卡的日期
-                    </span>
-                  </div>
-                }
-              />
-            </div>
-          </div>,
-          document.body,
-        )
-      : null;
+              查看全部
+            </button>
+          )}
+        </>
+      }
+    >
+      {cardActiveDays.error && (
+        <p role="alert">
+          心意卡日期读取失败。
+          <button
+            type="button"
+            className="text-action"
+            onClick={() => void cardActiveDays.refetch()}
+          >
+            重试
+          </button>
+        </p>
+      )}
+      <CalendarSheet
+        month={calMonth}
+        selected={selectedDate}
+        today={today}
+        loading={cardActiveDays.isFetching}
+        activeDays={cardActiveDays.isFetching || cardActiveDays.error ? undefined : cardActiveDays.data}
+        onMonthChange={setCalMonth}
+        onSelect={(day) => {
+          setSelectedDate(day);
+          setCalOpen(false);
+        }}
+        legend={
+          <div className="calendar-legend">
+            <span>
+              <i className="dot-record" />
+              有心意卡的日期
+            </span>
+          </div>
+        }
+      />
+    </SheetModal>
+  );
 
   if (!space) {
     if (spacesLoading) return <Loading label="正在加载空间" />;
@@ -665,43 +646,30 @@ export function Cards() {
               isMine,
               detailCard.kind,
             );
-            return createPortal(
-              <div
-                className="calendar-modal-backdrop"
-                role="presentation"
-                onClick={(e) => {
-                  if (e.target === e.currentTarget) closeDetailModal();
-                }}
-              >
-                <div
-                  className="calendar-modal d1-card-detail-modal"
-                  role="dialog"
-                  aria-modal="true"
-                  aria-label={isMsg ? "心里话详情" : "小邀请详情"}
-                >
-                  <header className="calendar-modal-head">
-                    <div className="d1-card-detail-meta">
-                      <span className="d1-card-detail-from">
-                        {isMine ? "我发出" : signerOf(detailCard)} ·{" "}
-                        {isMsg ? "心里话" : "小邀请"}
+            return (
+              <SheetModal
+                open
+                onClose={closeDetailModal}
+                variant="sheet"
+                ariaLabel={isMsg ? "心里话详情" : "小邀请详情"}
+                closeLabel="关闭详情"
+                className="d1-card-detail-modal"
+                title={
+                  <div className="d1-card-detail-meta">
+                    <span className="d1-card-detail-from">
+                      {isMine ? "我发出" : signerOf(detailCard)} ·{" "}
+                      {isMsg ? "心里话" : "小邀请"}
+                    </span>
+                    {statusLabel && (
+                      <span
+                        className={`d1-heart-status${waitingMe ? " is-waiting" : !isMsg && detailCard.status === "accepted" ? " is-agreed" : ""}`}
+                      >
+                        {statusLabel}
                       </span>
-                      {statusLabel && (
-                        <span
-                          className={`d1-heart-status${waitingMe ? " is-waiting" : !isMsg && detailCard.status === "accepted" ? " is-agreed" : ""}`}
-                        >
-                          {statusLabel}
-                        </span>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      className="calendar-modal-close"
-                      aria-label="关闭详情"
-                      onClick={closeDetailModal}
-                    >
-                      ×
-                    </button>
-                  </header>
+                    )}
+                  </div>
+                }
+              >
 
                   <div
                     className={`d1-card-detail-sheet ${isMsg ? "is-message" : "is-invite"}`}
@@ -983,9 +951,7 @@ export function Cards() {
                       />
                     </div>
                   )}
-                </div>
-              </div>,
-              document.body,
+              </SheetModal>
             );
           })()}
       </div>
@@ -1276,128 +1242,86 @@ export function CardComposer() {
         </div>
       </form>
 
-      {sealOpen &&
-        typeof document !== "undefined" &&
-        createPortal(
-          <div
-            className="calendar-modal-backdrop"
-            role="presentation"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setSealOpen(false);
-            }}
-          >
-            <div
-              className="calendar-modal d1-mood-modal"
-              role="dialog"
-              aria-modal="true"
-              aria-label="选择邮戳心情"
+      <SheetModal
+        open={sealOpen}
+        onClose={() => setSealOpen(false)}
+        variant="center"
+        title="选择邮戳心情"
+        closeLabel="关闭心情选择"
+        className="calendar-modal d1-mood-modal"
+      >
+        <div
+          className="d1-mood-modal-grid"
+          role="listbox"
+          aria-label="邮戳心情"
+        >
+          {(["平静", "肯定", "期待", "想念"] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              className="d1-mood-option"
+              aria-label={m}
+              aria-pressed={seal === m}
+              onClick={() => {
+                setSeal(m);
+                setSealOpen(false);
+              }}
             >
-              <header className="calendar-modal-head">
-                <h3>选择邮戳心情</h3>
-                <button
-                  type="button"
-                  className="calendar-modal-close"
-                  aria-label="关闭心情选择"
-                  onClick={() => setSealOpen(false)}
-                >
-                  ×
-                </button>
-              </header>
-              <div
-                className="d1-mood-modal-grid"
-                role="listbox"
-                aria-label="邮戳心情"
-              >
-                {(["平静", "肯定", "期待", "想念"] as const).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    className="d1-mood-option"
-                    aria-label={m}
-                    aria-pressed={seal === m}
-                    onClick={() => {
-                      setSeal(m);
-                      setSealOpen(false);
-                    }}
-                  >
-                    <MoodSticker mood={m} decorative />
-                    <span>{m}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>,
-          document.body,
-        )}
+              <MoodSticker mood={m} decorative />
+              <span>{m}</span>
+            </button>
+          ))}
+        </div>
+      </SheetModal>
 
-      {calOpen &&
-        typeof document !== "undefined" &&
-        createPortal(
-          <div
-            className="calendar-modal-backdrop"
-            role="presentation"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setCalOpen(false);
-            }}
-          >
-            <div
-              className="calendar-modal"
-              role="dialog"
-              aria-modal="true"
-              aria-label="选择约定日期"
+      <SheetModal
+        open={calOpen}
+        onClose={() => setCalOpen(false)}
+        variant="center"
+        title="选择日期"
+        closeLabel="关闭日历"
+        className="calendar-modal"
+        headerActions={
+          <>
+            <button
+              type="button"
+              className="text-action"
+              onClick={() => {
+                setWhen(today);
+                setRequestId(crypto.randomUUID());
+                setCalOpen(false);
+              }}
             >
-              <header className="calendar-modal-head">
-                <h3>选择日期</h3>
-                <div className="calendar-modal-actions">
-                  <button
-                    type="button"
-                    className="text-action"
-                    onClick={() => {
-                      setWhen(today);
-                      setRequestId(crypto.randomUUID());
-                      setCalOpen(false);
-                    }}
-                  >
-                    今天
-                  </button>
-                  {when && (
-                    <button
-                      type="button"
-                      className="text-action"
-                      onClick={() => {
-                        setWhen("");
-                        setRequestId(crypto.randomUUID());
-                        setCalOpen(false);
-                      }}
-                    >
-                      清除
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="calendar-modal-close"
-                    aria-label="关闭日历"
-                    onClick={() => setCalOpen(false)}
-                  >
-                    ×
-                  </button>
-                </div>
-              </header>
-              <CalendarSheet
-                month={calMonth}
-                selected={when || undefined}
-                today={today}
-                onMonthChange={setCalMonth}
-                onSelect={(day) => {
-                  setWhen(day);
+              今天
+            </button>
+            {when && (
+              <button
+                type="button"
+                className="text-action"
+                onClick={() => {
+                  setWhen("");
                   setRequestId(crypto.randomUUID());
                   setCalOpen(false);
                 }}
-              />
-            </div>
-          </div>,
-          document.body,
-        )}
+              >
+                清除
+              </button>
+            )}
+          </>
+        }
+      >
+        <CalendarSheet
+          month={calMonth}
+          selected={when || undefined}
+          today={today}
+          onMonthChange={setCalMonth}
+          onSelect={(day) => {
+            setWhen(day);
+            setRequestId(crypto.randomUUID());
+            setCalOpen(false);
+          }}
+        />
+      </SheetModal>
 
       <div className="section-heading">
         <h2>信纸实时效果</h2>

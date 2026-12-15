@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
+import { SheetModal } from "../../components/ui/sheet-modal";
 import {
   Link,
   useNavigate,
@@ -301,71 +301,51 @@ function MemoForm({
         {error && <p role="alert">{error}</p>}
       </form>
 
-      {calOpen &&
-        typeof document !== "undefined" &&
-        createPortal(
-          <div
-            className="calendar-modal-backdrop"
-            role="presentation"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setCalOpen(false);
-            }}
-          >
-            <div
-              className="calendar-modal"
-              role="dialog"
-              aria-modal="true"
-              aria-label="选择计划日期"
+      <SheetModal
+        open={calOpen}
+        onClose={() => setCalOpen(false)}
+        variant="center"
+        title="选择日期"
+        closeLabel="关闭日历"
+        className="calendar-modal"
+        headerActions={
+          <>
+            <button
+              type="button"
+              className="text-action"
+              onClick={() => {
+                setDue(today);
+                setCalOpen(false);
+              }}
             >
-              <header className="calendar-modal-head">
-                <h3>选择日期</h3>
-                <div className="calendar-modal-actions">
-                  <button
-                    type="button"
-                    className="text-action"
-                    onClick={() => {
-                      setDue(today);
-                      setCalOpen(false);
-                    }}
-                  >
-                    今天
-                  </button>
-                  {due && (
-                    <button
-                      type="button"
-                      className="text-action"
-                      onClick={() => {
-                        setDue("");
-                        setCalOpen(false);
-                      }}
-                    >
-                      清除
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="calendar-modal-close"
-                    aria-label="关闭日历"
-                    onClick={() => setCalOpen(false)}
-                  >
-                    ×
-                  </button>
-                </div>
-              </header>
-              <CalendarSheet
-                month={calMonth}
-                selected={due || undefined}
-                today={today}
-                onMonthChange={setCalMonth}
-                onSelect={(day) => {
-                  setDue(day);
+              今天
+            </button>
+            {due && (
+              <button
+                type="button"
+                className="text-action"
+                onClick={() => {
+                  setDue("");
                   setCalOpen(false);
                 }}
-              />
-            </div>
-          </div>,
-          document.body,
-        )}
+              >
+                清除
+              </button>
+            )}
+          </>
+        }
+      >
+        <CalendarSheet
+          month={calMonth}
+          selected={due || undefined}
+          today={today}
+          onMonthChange={setCalMonth}
+          onSelect={(day) => {
+            setDue(day);
+            setCalOpen(false);
+          }}
+        />
+      </SheetModal>
     </div>
   );
 }

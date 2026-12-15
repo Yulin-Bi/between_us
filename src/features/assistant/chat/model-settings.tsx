@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { agentServerUrl, requireClient } from "../../../lib/api";
 import { ownerSession } from "../../../lib/session-boundary";
 import { useApp } from "../../../app/provider";
 import { Icon } from "../../../components/ui/icons";
+import { SheetModal } from "../../../components/ui/sheet-modal";
 import "./model-settings.css";
 
 export type Selection = { ticket: string; expiresAt: number };
@@ -108,7 +108,6 @@ export function ModelSettingsSheet({
   onClose: () => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
-  const backdropDownRef = useRef(false);
   const controller = useRef<AbortController | null>(null);
 
   const [personal, setPersonal] = useState(false);
@@ -127,7 +126,6 @@ export function ModelSettingsSheet({
     setHasDraft(false);
     setShowKey(false);
     setError("");
-    backdropDownRef.current = false;
   }, [open, value, setNow]);
 
   const closeModal = useCallback(() => {
@@ -138,15 +136,6 @@ export function ModelSettingsSheet({
     setError("");
     onClose();
   }, [working, onClose]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !working) closeModal();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, working, closeModal]);
 
   const isExpired = !!value && (!value.ticket || now >= value.expiresAt);
   const isConnectedValid = !!value && !isExpired;
@@ -253,64 +242,30 @@ export function ModelSettingsSheet({
         ? "解除连接并切回知间"
         : "使用知间模型";
 
-  if (!open || typeof document === "undefined") return null;
-
-  return createPortal(
-    <div
-      className="calendar-modal-backdrop d1-model-backdrop"
-      role="presentation"
-      onPointerDown={(e) => {
-        backdropDownRef.current = e.target === e.currentTarget;
-      }}
-      onClick={(e) => {
-        if (
-          e.target === e.currentTarget &&
-          backdropDownRef.current &&
-          !working
-        ) {
-          backdropDownRef.current = false;
-          closeModal();
-        }
-      }}
+  return (
+    <SheetModal
+      open={open}
+      onClose={closeModal}
+      variant="sheet"
+      busy={working}
+      title="私人助手模型"
+      subtitle="仅影响你在私人助手里新发送的消息"
+      titleId="model-title"
+      closeLabel="关闭模型设置"
+      className="assistant-model-dialog"
+      footer={
+        <button
+          type="button"
+          className="model-save d1-model-save"
+          disabled={working || busy}
+          onClick={() => void save()}
+        >
+          {working && <span className="d1-model-spinner" aria-hidden="true" />}
+          <span>{saveLabel}</span>
+        </button>
+      }
     >
-      <div
-        className="assistant-model-dialog d1-model-sheet"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="model-title"
-        aria-busy={working}
-      >
-        <div className="d1-model-grabber" aria-hidden="true" />
-
-        <header className="d1-model-head">
-          <div className="d1-model-head-copy">
-            <h2 id="model-title">私人助手模型</h2>
-            <p>仅影响你在私人助手里新发送的消息</p>
-          </div>
-          <button
-            type="button"
-            className="d1-model-close"
-            disabled={working}
-            aria-label="关闭模型设置"
-            onClick={closeModal}
-          >
-            <svg
-              viewBox="0 0 24 24"
-              width="15"
-              height="15"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.1"
-              strokeLinecap="round"
-              aria-hidden="true"
-            >
-              <path d="M18 6 6 18M6 6l12 12" />
-            </svg>
-          </button>
-        </header>
-
-        <div className="d1-model-scroll">
-          <fieldset className="d1-model-fieldset" disabled={working}>
+      <fieldset className="d1-model-fieldset" disabled={working}>
             <legend className="d1-model-legend">选择模型来源</legend>
 
             <div className="d1-model-options">
@@ -526,22 +481,7 @@ export function ModelSettingsSheet({
               {error}
             </p>
           )}
-        </div>
-
-        <div className="d1-model-footer">
-          <button
-            type="button"
-            className="model-save d1-model-save"
-            disabled={working || busy}
-            onClick={() => void save()}
-          >
-            {working && <span className="d1-model-spinner" aria-hidden="true" />}
-            <span>{saveLabel}</span>
-          </button>
-        </div>
-      </div>
-    </div>,
-    document.body,
+    </SheetModal>
   );
 }
 

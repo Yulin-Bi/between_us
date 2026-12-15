@@ -166,171 +166,6 @@ button.prototype-feature.d1-model-settings-row {
   box-shadow: 0 0 8px rgba(243, 162, 155, 0.5);
 }
 
-/* ---- Modal Backdrop & Responsive Sheet ---- */
-.d1-model-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 120;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: calc(18px + var(--safe-top, 0px)) 16px calc(18px + var(--safe-bottom, 0px));
-}
-
-.d1-model-sheet {
-  position: relative;
-  box-sizing: border-box;
-  width: min(432px, 100%);
-  max-height: min(88dvh, 740px);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  padding: 20px 20px 18px;
-  border-radius: 26px;
-  background: var(--surface);
-  color: var(--text);
-  border: 0.5px solid var(--art-hairline);
-  box-shadow:
-    0 24px 64px rgba(16, 28, 22, 0.22),
-    0 2px 6px rgba(16, 28, 22, 0.06);
-  text-align: left;
-  animation: d1-model-pop 230ms var(--art-spring) both;
-}
-
-.d1-model-scroll {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  padding: 2px 1px;
-}
-
-:root[data-theme="dark"] .d1-model-sheet {
-  border-color: rgba(214, 234, 252, 0.13);
-  box-shadow:
-    0 28px 72px rgba(0, 0, 0, 0.6),
-    inset 0 1px 0 rgba(255, 255, 255, 0.04);
-}
-
-@keyframes d1-model-pop {
-  from {
-    opacity: 0;
-    transform: translateY(14px) scale(0.96);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-.d1-model-grabber {
-  display: none;
-}
-
-/* Mobile curved-screen edge-to-edge bottom sheet */
-@media (max-width: 600px) {
-  .d1-model-backdrop {
-    align-items: flex-end;
-    padding: calc(20px + var(--safe-top, 0px)) 0 0;
-  }
-
-  .d1-model-sheet {
-    width: 100%;
-    max-width: 100%;
-    max-height: 88dvh;
-    border-radius: 26px 26px 0 0;
-    border-bottom: 0;
-    border-left: 0;
-    border-right: 0;
-    padding: 10px 18px calc(20px + var(--safe-bottom, 0px));
-    animation: d1-model-rise 260ms var(--art-spring) both;
-  }
-
-  .d1-model-grabber {
-    display: block;
-    width: 36px;
-    height: 4px;
-    margin: 0 auto 12px;
-    border-radius: 999px;
-    background: var(--art-hairline);
-  }
-
-  :root[data-theme="dark"] .d1-model-grabber {
-    background: rgba(214, 234, 252, 0.22);
-  }
-}
-
-@keyframes d1-model-rise {
-  from {
-    opacity: 0.4;
-    transform: translateY(42px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-/* ---- Header ---- */
-.d1-model-head {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 14px;
-}
-
-.d1-model-head-copy {
-  min-width: 0;
-}
-
-.d1-model-head h2 {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 680;
-  letter-spacing: -0.018em;
-  line-height: 1.25;
-  color: var(--text);
-}
-
-.d1-model-head p {
-  margin: 4px 0 0;
-  font-size: 12.5px;
-  line-height: 1.45;
-  color: var(--secondary);
-}
-
-.d1-model-close {
-  flex: none;
-  width: 30px;
-  height: 30px;
-  min-width: 30px;
-  min-height: 30px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: var(--surface-subtle);
-  color: var(--secondary);
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  transition: background 140ms ease, color 140ms ease, transform 110ms ease;
-}
-
-.d1-model-close:active:not(:disabled) {
-  transform: scale(0.92);
-}
-
-.d1-model-close:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-:root[data-theme="dark"] .d1-model-close {
-  background: rgba(214, 234, 252, 0.08);
-}
-
 /* ---- Option Cards ---- */
 .d1-model-fieldset {
   min-width: 0;
@@ -762,12 +597,6 @@ label.d1-model-option {
 }
 
 /* ---- Footer CTA (Unified Apple Tinted Botanical Sage / Moonlit Blue) ---- */
-.d1-model-footer {
-  flex: 0 0 auto;
-  margin-top: 14px;
-  padding-top: 2px;
-}
-
 .d1-model-save {
   width: 100%;
   min-height: 46px;
@@ -812,7 +641,6 @@ label.d1-model-option {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .d1-model-sheet,
   .d1-model-spinner {
     animation: none;
   }

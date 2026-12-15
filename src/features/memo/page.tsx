@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "../../components/ui/button";
 import { Loading } from "../../components/ui/loading";
 import { Icon } from "../../components/ui/icons";
+import { SheetModal } from "../../components/ui/sheet-modal";
 import { BrandIllustration } from "../../components/brand/assets";
 import { FeatureRow } from "../../components/page-primitives";
 import { useApp } from "../../app/provider";
@@ -1025,135 +1026,81 @@ export function PersonalHub() {
         )
       : null;
 
-  const calendarModal =
-    calOpen && typeof document !== "undefined"
-      ? createPortal(
-          <div
-            className="calendar-modal-backdrop"
-            role="presentation"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setCalOpen(false);
+  const calendarModal = (
+    <SheetModal
+      open={calOpen}
+      onClose={() => setCalOpen(false)}
+      variant="center"
+      title="选择日期"
+      closeLabel="关闭日历"
+      className="calendar-modal"
+      headerActions={
+        <>
+          <button
+            type="button"
+            className="text-action"
+            onClick={() => {
+              setSelectedDate(today);
+              setCalOpen(false);
             }}
           >
-            <div
-              className="calendar-modal"
-              role="dialog"
-              aria-modal="true"
-              aria-label="按日期筛选"
-            >
-              <header className="calendar-modal-head">
-                <h3>选择日期</h3>
-                <div className="calendar-modal-actions">
-                  <button
-                    type="button"
-                    className="text-action"
-                    onClick={() => {
-                      setSelectedDate(today);
-                      setCalOpen(false);
-                    }}
-                  >
-                    今天
-                  </button>
-                  {searchOpen && filter !== "advice" && (
-        <div className="d1-memo-search-bar" role="search">
-          <Icon name="search" size={16} />
-          <input
-            type="search"
-            value={searchDraft}
-            autoFocus
-            aria-label="按关键词搜索个人记录"
-            placeholder={
-              filter === "memo" ? "搜索随记关键词…" : "搜索待办关键词…"
-            }
-            onChange={(e) => setSearchDraft(e.target.value)}
-          />
-          {searchDraft && (
+            今天
+          </button>
+          {selectedDate && (
             <button
               type="button"
-              className="d1-memo-search-clear"
-              aria-label="清除搜索关键词"
+              className="text-action"
               onClick={() => {
-                setSearchDraft("");
-                setDebouncedSearch("");
+                setSelectedDate(undefined);
+                setCalOpen(false);
               }}
             >
-              <Icon name="close" size={14} />
+              查看全部
             </button>
           )}
-        </div>
-      )}
-
-      {toast && (
-        <p className="d1-drift-toast" role="status">
-          {toast}
+        </>
+      }
+    >
+      {(filter === "advice"
+        ? adviceActiveDays.error
+        : personalActiveDays.error) && (
+        <p role="alert">
+          记录日期读取失败。
+          <button
+            type="button"
+            className="text-action"
+            onClick={() =>
+              void (filter === "advice"
+                ? adviceActiveDays.refetch()
+                : personalActiveDays.refetch())
+            }
+          >
+            重试
+          </button>
         </p>
       )}
-
-      {selectedDate && (
-                    <button
-                      type="button"
-                      className="text-action"
-                      onClick={() => {
-                        setSelectedDate(undefined);
-                        setCalOpen(false);
-                      }}
-                    >
-                      查看全部
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="calendar-modal-close"
-                    aria-label="关闭日历"
-                    onClick={() => setCalOpen(false)}
-                  >
-                    ×
-                  </button>
-                </div>
-              </header>
-              {(filter === "advice"
-                ? adviceActiveDays.error
-                : personalActiveDays.error) && (
-                <p role="alert">
-                  记录日期读取失败。
-                  <button
-                    type="button"
-                    className="text-action"
-                    onClick={() =>
-                      void (filter === "advice"
-                        ? adviceActiveDays.refetch()
-                        : personalActiveDays.refetch())
-                    }
-                  >
-                    重试
-                  </button>
-                </p>
-              )}
-              <CalendarSheet
-                month={calMonth}
-                selected={selectedDate}
-                today={today}
-                loading={loadingCalendarDays}
-                activeDays={activeCalendarDays}
-                onMonthChange={setCalMonth}
-                onSelect={(day) => {
-                  setSelectedDate(day);
-                  setCalOpen(false);
-                }}
-                legend={
-                  <div className="calendar-legend">
-                    <span>
-                      <i className="dot-record" />
-                      有记录的日期
-                    </span>
-                  </div>
-                }
-              />
-            </div>
-          </div>,
-          document.body,
-        )
-      : null;
+      <CalendarSheet
+        month={calMonth}
+        selected={selectedDate}
+        today={today}
+        loading={loadingCalendarDays}
+        activeDays={activeCalendarDays}
+        onMonthChange={setCalMonth}
+        onSelect={(day) => {
+          setSelectedDate(day);
+          setCalOpen(false);
+        }}
+        legend={
+          <div className="calendar-legend">
+            <span>
+              <i className="dot-record" />
+              有记录的日期
+            </span>
+          </div>
+        }
+      />
+    </SheetModal>
+  );
 
   return (
     <div className="personal-hub">

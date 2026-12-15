@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { Icon } from "./ui/icons";
 import { Button } from "./ui/button";
+import { SheetModal } from "./ui/sheet-modal";
 import { splitInviteMeta } from "../features/cards/postcard";
 import { hapticLight } from "../lib/native-ux";
 
@@ -104,17 +104,6 @@ export function AgreementTodoCard<T extends AgreementRowItem>({
     Record<string, { nextMine: boolean; nextDone: boolean; exiting: boolean }>
   >({});
   const [detailItem, setDetailItem] = useState<T | null>(null);
-  const detailBackdropDownRef = useRef(false);
-
-  useEffect(() => {
-    if (!detailItem) return;
-    detailBackdropDownRef.current = false;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setDetailItem(null);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [detailItem]);
 
   const colRef = useRef<HTMLSpanElement | null>(null);
   const cbRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
@@ -573,60 +562,15 @@ export function AgreementTodoCard<T extends AgreementRowItem>({
             ? new Date(liveItem.created_at).toLocaleDateString("zh-CN")
             : "";
 
-          return createPortal(
-            <div
-              className="calendar-modal-backdrop"
-              role="presentation"
-              onPointerDown={(e) => {
-                detailBackdropDownRef.current = e.target === e.currentTarget;
-              }}
-              onClick={(e) => {
-                if (
-                  e.target === e.currentTarget &&
-                  detailBackdropDownRef.current
-                ) {
-                  detailBackdropDownRef.current = false;
-                  setDetailItem(null);
-                }
-              }}
-            >
-              <div
-                className="calendar-modal d1-agreement-detail-modal"
-                role="dialog"
-                aria-modal="true"
-                aria-label="约定详情"
-              >
-                <header className="calendar-modal-head">
-                  <h3>约定详情</h3>
-                  <button
-                    type="button"
-                    className="calendar-modal-close"
-                    aria-label="关闭约定详情"
-                    onClick={() => setDetailItem(null)}
-                  >
-                    ×
-                  </button>
-                </header>
-
-                <div className="d1-agreement-detail-pills">
-                  <span className="d1-agreement-detail-pill">
-                    {originLabel}
-                  </span>
-                  <span
-                    className={`d1-agreement-detail-pill${done || isConsensus ? " is-done" : ""}`}
-                  >
-                    {statusLabel}
-                  </span>
-                </div>
-
-                <p className="d1-agreement-detail-body">{fullText}</p>
-
-                {createdDate && (
-                  <div className="d1-agreement-detail-meta">
-                    <span>生成于 {createdDate}</span>
-                  </div>
-                )}
-
+          return (
+            <SheetModal
+              open
+              onClose={() => setDetailItem(null)}
+              variant="sheet"
+              title="约定详情"
+              closeLabel="关闭约定详情"
+              className="d1-agreement-detail-modal"
+              footer={
                 <div className="d1-agreement-detail-actions">
                   {!isReadonly && (
                     <Button
@@ -643,9 +587,27 @@ export function AgreementTodoCard<T extends AgreementRowItem>({
                     关闭
                   </Button>
                 </div>
+              }
+            >
+              <div className="d1-agreement-detail-pills">
+                <span className="d1-agreement-detail-pill">
+                  {originLabel}
+                </span>
+                <span
+                  className={`d1-agreement-detail-pill${done || isConsensus ? " is-done" : ""}`}
+                >
+                  {statusLabel}
+                </span>
               </div>
-            </div>,
-            document.body,
+
+              <p className="d1-agreement-detail-body">{fullText}</p>
+
+              {createdDate && (
+                <div className="d1-agreement-detail-meta">
+                  <span>生成于 {createdDate}</span>
+                </div>
+              )}
+            </SheetModal>
           );
         })()}
     </section>

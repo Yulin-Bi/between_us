@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { useState, type ReactNode } from "react";
 import { Icon } from "./ui/icons";
+import { SheetModal } from "./ui/sheet-modal";
 import {
   dayKey,
   monthDays,
@@ -147,105 +147,76 @@ export function DateFilterButton({
     }
   };
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpen(false);
-        onOpenChange?.(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onOpenChange]);
-
   const changeMonth = (nextMonth: string) => {
     setMonth(nextMonth);
     onMonthChange?.(nextMonth);
   };
 
-  const modal =
-    open && typeof document !== "undefined"
-      ? createPortal(
-          <div
-            className="calendar-modal-backdrop"
-            role="presentation"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setPopupOpen(false);
+  const modal = (
+    <SheetModal
+      open={open}
+      onClose={() => setPopupOpen(false)}
+      variant="center"
+      title="选择日期"
+      closeLabel="关闭日历"
+      className="calendar-modal"
+      headerActions={
+        <>
+          <button
+            type="button"
+            className="text-action"
+            onClick={() => {
+              onChange(today);
+              setPopupOpen(false);
             }}
           >
-            <div
-              className="calendar-modal"
-              role="dialog"
-              aria-modal="true"
-              aria-label="按日期筛选"
+            今天
+          </button>
+          {value && (
+            <button
+              type="button"
+              className="text-action"
+              onClick={() => {
+                onChange(undefined);
+                setPopupOpen(false);
+              }}
             >
-              <header className="calendar-modal-head">
-                <h3>选择日期</h3>
-                <div className="calendar-modal-actions">
-                  <button
-                    type="button"
-                    className="text-action"
-                    onClick={() => {
-                      onChange(today);
-                      setPopupOpen(false);
-                    }}
-                  >
-                    今天
-                  </button>
-                  {value && (
-                    <button
-                      type="button"
-                      className="text-action"
-                      onClick={() => {
-                        onChange(undefined);
-                        setPopupOpen(false);
-                      }}
-                    >
-                      查看全部
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="calendar-modal-close"
-                    aria-label="关闭日历"
-                    onClick={() => setPopupOpen(false)}
-                  >
-                    ×
-                  </button>
-                </div>
-              </header>
-              {daysError && (
-                <p role="alert">
-                  记录日期读取失败。
-                  <button type="button" className="text-action" onClick={onRetryDays}>重试</button>
-                </p>
-              )}
-              <CalendarSheet
-                month={month}
-                selected={value}
-                today={today}
-                loading={loadingDays}
-                activeDays={activeDays}
-                onMonthChange={changeMonth}
-                onSelect={(day) => {
-                  onChange(day);
-                  setPopupOpen(false);
-                }}
-                legend={
-                  <div className="calendar-legend">
-                    <span>
-                      <i className="dot-record" />
-                      有记录的日期
-                    </span>
-                  </div>
-                }
-              />
-            </div>
-          </div>,
-          document.body,
-        )
-      : null;
+              查看全部
+            </button>
+          )}
+        </>
+      }
+    >
+      {daysError && (
+        <p role="alert">
+          记录日期读取失败。
+          <button type="button" className="text-action" onClick={onRetryDays}>
+            重试
+          </button>
+        </p>
+      )}
+      <CalendarSheet
+        month={month}
+        selected={value}
+        today={today}
+        loading={loadingDays}
+        activeDays={activeDays}
+        onMonthChange={changeMonth}
+        onSelect={(day) => {
+          onChange(day);
+          setPopupOpen(false);
+        }}
+        legend={
+          <div className="calendar-legend">
+            <span>
+              <i className="dot-record" />
+              有记录的日期
+            </span>
+          </div>
+        }
+      />
+    </SheetModal>
+  );
 
   return (
     <span className={`date-filter-wrap${value ? " is-active" : ""}`}>
@@ -318,81 +289,54 @@ export function DatePickerField({
     setOpen(true);
   };
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open]);
-
-  const modal =
-    open && typeof document !== "undefined"
-      ? createPortal(
-          <div
-            className="calendar-modal-backdrop"
-            role="presentation"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setOpen(false);
+  const modal = (
+    <SheetModal
+      open={open}
+      onClose={() => setOpen(false)}
+      variant="center"
+      title="选择日期"
+      closeLabel="关闭日历"
+      ariaLabel={ariaLabel}
+      className="calendar-modal"
+      headerActions={
+        <>
+          <button
+            type="button"
+            className="text-action"
+            onClick={() => {
+              onChange(today);
+              setOpen(false);
             }}
           >
-            <div
-              className="calendar-modal"
-              role="dialog"
-              aria-modal="true"
-              aria-label={ariaLabel}
+            今天
+          </button>
+          {clearable && value && (
+            <button
+              type="button"
+              className="text-action"
+              onClick={() => {
+                onChange("");
+                setOpen(false);
+              }}
             >
-              <header className="calendar-modal-head">
-                <h3>选择日期</h3>
-                <div className="calendar-modal-actions">
-                  <button
-                    type="button"
-                    className="text-action"
-                    onClick={() => {
-                      onChange(today);
-                      setOpen(false);
-                    }}
-                  >
-                    今天
-                  </button>
-                  {clearable && value && (
-                    <button
-                      type="button"
-                      className="text-action"
-                      onClick={() => {
-                        onChange("");
-                        setOpen(false);
-                      }}
-                    >
-                      清除
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="calendar-modal-close"
-                    aria-label="关闭日历"
-                    onClick={() => setOpen(false)}
-                  >
-                    ×
-                  </button>
-                </div>
-              </header>
-              <CalendarSheet
-                month={month}
-                selected={value || undefined}
-                today={today}
-                onMonthChange={setMonth}
-                onSelect={(day) => {
-                  onChange(day);
-                  setOpen(false);
-                }}
-              />
-            </div>
-          </div>,
-          document.body,
-        )
-      : null;
+              清除
+            </button>
+          )}
+        </>
+      }
+    >
+      <CalendarSheet
+        month={month}
+        selected={value || undefined}
+        today={today}
+        onMonthChange={setMonth}
+        onSelect={(day) => {
+          onChange(day);
+          setOpen(false);
+        }}
+      />
+    </SheetModal>
+  );
 
   return (
     <div className={`d1-date-field${value ? " has-value" : ""}`}>
