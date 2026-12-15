@@ -78,6 +78,147 @@ async def test_full_queue_timeout_and_cancellation_during_handoff():
     assert gate.snapshot()["active"] == gate.snapshot()["waiting"] == 0
 
 
+async def test_chat_keeps_fifo_position_when_its_lane_advances(monkeypatch):
+    from app import foreground_ai
+
+    monkeypatch.setattr(foreground_ai, "_CHAT_PROGRESS_CHECK_SECONDS", 0.05)
+    gate = capacity(queue=3)
+    first = await gate.acquire(chat=True)
+    second = asyncio.create_task(gate.acquire(chat=True))
+    third = asyncio.create_task(gate.acquire(chat=True))
+    await until(lambda: gate.snapshot()["waiting"] == 2)
+    first()
+    release = await second
+    await asyncio.sleep(0.09)
+    assert not third.done()
+    later = asyncio.create_task(gate.acquire(chat=True))
+    await until(lambda: gate.snapshot()["waiting"] == 2)
+    release()
+    (await third)()
+    (await later)()
+    assert gate.snapshot()["timed_out"] == gate.snapshot()["active"] == 0
+
+
+async def test_chat_stall_checks_each_lane_and_keeps_absolute_deadline(monkeypatch):
+    from app import foreground_ai
+
+    monkeypatch.setattr(foreground_ai, "_CHAT_PROGRESS_CHECK_SECONDS", 0.05)
+    cfg = settings()
+    cfg.foreground_ai_concurrency = 1
+    cfg.chat_queue_wait_seconds = 0.25
+    gate = ForegroundAI(cfg)
+    first = await gate.acquire(chat=True)
+    second = asyncio.create_task(gate.acquire(chat=True))
+    third = asyncio.create_task(gate.acquire(chat=True))
+    own = asyncio.create_task(gate.acquire(chat=True, personal=True))
+    await until(lambda: gate.snapshot()["waiting"] == 3)
+    first()
+    release = await second
+    with pytest.raises(AIBusy):
+        await own
+    assert not third.done()
+    with pytest.raises(AIBusy):
+        await third
+    assert gate.snapshot()["timed_out"] == 2
+    release()
+    assert gate.snapshot()["active"] == gate.snapshot()["waiting"] == 0
+
+
+async def test_chat_handoff_cancel_during_progress_check_returns_slot():
+    gate = capacity(queue=2)
+    first = await gate.acquire(chat=True)
+    cancelled = asyncio.create_task(gate.acquire(chat=True))
+    next_chat = asyncio.create_task(gate.acquire(chat=True))
+    await until(lambda: gate.snapshot()["waiting"] == 2)
+    first()
+    assert gate.snapshot()["reserved"] == 1
+    assert gate.snapshot()["waiting"] == gate.snapshot()["platform_waiting"] == 1
+    cancelled.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await cancelled
+    (await next_chat)()
+    assert not gate.busy
+    assert gate.snapshot()["reserved"] == 0
+    assert gate.snapshot()["active"] == gate.snapshot()["waiting"] == 0
+
+
+async def test_chat_burst_requires_fast_recent_platform_wave_and_preserves_personal_lane(monkeypatch):
+    from app import foreground_ai
+
+    now = 10.0
+    monkeypatch.setattr(foreground_ai, "monotonic", lambda: now)
+    gate = capacity(limit=2, queue=4)
+    active = [await gate.acquire(chat=True) for _ in range(2)]
+    pending = [asyncio.create_task(gate.acquire(chat=True)) for _ in range(4)]
+    await until(lambda: gate.snapshot()["waiting"] == 4)
+
+    # Neither a cold start nor a partial wave can extend the queue.
+    for release in active:
+        with pytest.raises(AIBusy):
+            await gate.acquire(chat=True)
+        release(committed=True)
+        pending.append(asyncio.create_task(gate.acquire(chat=True)))
+        await until(lambda: gate.snapshot()["waiting"] == 4)
+    with pytest.raises(AIBusy):
+        await gate.acquire()  # Other platform features keep the base cap.
+
+    extra = asyncio.create_task(gate.acquire(chat=True))
+    await until(lambda: gate.snapshot()["waiting"] == 5)
+    own = [asyncio.create_task(gate.acquire(chat=True, personal=True)) for _ in range(4)]
+    await until(lambda: gate.snapshot()["waiting"] == 9)
+    for personal in (True, False):
+        with pytest.raises(AIBusy):
+            await gate.acquire(chat=True, personal=personal)
+    for task in own:
+        task.cancel()
+    await asyncio.gather(*own, return_exceptions=True)
+    pending.extend([extra, asyncio.create_task(gate.acquire(chat=True))])
+    await until(lambda: gate.snapshot()["waiting"] == 6)
+    with pytest.raises(AIBusy):
+        await gate.acquire(chat=True)
+    assert gate.snapshot()["burst_queued"] == 2
+    for task in pending:
+        (await task)()
+    assert gate.snapshot()["peak_active"] == 2
+    assert gate.snapshot()["active"] == gate.snapshot()["waiting"] == 0
+
+
+async def test_chat_burst_expires_and_slow_releases_clear_history(monkeypatch):
+    from app import foreground_ai
+
+    now = 0.0
+    monkeypatch.setattr(foreground_ai, "monotonic", lambda: now)
+    gate = capacity(limit=2, queue=4)
+    slow = await gate.acquire(chat=True)
+    now = 8.0
+    for _ in range(2):
+        (await gate.acquire(chat=True))(committed=True)
+    assert gate._can_burst()
+    slow(committed=True)
+    assert not gate._can_burst()
+    for _ in range(2):
+        (await gate.acquire(chat=True))(committed=True)
+    assert gate._can_burst()
+    replay = await gate.acquire(chat=True)
+    replay()
+    replay(committed=True)  # Releasing twice must not count a failed turn.
+    assert not gate._can_burst()
+    for _ in range(2):
+        (await gate.acquire(chat=True))(committed=True)
+    now += 7.01  # Three waves have 21 seconds in total.
+    assert not gate._can_burst()
+    for _ in range(2):
+        (await gate.acquire(chat=True, personal=True))()
+    assert not gate._can_burst()
+    disabled = capacity(queue=0)
+    (await disabled.acquire(chat=True))()
+    first = await disabled.acquire(chat=True)
+    with pytest.raises(AIBusy):
+        await disabled.acquire(chat=True)
+    first()
+    assert disabled.snapshot()["queue_limit"] == 0
+
+
 def client(app):
     return httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://fixture",

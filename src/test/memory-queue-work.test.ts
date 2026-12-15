@@ -37,7 +37,8 @@ beforeAll(async () => {
       file === "202612150135_memory_wake.sql" ||
       file === "202612150136_shared_extraction_rpc.sql" ||
       file === "202612150137_vector_batch_validation.sql" ||
-      file === "202612150138_batch_consent_invalidation.sql"
+      file === "202612150138_batch_consent_invalidation.sql" ||
+      file === "202612150146_shared_extraction_checks.sql"
     )
       await db.exec(sql(file));
   }
@@ -449,20 +450,112 @@ it.each([0, 31, 32])(
   },
 );
 
-it.each(["claim", "context", "finish"])(
-  "checks revocation before %s after a skipped page",
-  async (step) => {
+async function sharedSource(table: string) {
+  if (table === "relationship_wish_cards") return card();
+  for (const uid of [owner, peer]) {
+    await value("set_config('request.jwt.claim.sub',$1,true)", [uid]);
+    await value(
+      "public.set_memory_consent('space_memory',true,$1,array[$2],'2000-01-01')",
+      [space, table],
+    );
+  }
+  const source = crypto.randomUUID();
+  const parent = crypto.randomUUID();
+  if (table === "lightweight_agreements") {
+    await db.query(
+      `insert into public.relationship_wish_cards(id,relationship_id,sender_id,recipient_id,public_content,status)
+       values($1,$2,$3,$4,'weekend walk','accepted')`,
+      [parent, space, owner, peer],
+    );
+    await db.query(
+      `insert into public.lightweight_agreements(id,card_id,relationship_id,title)
+       values($1,$2,$3,'weekend walk')`,
+      [source, parent, space],
+    );
+  } else {
+    await db.query(
+      `insert into public.negotiations(id,relationship_id,created_by,topic,status,current_version)
+       values($1,$2,$3,'weekend walk','AGREED',1)`,
+      [parent, space, owner],
+    );
+    await db.query(
+      `insert into public.proposals(id,negotiation_id,relationship_id,version,title,description,rationale_public,tasks_json,status)
+       values($1,$2,$3,1,'weekend walk','outdoors','sunshine','[]','agreed')`,
+      [source, parent, space],
+    );
+  }
+  return source;
+}
+
+it.each(["relationship_wish_cards", "lightweight_agreements", "proposals"])(
+  "reads live authorization once per %s stage and keeps completed retries idempotent",
+  async (table) => {
+    const source = await sharedSource(table);
+    await db.exec("set local track_functions = 'all'");
+    const checks = () =>
+      value<number>(`select coalesce(sum(calls),0)::int from pg_stat_xact_user_functions
+      where funcid='private.memory_source_authorization(text,uuid)'::regprocedure`);
+    const initial = await checks();
+    const job = await value<{ id: string; token: string }>(
+      "public.claim_extraction_job()",
+    );
+    expect(await checks()).toBe(initial + 1);
+    const args = [job.id, job.token];
+    expect(
+      await value("public.extraction_job_context($1,$2)", args),
+    ).toMatchObject({
+      root_id: source,
+    });
+    expect(await checks()).toBe(initial + 2);
+    const finish = () =>
+      value("public.finish_extraction_job($1,$2,$3)", [
+        ...args,
+        {
+          type: "shared_fact",
+          concise_content: "weekend walk",
+          factual_basis: [{ source_id: source, quote: "weekend walk" }],
+        },
+      ]);
+    const memory = await finish();
+    expect(memory).toEqual(expect.any(String));
+    expect(await checks()).toBe(initial + 3);
+    expect(await finish()).toBe(memory);
+    expect(await checks()).toBe(initial + 3);
+    expect(await value("private.memory_unit_valid($1)", [memory])).toBe(true);
+  },
+);
+
+it.each(
+  (["revocation", "snapshot", "revision", "deletion"] as const).flatMap(
+    (reason) =>
+      ["claim", "context", "finish"].map((step) => ({ reason, step })),
+  ),
+)(
+  "checks $reason before $step after a skipped page",
+  async ({ reason, step }) => {
     await stale(1, 32);
     const source = await card();
     expect(await claim()).toEqual({ skipped: 32 });
-    const revoke = () =>
-      value(
-        "public.set_memory_consent('space_memory',false,$1,array['relationship_wish_cards'],now())",
-        [space],
-      );
+    const invalidate = async () => {
+      if (reason === "revocation") {
+        return value(
+          "public.set_memory_consent('space_memory',false,$1,array['relationship_wish_cards'],now())",
+          [space],
+        );
+      }
+      const changes = {
+        snapshot: `update private.memory_outbox
+          set authorization_snapshot=authorization_snapshot||'{"stale":true}'`,
+        revision:
+          "update private.memory_outbox set source_version=source_version+1",
+        deletion: "update private.source_revisions set deleted=true",
+      };
+      await db.query(changes[reason] + " where source_id=$1", [source]);
+    };
     if (step === "claim") {
-      await revoke();
+      await invalidate();
       expect(await claim()).toBeNull();
+      expect(await count("status='cancelled'")).toBe(33);
       return;
     }
     const job = await value<{ id: string; token: string }>(
@@ -471,12 +564,12 @@ it.each(["claim", "context", "finish"])(
     const read = () =>
       value("public.extraction_job_context($1,$2)", [job.id, job.token]);
     if (step === "context") {
-      await revoke();
+      await invalidate();
       await expect(read()).rejects.toThrow("STALE_CONTEXT");
       return;
     }
     expect(await read()).toMatchObject({ root_id: source });
-    await revoke();
+    await invalidate();
     await expect(
       value("public.finish_extraction_job($1,$2,$3)", [
         job.id,

@@ -1,6 +1,6 @@
 # 知间 · 生产部署、域名与运维配置
 
-2026-12-15 核对香港正式环境。Web 当前指向 `.releases/rt16-yvm2mx9j`，数据库迁移至 145，Agent 镜像摘要前缀为 `94a787ee9212`。域名仅使用 DNS 解析。下次发版先核实实际版本。
+2026-12-15 核对香港正式环境。Web 当前指向 `.releases/rt16-yvm2mx9j`，数据库迁移至 146，Agent 镜像摘要前缀为 `ba8cf9326e77`。域名仅使用 DNS 解析。下次发版先核实实际版本。
 
 发布目录 `~/zhijian/releaseP15.CuQixJDc/` 保存数据库备份、恢复演练记录、网页与后台源码备份、校验清单及 `reverse.sql`。如需回退，先备份并核对线上文件、结构指纹 `applied.meta` 和后续依赖。检查 `before.sha`、`layout.sha` 和回退镜像的文件清单，等在途任务结束。网页可切回 `142-lsuhwikj`，Agent 使用 `previous.id` 指向的镜像（摘要前缀 `eba452c1173a`），先移走本次新增的 `app/agents/chat_transport.py` 和 `app/personal_keys.py`，再从 `previous.tar.gz` 恢复 `agent-server/app`、`Dockerfile`、`pyproject.toml` 和 `uv.lock`。
 
@@ -189,7 +189,9 @@ docker inspect --format '{{.Image}}' zhijian-agent-server
 - 管理接口校验 `X-Admin-Secret` 与 `ADMIN_DASHBOARD_SECRET`。正文预览默认关闭，另受 `ADMIN_ALLOW_CONTENT_PREVIEW` 与请求参数控制。内部调度入口 `/v1/internal/workers/run` 使用不同的 `X-Worker-Secret`。
 - 运行总览每分钟分别读取 `/ready` 和监控快照。刷新失败时显示上一次成功时间，统计连接不可用时将相关数据标为待确认。生产 Compose 默认显示「香港生产」，可通过 `ADMIN_ENVIRONMENT_LABEL` 配置。
 - 基础设施页统计单进程最近 60 秒的 Agent 业务请求，排除预检、运维和内部任务。P95 取窗口内最近 4096 个完整响应，流式回复算至结束。HTTP 错误、中途断开与流内模型错误需结合对话指标看。前端直连 PostgREST 和 Realtime 的流量不计入该数值。
-- 前台 AI 每进程默认共用 8 个执行位，平台和个人队列各最多等待 16 个。私人助手最多排队 12 秒，其他前台任务 2 秒。对应配置为 `FOREGROUND_AI_CONCURRENCY`、`FOREGROUND_AI_QUEUE_LIMIT`（每条队列）、`CHAT_QUEUE_WAIT_SECONDS` 和 `FOREGROUND_AI_WAIT_SECONDS`。队列上限或等待时间设为 0 会关闭等待。峰值、拒绝及超时数在进程重启后重置。增加进程会同步扩大总预算，调整前先检查模型配额、实际耗时和数据库连接余量。
+- 前台 AI 每进程默认共用 8 个执行位，平台和个人队列各有 16 个常规等待位，分别由 `FOREGROUND_AI_CONCURRENCY` 和 `FOREGROUND_AI_QUEUE_LIMIT` 控制。私人助手最多等待 21 秒（`CHAT_QUEUE_WAIT_SECONDS`）。排队满 12 秒时，若本队列没有新请求取得执行位，则提前返回繁忙。其他前台任务默认等 2 秒（`FOREGROUND_AI_WAIT_SECONDS`）。队列上限或等待时间为 0 时不排队。
+- `PLATFORM_CHAT_BURST_LIMIT` 允许平台聊天临时增加最多 8 个等待位，设为 0 可单独关闭。仅在个人队列无人等待、平台近期已快速保存整批新回答时启用，不增加模型并发。默认按三批分摊 21 秒，最近 8 次平台聊天都须在过去 7 秒内释放执行位且各自占用不超过 7 秒。失败、回放和取消均不计为成功。模型突然变慢仍可能超时。将该配置设为 0、聊天等待改回 12 秒可恢复原排队策略。
+- 监控的 `queue_limit` 是含临时位置的总上限，默认 40。`burst_queued` 是进入临时位置的累计请求数，`reserved` 是已获分配、尚未开始执行的数量。峰值、拒绝及超时数在进程重启后重置。增加进程会同步扩大总预算，调整前先检查模型配额、实际耗时和数据库连接余量。
 - 管理台分别显示远程认证和前台 AI 实际排队的 P95，按进程保留近一小时各自最近 4096 个样本。认证计入重试，不含缓存命中和合并等待者。排队包括等待超时，跳过直接获准、立即拒绝和取消。无样本时显示“暂无样本”。模型生成和提交耗时另计。
 - 134 起，`worker_due()` 约每 40 秒检查全部任务，其间仅查询 `memory_worker_due()` 的共享提取和向量标记。空闲间隔约 10 秒，有任务时约 2 秒。检查失败后等待 40 秒再试。提取或向量处理抛出异常时，只延迟失败的通道。任务自身的租约与重试限制保持有效。
 - 迁移 135 后，[队列监听器](../../agent-server/app/workers/memory_wake.py)通过 `DATABASE_URL` 独占一个 PostgreSQL 会话，应用名为 `zhijian-memory-wake`。数据库支持直连且启用后台任务时，`MEMORY_WAKE_ENABLED` 默认开启。使用事务连接池时设为 `false` 并重建 Agent，继续按原周期轮询。监听不可用不会阻断启动。失联后按 2 至 60 秒间隔退避重连，重新订阅后检查积压。每分钟检查一次连接。通知仅打断空闲等待。每 250 毫秒新到至少 5 条通知时，调度器继续为密集写入让出时间，累计最多 3 秒且不推迟原定轮询。

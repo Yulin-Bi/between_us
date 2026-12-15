@@ -11,7 +11,7 @@ import re
 import secrets
 from contextlib import aclosing, asynccontextmanager
 from time import monotonic
-from typing import Annotated, Any, AsyncIterator, Callable, Literal, Union
+from typing import Annotated, Any, AsyncIterator, Literal, Union
 from uuid import UUID
 
 import anyio
@@ -36,7 +36,7 @@ from app.agents.recap_engine import CrossDomainRecapEngine
 from app.auth import SupabaseBridge, SupabaseRpcError, extract_bearer_token
 from app.chat_metrics import ChatTiming
 from app.config import Settings, get_settings
-from app.foreground_ai import AIBusy, ForegroundAI
+from app.foreground_ai import AIBusy, ForegroundAI, ReleaseSlot
 from app.memory.consolidation import MemoryConsolidationService
 from app.memory.dual_domain import DualDomainMemoryService
 from app.model_metrics import start_model_metrics
@@ -302,7 +302,7 @@ async def _watch_disconnect(receive: Receive) -> AsyncIterator[None]:
         raise _PeerGone
 
 
-async def _admit(request: Request, *, chat=False, personal=False) -> Callable[[], None]:
+async def _admit(request: Request, *, chat=False, personal=False) -> ReleaseSlot:
     gate: ForegroundAI = request.app.state.runtime.foreground_ai
     release = None
     try:
@@ -693,7 +693,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 raise RuntimeError("Chat result is unavailable")
             timing.save_ms = timing.elapsed_ms(save_started)
             settled = True
-            release_slot()  # A slow reader must not occupy a slot after commit.
+            release_slot(committed=True)  # A slow reader must not occupy a slot after commit.
             # The client handles gradual reveal. A single committed frame
             # avoids per-24-character writes and puts the answer ahead of metadata.
             timing.buffered = not streamed_any
