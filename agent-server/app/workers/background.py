@@ -211,6 +211,7 @@ class BackgroundWorkerOrchestrator:
             "deletions_due": 0,
             "deletions_done": 0,
             "shared_jobs_done": 0,
+            "shared_jobs_failed": 0,
             "shared_batches_skipped": 0,
             "vector_synced": 0,
             "vector_unchanged": 0,
@@ -275,61 +276,28 @@ class BackgroundWorkerOrchestrator:
                 stats["errors"].append(f"maintain:{type(exc).__name__}")
 
         if part in ("all", "extract"):
-            # 2) Drain deterministic shared-fact extraction jobs if queued
+            # Each transaction handles one shared fact or retires a stale page.
+            # The source, lease and evidence stay inside the database.
             for _ in range(3):
                 try:
-                    claimed = await self._supabase.rpc_as_admin("claim_extraction_job", {})
-                    # An obsolete page was retired in its own transaction. Let the
-                    # next call take a new lock and recheck the next source.
-                    if isinstance(claimed, dict) and set(claimed) == {"skipped"}:
-                        if type(claimed["skipped"]) is int and claimed["skipped"] > 0:
-                            stats["shared_batches_skipped"] += 1
-                            continue
-                        break
-                    if not isinstance(claimed, dict) or not claimed.get("id"):
-                        break
-                    params = {"p_event": claimed["id"], "p_token": claimed["token"]}
-                    try:
-                        ctx = await self._supabase.rpc_as_admin("extraction_job_context", params)
-                        if ctx.get("scope") == "shared" and ctx.get("job_kind") == "extract":
-                            records = ctx.get("records") or []
-                            root = next(
-                                (r for r in records if r.get("source_id") == ctx.get("root_id")),
-                                None,
-                            )
-                            if root and root.get("content"):
-                                plan = {
-                                    "operation": "ADD",
-                                    "type": "shared_fact",
-                                    "concise_content": str(root["content"]),
-                                    "factual_basis": [
-                                        {
-                                            "source_id": root["source_id"],
-                                            "quote": str(root["content"])[:160],
-                                        }
-                                    ],
-                                    "context_tag": "joint_fact",
-                                    "confidence": 1,
-                                    "potential_validity_days": 180,
-                                }
-                                await self._supabase.rpc_as_admin(
-                                    "finish_extraction_job", {**params, "p_plan": plan}
-                                )
-                                stats["shared_jobs_done"] += 1
-                                continue
-                        await self._supabase.rpc_as_admin(
-                            "fail_extraction_job", {**params, "p_code": "DAILY_JOB_REQUIRED"}
-                        )
-                    except Exception:
-                        await self._supabase.rpc_as_admin(
-                            "fail_extraction_job", {**params, "p_code": "MODEL_UNAVAILABLE"}
-                        )
+                    result = await self._supabase.rpc_as_admin("process_shared_extraction", {})
                 except Exception as exc:
                     if part == "extract":
-                        # The scheduler backs off this lane on transport/claim errors.
-                        # Manual all-in-one cycles still continue to vector sync.
+                        # The scheduler backs off this lane on transport errors.
                         raise
-                    logger.warning("claim_extraction_job loop error: %s", exc)
+                    logger.warning("Shared extraction unavailable (%s)", type(exc).__name__)
+                    stats["errors"].append(f"extract:{type(exc).__name__}")
+                    break
+                if not isinstance(result, dict) or len(result) != 1:
+                    break
+                if result.get("done") is True:
+                    stats["shared_jobs_done"] += 1
+                elif result.get("failed") is True:
+                    # The database already recorded the failure and retry time.
+                    stats["shared_jobs_failed"] += 1
+                elif type(result.get("skipped")) is int and result["skipped"] > 0:
+                    stats["shared_batches_skipped"] += 1
+                else:
                     break
 
         if part in ("all", "vectors"):
@@ -911,8 +879,9 @@ class BackgroundWorkerOrchestrator:
                 result = await self._lane(name)
             full = (
                 (name == "vectors" and result.get("claimed", 0) == self._vector_page_size)
-                or (name == "extract" and
-                    result.get("shared_jobs_done", 0) + result.get("shared_batches_skipped", 0) == 3)
+                or (name == "extract" and sum(result.get(k, 0) for k in (
+                    "shared_jobs_done", "shared_jobs_failed", "shared_batches_skipped",
+                )) == 3)
                 or (name == "deletion" and result.get("deleted", 0) == 5)
                 or (name == "cross_source"
                     and (result.get("batches_completed", 0) or result.get("batches_deferred", 0))
@@ -922,9 +891,8 @@ class BackgroundWorkerOrchestrator:
             )
             if not full or asyncio.get_running_loop().time() >= deadline:
                 break
-            # Extraction commits each deterministic fact in its own RPC. Keep
-            # yielding between pages without pacing it like an embedding call.
-            await asyncio.sleep(0.05 if name == "extract" else 0.15)
+            # Yield to foreground writes after three single-fact transactions.
+            await asyncio.sleep(0.015 if name == "extract" else 0.15)
 
     async def _schedule(self) -> None:
         listener = None

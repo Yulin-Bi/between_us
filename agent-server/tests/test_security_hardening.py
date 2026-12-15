@@ -8,10 +8,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.auth import AuthUser, SupabaseRpcError
+from app.auth import AuthUser, SupabaseBridge, SupabaseRpcError
 from app.config import Settings
 from app.main import AppRuntime, create_app
 
@@ -126,6 +127,7 @@ async def test_dry_run_is_strictly_read_only_across_all_workers():
         "maintain_memory_batch",
         "purge_memory_batch",
         "claim_extraction_job",
+        "process_shared_extraction",
         "claim_review_job",
         "claim_advice_job",
         "execute_account_deletion",
@@ -138,6 +140,28 @@ async def test_dry_run_is_strictly_read_only_across_all_workers():
     rt.recap_engine.generate_recap.assert_not_awaited()
     rt.advice_engine.generate_advice.assert_not_awaited()
     rt.mango_care_engine.evaluate.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_uncertain_shared_extraction_is_not_replayed_as_a_read_only_probe():
+    settings = Settings(
+        _env_file=None, supabase_url="https://db.invalid",
+        supabase_publishable_key="anon", supabase_service_role_key="svc",
+    )
+    calls = []
+
+    def upstream(request):
+        calls.append(request.url.path)
+        assert request.method == "POST" and request.content == b"{}"
+        assert request.headers["authorization"] == "Bearer svc"
+        return httpx.Response(503)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
+        bridge = SupabaseBridge(settings, client)
+        with pytest.raises(SupabaseRpcError) as err:
+            await bridge.rpc_as_admin("process_shared_extraction", {})
+    assert err.value.code == "UPSTREAM_WRITE_UNCERTAIN"
+    assert calls == ["/rest/v1/rpc/process_shared_extraction"]
 
 
 def test_advice_and_recall_enforce_relationship_membership_and_scoped_sync():

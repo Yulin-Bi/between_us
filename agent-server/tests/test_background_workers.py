@@ -63,7 +63,7 @@ class FakeWorkerSupabase:
             return None
         if fn_name == "purge_memory_batch":
             return 2
-        if fn_name == "claim_extraction_job":
+        if fn_name == "process_shared_extraction":
             return None
         if fn_name == "vector_ledger_page":
             return [
@@ -685,7 +685,7 @@ async def test_scheduler_backs_off_probe_and_failed_claim_independently(monkeypa
         async def rpc_as_admin(self, name, params):
             if name == "set_review_runtime_ready":
                 return True
-            if name == "claim_extraction_job":
+            if name == "process_shared_extraction":
                 claims.append(clock.now)
                 raise TimeoutError
             if name == "claim_vector_changes":
@@ -800,20 +800,14 @@ async def test_vector_worker_waits_once_before_claim_and_leaves_extraction_runni
 
 @pytest.mark.asyncio
 async def test_extraction_continues_past_obsolete_pages_before_the_next_scheduler_tick() -> None:
-    claims = [{"skipped": 32}] * 4 + [{"id": "event", "token": "lease"}, None]
+    claims = [{"skipped": 32}] * 4 + [{"done": True}, None]
     calls = []
 
     class Backlog:
         async def rpc_as_admin(self, name, params):
             calls.append(name)
-            if name == "claim_extraction_job":
-                return claims.pop(0)
-            assert params["p_event"] == "event" and params["p_token"] == "lease"
-            if name == "extraction_job_context":
-                return {"scope": "shared", "job_kind": "extract", "root_id": "card",
-                        "records": [{"source_id": "card", "content": "synthetic"}]}
-            assert name == "finish_extraction_job" and params["p_plan"]["type"] == "shared_fact"
-            return True
+            assert name == "process_shared_extraction" and params == {}
+            return claims.pop(0)
 
     settings = Settings(_env_file=None)
     worker = BackgroundWorkerOrchestrator(
@@ -821,19 +815,21 @@ async def test_extraction_continues_past_obsolete_pages_before_the_next_schedule
     )
     await worker._drain("extract")
     assert not claims
-    assert calls == ["claim_extraction_job"] * 5 + [
-        "extraction_job_context", "finish_extraction_job", "claim_extraction_job"
-    ]
+    assert calls == ["process_shared_extraction"] * 6
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tail", [None, {"skipped": 0}, {"skipped": False}, {"skipped": "1"}])
+@pytest.mark.parametrize("tail", [
+    None, {}, [], False, {"done": False}, {"done": 1}, {"failed": 1}, {"failed": False},
+    {"skipped": 0}, {"skipped": -1}, {"skipped": False}, {"skipped": "1"},
+    {"done": True, "extra": "bad"}, {"done": True, "failed": True},
+])
 async def test_extraction_tail_yields_without_reporting_a_completed_job(tail) -> None:
     claims = [{"skipped": 32}, tail]
 
     class Tail:
         async def rpc_as_admin(self, name, params):
-            assert name == "claim_extraction_job"
+            assert name == "process_shared_extraction"
             return claims.pop(0)
 
     settings = Settings(_env_file=None)
@@ -841,7 +837,55 @@ async def test_extraction_tail_yields_without_reporting_a_completed_job(tail) ->
         settings, Tail(), DualDomainMemoryService(settings), None, None, None, None
     )
     result = await worker.run_memory_cycle(part="extract")
-    assert not claims and result["shared_jobs_done"] == 0 and result["shared_batches_skipped"] == 1
+    assert not claims and result["shared_jobs_done"] == result["shared_jobs_failed"] == 0
+    assert result["shared_batches_skipped"] == 1
+
+
+@pytest.mark.asyncio
+async def test_shared_extract_failure_is_counted_once_without_claiming_a_fourth_job() -> None:
+    replies = [{"failed": True}, {"done": True}, {"skipped": 32}, {"done": True}, None]
+
+    class Queue:
+        async def rpc_as_admin(self, name, params):
+            assert name == "process_shared_extraction" and params == {}
+            return replies.pop(0)
+
+    settings = Settings(_env_file=None)
+    worker = BackgroundWorkerOrchestrator(
+        settings, Queue(), DualDomainMemoryService(settings), None, None, None, None
+    )
+    result = await worker.run_memory_cycle(part="extract")
+    assert result["shared_jobs_done"] == result["shared_jobs_failed"] == 1
+    assert result["shared_batches_skipped"] == 1
+    assert len(replies) == 2
+    replies[:0] = [{"failed": True}] * 3
+    await worker._drain("extract")
+    assert not replies
+
+
+@pytest.mark.asyncio
+async def test_manual_extraction_error_does_not_disclose_contents_or_stop_vector_sync(caplog) -> None:
+    calls = []
+
+    class Queue:
+        async def rpc_as_admin(self, name, params):
+            calls.append(name)
+            if name == "process_shared_extraction":
+                raise TimeoutError("synthetic-private-content")
+            if name == "claim_vector_changes":
+                return []
+            return None
+
+    settings = Settings(_env_file=None, llm_api_key="")
+    worker = BackgroundWorkerOrchestrator(
+        settings, Queue(), SimpleNamespace(vector_backend="pgvector"), None, None, None, None
+    )
+    result = await worker.run_memory_cycle()
+    assert calls.count("process_shared_extraction") == 1
+    assert "claim_vector_changes" in calls
+    assert result["shared_jobs_done"] == result["shared_jobs_failed"] == 0
+    assert "extract:TimeoutError" in result["errors"]
+    assert "synthetic-private-content" not in caplog.text + str(result)
 
 
 @pytest.mark.asyncio

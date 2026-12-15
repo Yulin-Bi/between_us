@@ -34,7 +34,8 @@ beforeAll(async () => {
     if (
       file === "202612150132_memory_queue_work.sql" ||
       file === "202612150134_memory_worker_due.sql" ||
-      file === "202612150135_memory_wake.sql"
+      file === "202612150135_memory_wake.sql" ||
+      file === "202612150136_shared_extraction_rpc.sql"
     )
       await db.exec(sql(file));
   }
@@ -77,15 +78,127 @@ async function stale(first: number, last: number) {
   );
 }
 
-async function card() {
+async function card(content = "weekend walk") {
   const id = crypto.randomUUID();
   await db.query(
     `insert into public.relationship_wish_cards(id,relationship_id,sender_id,recipient_id,public_content)
-     values($1,$2,$3,$4,'weekend walk')`,
-    [id, space, owner, peer],
+     values($1,$2,$3,$4,$5)`,
+    [id, space, owner, peer, content],
   );
   return id;
 }
+
+const processShared = () => value("public.process_shared_extraction()");
+
+it("processes one source per service call and keeps the lease and evidence in PostgreSQL", async () => {
+  for (const role of ["anon", "authenticated", "service_role"]) {
+    expect(
+      await value("has_function_privilege($1,$2,'execute')", [
+        role,
+        "public.process_shared_extraction()",
+      ]),
+    ).toBe(role === "service_role");
+  }
+  await stale(1, 32);
+  const content = "周末🚲".repeat(65);
+  const id = await card(content);
+  await card();
+  await db.exec("set local role service_role");
+  expect(await processShared()).toEqual({ skipped: 32 });
+  expect(await processShared()).toEqual({ done: true });
+  await db.exec("reset role");
+  expect(await count("status='pending'")).toBe(1);
+  expect(await processShared()).toEqual({ done: true });
+  expect(await processShared()).toBeNull();
+  expect(await count("status='done' and context_token=lease_token and attempts=1")).toBe(2);
+  expect(
+    await value(
+      `select m.factual_basis from private.memory_outbox e
+       join private.memory_units m on m.id=e.result_id
+       where e.source_id=$1 and m.content=$2 and private.memory_unit_valid(m.id)`,
+      [id, content],
+    ),
+  ).toEqual([{ source_id: id, quote: Array.from(content).slice(0, 160).join("") }]);
+  expect(await value("select count(*)::int from private.vector_changes")).toBe(2);
+  await value(
+    "public.set_memory_consent('space_memory',false,$1,array['relationship_wish_cards'],now())",
+    [space],
+  );
+  expect(await value("exists(select from private.vector_changes)")).toBe(false);
+});
+
+it("limits vector rechecks to requested matching IDs and still rejects revoked sources", async () => {
+  const source = await card();
+  await card("unrelated source");
+  expect(await processShared()).toEqual({ done: true });
+  expect(await processShared()).toEqual({ done: true });
+  const item = await value<{ id: string; version: number }>(
+    `select jsonb_build_object('id',m.id,'version',m.version)
+     from private.memory_outbox e join private.memory_units m on m.id=e.result_id
+     where e.source_id=$1`,
+    [source],
+  );
+  const verify = (items: unknown[]) =>
+    value("public.verify_confirmed_memory_versions($1::jsonb)", [JSON.stringify(items)]);
+  const staleItem = { ...item, version: item.version + 1 };
+  const pruneCheck = { id: item.id, version: null };
+  await db.exec("set local role service_role");
+  expect(await verify([])).toEqual([]);
+  expect(await verify([staleItem])).toEqual([]);
+  expect(await verify([item, item, staleItem])).toEqual([item.id]);
+  expect(await verify([pruneCheck])).toEqual([item.id]);
+  await db.exec("reset role");
+  await value(
+    "public.set_memory_consent('space_memory',false,$1,array['relationship_wish_cards'],now())",
+    [space],
+  );
+  expect(await verify([item, pruneCheck])).toEqual([]);
+});
+
+it("preserves a live legacy claim and rejects its token after a new worker recovers it", async () => {
+  await card();
+  const job = await value<{ id: string; token: string }>("public.claim_extraction_job()");
+  expect(await processShared()).toBeNull();
+  await db.exec("update private.memory_outbox set lease_until=now()-interval '1 second'");
+  expect(await processShared()).toEqual({ done: true });
+  expect(await count("status='done' and attempts=2")).toBe(1);
+  await expect(
+    value("public.finish_extraction_job($1,$2,'{}')", [job.id, job.token]),
+  ).rejects.toThrow("FORBIDDEN");
+});
+
+it("rolls back a partial index, defers the failed event and processes its successor", async () => {
+  await card();
+  await db.exec(`
+    create function private.test_reject_index() returns trigger language plpgsql as $$
+      begin raise exception 'INVALID_EVIDENCE'; end $$;
+    create trigger test_reject_index before insert on private.memory_sources
+      for each row execute function private.test_reject_index();
+  `);
+  expect(await processShared()).toEqual({ failed: true });
+  expect(await value("exists(select from private.memory_units)")).toBe(false);
+  expect(await value("exists(select from private.vector_changes)")).toBe(false);
+  expect(await count("status='pending' and attempts=1 and retry_at>now() and lease_token is null")).toBe(1);
+  expect(await processShared()).toBeNull();
+  await db.exec("drop trigger test_reject_index on private.memory_sources");
+  await card();
+  expect(await processShared()).toEqual({ done: true });
+  expect(await count("status='pending' and attempts=1")).toBe(1);
+});
+
+it("propagates lock failures without spending a retry", async () => {
+  await card();
+  await db.exec(`
+    create function private.test_lock_failure() returns trigger language plpgsql as $$
+      begin raise lock_not_available; end $$;
+    create trigger test_lock_failure before insert on private.memory_sources
+      for each row execute function private.test_lock_failure();
+    savepoint before_call;
+  `);
+  await expect(processShared()).rejects.toMatchObject({ code: "55P03" });
+  await db.exec("rollback to savepoint before_call");
+  expect(await count("status='pending' and attempts=0")).toBe(1);
+});
 
 it("coalesces committed shared inserts without sending source details", async () => {
   await db.exec("rollback");
