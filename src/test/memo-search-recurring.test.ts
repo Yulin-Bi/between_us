@@ -1,7 +1,7 @@
 import { PGlite } from "@electric-sql/pglite";
 import { readFileSync, readdirSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { personalInput } from "../features/memo/service";
+import { memoSearchFilter, personalInput } from "../features/memo/service";
 
 const A = "30000000-0000-0000-0000-000000000001";
 const B = "30000000-0000-0000-0000-000000000002";
@@ -140,14 +140,28 @@ describe("个人备忘关键词搜索与轻量重复待办（Migration 088）", 
       B,
       "insert into public.personal_items(kind, content) values ('memo', '咖啡馆偶遇小猫')",
     );
+    const { operator, pattern } = memoSearchFilter("咖啡");
+    expect(operator).toBe("like");
     const hitsA = (
       await asUser<{ content: string }>(
         A,
-        "select content from public.personal_items where content ilike $1",
-        ["%咖啡%"],
+        `select content from public.personal_items where content ${operator} $1`,
+        [pattern],
       )
     ).rows;
     expect(hitsA.map((r) => r.content)).toEqual(["买咖啡豆"]);
+  });
+
+  it("混合关键词忽略字母大小写，百分号、下划线与反斜杠按原文匹配", async () => {
+    const keyword = "周末abc_96%\\";
+    const { operator, pattern } = memoSearchFilter(keyword);
+    expect(operator).toBe("ilike");
+    const content = "写下周末ABC_96%\\计划";
+    await asUser(A, "insert into public.personal_items(kind, content) values ('memo',$1),('memo',$2)",
+      [content, "周末ABCX96Y\\计划"]);
+    const hits = await asUser(A,
+      `select content from public.personal_items where content ${operator} $1`, [pattern]);
+    expect(hits.rows).toEqual([{ content }]);
   });
 });
 

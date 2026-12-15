@@ -243,6 +243,45 @@ try {
     assert.deepEqual(await scalar(`select jsonb_build_array(count(distinct id),count(distinct picker_id))
       from public.drift_bottles where status='pending' and picker_id in (${lit(a)},${lit(b)})`), [2, 2]);
   });
+  await test("concurrent posts consume one author budget, independent of comments and other authors", async () => {
+    const { a, b } = await fixture();
+    const post = "select public.plaza_create_post('synthetic',false)";
+    const first = await scalar(user(a, post));
+    const held = await hold(actor(a) + post);
+    const third = sql(user(a, post), "p4-post").then(() => null, (err) => err);
+    try {
+      await waiting("p4-post");
+      await sql(user(b, "set local lock_timeout='2s';" + post));
+      await sql(user(a, `set local lock_timeout='2s';select public.plaza_add_comment(${lit(first.id)},'synthetic')`));
+    } finally {
+      await release(held);
+    }
+    assert.match((await third)?.message ?? "", /RATE_LIMITED_POST/);
+    assert.equal(await scalar(`select to_jsonb(count(*)) from public.plaza_posts where author_id=${lit(a)}`), 2);
+  });
+  await test("the fifth comment counts across posts without holding the next post for the waiting writer", async () => {
+    const { a, b } = await fixture();
+    const x = randomUUID(), y = randomUUID();
+    await sql(`insert into public.plaza_posts(id,author_id,body) values
+      (${lit(x)},${lit(b)},'x'),(${lit(y)},${lit(b)},'y');
+      insert into public.plaza_comments(post_id,author_id,body)
+        select ${lit(x)},${lit(a)},'old' from generate_series(1,4)`);
+    const comment = (post) => `select public.plaza_add_comment(${lit(post)},'synthetic')`;
+    const held = await hold(actor(a) + comment(x));
+    const sixth = sql(user(a, comment(y)), "p4-comment").then(() => null, (err) => err);
+    try {
+      await waiting("p4-comment");
+      await sql(user(b, "set local lock_timeout='2s';" + comment(y)));
+    } finally {
+      await release(held);
+    }
+    assert.match((await sixth)?.message ?? "", /RATE_LIMITED_COMMENT/);
+    assert.deepEqual(await scalar(`select jsonb_build_array(
+      (select comment_total from public.plaza_posts where id=${lit(x)}),
+      (select comment_total from public.plaza_posts where id=${lit(y)}))`), [5, 1]);
+    await sql(`update public.plaza_posts set moderation_status='hidden' where id=${lit(y)}`);
+    await assert.rejects(sql(user(a, comment(y))), /POST_NOT_FOUND/);
+  });
   await test("a third distinct report counts the second report committed while waiting", async () => {
     const { a, b } = await fixture();
     const c = randomUUID(), d = randomUUID(), post = randomUUID();

@@ -31,6 +31,121 @@ BEIJING_TZ = timezone(timedelta(hours=8))
 _SYSTEM_BOT_USER_ID = "00000000-0000-4000-8000-0000000000a1"
 _BALANCE_CACHE_TTL_SECONDS = 300.0
 
+# Group counters by table. Scalar subqueries evaluate the rolling cutoffs once.
+_BUSINESS_SQL = """
+SELECT
+  users.*, spaces.*, messages.*, notes.*, items.*, cards.*, negotiations.*,
+  reviews.*, advice.*, memories.*,
+  (SELECT count(*) FROM public.deletion_requests) AS deletion_pending,
+  (SELECT count(*) FROM public.agent_threads) AS threads_total,
+  (SELECT count(*) FROM private.openjiuwen_memory_vectors) AS vectors_total,
+  (SELECT count(*) FROM private.ace_advice_playbooks) AS playbooks_total
+FROM (
+  SELECT count(*) AS users_total,
+         count(*) FILTER (WHERE confirmed_at IS NOT NULL) AS users_confirmed,
+         count(*) FILTER (WHERE created_at >= (SELECT now() - interval '7 days')) AS users_7d,
+         count(*) FILTER (WHERE created_at >= (SELECT now() - interval '24 hours')) AS users_24h
+  FROM auth.users WHERE id <> '00000000-0000-4000-8000-0000000000a1'
+) users
+CROSS JOIN (
+  SELECT count(*) AS spaces_total,
+         count(*) FILTER (WHERE is_companion IS NOT TRUE) AS spaces_two_person,
+         count(*) FILTER (WHERE is_companion IS TRUE) AS spaces_companion
+  FROM public.relationships
+) spaces
+CROSS JOIN (
+  SELECT count(*) AS messages_total,
+         count(*) FILTER (WHERE created_at >= (SELECT now() - interval '7 days')) AS messages_7d,
+         count(*) FILTER (WHERE created_at >= (SELECT now() - interval '24 hours')) AS messages_24h
+  FROM public.agent_messages
+) messages
+CROSS JOIN (
+  SELECT count(*) AS notes_total,
+         count(*) FILTER (WHERE created_at >= (SELECT now() - interval '7 days')) AS notes_7d
+  FROM public.private_notes
+) notes
+CROSS JOIN (
+  SELECT count(*) AS items_total,
+         count(*) FILTER (WHERE kind = 'todo' AND completed_at IS NULL) AS todos_open,
+         count(*) FILTER (WHERE kind = 'todo' AND completed_at IS NOT NULL) AS todos_done,
+         count(*) FILTER (WHERE kind = 'memo') AS memos_total,
+         count(*) FILTER (WHERE created_at >= (SELECT now() - interval '7 days')) AS items_7d
+  FROM public.personal_items
+) items
+CROSS JOIN (
+  SELECT count(*) AS cards_total,
+         count(*) FILTER (WHERE created_at >= (SELECT now() - interval '7 days')) AS cards_7d
+  FROM public.relationship_wish_cards
+) cards
+CROSS JOIN (
+  SELECT count(*) AS negotiations_total,
+         count(*) FILTER (WHERE status IN ('INVITED','COLLECTING','READY','GENERATING','PROPOSAL_PENDING')) AS negotiations_active,
+         count(*) FILTER (WHERE status = 'AGREED') AS negotiations_agreed
+  FROM public.negotiations
+) negotiations
+CROSS JOIN (
+  SELECT count(*) AS reviews_total,
+         count(*) FILTER (WHERE created_at >= (SELECT now() - interval '7 days')) AS reviews_7d
+  FROM public.personal_reviews
+) reviews
+CROSS JOIN (
+  SELECT count(*) AS advice_total,
+         count(*) FILTER (WHERE accepted) AS advice_accepted,
+         count(*) FILTER (WHERE created_at >= (SELECT now() - interval '7 days')) AS advice_7d
+  FROM public.relationship_advice
+) advice
+CROSS JOIN (
+  SELECT count(*) AS memories_active,
+         count(*) FILTER (WHERE confirmation_state = 'confirmed') AS memories_confirmed,
+         count(*) FILTER (WHERE scope_type = 'personal') AS memories_personal,
+         count(*) FILTER (WHERE scope_type = 'shared') AS memories_shared
+  FROM private.memory_units WHERE lifecycle_state = 'active'
+) memories
+"""
+
+# The chart covers Beijing calendar days, independent of the session time zone.
+# Materialize both bounds once and filter before grouping the five event streams.
+_TREND_SQL = """
+WITH calendar AS (
+  SELECT (now() AT TIME ZONE 'Asia/Shanghai')::date AS today,
+         CAST(:lookback AS integer) AS preceding_days
+), bounds AS MATERIALIZED (
+  SELECT ((today - preceding_days)::timestamp AT TIME ZONE 'Asia/Shanghai') AS start_at,
+         ((today + 1)::timestamp AT TIME ZONE 'Asia/Shanghai') AS end_at
+  FROM calendar
+), days AS (
+  SELECT today - n AS day
+  FROM calendar CROSS JOIN LATERAL generate_series(0, preceding_days) s(n)
+), events AS (
+  SELECT created_at, 'messages' AS kind FROM public.agent_messages
+  UNION ALL SELECT created_at, 'notes' FROM public.private_notes
+  UNION ALL SELECT created_at, 'items' FROM public.personal_items
+  UNION ALL SELECT created_at, 'cards' FROM public.relationship_wish_cards
+  UNION ALL SELECT created_at, 'signups' FROM auth.users
+    WHERE id <> '00000000-0000-4000-8000-0000000000a1'
+), daily AS (
+  SELECT (e.created_at AT TIME ZONE 'Asia/Shanghai')::date AS day,
+         count(*) FILTER (WHERE kind = 'messages') AS messages,
+         count(*) FILTER (WHERE kind = 'notes') AS notes,
+         count(*) FILTER (WHERE kind = 'items') AS items,
+         count(*) FILTER (WHERE kind = 'cards') AS cards,
+         count(*) FILTER (WHERE kind = 'signups') AS signups
+  FROM events e CROSS JOIN bounds
+  WHERE e.created_at >= start_at
+    AND e.created_at < end_at
+  GROUP BY 1
+)
+SELECT to_char(day, 'MM-DD') AS label,
+       to_char(day, 'YYYY-MM-DD') AS full_date,
+       coalesce(messages, 0) AS messages,
+       coalesce(notes, 0) AS notes,
+       coalesce(items, 0) AS items,
+       coalesce(cards, 0) AS cards,
+       coalesce(signups, 0) AS signups
+FROM days LEFT JOIN daily USING (day)
+ORDER BY day
+"""
+
 # A role subject to RLS may see an empty queue even when work is pending.
 _QUEUE_ACCESS_SQL = """
     SELECT
@@ -359,55 +474,7 @@ class AdminMonitorService:
 
                 biz_row = (
                     await conn.execute(
-                        text(
-                            """
-                            SELECT
-                              (SELECT count(*) FROM auth.users WHERE id <> '00000000-0000-4000-8000-0000000000a1') AS users_total,
-                              (SELECT count(*) FROM auth.users WHERE id <> '00000000-0000-4000-8000-0000000000a1' AND confirmed_at IS NOT NULL) AS users_confirmed,
-                              (SELECT count(*) FROM auth.users WHERE id <> '00000000-0000-4000-8000-0000000000a1' AND created_at >= now() - interval '7 days') AS users_7d,
-                              (SELECT count(*) FROM auth.users WHERE id <> '00000000-0000-4000-8000-0000000000a1' AND created_at >= now() - interval '24 hours') AS users_24h,
-                              (SELECT count(*) FROM public.deletion_requests) AS deletion_pending,
-
-                              (SELECT count(*) FROM public.relationships) AS spaces_total,
-                              (SELECT count(*) FROM public.relationships WHERE coalesce(is_companion, false) = false) AS spaces_two_person,
-                              (SELECT count(*) FROM public.relationships WHERE coalesce(is_companion, false) = true) AS spaces_companion,
-
-                              (SELECT count(*) FROM public.agent_threads) AS threads_total,
-                              (SELECT count(*) FROM public.agent_messages) AS messages_total,
-                              (SELECT count(*) FROM public.agent_messages WHERE created_at >= now() - interval '7 days') AS messages_7d,
-                              (SELECT count(*) FROM public.agent_messages WHERE created_at >= now() - interval '24 hours') AS messages_24h,
-
-                              (SELECT count(*) FROM public.private_notes) AS notes_total,
-                              (SELECT count(*) FROM public.private_notes WHERE created_at >= now() - interval '7 days') AS notes_7d,
-
-                              (SELECT count(*) FROM public.personal_items) AS items_total,
-                              (SELECT count(*) FROM public.personal_items WHERE kind = 'todo' AND completed_at IS NULL) AS todos_open,
-                              (SELECT count(*) FROM public.personal_items WHERE kind = 'todo' AND completed_at IS NOT NULL) AS todos_done,
-                              (SELECT count(*) FROM public.personal_items WHERE kind = 'memo') AS memos_total,
-                              (SELECT count(*) FROM public.personal_items WHERE created_at >= now() - interval '7 days') AS items_7d,
-
-                              (SELECT count(*) FROM public.relationship_wish_cards) AS cards_total,
-                              (SELECT count(*) FROM public.relationship_wish_cards WHERE created_at >= now() - interval '7 days') AS cards_7d,
-
-                              (SELECT count(*) FROM public.negotiations) AS negotiations_total,
-                              (SELECT count(*) FROM public.negotiations WHERE status IN ('INVITED','COLLECTING','READY','GENERATING','PROPOSAL_PENDING')) AS negotiations_active,
-                              (SELECT count(*) FROM public.negotiations WHERE status = 'AGREED') AS negotiations_agreed,
-
-                              (SELECT count(*) FROM public.personal_reviews) AS reviews_total,
-                              (SELECT count(*) FROM public.personal_reviews WHERE created_at >= now() - interval '7 days') AS reviews_7d,
-
-                              (SELECT count(*) FROM public.relationship_advice) AS advice_total,
-                              (SELECT count(*) FROM public.relationship_advice WHERE accepted = true) AS advice_accepted,
-                              (SELECT count(*) FROM public.relationship_advice WHERE created_at >= now() - interval '7 days') AS advice_7d,
-
-                              (SELECT count(*) FROM private.memory_units WHERE lifecycle_state = 'active') AS memories_active,
-                              (SELECT count(*) FROM private.memory_units WHERE lifecycle_state = 'active' AND confirmation_state = 'confirmed') AS memories_confirmed,
-                              (SELECT count(*) FROM private.memory_units WHERE lifecycle_state = 'active' AND scope_type = 'personal') AS memories_personal,
-                              (SELECT count(*) FROM private.memory_units WHERE lifecycle_state = 'active' AND scope_type = 'shared') AS memories_shared,
-                              (SELECT count(*) FROM private.openjiuwen_memory_vectors) AS vectors_total,
-                              (SELECT count(*) FROM private.ace_advice_playbooks) AS playbooks_total
-                            """
-                        )
+                        text(_BUSINESS_SQL)
                     )
                 ).mappings().one()
 
@@ -507,27 +574,7 @@ class AdminMonitorService:
 
                 trend_rows = (
                     await conn.execute(
-                        text(
-                            """
-                            WITH days AS (
-                              SELECT generate_series(
-                                (now() AT TIME ZONE 'Asia/Shanghai')::date - (:lookback * interval '1 day'),
-                                (now() AT TIME ZONE 'Asia/Shanghai')::date,
-                                interval '1 day'
-                              )::date AS day
-                            )
-                            SELECT
-                              to_char(d.day, 'MM-DD') AS label,
-                              to_char(d.day, 'YYYY-MM-DD') AS full_date,
-                              coalesce((SELECT count(*) FROM public.agent_messages m WHERE (m.created_at AT TIME ZONE 'Asia/Shanghai')::date = d.day), 0) AS messages,
-                              coalesce((SELECT count(*) FROM public.private_notes n WHERE (n.created_at AT TIME ZONE 'Asia/Shanghai')::date = d.day), 0) AS notes,
-                              coalesce((SELECT count(*) FROM public.personal_items i WHERE (i.created_at AT TIME ZONE 'Asia/Shanghai')::date = d.day), 0) AS items,
-                              coalesce((SELECT count(*) FROM public.relationship_wish_cards c WHERE (c.created_at AT TIME ZONE 'Asia/Shanghai')::date = d.day), 0) AS cards,
-                              coalesce((SELECT count(*) FROM auth.users u WHERE u.id <> '00000000-0000-4000-8000-0000000000a1' AND (u.created_at AT TIME ZONE 'Asia/Shanghai')::date = d.day), 0) AS signups
-                            FROM days d
-                            ORDER BY d.day ASC
-                            """
-                        ),
+                        text(_TREND_SQL),
                         {"lookback": lookback},
                     )
                 ).mappings().all()

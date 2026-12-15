@@ -43,8 +43,10 @@ const toggleRpcResultSchema = z.object({
   spawned: itemSchema.nullable().optional(),
 });
 
-function escapeIlikePattern(raw: string): string {
-  return raw.replace(/[\\%_]/g, "\\$&");
+export function memoSearchFilter(raw: string) {
+  // Han-only keywords need no case folding, even in mixed-language notes.
+  const operator = /^[\u3400-\u4dbf\u4e00-\u9fff]+$/u.test(raw) ? "like" : "ilike";
+  return { operator, pattern: `%${raw.replace(/[\\%_]/g, "\\$&")}%` } as const;
 }
 export type PersonalItem = z.infer<typeof itemSchema>;
 export type PersonalInput = z.infer<typeof personalInput>;
@@ -174,10 +176,8 @@ export function usePersonalItems(
         else if (filter === "todo" && completed === "done")
           request = request.not("completed_at", "is", null);
         if (searchQuery) {
-          request = request.ilike(
-            "content",
-            `%${escapeIlikePattern(searchQuery)}%`,
-          );
+          const { operator, pattern } = memoSearchFilter(searchQuery);
+          request = request[operator]("content", pattern);
         }
         if (selectedDate) {
           const { start, end } = beijingDayRangeUtc(selectedDate);
