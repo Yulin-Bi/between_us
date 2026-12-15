@@ -29,6 +29,7 @@ from app.admin import AdminMonitorService
 from app.agents.advice_engine import ACEMemory, FeedbackVote, SelfEvolvingAdviceEngine
 from app.agents.mango_care import MangoCareEngine
 from app.agents.neutral_mediator import NeutralMediatorEngine
+from app.agents.chat_context import history_encoder
 from app.agents.personal_assistant import PersonalAssistantEngine
 from app.agents.recap_engine import CrossDomainRecapEngine
 from app.auth import SupabaseBridge, SupabaseRpcError, extract_bearer_token
@@ -388,6 +389,9 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         app.state.runtime = rt
         if runtime_override is None:
             start_model_metrics()
+            if settings.llm_configured:
+                # Load the image's tokenizer before accepting concurrent first turns.
+                await asyncio.to_thread(history_encoder)
         try:
             await rt.memory.initialize()
         except Exception as exc:
@@ -566,6 +570,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 message=body.message.strip(),
                 history=history,
                 confirmed_memories=confirmed_memories,
+                expanded_history=ctx.get("expanded_history") is True,
             )
             result = None
             streamed_any = False

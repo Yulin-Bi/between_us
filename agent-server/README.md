@@ -7,7 +7,7 @@
 - **对话和向量模型**。[模型适配](app/llm.py)读取[配置](app/config.py)。代码默认向量模型为 `BAAI/bge-m3`，2026-12-14 核对的香港环境使用 `LLM_MODEL=deepseek-flash`、`EMBEDDING_MODEL=text-embedding-v3`、`EMBEDDING_DIM=1024` 和 `MEMORY_VECTOR_BACKEND=pgvector`。切换模型前核对向量维度和既有索引。
 - **双域隐私记忆与混合检索**（[app/memory/](app/memory)）：`openjiuwen.core.memory.LongTermMemory` + `MemUpdateChecker` + `PGVectorBaseVectorStore`（PostgreSQL `pgvector` HNSW 索引），严格隔离 `personal:{user_id}` 与 `shared:{relationship_id}`。
 - **隐私防火墙护栏**（[app/rails/privacy_firewall.py](app/rails/privacy_firewall.py)）：标准 `openjiuwen.core.single_agent.rail.AgentRail`，防止跨成员原文泄露。
-- **私人陪伴助手**（[app/agents/personal_assistant.py](app/agents/personal_assistant.py)）：`ReActAgent` + `ContextEngine`（`DialogueCompressor` + `TiktokenCounter`）+ 按需记忆召回工具 `recall_my_memories`（仅主动调用时前端展示「已参考记忆」徽章）。
+- **私人陪伴助手**（[app/agents/personal_assistant.py](app/agents/personal_assistant.py)）通过 `ReActAgent` 和 `ContextEngine` 接收[按 Token 估算的历史窗口与早期摘录](app/agents/chat_context.py)。长期记忆仍由 `recall_my_memories` 按需召回，只有实际召回时才展示「已参考记忆」徽章。构建镜像时缓存 `cl100k_base` 词表，服务启用模型时预加载。
 - **协商与隐私**。[调解工作流](app/agents/neutral_mediator.py)处理已授权的内容。共享同意绑定内容版本，双方达成共识后只读。心意卡约定保留双方确认流程。
 - **后台调度**。[调度器](app/workers/background.py)按配置检查个人记忆提炼、共享提取、向量同步、周期回顾、建议、Mango 关怀和账号注销。共享提取的读取凭据随队列项保存，关系建议的输入快照随任务保存。详见[数据结构与迁移](../docs/architecture/README.md#数据库结构与迁移)。
 

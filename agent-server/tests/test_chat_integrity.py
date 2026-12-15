@@ -382,9 +382,8 @@ async def test_partial_registration_and_slow_reader_release_all_tools(monkeypatc
     ))
     monkeypatch.setattr(assistant, "tool", decorate)
     monkeypatch.setattr(assistant, "ReActAgent", MagicMock(return_value=agent))
-    for name in ("ReActAgentConfig", "create_agent_session", "TiktokenCounter", "DialogueCompressorConfig"):
+    for name in ("ReActAgentConfig", "create_agent_session", "TiktokenCounter"):
         monkeypatch.setattr(assistant, name, MagicMock())
-    monkeypatch.setattr(assistant, "build_model_configs", lambda *_: (None, None))
     bridge = SimpleNamespace(rpc_as_user=AsyncMock(return_value=[]))
     engine = assistant.PersonalAssistantEngine(settings(), bridge, SimpleNamespace())
     events = engine.stream_turn(user_id="u", access_token="fixture", request_id="r", lease_token="lease",

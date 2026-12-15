@@ -103,6 +103,78 @@ afterAll(async () => {
   await db?.close();
 });
 
+async function context(req: Lease) {
+  await db.exec("reset role; set role service_role");
+  return value<{ history: { content: string; earlier?: boolean }[]; expanded_history: boolean }>(
+    "select public.chat_request_context($1,$2,$3) v",
+    [owner, req.id, req.token],
+  );
+}
+
+it("keeps more than five turns while retaining indirect revocation through compact edges", async () => {
+  const first = await finish(await claim());
+  let last = first;
+  for (let i = 0; i < 11; ++i) last = await finish(await claim(first.threadId));
+  const pending = await claim(first.threadId);
+  expect((await context(pending)).history).toHaveLength(24);
+  await db.exec("reset role");
+  expect(
+    await value(
+      `select count(*)::int v from private.context_dependencies
+       where artifact_kind='agent_message' and artifact_id=$1 and dependency_kind='artifact'`,
+      [last.assistantMessageId],
+    ),
+  ).toBe(2);
+  await db.query(
+    "update private.context_artifacts set context_allowed=false where artifact_id=$1",
+    [first.assistantMessageId],
+  );
+  await expect(finish(pending)).rejects.toThrow("STALE_CONTEXT");
+  const next = await claim(first.threadId);
+  const { history } = await context(next);
+  expect(history.map((m) => m.content)).toEqual(Array(12).fill("fixture"));
+  await finish(next);
+});
+
+it("rechecks earlier quotes and widens the window only for a review", async () => {
+  const first = await finish(await claim());
+  await db.exec("reset role");
+  await db.query(
+    `insert into public.agent_messages(owner_id,relationship_id,thread_id,role,content,created_at)
+     select $1,$2,$3,'user',repeat('聊',1800),clock_timestamp()+n*interval '1 second'
+     from generate_series(1,40) n`,
+    [owner, rid, first.threadId],
+  );
+  await as(peer);
+  await expect(
+    value("select public.begin_chat_request($1,$2,$3,'最早') v", [
+      crypto.randomUUID(), rid, first.threadId,
+    ]),
+  ).rejects.toThrow("FORBIDDEN");
+  const pending = await claim(first.threadId);
+  const view = await context(pending);
+  expect(view.expanded_history).toBe(false);
+  expect(view.history[1]).toMatchObject({ earlier: true, content: "answer" });
+  await db.exec("reset role");
+  await db.query(
+    "update private.context_artifacts set context_allowed=false where artifact_id=$1",
+    [first.assistantMessageId],
+  );
+  await expect(context(pending)).rejects.toThrow("STALE_CONTEXT");
+  await expect(finish(pending)).rejects.toThrow("STALE_CONTEXT");
+  await db.exec("reset role; delete from private.ai_usage");
+  await as(owner);
+  const id = crypto.randomUUID();
+  const { token } = await value<Lease>(
+    "select public.begin_chat_request($1,$2,$3,'回顾整个对话') v",
+    [id, rid, first.threadId],
+  );
+  const review = await context({ id, token });
+  expect(review.expanded_history).toBe(true);
+  expect(review.history).toHaveLength(41);
+  expect(review.history.some((m) => m.earlier || m.content === "answer")).toBe(false);
+});
+
 it("keeps the old transcript but excludes only untracked nonempty live reads from new context", async () => {
   await as(legacyOwner);
   expect(await value("select count(*)::int v from public.agent_messages")).toBe(6);
