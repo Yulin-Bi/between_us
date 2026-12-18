@@ -43,7 +43,12 @@ const overview = {
     connected: true,
     activity: { messagesTotal: 305 },
     queues: {
-      waiting: { vectors: { count: 3, oldestCst: now }, reviews: { count: 2, oldestCst: now }, adviceSources: { count: 0 }, memoryEvents: { count: 1, oldestCst: now } },
+      waiting: {
+        vectors: { count: 3, oldestCst: now },
+        reviews: { count: 2, oldestCst: now },
+        adviceSources: { count: 0, oldestCst: null, readyBatches: 0, waitingThresholdCount: 2, waitingThresholdOldestCst: "2026-12-08 16:00 CST" },
+        memoryEvents: { count: 1, oldestCst: now },
+      },
       portraitChanges: { count: 7, byStatus: { queued: 4, retry_due: 2, backoff: 1 }, oldestCst: "2026-12-08 16:00 CST" },
       workerState: { trackedUsers: 3, latestConsolidationCst: now },
     },
@@ -52,7 +57,7 @@ const overview = {
 };
 
 async function openDashboard(page: Page) {
-  const control = { busy: false, snapshotFailed: false, databaseDown: false, probesDown: false, jobsView: "", queueMode: "visible", timings: "available" };
+  const control = { busy: false, snapshotFailed: false, databaseDown: false, probesDown: false, jobsView: "", queueMode: "visible", timings: "available", adviceBacklog: false };
   const writes: boolean[] = [];
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -81,6 +86,27 @@ async function openDashboard(page: Page) {
       if (control.timings === "empty") return route.fulfill({ json: {
         ...overview, chatTimings: { ...overview.chatTimings, stream: { completed: 0 }, buffered: { completed: 0 } },
       } });
+      if (control.adviceBacklog) {
+        return route.fulfill({ json: {
+          ...overview,
+          database: {
+            ...overview.database,
+            queues: {
+              ...overview.database.queues,
+              waiting: {
+                ...overview.database.queues.waiting,
+                adviceSources: {
+                  count: 3,
+                  oldestCst: "2026-12-11 19:00 CST",
+                  readyBatches: 1,
+                  waitingThresholdCount: 2,
+                  waitingThresholdOldestCst: "2026-12-08 16:00 CST",
+                },
+              },
+            },
+          },
+        } });
+      }
       if (control.queueMode === "limited") {
         const queues = { waiting: {}, portraitChanges: null, adviceJobs: null, workerState: null };
         return route.fulfill({ json: { ...overview, database: { ...overview.database, queues } } });
@@ -254,5 +280,33 @@ test("separates backup generation from the last restore drill and fits narrow sc
   await page.getByRole("button", { name: "查看趋势", exact: true }).click();
   await expect(page.getByRole("heading", { name: "业务趋势", exact: true })).toBeVisible();
   expect(await overflow()).toBe(0);
+  expect(pageErrors).toEqual([]);
+});
+
+test("separates advice sources waiting on gates from true overdue backlog alerts", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  const { control, pageErrors } = await openDashboard(page);
+  // Default fixture has 2 items waiting on trigger gates for >3 days, 0 ready backlog:
+  // must stay healthy ("服务就绪") with zero backlog alerts and badge = 6 (excluding gate-waiting items).
+  await expect(page.locator("#status-label")).toHaveText("服务就绪");
+  await expect(page.getByText("建议来源积压", { exact: true })).toHaveCount(0);
+  await expect(page.locator("#badge-jobs")).toHaveText("6");
+  await page.getByRole("button", { name: /任务与巡检/ }).click();
+  await expect(page.locator("#worker-summary-kv .kv").filter({ hasText: "待处理建议来源（已达门槛）" })).toContainText("0 项");
+  await expect(page.locator("#worker-summary-kv .kv").filter({ hasText: "建议来源（待满足门槛）" })).toContainText("2 条 · 最早写入 3 天 5 小时前");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
+
+  // Once a batch satisfies trigger gates and misses its send window past 2*cadence, alert fires.
+  control.adviceBacklog = true;
+  await page.getByRole("button", { name: "运行总览", exact: true }).click();
+  await page.getByRole("button", { name: "刷新数据" }).click();
+  await expect(page.locator("#status-label")).toHaveText("运行需关注");
+  await expect(page.locator("#badge-jobs")).toHaveText("9");
+  await expect(page.getByText("建议来源积压", { exact: true })).toBeVisible();
+  await expect(page.locator("#issue-list")).toContainText("1 批（3 项）已满足触发门槛未消费，最早已等待 2 小时 32 分。");
+  await page.getByRole("button", { name: /任务与巡检/ }).click();
+  await expect(page.locator("#worker-summary-kv .kv").filter({ hasText: "待处理建议来源（已达门槛）" })).toContainText("1 批（3 项） · 最早等待 2 小时 32 分");
+  await expect(page.locator("#worker-summary-kv .kv").filter({ hasText: "建议来源（待满足门槛）" })).toContainText("2 条 · 最早写入 3 天 5 小时前");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
   expect(pageErrors).toEqual([]);
 });

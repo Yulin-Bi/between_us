@@ -150,7 +150,9 @@ ORDER BY day
 _QUEUE_ACCESS_SQL = """
     SELECT
       has_table_privilege('private.advice_jobs', 'SELECT')
-        AND NOT row_security_active('private.advice_jobs'::regclass) AS advice,
+        AND NOT row_security_active('private.advice_jobs'::regclass)
+        AND has_table_privilege('private.advice_source_events', 'SELECT')
+        AND NOT row_security_active('private.advice_source_events'::regclass) AS advice,
       has_table_privilege('private.portrait_changes', 'SELECT')
         AND NOT row_security_active('private.portrait_changes'::regclass)
         AND has_table_privilege('private.user_worker_state', 'SELECT')
@@ -159,6 +161,207 @@ _QUEUE_ACCESS_SQL = """
         AND NOT row_security_active('private.memory_outbox'::regclass) AS memory,
       has_table_privilege('private.vector_changes', 'SELECT')
         AND NOT row_security_active('private.vector_changes'::regclass) AS vectors
+"""
+
+# Separate truly consumable advice source backlogs from notes still waiting on
+# relationship-advice trigger gates (>=3 notes, >=2 Beijing days, send window,
+# cooldown, recipient pause, or consent). Mirrors private.next_advice_candidate
+# without projecting any PII or note content.
+_ADVICE_SOURCE_QUEUE_SQL = """
+    WITH cfg AS (
+      SELECT
+        coalesce((SELECT introduced_at FROM private.advice_runtime LIMIT 1), '-infinity'::timestamptz) AS introduced_at,
+        coalesce((SELECT window_hour FROM private.advice_runtime LIMIT 1), 20) AS window_hour,
+        coalesce((SELECT window_minutes FROM private.advice_runtime LIMIT 1), 60) AS window_minutes,
+        coalesce((SELECT min_interval_hours FROM private.advice_runtime LIMIT 1), 48) AS min_interval_hours,
+        now() AS now_ts
+    ),
+    active_events AS (
+      SELECT e.id, e.owner_id, e.relationship_id, e.source_id, e.revision,
+             e.created_at, n.created_at AS note_created_at
+      FROM private.advice_source_events e
+      CROSS JOIN cfg
+      JOIN public.private_notes n
+        ON n.id = e.source_id
+       AND n.revision = e.revision
+       AND n.owner_id = e.owner_id
+       AND n.relationship_id = e.relationship_id
+      WHERE e.processed_at IS NULL
+        AND e.retry_at <= cfg.now_ts
+        AND e.event_type = 'upsert'
+        AND e.attempts < 3
+        AND n.created_at >= cfg.now_ts - interval '14 days'
+    ),
+    eligible_events AS (
+      SELECT u.id, u.owner_id, u.relationship_id, u.created_at,
+             (u.note_created_at AT TIME ZONE 'Asia/Shanghai')::date AS note_day,
+             greatest(cfg.introduced_at, me.changed_at, se.changed_at) AS start_at,
+             row_number() OVER (
+               PARTITION BY u.owner_id, u.relationship_id
+               ORDER BY u.created_at, u.id
+             ) AS rn
+      FROM active_events u
+      CROSS JOIN cfg
+      JOIN public.relationships r
+        ON r.id = u.relationship_id
+       AND r.status = 'active'
+      LEFT JOIN private.membership_epochs me
+        ON me.relationship_id = u.relationship_id
+      LEFT JOIN private.advice_setting_epochs se
+        ON se.owner_id = u.owner_id
+       AND se.relationship_id = u.relationship_id
+      LEFT JOIN public.relationship_advice_settings ras
+        ON ras.owner_id = u.owner_id
+       AND ras.relationship_id = u.relationship_id
+      WHERE coalesce(ras.enabled, true)
+        AND u.note_created_at >= greatest(
+              cfg.introduced_at,
+              me.changed_at,
+              se.changed_at,
+              cfg.now_ts - interval '14 days'
+            )
+        AND (
+          SELECT count(*) FROM public.relationship_members rm
+          WHERE rm.relationship_id = u.relationship_id
+        ) = 2
+        AND EXISTS (
+          SELECT 1 FROM public.relationship_members rm
+          WHERE rm.relationship_id = u.relationship_id
+            AND rm.user_id = u.owner_id
+        )
+        AND NOT EXISTS (
+          SELECT 1
+          FROM public.relationship_members rm
+          JOIN public.deletion_requests dr ON dr.user_id = rm.user_id
+          WHERE rm.relationship_id = u.relationship_id
+        )
+    ),
+    day_arrivals AS (
+      SELECT ee.owner_id, ee.relationship_id, ee.note_day,
+             min(ee.created_at) AS first_event_at,
+             row_number() OVER (
+               PARTITION BY ee.owner_id, ee.relationship_id
+               ORDER BY min(ee.created_at), ee.note_day
+             ) AS day_order
+      FROM eligible_events ee
+      GROUP BY ee.owner_id, ee.relationship_id, ee.note_day
+    ),
+    grouped AS (
+      SELECT ee.owner_id,
+             ee.relationship_id,
+             count(*) AS event_cnt,
+             min(ee.created_at) FILTER (WHERE ee.rn = 3) AS third_event_at,
+             (
+               SELECT da.first_event_at
+               FROM day_arrivals da
+               WHERE da.owner_id = ee.owner_id
+                 AND da.relationship_id = ee.relationship_id
+                 AND da.day_order = 2
+             ) AS second_day_event_at,
+             max(ee.start_at) AS start_at
+      FROM eligible_events ee
+      GROUP BY ee.owner_id, ee.relationship_id
+      HAVING count(*) >= 3
+         AND count(DISTINCT ee.note_day) >= 2
+    ),
+    gated AS (
+      SELECT g.owner_id,
+             g.relationship_id,
+             g.event_cnt,
+             greatest(
+               g.third_event_at,
+               g.second_day_event_at,
+               g.start_at,
+               (
+                 SELECT max(a.created_at) + make_interval(hours => cfg.min_interval_hours)
+                 FROM public.relationship_advice a
+                 WHERE a.source_user_id = g.owner_id
+                   AND a.relationship_id = g.relationship_id
+               ),
+               (
+                 SELECT max(d.delivered_at) + make_interval(hours => cfg.min_interval_hours)
+                 FROM private.advice_deliveries d
+                 WHERE d.owner_id = g.owner_id
+                   AND d.relationship_id = g.relationship_id
+               ),
+               (
+                 SELECT max(rs.pause_until)
+                 FROM public.relationship_members peer
+                 JOIN private.advice_recipient_state rs
+                   ON rs.user_id = peer.user_id
+                  AND rs.relationship_id = g.relationship_id
+                 WHERE peer.relationship_id = g.relationship_id
+                   AND peer.user_id <> g.owner_id
+               )
+             ) AS ready_base_at,
+             cfg.window_hour,
+             cfg.window_minutes,
+             cfg.now_ts
+      FROM grouped g
+      CROSS JOIN cfg
+      WHERE NOT EXISTS (
+        SELECT 1
+        FROM private.advice_jobs j
+        WHERE j.owner_id = g.owner_id
+          AND j.relationship_id = g.relationship_id
+          AND j.status = 'running'
+          AND j.lease_until > cfg.now_ts
+      )
+    ),
+    windowed AS (
+      SELECT g.owner_id,
+             g.relationship_id,
+             g.event_cnt,
+             g.now_ts,
+             CASE
+               WHEN g.ready_base_at < win.w_day THEN win.w_day
+               WHEN g.ready_base_at < win.w_day + make_interval(mins => g.window_minutes) THEN g.ready_base_at
+               ELSE win.w_day + interval '1 day'
+             END AS first_due_at,
+             win.w_today
+      FROM gated g
+      CROSS JOIN LATERAL (
+        SELECT
+          (((g.ready_base_at AT TIME ZONE 'Asia/Shanghai')::date::timestamp
+            + make_interval(hours => g.window_hour)) AT TIME ZONE 'Asia/Shanghai') AS w_day,
+          (((g.now_ts AT TIME ZONE 'Asia/Shanghai')::date::timestamp
+            + make_interval(hours => g.window_hour)) AT TIME ZONE 'Asia/Shanghai') AS w_today
+      ) win
+    ),
+    ready_groups AS (
+      SELECT w.owner_id,
+             w.relationship_id,
+             w.event_cnt,
+             w.first_due_at
+      FROM windowed w
+      WHERE w.first_due_at <= w.now_ts
+        AND NOT EXISTS (
+          SELECT 1
+          FROM private.advice_jobs j
+          WHERE j.owner_id = w.owner_id
+            AND j.relationship_id = w.relationship_id
+            AND j.window_start = w.w_today
+            AND j.status <> 'failed'
+        )
+    ),
+    waiting_threshold AS (
+      SELECT u.id, u.created_at
+      FROM active_events u
+      WHERE NOT EXISTS (
+        SELECT 1
+        FROM ready_groups rg
+        JOIN eligible_events ee
+          ON ee.owner_id = rg.owner_id
+         AND ee.relationship_id = rg.relationship_id
+        WHERE ee.id = u.id
+      )
+    )
+    SELECT
+      coalesce((SELECT sum(event_cnt) FROM ready_groups), 0)::bigint AS ready_count,
+      (SELECT count(*) FROM ready_groups)::bigint AS ready_batches,
+      (SELECT min(first_due_at) FROM ready_groups) AS ready_oldest,
+      (SELECT count(*) FROM waiting_threshold)::bigint AS waiting_threshold_count,
+      (SELECT min(created_at) FROM waiting_threshold) AS waiting_threshold_oldest
 """
 
 # Portrait entries are changes awaiting selection, not one executable job each.
@@ -505,14 +708,24 @@ class AdminMonitorService:
                 waiting = (await conn.execute(text("""
                     select 'reviews' as queue, count(*) as count, min(created_at) as oldest
                     from public.review_jobs where status = 'pending' and retry_at <= now()
-                    union all
-                    select 'adviceSources', count(*), min(created_at)
-                    from private.advice_source_events where processed_at is null and retry_at <= now()
                 """))).mappings().all()
-                waiting_summary = {
+                waiting_summary: dict[str, dict[str, Any]] = {
                     row["queue"]: {"count": int(row["count"]), "oldestCst": _fmt_cst(row["oldest"])}
                     for row in waiting
                 }
+                if access["advice"]:
+                    advice_src = (
+                        await conn.execute(text(_ADVICE_SOURCE_QUEUE_SQL))
+                    ).mappings().one()
+                    waiting_summary["adviceSources"] = {
+                        "count": int(advice_src["ready_count"]),
+                        "oldestCst": _fmt_cst(advice_src["ready_oldest"]),
+                        "readyBatches": int(advice_src["ready_batches"]),
+                        "waitingThresholdCount": int(advice_src["waiting_threshold_count"]),
+                        "waitingThresholdOldestCst": _fmt_cst(
+                            advice_src["waiting_threshold_oldest"]
+                        ),
+                    }
                 if access["vectors"]:
                     due = (await conn.execute(text("""
                         SELECT count(*) AS cnt, min(available_at) AS oldest

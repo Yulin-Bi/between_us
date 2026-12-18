@@ -1970,7 +1970,10 @@
             const waiting = db.queues?.waiting?.[key];
             const age = minutesSince(waiting?.oldestCst, sys.serverTimeCst);
             if (waiting?.count > 0 && age !== null && age >= cadence * 2) {
-              put("warn", `${label}积压`, `${count(waiting.count)} 项待处理，最早已等待 ${duration(age)}。`, "jobs", "queue-detail");
+              const detail = key === "adviceSources" && Number.isFinite(waiting.readyBatches) && waiting.readyBatches > 0
+                ? `${count(waiting.readyBatches)} 批（${count(waiting.count)} 项）已满足触发门槛未消费，最早已等待 ${duration(age)}。`
+                : `${count(waiting.count)} 项待处理，最早已等待 ${duration(age)}。`;
+              put("warn", `${label}积压`, detail, "jobs", "queue-detail");
             }
           }
         }
@@ -2141,10 +2144,23 @@
         ["最近成功心跳", scheduler?.enabled === false ? "调度已关闭" : esc(scheduler?.lastSuccessCst ? shortTime(scheduler.lastSuccessCst) : "暂无记录")],
         ["记忆队列唤醒", !scheduler?.enabled || !wake ? "—" : (wake.listening ? "监听中 · 定时轮询兜底" : "仅定时轮询")],
         ["收到通知 / 提前检查 · 启动以来", wake ? `${count(wake.notifications)} / ${count(wake.earlyPolls)}` : "—"],
-        ...Object.entries(QUEUES).map(([key, label]) => {
+        ...Object.entries(QUEUES).flatMap(([key, label]) => {
           const row = waiting?.[key];
           const elapsed = minutesSince(row?.oldestCst, data.system?.serverTimeCst);
-          return [`待处理${label}`, row ? `${qty(row.count, "项")}${row.count > 0 && elapsed !== null ? ` · 最早等待 ${duration(elapsed)}` : ""}` : "—"];
+          if (key === "adviceSources") {
+            const readyText = !row ? "—"
+              : `${row.count > 0 && Number.isFinite(row.readyBatches) && row.readyBatches > 0 ? `${count(row.readyBatches)} 批（${qty(row.count, "项")}）` : qty(row.count, "项")}${row.count > 0 && elapsed !== null ? ` · 最早等待 ${duration(elapsed)}` : ""}`;
+            const rows = [[`待处理${label}（已达门槛）`, readyText]];
+            if (row && Number.isFinite(row.waitingThresholdCount)) {
+              const gateAge = minutesSince(row.waitingThresholdOldestCst, data.system?.serverTimeCst);
+              rows.push([
+                `${label}（待满足门槛）`,
+                `${qty(row.waitingThresholdCount, "条")}${row.waitingThresholdCount > 0 && gateAge !== null ? ` · 最早写入 ${duration(gateAge)}前` : ""}`,
+              ]);
+            }
+            return rows;
+          }
+          return [[`待处理${label}`, row ? `${qty(row.count, "项")}${row.count > 0 && elapsed !== null ? ` · 最早等待 ${duration(elapsed)}` : ""}` : "—"]];
         }),
         ["画像变更", changes ? `${qty(changes.count, "条")} · 等待重试 ${qty(changes.byStatus.backoff ?? 0, "条")}` : "—"],
         ["最近画像整理", worker ? esc(worker.latestConsolidationCst ? shortTime(worker.latestConsolidationCst) : "暂无记录") : "—"],

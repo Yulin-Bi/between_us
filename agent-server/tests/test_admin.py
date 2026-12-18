@@ -159,6 +159,15 @@ def _queue_monitor(monkeypatch, *, visible: bool):
         elif "private.vector_changes" in sql:
             assert visible and "available_at <= now()" in sql
             rows.one.return_value = dict(cnt=3, oldest=stamp)
+        elif "private.advice_source_events" in sql:
+            assert visible and "waiting_threshold" in sql
+            rows.one.return_value = dict(
+                ready_count=0,
+                ready_batches=0,
+                ready_oldest=None,
+                waiting_threshold_count=2,
+                waiting_threshold_oldest=stamp,
+            )
         elif "private.portrait_changes" in sql:
             calls.append(params["attention_only"])
             groups = [("portrait", "retry_due", 2), ("shared", "expired", 1), ("purge", "pending", 3)]
@@ -186,6 +195,13 @@ async def test_admin_memory_queue_is_grouped_and_separate_from_ready_events(monk
     service, calls = _queue_monitor(monkeypatch, visible=True)
     queues = (await service.collect_database_metrics())["queues"]
     assert queues["waiting"]["vectors"] == {"count": 3, "oldestCst": "2026-12-14 14:30 CST"}
+    assert queues["waiting"]["adviceSources"] == {
+        "count": 0,
+        "oldestCst": None,
+        "readyBatches": 0,
+        "waitingThresholdCount": 2,
+        "waitingThresholdOldestCst": "2026-12-14 14:30 CST",
+    }
     assert queues["waiting"]["memoryEvents"] == {"count": 4, "oldestCst": "2026-12-14 14:30 CST"}
     assert queues["portraitChanges"] == {
         "count": 10, "oldestCst": "2026-12-14 14:30 CST", "byStatus": {"queued": 8, "retry_due": 2},
@@ -205,6 +221,7 @@ async def test_admin_does_not_report_rls_filtered_queues_as_empty(monkeypatch):
     service, calls = _queue_monitor(monkeypatch, visible=False)
     queues = (await service.collect_database_metrics())["queues"]
     assert "vectors" not in queues["waiting"]
+    assert "adviceSources" not in queues["waiting"]
     assert "memoryEvents" not in queues["waiting"]
     assert queues["portraitChanges"] is queues["workerState"] is queues["adviceJobs"] is None
     jobs = await service.list_jobs()
