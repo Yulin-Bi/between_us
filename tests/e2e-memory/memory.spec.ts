@@ -251,7 +251,7 @@ test("画像详情收纳依据和管理操作，更正与归档需要确认", as
     await page.screenshot({ path: `docs/audit-assets/2026-11-03-ui/${info.project.name}-detail-${theme}.png`, fullPage: true, animations: "disabled" });
   }
   await page.getByRole("button", { name: /^不再记忆/ }).click();
-  await expect(page.getByRole("dialog")).toContainText("原记录不会删除");
+  await expect(page.getByRole("dialog")).toContainText("原记录本身不会被删除");
   await page.getByRole("dialog").getByRole("button", { name: "先不", exact: true }).click();
   await page.getByRole("button", { name: "更正", exact: true }).click();
   await page.getByRole("textbox", { name: "修正画像" }).fill("希望晚饭后留一点安静的时间");
@@ -272,7 +272,7 @@ test("画像详情收纳依据和管理操作，更正与归档需要确认", as
   await expect(page.getByRole("button", { name: "恢复使用" })).toBeEnabled();
   await expect(page.getByRole("button", { name: /^(归档|更正)$/ })).toHaveCount(0);
   await page.getByRole("button", { name: "不再记忆" }).click();
-  await expect(page.getByRole("dialog")).toContainText("原记录不会删除");
+  await expect(page.getByRole("dialog")).toContainText("原记录本身不会被删除");
   await page.getByRole("dialog").getByRole("button", { name: "先不" }).click();
   await expect(conclusion).toContainText("已归档");
 });

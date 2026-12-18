@@ -108,6 +108,9 @@ async function fixture(page: Page, portrait: typeof personal = personal) {
     },
     { token, owner },
   );
+  await page.route("https://agent.fixture.invalid/**", (route) =>
+    route.abort(),
+  );
   await page.route("http://127.0.0.1:54321/**", async (route) => {
     const req = route.request();
     const url = new URL(req.url());

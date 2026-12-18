@@ -125,6 +125,9 @@ async function fixture(page: Page, defaultEnabled = true) {
   await page.routeWebSocket("wss://p3-fixture.supabase.co/**", (ws) =>
     ws.close(),
   );
+  await page.route("https://agent.fixture.invalid/**", (route) =>
+    route.abort(),
+  );
   await page.route("https://p3-fixture.supabase.co/**", async (route) => {
     const path = new URL(route.request().url()).pathname,
       method = route.request().method();

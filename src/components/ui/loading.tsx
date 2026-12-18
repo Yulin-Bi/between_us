@@ -45,6 +45,7 @@ export function Loading({
         role="status"
         aria-label={ariaLabel}
       >
+        <span className="sr-only">{ariaLabel}</span>
         <span
           className={"loading-ring" + (compact ? " is-compact" : "")}
           aria-hidden="true"
@@ -60,6 +61,7 @@ export function Loading({
         role="status"
         aria-label={ariaLabel}
       >
+        <span className="sr-only">{ariaLabel}</span>
         <div className="sk-bubble is-left" aria-hidden="true">
           <span className="sk-bar" style={{ width: "86%" }} />
           <span className="sk-bar" style={{ width: "62%" }} />
@@ -83,6 +85,7 @@ export function Loading({
         role="status"
         aria-label={ariaLabel}
       >
+        <span className="sr-only">{ariaLabel}</span>
         <div className="sk-card sk-detail-card" aria-hidden="true">
           <div className="sk-head">
             <span className="sk-bar is-pill" style={{ width: "76px" }} />
@@ -115,6 +118,7 @@ export function Loading({
         role="status"
         aria-label={ariaLabel}
       >
+        <span className="sr-only">{ariaLabel}</span>
         {Array.from({ length: rows }, (_, i) => (
           <div className="sk-row" key={i} aria-hidden="true">
             <span className="sk-dot" />
@@ -142,6 +146,7 @@ export function Loading({
         role="status"
         aria-label={ariaLabel}
       >
+        <span className="sr-only">{ariaLabel}</span>
         {Array.from({ length: items }, (_, i) => (
           <div className="sk-card" key={i} aria-hidden="true">
             <div className="sk-feed-head">
@@ -178,6 +183,7 @@ export function Loading({
         role="status"
         aria-label={ariaLabel}
       >
+        <span className="sr-only">{ariaLabel}</span>
         <div className="sk-page-head" aria-hidden="true">
           <span className="sk-bar is-sm" style={{ width: "72px" }} />
           <span className="sk-bar is-hero" style={{ width: "44%" }} />
@@ -207,6 +213,7 @@ export function Loading({
       role="status"
       aria-label={ariaLabel}
     >
+      <span className="sr-only">{ariaLabel}</span>
       {Array.from({ length: cards }, (_, i) => (
         <div className="sk-card" key={i} aria-hidden="true">
           <div className="sk-head">

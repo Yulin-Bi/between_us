@@ -156,9 +156,11 @@ export function AdviceFeedback({
           appliedRuleIds={appliedRuleIds}
           saved={saved}
           disabled={query.isLoading}
-          onSaved={(evolved) => {
-            if (evolved) setEvolvedNote("已记下你的偏好，下次建议会跟着调整");
+          onSaved={() => {
             if (details.current) details.current.open = false;
+          }}
+          onEvolved={() => {
+            setEvolvedNote("已记下你的偏好，下次建议会跟着调整");
           }}
         />
       )}
@@ -173,6 +175,7 @@ function FeedbackEditor({
   saved,
   disabled,
   onSaved,
+  onEvolved,
 }: {
   adviceId: string;
   relationshipId?: string;
@@ -180,7 +183,8 @@ function FeedbackEditor({
   appliedRuleIds?: string[];
   saved?: Feedback;
   disabled: boolean;
-  onSaved: (evolved: boolean) => void;
+  onSaved: () => void;
+  onEvolved: () => void;
 }) {
   const cache = useQueryClient();
   const [feedback, setFeedback] = useState(saved?.feedback),
@@ -198,28 +202,30 @@ function FeedbackEditor({
         p_reason: reason || null,
       });
       if (result.error) throw result.error;
-      let evolved = false;
-      if (isAgentServerEnabled() && relationshipId) {
-        try {
-          const evo = await submitAdviceEvolutionFeedback({
-            relationshipId,
-            adviceId,
-            vote: feedback,
-            appliedRuleIds: appliedRuleIds ?? [],
-            suggestionText: suggestionText ?? "",
-            reason: reason ? (reasonLabels[reason] ?? reason) : "",
-          });
-          evolved = Boolean(evo.distilled_rule);
-        } catch {
-          /* Supabase feedback already succeeded; evolution sync is best-effort */
-        }
-      }
       await cache.invalidateQueries({
         queryKey: ["advice-feedback"],
         predicate: ({ queryKey }) => Array.isArray(queryKey[2]) && queryKey[2].includes(adviceId),
       });
-      await cache.invalidateQueries({ queryKey: ["advice-playbook"] });
-      onSaved(evolved);
+      onSaved();
+      if (isAgentServerEnabled() && relationshipId) {
+        void submitAdviceEvolutionFeedback({
+          relationshipId,
+          adviceId,
+          vote: feedback,
+          appliedRuleIds: appliedRuleIds ?? [],
+          suggestionText: suggestionText ?? "",
+          reason: reason ? (reasonLabels[reason] ?? reason) : "",
+        })
+          .then((evo) => {
+            if (evo.distilled_rule) {
+              onEvolved();
+              void cache.invalidateQueries({ queryKey: ["advice-playbook"] });
+            }
+          })
+          .catch(() => {
+            /* Supabase feedback already succeeded; evolution sync is best-effort */
+          });
+      }
     } catch {
       setError("反馈保存失败，请重试。");
     } finally {

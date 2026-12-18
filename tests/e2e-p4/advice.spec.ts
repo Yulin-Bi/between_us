@@ -47,6 +47,9 @@ async function fixture(page: Page) {
   await page.routeWebSocket("wss://p4-fixture.supabase.co/**", (ws) =>
     ws.close(),
   );
+  await page.route("https://agent.fixture.invalid/**", (route) =>
+    route.abort(),
+  );
   await page.route("https://p4-fixture.supabase.co/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     const json = (body: unknown) =>
@@ -299,6 +302,20 @@ test("已收录建议和未读分开查询，历史建议可翻页并按北京�
   }));
   let day = "";
   await page.route(
+    "https://p4-fixture.supabase.co/rest/v1/rpc/calendar_active_days",
+    (route) => {
+      const body = route.request().postDataJSON();
+      expect(body).toEqual({
+        p_month: expect.stringMatching(/^\d{4}-\d{2}-01$/),
+        p_source: "advice",
+        p_relationship_id: null,
+        p_filter: null,
+      });
+      day = String(body.p_month);
+      return route.fulfill({ json: [day] });
+    },
+  );
+  await page.route(
     "https://p4-fixture.supabase.co/rest/v1/relationship_advice?*",
     (route) => {
       if (route.request().method() !== "GET") return route.fallback();
@@ -311,13 +328,6 @@ test("已收录建议和未读分开查询，历史建议可翻页并按北京�
       expect(args.get("accepted")).toBe("eq.true");
       expect(args.get("target_user_id")).toBe("eq." + uid);
       const bounds = args.getAll("created_at");
-      if (args.get("select") === "created_at") {
-        expect(bounds).toHaveLength(2);
-        day = new Date(Date.parse(bounds[0].slice(4)) + 12 * 3600_000)
-          .toISOString()
-          .slice(0, 10);
-        return json([{ created_at: day + "T08:00:00+08:00" }]);
-      }
       expect(args.get("order")).toBe("created_at.desc,id.desc");
       if (bounds.length) {
         expect(
