@@ -211,7 +211,7 @@ test("a rejected prompt can be edited and sent with a fresh request ID", async (
   const input = page.getByRole("textbox");
   await input.fill(message);
   await page.getByRole("button", { name: "发送", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("过于频繁");
+  await expect(page.getByRole("alert")).toContainText("模型暂时繁忙");
   await expect(input).toHaveValue(message);
   expect(await page.evaluate(() => Object.keys(sessionStorage).some(k => k.startsWith("chat-request:")))).toBe(false);
   await input.fill("修改后发送");

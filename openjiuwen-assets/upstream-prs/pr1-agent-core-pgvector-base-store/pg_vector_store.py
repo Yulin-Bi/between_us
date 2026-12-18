@@ -190,6 +190,37 @@ def build_index_ddl(
     )
 
 
+def _validate_existing_collection(
+    collection_name: str,
+    existing: Any,
+    schema_dim: int,
+    metric: str,
+) -> None:
+    """Reject incompatible dim or distance_metric on an existing collection."""
+    if existing is None:
+        return
+    if existing[0]:
+        raw_existing = existing[0] if isinstance(existing[0], dict) else json.loads(existing[0])
+        _, _, _, existing_dim = _extract_schema_fields(CollectionSchema.from_dict(raw_existing))
+        if existing_dim is not None and existing_dim != schema_dim:
+            raise build_error(
+                StatusCode.STORE_VECTOR_SCHEMA_INVALID,
+                error_msg=(
+                    f"Collection {collection_name!r} already exists with dim={existing_dim}; "
+                    f"cannot recreate with dim={schema_dim}"
+                ),
+            )
+    existing_metric = str(existing[1]).strip().lower() if len(existing) > 1 and existing[1] else None
+    if existing_metric and existing_metric != metric:
+        raise build_error(
+            StatusCode.STORE_VECTOR_SCHEMA_INVALID,
+            error_msg=(
+                f"Collection {collection_name!r} already exists with "
+                f"distance_metric={existing_metric!r}; cannot recreate with distance_metric={metric!r}"
+            ),
+        )
+
+
 def build_filter_index_ddl(*, schema_name: str, table_name: str) -> str:
     """Build B-tree index DDL on `(scope_id, user_id)` for filtered search and deletes."""
     _validate_identifier(schema_name, "schema_name")
@@ -361,17 +392,7 @@ class PGVectorStore(BaseVectorStore):
                 {"name": collection_name},
             )
             existing = existing_row.first()
-            if existing is not None and existing[0]:
-                raw_existing = existing[0] if isinstance(existing[0], dict) else json.loads(existing[0])
-                _, _, _, existing_dim = _extract_schema_fields(CollectionSchema.from_dict(raw_existing))
-                if existing_dim is not None and existing_dim != schema_dim:
-                    raise build_error(
-                        StatusCode.STORE_VECTOR_SCHEMA_INVALID,
-                        error_msg=(
-                            f"Collection {collection_name!r} already exists with dim={existing_dim}; "
-                            f"cannot recreate with dim={schema_dim}"
-                        ),
-                    )
+            _validate_existing_collection(collection_name, existing, schema_dim, metric)
             await conn.execute(
                 text(
                     f"""
@@ -397,9 +418,7 @@ class PGVectorStore(BaseVectorStore):
                     VALUES
                       (:name, :tbl, :metric, cast(:schema as jsonb), now())
                     ON CONFLICT (collection_name) DO UPDATE
-                      SET table_name = excluded.table_name,
-                          distance_metric = excluded.distance_metric,
-                          schema_json = excluded.schema_json,
+                      SET schema_json = excluded.schema_json,
                           updated_at = now()
                     """
                 ),

@@ -123,8 +123,8 @@ async def test_odd_offset_private_excerpt_blocked_on_both_attempts(overlap: int)
         "reason": "给大家留一点放松和休息的机会。",
         "steps": ["一起看看天气"],
     }
-    fake_llm = FakeMediatorLLM([draft, draft])
+    fake_llm = FakeMediatorLLM([draft, draft, draft])
     engine = NeutralMediatorEngine(Settings(_env_file=None), llm_override=fake_llm)
     with pytest.raises(PermissionError, match="VERBATIM_QUOTE_LEAK"):
         await engine.generate_proposal(briefs=[{"approved_brief": source}])
-    assert fake_llm.calls == 2
+    assert fake_llm.calls == 3

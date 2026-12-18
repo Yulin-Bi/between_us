@@ -184,14 +184,26 @@ class NeutralMediateComponent(WorkflowComponent):
             block_attribution=True,
         )
         rewrote = False
-        if not audit.passed:
-            # One deterministic self-redaction pass if first draft accidentally echoed private wording
+        forbidden_snippets: list[str] = []
+        for _ in range(2):
+            if audit.passed:
+                break
+            # Deterministic self-redaction pass when draft echoes private wording
             rewrote = True
+            for sn in audit.redacted_snippets:
+                if sn and sn not in forbidden_snippets:
+                    forbidden_snippets.append(sn)
+            ban_hint = (
+                f"禁止再出现任何包含以下连续字词的片段：{'、'.join(forbidden_snippets[:6])}。"
+                if forbidden_snippets
+                else ""
+            )
             proposal = await self._call_mediator(
                 prompt_json,
                 extra_instruction=(
                     f"上一版草稿触发了隐私防火墙（违规项：{', '.join(audit.violations)}）。"
-                    "请彻底重写措辞：完全使用双方共同视角，绝不照抄输入中的原句，绝不出现「一方/对方提到或抱怨」。"
+                    f"{ban_hint}"
+                    "请彻底换一种更概括、抽象的双方共同视角重写措辞，绝不沿用输入中的连续词组，绝不出现「一方/对方提到或抱怨」。"
                 ),
             )
             public_blob = "\n".join(
