@@ -425,15 +425,29 @@ async function adviceFixture() {
   }
   return { owner, rel, peer };
 }
-it("097 uses the relationship's rules and rechecks shared facts when publishing", async () => {
+it("097/149 uses the recipient's rules in the leased relationship and rechecks shared facts when publishing", async () => {
   const { owner, rel, peer } = await adviceFixture();
   await asUser(owner);
   const other = await space();
   await admin();
   await db.query(
-    "insert into private.ace_advice_playbooks(relationship_id,rule_id,section,content) values($1,'here','tone','one'),($2,'other','tone','two')",
-    [rel, other],
+    `insert into private.ace_advice_playbooks(relationship_id,recipient_id,rule_id,section,content)
+      values($1,$3,'here','tone','one'),($2,$4,'other','tone','two'),($1,$4,'reverse','tone','three')`,
+    [rel, other, peer, owner],
   );
+  for (const [sender, target, vote] of [
+    [owner, peer, "helpful"],
+    [peer, owner, "not_helpful"],
+  ]) {
+    const advice = await v<string>(
+      `insert into public.relationship_advice(relationship_id,source_user_id,target_user_id,title,advice,created_at)
+        values ($1,$2,$3,'synthetic','synthetic',now()-interval '10 days') returning id v`,
+      [rel, sender, target],
+    );
+    await asUser(target);
+    await db.query("select public.submit_advice_feedback($1,$2)", [advice, vote]);
+    await admin();
+  }
   const card = await v<string>(
     "insert into public.relationship_wish_cards(id,relationship_id,sender_id,recipient_id,public_content,created_at) values(gen_random_uuid(),$1,$2,$3,'synthetic shared',clock_timestamp()) returning id v",
     [rel, owner, peer],
@@ -459,19 +473,18 @@ it("097 uses the relationship's rules and rechecks shared facts when publishing"
     "select public.claim_advice_job(50) v",
   );
   expect(job.relationship_id).toBe(rel);
-  expect(
-    await v("select public.get_ace_playbook($1)#>>'{0,id}' v", [
-      job.relationship_id,
-    ]),
-  ).toBe("here");
   const params = [job.id, job.token];
   await db.query("select public.advice_job_context($1,$2)", params);
-  expect(
-    await v(
-      "select jsonb_array_length(public.advice_job_enrichment($1,$2)->'shared_memories') v",
-      params,
-    ),
-  ).toBe(1);
+  const enrichment = await v<{
+    shared_memories: string[];
+    recipient_id: string;
+    ace_playbook: { id: string }[];
+    recent_feedback: { feedback: string }[];
+  }>("select public.advice_job_enrichment($1,$2) v", params);
+  expect(enrichment.shared_memories).toHaveLength(1);
+  expect(enrichment.recipient_id).toBe(peer);
+  expect(enrichment.ace_playbook.map((rule) => rule.id)).toEqual(["here"]);
+  expect(enrichment.recent_feedback.map((entry) => entry.feedback)).toEqual(["helpful"]);
   await asUser(peer);
   await changeMemory(db, rel, { enabled: false });
   await admin();

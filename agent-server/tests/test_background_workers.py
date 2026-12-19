@@ -162,6 +162,8 @@ class FakeWorkerSupabase:
             }
         if fn_name == "advice_job_enrichment":
             return {
+                "recipient_id": "12345678-0000-4000-8000-000000000001",
+                "ace_playbook": [{"id": "target_rule"}],
                 "shared_memories": ["晚饭后喜欢散步二十分钟"],
                 "recent_feedback": [{"feedback": "helpful", "reason": None}],
             }
@@ -347,6 +349,8 @@ async def test_background_orchestrator_and_internal_admin_endpoint() -> None:
 
     class FakeAdvice:
         async def generate_advice(self, **kwargs) -> AdviceGenerationResult:
+            assert kwargs["recipient_id"] == "12345678-0000-4000-8000-000000000001"
+            assert kwargs["ace_playbook"] == [{"id": "target_rule"}]
             assert await kwargs["before_dispatch"]() is True
             assert kwargs["private_note_texts"] == ["加班有点累"]
             advice_calls.append(kwargs)

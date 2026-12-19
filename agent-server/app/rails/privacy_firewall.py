@@ -26,9 +26,15 @@ from openjiuwen.core.single_agent.rail import (
 _UUID_RE = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE
 )
-_INTERNAL_META_RE = re.compile(
-    r"authorization_snapshot|memory_snapshot|source_revisions|service_role|p_token",
-    re.IGNORECASE,
+_INTERNAL_FIELDS = ("authorization_snapshot", "memory_snapshot", "source_revisions", "service_role", "p_token")
+_INTERNAL_META_RE = re.compile("|".join(_INTERNAL_FIELDS), re.IGNORECASE)
+# A chunk can end at any position in a UUID or an internal field name. Hold
+# only that undecided suffix. The full patterns above reject complete matches.
+_PARTIAL_IDENTIFIER = re.compile(
+    r"(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{0,11}|"
+    r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){0,2}[0-9a-f]{0,4}|[0-9a-f]{1,8}|"
+    + "|".join(field[:i] for field in _INTERNAL_FIELDS for i in range(1, len(field)))
+    + r")\Z", re.IGNORECASE,
 )
 # Direct attribution phrases that reveal private raw inputs in third-party mediation outputs.
 _ATTRIBUTION_RE = re.compile(
@@ -36,6 +42,14 @@ _ATTRIBUTION_RE = re.compile(
 )
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _NORMALIZE_RE = re.compile(r"[\s，。！？、；：“”‘’\"'`（）()【】\[\]—\-·…,.!?;:]+")
+
+
+def split_stream_fragment(text: str) -> tuple[str, str]:
+    """Return safe-to-emit text and a possible identifier prefix (at most 35 chars)."""
+    match = _PARTIAL_IDENTIFIER.search(text, max(0, len(text) - 35))
+    if not match:
+        return text, ""
+    return text[:match.start()], text[match.start():]
 
 
 def normalize_for_leak_check(text: str) -> str:
@@ -127,9 +141,9 @@ class PrivacyFirewallRail(AgentRail):
         if not isinstance(ctx.inputs, ModelCallInputs) or ctx.inputs.response is None:
             return
         content = getattr(ctx.inputs.response, "content", "") or ""
-        # Skip tool-call-only intermediate responses with empty text content
-        tool_calls = getattr(ctx.inputs.response, "tool_calls", None)
-        if not content.strip() and tool_calls:
+        # Empty tool calls are intermediate. For empty no-tool responses the SDK
+        # must be allowed to retry and return its error frame on exhaustion.
+        if not content.strip():
             return
 
         result = audit_private_disclosure(

@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any, Awaitable, Callable, Literal
 
 from pydantic import BaseModel, Field
 
 from openjiuwen.core.foundation.llm import JsonOutputParser, SystemMessage, UserMessage
-from openjiuwen.core.memory.manage.update.mem_update_checker import MemUpdateChecker
+from openjiuwen.core.memory.manage.update.mem_update_checker import CheckResult, MemCheckItem, MemUpdateChecker
 
 from app.config import Settings
 from app.llm import build_llm
@@ -84,6 +85,48 @@ class ConsolidationResult:
     conflict_actions: list[dict[str, Any]] = field(default_factory=list)
     checker_ran: bool = False
     meta: dict[str, Any] = field(default_factory=dict)
+
+
+class _CheckedComparisonModel:
+    """Reject incomplete verdicts before the SDK reduces them to a lossy ADD list.
+
+    openJiuwen 0.1.22 can return all ADD on parse failure, or no actions on
+    malformed output. Both are otherwise valid outcomes. A RuntimeError leaves
+    the source tickets with the worker for its normal deferred retry.
+    """
+
+    def __init__(self, model: Any, new: dict[str, str], old: dict[str, str]):
+        self.model, self.new, self.old = model, new, old
+
+    async def invoke(self, messages: list[dict[str, str]]) -> SimpleNamespace:
+        instruction = (
+            "请为每个新信息 ID 都返回一项判定，不得省略、重复或改写 ID。"
+            "需要关联旧信息时只使用提供的旧信息 ID。返回完整的 JSON 数组。"
+        )
+        try:
+            response = await self.model.invoke(messages=[{"role": "system", "content": instruction}, *messages])
+            raw = response.content.strip()
+            if raw.startswith("```") and raw.endswith("```"):
+                raw = raw[3:-3].removeprefix("json").strip()
+            data = json.loads(raw)
+            if isinstance(data, dict):
+                data = [data]
+            if not isinstance(data, list) or len(data) != len(self.new):
+                raise ValueError
+            items = [MemCheckItem.model_validate(row) for row in data]
+            if {item.info_id for item in items} != self.new.keys():
+                raise ValueError
+            for item in items:
+                if item.info_text.strip() != self.new[item.info_id].strip():
+                    raise ValueError
+                if bool(item.related_infos) != (item.result != CheckResult.NONE):
+                    raise ValueError
+                if not item.related_infos.keys() <= self.old.keys():
+                    raise ValueError
+        except (AttributeError, KeyError, TypeError, ValueError):
+            # Do not include the model response or validation input in logs.
+            raise RuntimeError("INVALID_MEMORY_COMPARISON") from None
+        return SimpleNamespace(content=json.dumps(data, ensure_ascii=False))
 
 
 class MemoryConsolidationService:
@@ -184,8 +227,8 @@ class MemoryConsolidationService:
             raw_actions = await self._checker.check(
                 new_memories=new_map,
                 old_memories=existing_map,
-                base_chat_model=llm,
-                retries=2,
+                base_chat_model=_CheckedComparisonModel(llm, new_map, existing_map),
+                retries=1,
             )
             for act in raw_actions or []:
                 status_obj = getattr(act, "status", None)

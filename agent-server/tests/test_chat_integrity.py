@@ -66,6 +66,40 @@ async def post(app, body):
         return [json.loads(s[6:]) for s in response.text.splitlines() if s.startswith("data: ")]
 
 
+@pytest.mark.parametrize("failure", ["error", "draft", "answer"])
+async def test_failed_turn_resets_provisional_text_without_saving(failure):
+    marker = str(uuid4())
+
+    async def stream(**kwargs):
+        yield {"type": "delta", "text": "provisional"}
+        if failure == "error":
+            raise RuntimeError("MODEL_UNAVAILABLE: " + marker)
+        result = assistant.PersonalChatResult(answer=marker if failure == "answer" else "ok")
+        if failure == "draft":
+            result.draft_actions.append({"kind": "wish_card", "title": "draft", "detail": marker})
+        yield {"type": "result", "result": result}
+
+    app, body, calls = setup_chat(stream)
+    frames = await post(app, body)
+    assert [f["type"] for f in frames] == ["mode", "delta", "reset", "error"]
+    assert marker not in repr(frames)
+    assert [name for name, _ in calls] == ["chat_request_context", "fail_chat_request"]
+
+
+async def test_guard_fallback_resets_before_emitting_saved_answer():
+    async def stream(**kwargs):
+        yield {"type": "delta", "text": "provisional"}
+        yield {"type": "result", "result": assistant.PersonalChatResult(
+            answer="safe", privacy_audit={"passed": False},
+        )}
+
+    app, body, calls = setup_chat(stream)
+    frames = await post(app, body)
+    assert [f["type"] for f in frames] == ["mode", "delta", "reset", "delta", "done"]
+    assert frames[-2]["text"] == frames[-1]["answer"] == "safe"
+    assert calls[-1][1]["p_answer"] == "safe"
+
+
 @pytest.fixture
 def timings(monkeypatch):
     monkeypatch.setattr(chat_metrics, "_samples", deque())

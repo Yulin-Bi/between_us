@@ -395,7 +395,7 @@ async def test_disconnect_during_feedback_claim_releases_returned_token_without_
         pending.set()
         await resolved.wait()
         return {"claimed": True, "token": "ticket", "reason": "private", "vote": "helpful",
-                "suggestion_text": "private", "applied_rule_ids": []}
+                "suggestion_text": "private", "applied_rule_ids": [], "ace_playbook": []}
 
     rt.advice_engine = SimpleNamespace(record_feedback=AsyncMock(return_value={}))
     rt.supabase.rpc_as_user.side_effect = claim

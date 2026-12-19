@@ -26,7 +26,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import suppress
 from functools import partial
-from uuid import uuid4
+from uuid import UUID, uuid4
 from datetime import datetime, timedelta, timezone
 import logging
 import re
@@ -121,7 +121,7 @@ async def fetch_all_confirmed_memories_for_vectors(
 
 from app.agents.advice_engine import SelfEvolvingAdviceEngine
 from app.agents.mango_care import MangoCareEngine
-from app.agents.recap_engine import CrossDomainRecapEngine
+from app.agents.recap_engine import CrossDomainRecapEngine, audit_recap_output
 from app.auth import SupabaseBridge
 from app.config import Settings
 from app.llm import embedding_batch_size
@@ -550,6 +550,8 @@ class BackgroundWorkerOrchestrator:
                     "summary": summary_text[:600],
                     "advice": str(letter.get("advice") or "")[:180],
                 }
+                if not audit_recap_output(result_payload).passed:
+                    raise PermissionError("RECAP_OUTPUT_BLOCKED")
                 await self._supabase.rpc_as_admin(
                     "finish_review_job",
                     {
@@ -616,6 +618,10 @@ class BackgroundWorkerOrchestrator:
                         "advice_job_enrichment", params
                     )
                     if isinstance(adv_enrich, dict):
+                        recipient_id = str(UUID(adv_enrich["recipient_id"]))
+                        ace_playbook = adv_enrich["ace_playbook"]
+                        if not isinstance(ace_playbook, list):
+                            raise ValueError("Invalid advice playbook")
                         shared_memories = [
                             str(x).strip()
                             for x in (adv_enrich.get("shared_memories") or [])
@@ -644,6 +650,8 @@ class BackgroundWorkerOrchestrator:
 
                 gen = await self._advice.generate_advice(
                     relationship_id=rel_id,
+                    recipient_id=recipient_id,
+                    ace_playbook=ace_playbook,
                     sender_private_signals=signals,
                     private_note_texts=[str(e.get("content") or "") for e in emotions],
                     before_dispatch=partial(self._supabase.rpc_as_admin, "check_advice_dispatch", params),

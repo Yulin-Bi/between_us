@@ -24,7 +24,7 @@ from app.auth import SupabaseBridge
 from app.config import Settings
 from app import personal_keys
 from app.memory.dual_domain import DualDomainMemoryService, RecalledMemory
-from app.rails.privacy_firewall import PrivacyFirewallRail, audit_private_disclosure
+from app.rails.privacy_firewall import PrivacyFirewallRail, audit_private_disclosure, split_stream_fragment
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +81,32 @@ def _clean_draft_text(text: str, *, single_line: bool = False) -> str:
     return cleaned.strip()
 
 
-def _format_baseline_preferences(confirmed_memories: list[dict[str, Any]]) -> str:
+def _safe_draft(draft: dict[str, Any], private_sources: list[str]) -> bool:
+    if not isinstance(draft, dict) or set(draft) != {"kind", "title", "detail", "requires_confirmation"}:
+        return False
+    title, detail = draft["title"], draft["detail"]
+    if (draft["kind"] not in ("todo", "wish_card") or draft["requires_confirmation"] is not True
+            or not isinstance(title, str) or not title.strip() or not isinstance(detail, str)):
+        return False
+    # A card can be shared with another person. A todo stays with its owner.
+    shareable = draft["kind"] == "wish_card"
+    return audit_private_disclosure(
+        f"{title}\n{detail}", private_sources if shareable else [],
+        window_size=8, block_attribution=shareable,
+    ).passed
+
+
+def validate_chat_output(result: PersonalChatResult) -> None:
+    """Validate the public shape again at the persistence boundary."""
+    if not isinstance(result.answer, str) or not audit_private_disclosure(
+        result.answer, [], block_attribution=False,
+    ).passed:
+        raise RuntimeError("MODEL_UNAVAILABLE: invalid assistant output")
+    if any(not _safe_draft(draft, []) for draft in result.draft_actions):
+        raise RuntimeError("MODEL_UNAVAILABLE: invalid assistant draft")
+
+
+def _baseline_preferences(confirmed_memories: list[dict[str, Any]]) -> list[str]:
     lines: list[str] = []
     for row in confirmed_memories:
         kind = str(row.get("kind") or row.get("memory_type") or row.get("source") or "")
@@ -95,10 +120,8 @@ def _format_baseline_preferences(confirmed_memories: list[dict[str, Any]]) -> st
             continue
         content = str(row.get("content") or row.get("answer") or "").strip()
         if content:
-            lines.append(f"- {content}")
-    if not lines:
-        return "（保持自然、温和、简短的日常聊天风格即可）"
-    return "\n".join(lines[:8])
+            lines.append(content)
+    return lines[:8]
 
 
 def _format_memories(memories: list[RecalledMemory]) -> str:
@@ -157,10 +180,11 @@ class PersonalAssistantEngine:
         # 1. Inject only static baseline communication preferences into the system prompt.
         # Dynamic long-term memories (personal portrait + shared facts + pgvector semantic LTM)
         # are recalled strictly on demand when the agent actively invokes `recall_my_memories`.
-        preference_block = _format_baseline_preferences(confirmed_memories)
+        private_sources = _baseline_preferences(confirmed_memories)
+        preference_block = "\n".join(f"- {text}" for text in private_sources)
         template = _SOLO_SYSTEM_PROMPT_TEMPLATE if is_solo else _SYSTEM_PROMPT_TEMPLATE
         system_prompt = template.format(
-            preference_block=preference_block,
+            preference_block=preference_block or "（保持自然、温和、简短的日常聊天风格即可）",
             recall_tool=recall_tool_name,
             memos_tool=memos_tool_name,
             draft_tool=draft_tool_name,
@@ -226,6 +250,8 @@ class PersonalAssistantEngine:
                 if dedup_key not in recalled_seen_ids:
                     recalled_seen_ids.add(dedup_key)
                     recalled_on_demand.append(m)
+                    if m.domain not in ("shared_fact", "shared_ltm"):
+                        private_sources.append(m.content)
             tool_traces.append({"tool": "recall_my_memories", "count": len(result["memories"])})
             return result
 
@@ -238,6 +264,7 @@ class PersonalAssistantEngine:
             safe_limit = max(1, min(int(limit), 15))
             rows = await read_sources("personal_items", safe_limit)
             result = budget.take("items", rows)
+            private_sources.extend(item["content"] for item in result["items"] if item.get("content"))
             tool_traces.append({"tool": "read_my_memos", "count": len(result["items"])})
             return result
 
@@ -250,6 +277,7 @@ class PersonalAssistantEngine:
             safe_limit = max(1, min(int(limit), 12))
             rows = await read_sources("private_notes", safe_limit)
             result = budget.take("notes", rows)
+            private_sources.extend(note["content"] for note in result["notes"] if note.get("content"))
             tool_traces.append({"tool": "read_my_emotions", "count": len(result["notes"])})
             return result
 
@@ -270,25 +298,31 @@ class PersonalAssistantEngine:
             description=(
                 "为用户生成一条待确认的个人待办草案（kind 固定为 todo），不会直接写入数据库，需用户确认。title 为简短标题，detail 为纯文本补充说明，不要包含 \\n 转义符。"
                 if is_solo
-                else "为用户生成一条待确认的行动草案（kind 可选 todo 或 wish_card），不会直接写入数据库，需用户确认。title 为简短标题，detail 为纯文本补充说明，不要包含 \\n 转义符。"
+                else "为用户生成一条待确认的行动草案（kind 可选 todo 或 wish_card），不会直接写入数据库，需用户确认。title 为简短标题。心意卡 detail 是发给对方的正文，留空则发送标题，请勿引用个人记录原文。待办 detail 为补充说明。"
             ),
         )
         async def draft_action_suggestion(
             kind: str, title: str, detail: str = ""
         ) -> dict[str, Any]:
-            resolved_kind = "todo" if is_solo else (kind if kind in ("todo", "wish_card") else "todo")
+            if kind not in ("todo", "wish_card") or (is_solo and kind != "todo"):
+                return {"draft_created": False}
             await event_queue.put(
                 (
                     "status",
-                    "正在起草心意卡草案…" if resolved_kind == "wish_card" else "正在整理待办草案…",
+                    "正在起草心意卡草案…" if kind == "wish_card" else "正在整理待办草案…",
                 )
             )
             draft = {
-                "kind": resolved_kind,
-                "title": _clean_draft_text(title, single_line=True)[:80],
-                "detail": _clean_draft_text(detail, single_line=False)[:300],
+                "kind": kind,
+                "title": _clean_draft_text(title, single_line=True),
+                "detail": _clean_draft_text(detail),
                 "requires_confirmation": True,
             }
+            # Check before truncating: a slice could conceal part of a UUID.
+            if not _safe_draft(draft, private_sources):
+                return {"draft_created": False}
+            draft["title"] = draft["title"][:80]
+            draft["detail"] = draft["detail"][:300]
             draft_actions.append(draft)
             tool_traces.append({"tool": "draft_action_suggestion", "kind": draft["kind"]})
             return {"draft_created": True, "draft": draft}
@@ -362,7 +396,10 @@ class PersonalAssistantEngine:
                 await event_queue.put(("error", exc))
 
         producer: asyncio.Task[None] | None = None
-        current_iter_parts: list[str] = []
+        # Provisional identifiers stay server-side until resolved.
+        stream_tail = ""
+        emitted = False
+        blocked = None
         final_answer = ""
 
         try:
@@ -375,22 +412,42 @@ class PersonalAssistantEngine:
             while True:
                 kind, payload = await event_queue.get()
                 if kind == "status":
-                    if current_iter_parts:
-                        current_iter_parts.clear()
+                    stream_tail = ""
+                    if emitted:
+                        emitted = False
                         yield {"type": "reset"}
                     yield {"type": "status", "text": str(payload)}
                 elif kind == "chunk":
                     chunk_type = getattr(payload, "type", None)
                     chunk_payload = getattr(payload, "payload", None) or {}
-                    if chunk_type == "llm_output":
+                    if chunk_type in ("llm_output", "answer") and (
+                        not isinstance(chunk_payload, dict) or chunk_payload.get("result_type") == "error"
+                    ):
+                        # Never log or forward SDK/provider error output, even
+                        # when the failed iteration already streamed some text.
+                        raise RuntimeError("MODEL_UNAVAILABLE: assistant generation failed")
+                    if chunk_type == "llm_output" and blocked is None:
                         text = chunk_payload.get("content")
                         if isinstance(text, str) and text:
-                            current_iter_parts.append(text)
-                            yield {"type": "delta", "text": text}
+                            fragment = stream_tail + text
+                            check = audit_private_disclosure(fragment, [], block_attribution=False)
+                            if not check.passed and check.violations != ["EMPTY_OUTPUT"]:
+                                blocked = check
+                                stream_tail = ""
+                                if emitted:
+                                    emitted = False
+                                    yield {"type": "reset"}
+                                continue
+                            ready, stream_tail = split_stream_fragment(fragment)
+                            if ready:
+                                emitted = True
+                                yield {"type": "delta", "text": ready}
                     elif chunk_type == "answer":
                         out = chunk_payload.get("output")
-                        if isinstance(out, str) and out.strip():
-                            final_answer = out.strip()
+                        if (chunk_payload.get("result_type") != "answer" or final_answer
+                                or not isinstance(out, str) or not out.strip()):
+                            raise RuntimeError("MODEL_UNAVAILABLE: invalid assistant result")
+                        final_answer = out.strip()
                 elif kind == "error":
                     raise payload
                 elif kind == "end":
@@ -416,15 +473,25 @@ class PersonalAssistantEngine:
                 if pending:
                     logger.warning("Chat cleanup exceeded its deadline (%d tasks)", len(pending))
 
-        answer = final_answer or "".join(current_iter_parts).strip()
-        if not answer:
+        # The SDK always emits an answer frame on success. A truncated stream
+        # must never commit a partial answer or an intermediate tool preamble.
+        if not final_answer:
             raise RuntimeError("MODEL_UNAVAILABLE: empty assistant output")
 
-        audit = privacy_rail.last_audit
-        if audit is None:
-            audit = audit_private_disclosure(answer, [], block_attribution=False)
-            if not audit.passed:
-                answer = privacy_rail._fallback_message
+        audit = blocked or privacy_rail.last_audit
+        if audit is None or audit.passed:
+            audit = audit_private_disclosure(final_answer, [], block_attribution=False)
+        if not audit.passed:
+            final_answer = privacy_rail._fallback_message
+            draft_actions.clear()
+            if emitted:
+                yield {"type": "reset"}
+        # Parallel tools may have returned additional private sources after a
+        # draft was created. Recheck against the complete, turn-local inputs.
+        if any(not _safe_draft(draft, private_sources) for draft in draft_actions):
+            raise RuntimeError("MODEL_UNAVAILABLE: invalid assistant draft")
+        if audit.passed and stream_tail and final_answer.endswith(stream_tail):
+            yield {"type": "delta", "text": stream_tail}
         audit_info = {
             "passed": audit.passed,
             "violations": audit.violations,
@@ -434,7 +501,7 @@ class PersonalAssistantEngine:
         yield {
             "type": "result",
             "result": PersonalChatResult(
-                answer=answer,
+                answer=final_answer,
                 recalled_memories=dynamic_recalled,
                 tool_calls=tool_traces,
                 draft_actions=draft_actions,

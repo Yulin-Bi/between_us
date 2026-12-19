@@ -6,7 +6,7 @@ hardcoded Chinese templates + dumb 3-strike downgrade) with:
    + `JsonOutputParser` + `PrivacyFirewallRail` (zero raw private emotion disclosure to recipient!).
 2. Real **Self-Evolution Playbook** backed by `openjiuwen.extensions.context_evolver.ACEMemory` and
    `JSONFileConnector`:
-   - Every relationship maintains an evolving ACE playbook (`helpful / harmful / neutral` scores).
+   - Every recipient has a separate ACE playbook per relationship (`helpful / harmful / neutral` scores).
    - User feedback (`helpful` / `not_helpful` / `not_now` + optional reason tags) directly updates
      strategy scores AND distills new generalized ACE strategy rules (reflector + curator step)
      so subsequent suggestions visibly adapt in tone, timing, and action style!
@@ -15,7 +15,6 @@ hardcoded Chinese templates + dumb 3-strike downgrade) with:
 from __future__ import annotations
 
 import json
-import logging
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -30,8 +29,6 @@ from openjiuwen.extensions.context_evolver import ACEMemory, JSONFileConnector
 from app.config import Settings
 from app.llm import build_llm
 from app.rails.privacy_firewall import audit_private_disclosure, normalize_for_leak_check
-
-logger = logging.getLogger(__name__)
 
 FeedbackVote = Literal["helpful", "not_helpful", "not_now"]
 
@@ -51,7 +48,7 @@ _DEFAULT_ACE_RULES: list[tuple[str, str]] = [
 ]
 
 _ADVICE_SYSTEM_PROMPT = """你是「知间（between us）」里的隐私守护型关系关怀助手。
-你的任务是根据触发方授权的情绪趋势、接收方近期反馈、关系共同记忆和本关系的「ACE 策略手册」，判断此刻是否适合给接收方发送低压力的关心建议。不得猜测、引用或转述任何一方的私人问卷或私密事件。
+你的任务是根据触发方授权的情绪趋势、接收方近期反馈、关系共同记忆和本关系中仅属于接收方的「ACE 策略手册」，判断此刻是否适合给接收方发送低压力的关心建议。不得猜测、引用或转述任何一方的私人问卷或私密事件。
 
 【绝对隐私红线与策略优先级】
 1. 严禁引用或泄露触发方私密情绪笔记里的任何原句（连续 8 字以上相似即违规）。
@@ -73,7 +70,7 @@ _ADVICE_SYSTEM_PROMPT = """你是「知间（between us）」里的隐私守护�
 """
 
 _REFLECTOR_SYSTEM_PROMPT = """你是「知间」自进化策略提炼器（ACE Reflector & Curator）。
-根据用户对一条历史关系建议给出的真实反馈（helpful / not_helpful / not_now 及原因），提炼出 **1 条通用、可复用、不含任何个人隐私细节** 的策略规则，用于改进该关系后续的建议风格或时机。
+根据用户对一条历史关系建议给出的真实反馈（helpful / not_helpful / not_now 及原因），提炼出 **1 条通用、可复用、不含任何个人隐私细节** 的策略规则，用于改进后续给该接收方的建议风格或时机。
 
 【严格输出 JSON 格式】
 {
@@ -108,7 +105,7 @@ class AdviceGenerationResult:
 
 
 class ACEPlaybookStore:
-    """Persists per-relationship `openjiuwen` `ACEMemory` rules via `JSONFileConnector`."""
+    """Persists offline per-recipient `openjiuwen` `ACEMemory` rules via `JSONFileConnector`."""
 
     def __init__(self, data_dir: Path | str) -> None:
         self._dir = Path(data_dir)
@@ -182,79 +179,42 @@ class SelfEvolvingAdviceEngine:
         self,
         settings: Settings,
         *,
-        supabase: Any = None,
         playbook_dir: Path | str | None = None,
         llm_override: Any = None,
     ) -> None:
         self._settings = settings
-        self._supabase = supabase
         self._llm_override = llm_override
-        default_dir = Path(__file__).resolve().parents[2] / "data" / "ace_playbooks"
-        self._store = ACEPlaybookStore(playbook_dir or default_dir)
+        # Production uses only the rules returned with a validated job or feedback
+        # claim. Never open, populate, or fall back to the legacy shared cache.
+        self._store: ACEPlaybookStore | None = None
+        if not settings.supabase_configured:
+            default_dir = Path(__file__).resolve().parents[2] / "data" / "ace_playbooks"
+            self._store = ACEPlaybookStore(playbook_dir or default_dir)
 
     @staticmethod
-    def workspace_id(relationship_id: str) -> str:
-        return f"rel_{relationship_id}"
+    def workspace_id(relationship_id: str, recipient_id: str) -> str:
+        if not relationship_id or not recipient_id:
+            raise ValueError("INVALID_PLAYBOOK_SCOPE")
+        scope = json.dumps([relationship_id, recipient_id])
+        return f"recipient_{uuid.uuid5(uuid.NAMESPACE_URL, scope).hex}"
 
-    @staticmethod
-    def _is_valid_uuid(value: str) -> bool:
-        try:
-            uuid.UUID(str(value))
-            return True
-        except Exception:
-            return False
+    def _rules(self, ws: str, ace_playbook: list[dict[str, Any]] | None) -> list[ACEMemory]:
+        if self._store is not None:
+            return self._store.load(ws)
+        if not isinstance(ace_playbook, list) or len(ace_playbook) > 20:
+            raise ValueError("INVALID_PLAYBOOK_SNAPSHOT")
+        if not ace_playbook:
+            return ACEPlaybookStore._seed_defaults(ws)
+        return [ACEMemory.model_validate({**entry, "workspace_id": ws}) for entry in ace_playbook]
 
-    async def _load_rules_async(self, relationship_id: str, *, strict: bool = False) -> list[ACEMemory]:
-        ws = self.workspace_id(relationship_id)
-        if (
-            self._supabase is not None
-            and self._settings.supabase_configured
-            and self._is_valid_uuid(relationship_id)
-        ):
-            try:
-                raw_rows = await self._supabase.rpc_as_admin(
-                    "get_ace_playbook", {"p_relationship": str(relationship_id)}
-                )
-                if not isinstance(raw_rows, list):
-                    raise ValueError("Invalid ACE playbook from PostgreSQL")
-                if not raw_rows:
-                    return self._store._seed_defaults(ws)
-                return [ACEMemory.model_validate({"workspace_id": ws, **entry}) for entry in raw_rows]
-            except Exception as exc:
-                if strict:
-                    raise
-                logger.warning("Postgres ACE playbook load fallback to JSONFileConnector: %s", exc)
-        return self._store.load(ws)
-
-    async def _save_rules_async(self, relationship_id: str, rules: list[ACEMemory]) -> None:
-        ws = self.workspace_id(relationship_id)
-        # Keep local JSON mirror as best-effort fallback cache
-        try:
-            self._store.save(ws, rules)
-        except Exception:
-            pass
-        if (
-            self._supabase is not None
-            and self._settings.supabase_configured
-            and self._is_valid_uuid(relationship_id)
-        ):
-            try:
-                payload = [r.model_dump(mode="json") for r in rules]
-                await self._supabase.rpc_as_admin(
-                    "save_ace_playbook",
-                    {"p_relationship": str(relationship_id), "p_rules": payload},
-                )
-            except Exception as exc:
-                logger.warning("Postgres ACE playbook save failed (kept local JSON): %s", exc)
-
-    def get_playbook(self, relationship_id: str) -> list[dict[str, Any]]:
-        ws = self.workspace_id(relationship_id)
-        rules = self._store.rank_rules(self._store.load(ws), limit=12)
+    def get_playbook(self, relationship_id: str, *, recipient_id: str) -> list[dict[str, Any]]:
+        """Read the local demo recipient's rules. Live reads use get_my_ace_playbook."""
+        ws = self.workspace_id(relationship_id, recipient_id)
+        rules = ACEPlaybookStore.rank_rules(self._rules(ws, None), limit=12)
         return [r.model_dump(mode="json") for r in rules]
 
-    async def get_playbook_async(self, relationship_id: str) -> list[dict[str, Any]]:
-        rules = self._store.rank_rules(await self._load_rules_async(relationship_id), limit=12)
-        return [r.model_dump(mode="json") for r in rules]
+    async def get_playbook_async(self, relationship_id: str, *, recipient_id: str) -> list[dict[str, Any]]:
+        return self.get_playbook(relationship_id, recipient_id=recipient_id)
 
     async def _invoke_json(self, system_prompt: str, user_prompt: str, temperature: float = 0.4) -> dict[str, Any]:
         llm = self._llm_override or build_llm(self._settings, temperature=temperature, max_tokens=1024)
@@ -272,7 +232,9 @@ class SelfEvolvingAdviceEngine:
         self,
         *,
         relationship_id: str,
+        recipient_id: str,
         sender_private_signals: list[str],
+        ace_playbook: list[dict[str, Any]] | None = None,
         private_note_texts: list[str] | None = None,
         before_dispatch: Callable[[], Awaitable[bool]] | None = None,
         shared_memories: list[str] | None = None,
@@ -282,8 +244,9 @@ class SelfEvolvingAdviceEngine:
         # larger page after silently trimming it in the model prompt.
         if not 1 <= len(sender_private_signals) <= 10:
             raise ValueError("INVALID_ADVICE_BATCH")
-        ws = self.workspace_id(relationship_id)
-        active_rules = self._store.rank_rules(await self._load_rules_async(relationship_id), limit=8)
+        ws = self.workspace_id(relationship_id, recipient_id)
+        active_rules = ACEPlaybookStore.rank_rules(self._rules(ws, ace_playbook), limit=8)
+        active_ids = {rule.id for rule in active_rules}
 
         # Build privacy-conscious input: LLM sees signals to infer care need,
         # but output MUST pass strict verbatim + attribution firewall against sender_private_signals.
@@ -303,14 +266,23 @@ class SelfEvolvingAdviceEngine:
             ],
         }
         user_msg = (
-            "请结合以下上下文和本关系已进化的 ACE 策略手册，决定是否发送关系关心建议：\n"
+            "请结合以下上下文和接收方在本关系中的 ACE 策略手册，决定是否发送关系关心建议：\n"
             + json.dumps(payload_in, ensure_ascii=False, indent=2)
         )
 
         async def draft(prompt: str, temperature: float) -> dict[str, Any]:
             if before_dispatch is not None and await before_dispatch() is not True:
                 raise PermissionError("STALE_CONTEXT")
-            return await self._invoke_json(prompt, user_msg, temperature=temperature)
+            parsed = await self._invoke_json(prompt, user_msg, temperature=temperature)
+            result = DynamicAdvicePayload.model_validate(parsed)
+            if not result.should_suggest or result.category == "none":
+                return DynamicAdvicePayload(should_suggest=False, category="none").model_dump()
+            if not result.title.strip() or not result.suggestion.strip():
+                raise ValueError("INVALID_ADVICE")
+            result.applied_rule_ids = list(dict.fromkeys(
+                rid for rid in result.applied_rule_ids if rid in active_ids
+            ))
+            return result.model_dump()
 
         def audit_draft(result: dict[str, Any]):
             blob = f"{result['title']}\n{result['suggestion']}\n{result['why_now']}"
@@ -328,8 +300,7 @@ class SelfEvolvingAdviceEngine:
                 audit.violations.append("VERBATIM_QUOTE_LEAK")
             return audit
 
-        parsed = await draft(_ADVICE_SYSTEM_PROMPT, 0.45)
-        advice = DynamicAdvicePayload.model_validate(parsed).model_dump()
+        advice = await draft(_ADVICE_SYSTEM_PROMPT, 0.45)
 
         rewrote = False
         audit_passed = True
@@ -345,13 +316,15 @@ class SelfEvolvingAdviceEngine:
                     + f"\n\n【隐私重审指令】上一版触发违规：{', '.join(audit.violations)}。"
                     "请完全重写为面向接收方的中性、温暖、简短小建议，绝不出现触发方原文或「对方提到/抱怨」。"
                 )
-                parsed2 = await draft(retry_sys, 0.25)
-                advice = DynamicAdvicePayload.model_validate(parsed2).model_dump()
-                audit2 = audit_draft(advice)
-                audit_passed = audit2.passed
-                violations = audit2.violations
-                if not audit_passed:
-                    raise PermissionError(f"ADVICE_PRIVACY_BLOCKED: {','.join(violations)}")
+                advice = await draft(retry_sys, 0.25)
+                if advice["should_suggest"]:
+                    audit2 = audit_draft(advice)
+                    audit_passed = audit2.passed
+                    violations = audit2.violations
+                    if not audit_passed:
+                        raise PermissionError(f"ADVICE_PRIVACY_BLOCKED: {','.join(violations)}")
+                else:
+                    audit_passed, violations = True, []
 
         return AdviceGenerationResult(
             advice=advice,
@@ -372,15 +345,19 @@ class SelfEvolvingAdviceEngine:
         self,
         *,
         relationship_id: str,
+        recipient_id: str,
         vote: FeedbackVote,
+        ace_playbook: list[dict[str, Any]] | None = None,
         applied_rule_ids: list[str] | None = None,
         suggestion_text: str = "",
         reason: str = "",
         commit: Callable[[list[ACEMemory]], Awaitable[None]] | None = None,
     ) -> dict[str, Any]:
-        """Ingest user feedback and evolve the relationship's ACEMemory playbook."""
-        ws = self.workspace_id(relationship_id)
-        rules = await self._load_rules_async(relationship_id, strict=commit is not None)
+        """Evolve only the recipient's own rules for this relationship."""
+        ws = self.workspace_id(relationship_id, recipient_id)
+        if self._store is None and commit is None:
+            raise ValueError("MISSING_FEEDBACK_LEASE")
+        rules = self._rules(ws, ace_playbook)
         now = datetime.now(timezone.utc)
         target_ids = set(applied_rule_ids or [])
 
@@ -406,14 +383,16 @@ class SelfEvolvingAdviceEngine:
                     "vote": vote,
                     "reason": reason.strip() or ("用户认为该建议不太合适" if vote == "not_helpful" else ""),
                     "suggestion_text": suggestion_text[:200],
-                    "existing_rules": [r.content for r in rules[-6:]],
+                    "existing_rules": [r.content for r in ACEPlaybookStore.rank_rules(rules, limit=6)],
                 },
                 ensure_ascii=False,
                 indent=2,
             )
             parsed = await self._invoke_json(_REFLECTOR_SYSTEM_PROMPT, fb_prompt, temperature=0.2)
             rule_data = DistilledRulePayload.model_validate(parsed)
-            # Deduplicate exact or near-identical rule text
+            if not audit_private_disclosure(rule_data.content, []).passed:
+                raise PermissionError("ADVICE_RULE_PRIVACY_BLOCKED")
+            # Deduplicate exact rule text.
             if not any(r.content.strip() == rule_data.content.strip() for r in rules):
                 distilled = ACEMemory(
                     workspace_id=ws,
@@ -430,11 +409,11 @@ class SelfEvolvingAdviceEngine:
 
         # Cap playbook size cleanly by keeping top 20 rules
         if len(rules) > 20:
-            rules = self._store.rank_rules(rules, limit=20)
-        if commit is None:
-            await self._save_rules_async(relationship_id, rules)
-        else:
+            rules = ACEPlaybookStore.rank_rules(rules, limit=20)
+        if commit is not None:
             await commit(rules)
+        elif self._store is not None:
+            self._store.save(ws, rules)
 
         return {
             "workspace_id": ws,

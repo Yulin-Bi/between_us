@@ -188,9 +188,9 @@ describe("073 deletion, archive restore, and pgvector hygiene", () => {
 
     await root();
     await db.query(
-      `insert into private.ace_advice_playbooks(relationship_id, rule_id, section, content)
-       values($1, 'ace_1', 'tone', '保持温和简短')`,
-      [rid],
+      `insert into private.ace_advice_playbooks(relationship_id, recipient_id, rule_id, section, content)
+       values($1, $2, 'ace_1', 'tone', '保持温和简短')`,
+      [rid, uid],
     );
     await db.query(
       `insert into private.openjiuwen_memory_vectors(collection_name, doc_id, scope_id, user_id, content)
@@ -562,9 +562,9 @@ describe("073 deletion, archive restore, and pgvector hygiene", () => {
     await expect(save(claim1.token)).rejects.toThrow("STALE_CONTEXT");
     await save(claim2.token);
     await save(claim2.token);
-    const playbook = await db.query<{ rules: { helpful: number }[] }>("select public.get_ace_playbook($1) as rules", [spRid]);
-    expect(playbook.rows[0].rules[0].helpful).toBe(1);
     await asUser(partner);
+    const playbook = await db.query<{ rules: { helpful: number }[] }>("select public.get_my_ace_playbook($1) as rules", [spRid]);
+    expect(playbook.rows[0].rules[0].helpful).toBe(1);
     expect(await claim()).toMatchObject({ claimed: false, duplicate: true });
   });
 

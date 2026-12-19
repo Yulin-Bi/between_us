@@ -367,6 +367,8 @@ def test_advice_feedback_retries_failed_leases_and_deduplicates_success(failure_
 
     async def fake_feedback(**kwargs):
         nonlocal first_failure
+        assert kwargs["recipient_id"] == uid
+        assert kwargs["ace_playbook"] == [{"id": "r1"}]
         if failure_at == "model" and first_failure:
             first_failure = False
             raise RuntimeError("temporary model failure")
@@ -387,6 +389,7 @@ def test_advice_feedback_retries_failed_leases_and_deduplicates_success(failure_
                     "duplicate": False,
                     "token": lease,
                     "vote": "helpful",
+                    "ace_playbook": [{"id": "r1"}],
                     "reason": "",
                     "applied_rule_ids": ["r1"],
                     "suggestion_text": "DB权威建议正文",

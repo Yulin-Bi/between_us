@@ -31,7 +31,7 @@ from app.agents.advice_engine import ACEMemory, FeedbackVote, SelfEvolvingAdvice
 from app.agents.mango_care import MangoCareEngine
 from app.agents.neutral_mediator import NeutralMediatorEngine
 from app.agents.chat_context import history_encoder
-from app.agents.personal_assistant import PersonalAssistantEngine
+from app.agents.personal_assistant import PersonalAssistantEngine, validate_chat_output
 from app.agents.recap_engine import CrossDomainRecapEngine
 from app.auth import SupabaseBridge, SupabaseRpcError, extract_bearer_token
 from app.chat_metrics import ChatTiming
@@ -253,9 +253,7 @@ class AppRuntime:
         )
         self.mediator_engine = mediator_engine or NeutralMediatorEngine(settings)
         self.recap_engine = recap_engine or CrossDomainRecapEngine(settings)
-        self.advice_engine = advice_engine or SelfEvolvingAdviceEngine(
-            settings, supabase=self.supabase
-        )
+        self.advice_engine = advice_engine or SelfEvolvingAdviceEngine(settings)
         self.consolidation_service = consolidation_service or MemoryConsolidationService(settings)
         self.mango_care_engine = mango_care_engine or MangoCareEngine(settings)
         self.worker_orchestrator = worker_orchestrator or BackgroundWorkerOrchestrator(
@@ -598,8 +596,10 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             finally:
                 release_slot()
 
+        streamed_any = False
+
         async def generate(mode: str) -> AsyncIterator[str]:
-            nonlocal settled
+            nonlocal settled, streamed_any
             context_started = monotonic()
             ctx = await rt.supabase.rpc_as_admin("chat_request_context", lease)
             timing.context_ms = timing.elapsed_ms(context_started)
@@ -626,7 +626,6 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             if personal:
                 params["personal_model"] = personal
             result = None
-            streamed_any = False
             progress_sent = False
             generation_started = monotonic()
             stream_fn = getattr(rt.personal_engine, "stream_turn", None)
@@ -675,6 +674,11 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             timing.generation_ms = timing.elapsed_ms(generation_started)
             if result is None:
                 raise RuntimeError("MODEL_UNAVAILABLE: empty assistant result")
+            validate_chat_output(result)
+            if streamed_any and result.privacy_audit.get("passed") is False:
+                streamed_any = False
+                timing.first_answer_ms = None
+                yield _sse_frame({"type": "reset"})
 
             metadata = None
             if result.recalled_memories or result.tool_calls or result.draft_actions:
@@ -743,6 +747,8 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                     code = "PERSONAL_MODEL_UNAVAILABLE"
                 logger.warning("Chat request failed (%s)", code)
                 await release(code)
+                if streamed_any:
+                    yield _sse_frame({"type": "reset"})
                 yield _sse_frame({"type": "error", "code": code})
             finally:
                 await release()
@@ -982,6 +988,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         if not rt.settings.supabase_configured:
             return await rt.advice_engine.record_feedback(
                 relationship_id=relationship_id,
+                recipient_id=user_id,
                 vote=body.vote,
                 applied_rule_ids=body.appliedRuleIds,
                 suggestion_text=body.suggestionText,
@@ -1015,8 +1022,12 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
 
         try:
             await anyio.lowlevel.checkpoint()
+            if not isinstance(claim.get("ace_playbook"), list):
+                raise RuntimeError("Invalid feedback snapshot")
             return await rt.advice_engine.record_feedback(
                 relationship_id=relationship_id,
+                recipient_id=user_id,
+                ace_playbook=claim["ace_playbook"],
                 vote=claim["vote"],
                 applied_rule_ids=claim["applied_rule_ids"],
                 suggestion_text=claim["suggestion_text"],
@@ -1031,8 +1042,8 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
     async def advice_playbook(relationship_id: UUID, request: Request) -> dict[str, Any]:
         rt: AppRuntime = request.app.state.runtime
         token = extract_bearer_token(request)
-        await rt.supabase.verify_jwt(token)
-        # Enforce relationship membership via user-scoped RLS RPC when Supabase is configured
+        user = await rt.supabase.verify_jwt(token)
+        # The user-scoped RPC derives the recipient from the authenticated session.
         if rt.settings.supabase_configured:
             member_rules = await rt.supabase.rpc_as_user(
                 token, "get_my_ace_playbook", {"p_relationship": str(relationship_id)}
@@ -1043,7 +1054,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             }
         return {
             "relationshipId": str(relationship_id),
-            "rules": await rt.advice_engine.get_playbook_async(str(relationship_id)),
+            "rules": await rt.advice_engine.get_playbook_async(str(relationship_id), recipient_id=user.user_id),
         }
 
     @app.post("/v1/internal/workers/run")

@@ -1,6 +1,6 @@
 # 知间 · 系统架构
 
-2026-12-15 核对，数据库迁移到 147。本文描述正式 Web、Android 客户端与香港后端。部署和恢复步骤见[运维手册](../operations/DEPLOYMENT_AND_OPS.md)。
+2026-12-20 核对香港后端，数据库迁移到 150。本文描述正式 Web、Android 客户端与香港后端。部署和恢复步骤见[运维手册](../operations/DEPLOYMENT_AND_OPS.md)。
 
 ## 总体拓扑
 
@@ -85,7 +85,7 @@ between_project_tokyo/
 | `/v1/negotiation` | 一起决定（私人草稿 → 授权摘要 → 共同提案） | `Workflow(neutral-privacy-mediator)` + `PrivacyFirewallRail` |
 | `/v1/relationships` | 创建/加入空间、邀请管理 | 用户 JWT + 受检 RPC |
 | `/v1/wish-cards` | 心意卡发送、回复、接受、撤回、删除 | 用户 JWT + 受检 RPC |
-| `/v1/advice/feedback`、`/v1/advice/playbook/{relationship_id}` | 关系建议反馈与空间规则读取 | 按关系空间校验权限 |
+| `/v1/advice/feedback`、`/v1/advice/playbook/{relationship_id}` | 关系建议反馈与本人规则读取 | 校验成员身份，按关系和建议接收人隔离。反馈以数据库中的投票为准 |
 | `/v1/memory/recall`、`/v1/memory/sync` | 记忆召回与同步 | 按身份和授权处理记忆 |
 | `/v1/internal/workers/run` | 内部后台任务入口 | 校验 `X-Worker-Secret` |
 | `/admin`、`/v1/admin/*` | 运维看板与管理接口 | 管理接口使用独立的 `X-Admin-Secret` |
@@ -98,7 +98,7 @@ between_project_tokyo/
 
 ## 数据库结构与迁移
 
-截至迁移 147，正式库的 `public` 有 34 张业务实体表，`private` 有 40 张，合计 74 张。`private.memory_outbox_sweep` 只记录一轮扫描的下一位置和终点，最多一行。统计不含视图、认证表、框架独立 schema。此时[迁移目录](../../supabase/migrations)有 143 个 SQL 文件，147 是最新编号。升级时按目标环境的已应用记录和文件名排序核对，不能按文件数量推算版本。
+截至迁移 150，正式库的 `public` 有 34 张业务实体表，`private` 有 40 张，合计 74 张。`private.memory_outbox_sweep` 只记录一轮扫描的下一位置和终点，最多一行。统计不含视图、认证表、框架独立 schema。此时[迁移目录](../../supabase/migrations)有 146 个 SQL 文件，150 是最新编号。升级时按目标环境的已应用记录和文件名排序核对，不能按文件数量推算版本。
 
 空间成员变化由 `private.signal_membership_change()` 在原事务内写入 `public.membership_signals`。每个受影响的账号最多一行，包含随机主键、本人 ID 和变更时间。空间成员原表仍用于有权限的查询，已从实时发布列表移除，避免删除事件暴露成员复合主键。通知按本人过滤，行级权限再次限制读取范围。退出者也会收到刷新通知，账号删除时通知随之清理。系统陪伴账号不接收通知。
 
@@ -134,6 +134,9 @@ between_project_tokyo/
 | [145](../../supabase/migrations/202612150145_realtime_publication.sql) | 仅发布成员刷新通知、协商、心意卡和轻量约定。移除投票、卡片回复和关系建议的实时发布，原表、权限与查询保留。 |
 | [146](../../supabase/migrations/202612150146_shared_extraction_checks.sql) | 共享记忆的认领、上下文读取和保存各校验一次当前授权。仅接受三类共享来源，每步重新核对快照、未删除状态和来源版本，保留原锁和租约。 |
 | [147](../../supabase/migrations/202612150147_bounded_retention.sql) | 分批清理历史记录和终态任务凭据，为到期归档与建议投递历史增加时间索引。保留原来的到期和保护条件。 |
+| [148](../../supabase/migrations/202612150148_wish_card_mood.sql) | 保存心意卡心情，在列表返回原始选择。 |
+| [149](../../supabase/migrations/202612190149_recipient_advice_playbook.sql) | 反馈规则按关系和接收人隔离，退出关系后级联清理。旧规则无法确定归属，备份后清除，保留投票和建议。移除按空间直接读写规则的两个 RPC。 |
+| [150](../../supabase/migrations/202612190150_advice_delivery_actions.sql) | 投递记录允许 `gentle_check_in`。不发送时使用 `none` 完成任务，不生成投递记录。 |
 
 ## 数据导出、删除与回收
 

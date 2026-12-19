@@ -37,7 +37,7 @@ from openjiuwen.core.workflow import (
 
 from app.config import Settings
 from app.llm import build_llm
-from app.rails.privacy_firewall import audit_private_disclosure
+from app.rails.privacy_firewall import PrivacyAuditResult, audit_private_disclosure
 
 _RECAP_SYSTEM_PROMPT = """你是「知间（between us）」里的个人成长与情绪复盘写信助手（代号 Mango）。
 你的职责：阅读用户近期授权的「生活备忘/待办」「情绪记录」「过往多期回顾」以及「个人长期画像」，写一封温和、克制、有跨周期洞察的复盘来信。
@@ -76,6 +76,16 @@ class RecapResult:
     token_budget: dict[str, Any] = field(default_factory=dict)
     privacy_audit: dict[str, Any] = field(default_factory=dict)
     workflow_meta: dict[str, Any] = field(default_factory=dict)
+
+
+def audit_recap_output(letter: dict[str, Any]) -> PrivacyAuditResult:
+    """Check the model's letter and the worker's final, formatted payload."""
+    fields = [
+        letter["title"], letter["summary"], letter["advice"],
+        *letter.get("cross_domain_connections", []),
+        letter.get("longitudinal_trend", ""),
+    ]
+    return audit_private_disclosure("\n".join(fields), private_sources=[], block_attribution=False)
 
 
 def _trim_records_to_token_budget(
@@ -173,10 +183,7 @@ class SynthesizeRecapComponent(WorkflowComponent):
             parsed = json.loads(getattr(resp, "content", "") or "{}")
         letter = RecapLetter.model_validate(parsed).model_dump()
 
-        blob = "\n".join(
-            [letter["title"], letter["summary"], letter["advice"], letter["longitudinal_trend"]]
-        )
-        audit = audit_private_disclosure(blob, private_sources=[], block_attribution=False)
+        audit = audit_recap_output(letter)
         return {
             "letter": letter,
             "privacy_passed": audit.passed,

@@ -39,7 +39,6 @@ _TRANSIENT_STATUS_CODES = {408, 502, 503, 504}
 _HTTP_ATTEMPTS = 3
 # These RPCs perform read-only SQL even though PostgREST receives them as POST.
 _READ_ONLY_RPCS = {
-    "get_ace_playbook",
     "get_my_ace_playbook",
     "vector_ledger_page",
     "worker_due",
