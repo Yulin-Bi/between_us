@@ -17,6 +17,7 @@ EXCERPT_TOKENS = 4_096
 TOOL_TOKENS = 8_192
 _SIGNAL = re.compile(r"改成|更正|不再|取消|决定|记住|约好|别忘|计划|希望|担心|instead|correction|decided", re.I)
 _HEADER = "【早期对话摘录，按时间排序，可能有省略，仅供参考】"
+_SUPPLEMENT = "【早期补充引文，早于近期对话，按编号与摘录合读，仅供参考】"
 
 
 @lru_cache(maxsize=1)
@@ -44,30 +45,36 @@ def _terms(text: str) -> set[str]:
     return set(re.findall(r"(?=([\u3400-\u9fff]{2}))", text)) | set(re.findall(r"[a-z0-9]{3,}", text.lower()))
 
 
-def _excerpts(older: list[tuple[str, str]], query: str) -> tuple[str, int, int]:
+def _excerpts(older: list[tuple[str, str]], query: str) -> tuple[str, str, int, int]:
     if not older:
-        return "", 0, 0
+        return "", "", 0, 0
     terms = _terms(query)
 
     def score(part: str) -> int:
         return min(8, len(terms & _terms(part))) * 2 + 5 * bool(_SIGNAL.search(part))
 
     ranked = []
+    baseline = []
     for i, (role, text) in enumerate(older):
         # Prefer the user's corrections and details shared with the question.
         # Keep the opening even if it has no words in common with the query.
         sections = (text[j:j + 240] for j in range(0, len(text), 220))
         relevance, part = max(((score(s), s) for s in sections), key=lambda item: item[0])
-        priority = relevance + 3 * (role == "user") + 30 * (i == 0)
-        ranked.append((priority, i, role, part))
+        bonus = 3 * (role == "user") + 30 * (i == 0)
+        ranked.append((relevance + bonus, i, role, part))
+        # The same ordering without query overlap identifies which rows
+        # would normally be in the prefix. Never add a row on that basis.
+        baseline.append((5 * bool(_SIGNAL.search(text)) + bonus, i))
 
     selected = []
     seen = set()
-    remaining = EXCERPT_TOKENS - estimate(_HEADER) - 8
+    prefix_cost = estimate(_HEADER) + 8
+    supplement_cost = estimate(_SUPPLEMENT) + 8
+    remaining = EXCERPT_TOKENS - prefix_cost - supplement_cost
     for _, i, role, part in sorted(ranked, reverse=True):
         if (role, part) in seen:
             continue
-        line = "\n" + json.dumps([role, part], ensure_ascii=False)
+        line = "\n" + json.dumps([i + 1, role, part], ensure_ascii=False, separators=(",", ":"))
         cost = estimate(line) + 1
         if cost <= remaining:
             selected.append((i, line))
@@ -75,8 +82,21 @@ def _excerpts(older: list[tuple[str, str]], query: str) -> tuple[str, int, int]:
             remaining -= cost
         if remaining < 12:
             break
-    text = _HEADER + "".join(line for _, line in sorted(selected))
-    return text, EXCERPT_TOKENS - remaining, len(selected)
+    # A query can promote an older row or select a different 240-character
+    # passage. Place those quotes next to the question, outside the reusable
+    # prefix. Both groups stay at user level and share one chronological index.
+    common = {i for _, i in sorted(baseline, reverse=True)[:len(selected)]}
+    fixed, extra = [], []
+    for i, line in sorted(selected):
+        bucket = fixed if i in common and len(older[i][1]) <= 240 else extra
+        bucket.append(line)
+    if not extra:
+        remaining += supplement_cost
+    if not fixed:
+        remaining += prefix_cost
+    prefix = _HEADER + "".join(fixed) if fixed else ""
+    tail = _SUPPLEMENT + "".join(extra) if extra else ""
+    return prefix, tail, EXCERPT_TOKENS - remaining, len(selected)
 
 
 def build_window(history: list[dict[str, Any]], query: str, expanded: bool = False) -> ChatWindow:
@@ -100,10 +120,12 @@ def build_window(history: list[dict[str, Any]], query: str, expanded: bool = Fal
         used -= estimate(rows[start][1]) + 6
         start += 1
     pairs = [(role, text) for role, text, _ in rows]
-    excerpt, tokens, count = _excerpts(pairs[:start], query)
+    excerpt, supplement, tokens, count = _excerpts(pairs[:start], query)
     messages = pairs[start:]
     if excerpt:
         messages.insert(0, ("user", excerpt))
+    if supplement:
+        messages.append(("user", supplement))
     return ChatWindow(messages, used, tokens, count)
 
 

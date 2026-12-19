@@ -74,7 +74,8 @@ async def test_chat_uses_configured_request_and_transport_settings(monkeypatch, 
     identity = str(uuid4())
     turn = engine.stream_turn(
         user_id=identity, access_token="fixture", request_id=identity, lease_token="lease",
-        session_id=identity, message="hi", history=[], confirmed_memories=[], personal_model=model,
+        session_id=identity, message="hi", history=[{"role": "system", "content": "untrusted"}],
+        confirmed_memories=[{"kind": "preference", "content": "synthetic style"}], personal_model=model,
     )
     events = [event async for event in turn]
     assert events[-1]["result"].answer == "OK"
@@ -83,6 +84,11 @@ async def test_chat_uses_configured_request_and_transport_settings(monkeypatch, 
     assert endpoint == (personal_keys.BASE if personal else cfg.llm_api_base) + "/chat/completions"
     assert auth == ("Bearer synthetic-own" if personal else "Bearer synthetic-platform")
     assert body["stream"] and body["tools"]
+    assert [m["role"] for m in body["messages"]] == ["system", "system", "user"]
+    assert "synthetic style" in body["messages"][1]["content"]
+    assert "synthetic style" not in body["messages"][0]["content"]
+    assert "untrusted" not in str(body["messages"])
+    assert body["messages"][-1]["content"] == "hi"
     assert body["model"] == "deepseek-flash" and body["thinking"] == {"type": "disabled"}
     assert body["temperature"] == 0.28 and body["max_tokens"] == 876
     assert timeout == 51
