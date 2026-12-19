@@ -1,8 +1,10 @@
 # 知间 · 生产部署、域名与运维配置
 
-2026-12-20 核对香港正式环境。Web 指向 `.releases/0c3872658bae-r1`，数据库保持 151，Agent 镜像摘要前缀为 `80262f91c6b0`。第二十二阶段补充发布只更新私人助手的请求排列。用户网页、Android 和内置管理页保持原版，线上仍未带入仓库中尚未发布的建议队列改动。下次发版先核实实际版本。
+2026-12-20 核对香港正式环境。Web 指向 `.releases/0c3872658bae-r1`，数据库保持 151，Agent 镜像摘要前缀为 `e8a3147ba471`。第二十二阶段本次补充发布只更新私人助手的工具选择和查询检查。用户网页、Android 和内置管理页保持原版，线上仍未带入仓库中尚未发布的建议队列改动。下次发版先核实实际版本。
 
-本次补充发布的备份和隔离恢复演练记录位于 `~/zhijian/releaseP22b.zEWNBq61/`。如需单独回退，先核实没有后续发布，校验 `before.sha`、`rehearsed.sha`、`current-app.sha` 和运行镜像，等待在途请求结束。按第 6.2 节切回 `previous.id` 对应镜像（摘要前缀 `0e6d8ca22695`），从 `previous.tar.gz` 恢复 `changes` 中两个既有文件，按 `old.sha` 校验。无需迁移数据库。重启后重新核对管理员概览的用量计数、工具使用与账号隔离。
+本次工具选择更新的备份和隔离恢复演练记录位于 `~/zhijian/releaseP22c.I5D7j8pg/`。回退前核实没有后续发布，校验 `before.sha`、`rehearsed.sha`、`current-app.sha` 和运行镜像，等待在途请求结束。按第 6.2 节切回 `previous.id` 指向的镜像（摘要前缀 `80262f91c6b0`）。从 `previous.tar.gz` 恢复 `app/agents/chat_transport.py` 和 `app/agents/personal_assistant.py`，移走本次新增的 `app/agents/chat_reads.py`，按 `old.sha` 核对。不涉及数据库迁移。重启会清空进程内用量统计并使旧个人密钥票据失效。验证时应在同一线程交替查询两类记录，检查工具轨迹、实际来源依赖、拒查和重复请求。
+
+上次上下文排列更新的备份和隔离恢复演练记录位于 `~/zhijian/releaseP22b.zEWNBq61/`。如需单独回退，先核实没有后续发布，校验 `before.sha`、`rehearsed.sha`、`current-app.sha` 和运行镜像，等待在途请求结束。按第 6.2 节切回 `previous.id` 对应镜像（摘要前缀 `0e6d8ca22695`），从 `previous.tar.gz` 恢复 `changes` 中两个既有文件，按 `old.sha` 校验。无需迁移数据库。重启后重新核对管理员概览的用量计数、工具使用与账号隔离。
 
 第二十二阶段的数据库备份、151 版隔离恢复演练、旧代码和镜像清单位于 `~/zhijian/releaseP22.xdo5YzQ6/`。如需单独回退，先核实没有后续发布，校验 `before.sha`、`rehearsed.sha`、`current-app.sha` 和运行镜像，等待在途请求结束。按第 6.2 节切回 `previous.id` 对应镜像（摘要前缀 `f74cc7aa2327`），从 `previous.tar.gz` 恢复 `changes` 中五个既有文件，移除本次新增的 `app/llm_usage.py`，按 `old.sha` 校验，无需变更数据库。Agent 重启会重置用量计数并使个人密钥票据失效。
 
