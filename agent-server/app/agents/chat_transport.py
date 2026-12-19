@@ -7,6 +7,7 @@ from openjiuwen.core.foundation.llm import AssistantMessage, UserMessage
 from openjiuwen.core.foundation.llm.model_clients.openai_model_client import OpenAIModelClient
 
 from app.agents.chat_context import build_window
+from app.llm_usage import observe_model
 
 
 class TurnCounter(TiktokenCounter):
@@ -70,13 +71,18 @@ class _PreparedChat:
 
 
 def prepare_model(agent, personal=None):
-    client = getattr(agent.get_llm(), "_client", None)
+    model = agent.get_llm()
+    client = getattr(model, "_client", None)
     if personal is not None:
         if not isinstance(client, OpenAIModelClient):
             raise RuntimeError("Personal model transport unavailable")
         # A fresh SDK model belongs to exactly one turn. Never touch its
         # process-wide connection pool for a personal request.
         client.model_client_config.use_shared_llm_http_client = False
-        client._create_async_openai_client = personal.client
+        default_timeout = client.model_client_config.timeout
+        client._create_async_openai_client = lambda timeout=None: personal.client(
+            timeout=default_timeout if timeout is None else timeout
+        )
     if isinstance(client, OpenAIModelClient) and hasattr(client, "_chat_request_fallback"):
         client._chat_request_fallback = _PreparedChat(client._chat_request_fallback)
+        observe_model(model, "personal" if personal is not None else "platform")

@@ -391,16 +391,17 @@ async def test_partial_registration_and_slow_reader_release_all_tools(monkeypatc
         if failure == "registration" and len(registered) == 2:
             raise RuntimeError("registration")
         registered[tool.card.id] = tool
+        return SimpleNamespace(is_ok=lambda: True)
 
     def decorate(*, name, **kwargs):
         def wrap(fn):
-            fn.card = SimpleNamespace(id=name)
+            fn.card = SimpleNamespace(id=uuid4().hex, name=name)
             return fn
         return wrap
 
     async def stream(*args, **kwargs):
         try:
-            reader = next(fn for name, fn in registered.items() if name.startswith("read_my_memos_"))
+            reader = next(fn for fn in registered.values() if fn.card.name == "read_my_memos")
             await reader()
             for _ in range(200):
                 yield SimpleNamespace(type="llm_output", payload={"content": "x"})
@@ -409,6 +410,7 @@ async def test_partial_registration_and_slow_reader_release_all_tools(monkeypatc
 
     agent = MagicMock()
     agent.context_engine.create_context = AsyncMock()
+    agent.aclose = AsyncMock()
     agent.register_rail = AsyncMock(side_effect=RuntimeError("rail") if failure == "rail" else None)
     agent.stream = stream
     monkeypatch.setattr(assistant, "Runner", SimpleNamespace(
@@ -419,7 +421,8 @@ async def test_partial_registration_and_slow_reader_release_all_tools(monkeypatc
     for name in ("ReActAgentConfig", "create_agent_session"):
         monkeypatch.setattr(assistant, name, MagicMock())
     bridge = SimpleNamespace(rpc_as_user=AsyncMock(return_value=[]))
-    engine = assistant.PersonalAssistantEngine(settings(), bridge, SimpleNamespace())
+    cfg = settings().model_copy(update={"llm_api_key": "synthetic-platform"})
+    engine = assistant.PersonalAssistantEngine(cfg, bridge, SimpleNamespace())
     events = engine.stream_turn(user_id="u", access_token="fixture", request_id="r", lease_token="lease",
                                 relationship_id="space", session_id="thread", message="hello",
                                 history=[], confirmed_memories=[])
@@ -435,3 +438,4 @@ async def test_partial_registration_and_slow_reader_release_all_tools(monkeypatc
         with pytest.raises(RuntimeError, match=failure):
             await anext(events)
     assert not registered
+    agent.aclose.assert_awaited_once()

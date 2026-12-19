@@ -2096,6 +2096,20 @@
         : ({ exhausted: "余额不足", error: "余额查询失败", unconfigured: "未配置余额查询" })[balance?.status] || "待确认";
       const modelCalls = data.modelCalls || {};
       const embeddingCalls = data.embeddingCalls;
+      const usageRows = Object.entries({
+        platform: "平台聊天", personal: "个人密钥聊天", other: "其他模型任务",
+      }).flatMap(([key, label]) => {
+        const usage = data.modelUsage?.[key];
+        if (!usage) return [];
+        const rate = Number.isFinite(usage.cacheHitRate)
+          ? `${(100 * usage.cacheHitRate).toFixed(1)}%（${count(usage.cacheHitTokens)} 命中 / ${count(usage.cacheMissTokens)} 未命中）`
+          : "暂无缓存数据";
+        return [
+          [`${label} · 自启动以来`, `${count(usage.requests)} 次请求，${count(usage.usageReported)} 次返回用量`],
+          ["输入 / 输出 Token", usage.usageReported ? `${count(usage.inputTokens)} / ${count(usage.outputTokens)}` : "暂无用量数据"],
+          ["输入缓存命中率", rate + (usage.cacheUnknownInputTokens ? ` · ${count(usage.cacheUnknownInputTokens)} 未知` : "")],
+        ];
+      });
       const timingLabel = row => row?.samples ? `${count(row.p95Ms)} ms（${count(row.samples)} 次）` : "暂无样本";
       $("provider-kv").innerHTML = kvHtml([
         ["远程认证 P95 · 近 1 小时", timingLabel(data.requestTimings?.auth)],
@@ -2108,6 +2122,7 @@
         ["模型调用失败率", Number.isFinite(modelCalls.failureRate) && modelCalls.calls ? `${(modelCalls.failureRate * 100).toFixed(1)}%（${count(modelCalls.failed)} / ${count(modelCalls.calls)} 次）` : "暂无样本"],
         ["DeepSeek 余额", esc(balanceText)],
         ["余额查询时间", esc(data.providers?.cachedAtCst?.replace(/ CST$/, ""))],
+        ...usageRows,
         ["向量模型", emb.model ? `${esc(emb.model)} · ${qty(emb.dim, "维")}` : "待确认"],
         ["向量请求 / 429 · 近 60 秒", embeddingCalls ? `${count(embeddingCalls.requestsLast60s)} / ${count(embeddingCalls.rateLimitedLast60s)}` : "—"],
         ["向量请求 / 429 · 启动以来", embeddingCalls ? `${count(embeddingCalls.requests)} / ${count(embeddingCalls.rateLimited)}` : "—"],

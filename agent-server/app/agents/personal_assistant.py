@@ -17,12 +17,14 @@ from openjiuwen.core.single_agent import (
     ReActAgentConfig,
     create_agent_session,
 )
+from openjiuwen.core.single_agent.rail import AgentCallbackContext
 
 from app.agents.chat_context import ToolBudget
 from app.agents.chat_transport import prepare_history, prepare_model
 from app.auth import SupabaseBridge
 from app.config import Settings
 from app import personal_keys
+from app.llm import build_chat_model_configs
 from app.memory.dual_domain import DualDomainMemoryService, RecalledMemory
 from app.rails.privacy_firewall import PrivacyFirewallRail, audit_private_disclosure, split_stream_fragment
 
@@ -142,6 +144,16 @@ def _format_memories(memories: list[RecalledMemory]) -> str:
     return "\n".join(lines)
 
 
+class _ChatPrivacyRail(PrivacyFirewallRail):
+    async def before_tool_call(self, ctx: AgentCallbackContext) -> None:
+        # The SDK falls back to a process-wide ID lookup for unknown names.
+        # Only dispatch names registered on this turn's own agent.
+        if ctx.agent.ability_manager.get(ctx.inputs.tool_name) is None:
+            # Exceptions in callbacks may be swallowed. The SDK's explicit
+            # finish signal skips execution and terminates the model loop.
+            ctx.request_force_finish({"result_type": "error", "output": ""})
+
+
 class PersonalAssistantEngine:
     """Runs 知间's Personal Assistant on openJiuwen ReActAgent + ContextEngine + PrivacyFirewallRail."""
 
@@ -172,12 +184,11 @@ class PersonalAssistantEngine:
     ) -> AsyncIterator[dict[str, Any]]:
         """Stream live tool status updates and token deltas from openJiuwen ReActAgent.stream()."""
         is_solo = relationship_id is None
-        # The SDK registry is process-wide. Parallel turns on one thread need
-        # distinct IDs and each tool read must use the current DB lease.
-        tool_suffix = uuid4().hex
-        recall_tool_name = f"recall_my_memories_{tool_suffix}"
-        memos_tool_name = f"read_my_memos_{tool_suffix}"
-        draft_tool_name = f"draft_action_suggestion_{tool_suffix}"
+        # Only stable names enter the model prompt and tool definitions.
+        # Each @tool below creates a fresh ToolCard with its own registry UUID.
+        recall_tool_name = "recall_my_memories"
+        memos_tool_name = "read_my_memos"
+        draft_tool_name = "draft_action_suggestion"
 
         # 1. Inject only static baseline communication preferences into the system prompt.
         # Dynamic long-term memories (personal portrait + shared facts + pgvector semantic LTM)
@@ -220,7 +231,7 @@ class PersonalAssistantEngine:
             })
 
         @tool(
-            name=f"recall_my_memories_{tool_suffix}",
+            name=recall_tool_name,
             description=(
                 "按需检索当前用户的个人长期画像与过往个人记忆。仅当用户聊到过往经历、个人习惯或需要结合长期记忆给个性化建议时调用；普通闲聊或简单问候不要调用。"
                 if is_solo
@@ -258,7 +269,7 @@ class PersonalAssistantEngine:
             return result
 
         @tool(
-            name=f"read_my_memos_{tool_suffix}",
+            name=memos_tool_name,
             description="读取当前用户自己的最近个人备忘和待办（仅限本人数据，受 RLS 保护）。",
         )
         async def read_my_memos(limit: int = 8) -> dict[str, Any]:
@@ -271,7 +282,7 @@ class PersonalAssistantEngine:
             return result
 
         @tool(
-            name=f"read_my_emotions_{tool_suffix}",
+            name="read_my_emotions",
             description="读取当前用户在这个关系空间里写下的最近情绪记录（仅本人可见）。",
         )
         async def read_my_emotions(limit: int = 6) -> dict[str, Any]:
@@ -284,7 +295,7 @@ class PersonalAssistantEngine:
             return result
 
         @tool(
-            name=f"read_shared_agreements_{tool_suffix}",
+            name="read_shared_agreements",
             description="读取当前空间中已确认的小约定与进行中事项（含心意卡接受的小约定）。",
         )
         async def read_shared_agreements(limit: int = 8) -> dict[str, Any]:
@@ -296,7 +307,7 @@ class PersonalAssistantEngine:
             return result
 
         @tool(
-            name=f"draft_action_suggestion_{tool_suffix}",
+            name=draft_tool_name,
             description=(
                 "为用户生成一条待确认的个人待办草案（kind 固定为 todo），不会直接写入数据库，需用户确认。title 为简短标题，detail 为纯文本补充说明，不要包含 \\n 转义符。"
                 if is_solo
@@ -342,7 +353,7 @@ class PersonalAssistantEngine:
         )
 
         # 4. Instantiate openJiuwen ReActAgent with ContextEngine + PrivacyFirewallRail
-        agent_id = f"zhijian_personal_{tool_suffix}"
+        agent_id = f"zhijian_personal_{uuid4().hex}"
         agent = ReActAgent(
             card=AgentCard(
                 id=agent_id,
@@ -353,14 +364,14 @@ class PersonalAssistantEngine:
         agent_session = create_agent_session(session_id=session_id, card=agent.card)
         prompt_template = [{"role": "system", "content": system_prompt}]
 
+        client_cfg, request_cfg = build_chat_model_configs(self._settings, personal=personal_model is not None)
         agent.configure(
-            ReActAgentConfig()
-            .configure_model_client(
-                provider="DeepSeek" if personal_model else self._settings.llm_provider,
-                api_key="personal-ticket" if personal_model else self._settings.llm_api_key,
-                api_base=personal_keys.BASE if personal_model else self._settings.llm_api_base,
-                model_name=personal_keys.MODEL if personal_model else self._settings.llm_model,
-                verify_ssl=True if personal_model else self._settings.llm_verify_ssl,
+            ReActAgentConfig(
+                model_client_config=client_cfg,
+                model_config_obj=request_cfg,
+                model_name=request_cfg.model_name,
+                model_provider=client_cfg.client_provider,
+                api_base=client_cfg.api_base,
             )
             .configure_prompt_template(prompt_template)
             .configure_max_iterations(4)
@@ -381,7 +392,7 @@ class PersonalAssistantEngine:
         )
 
         registered_tool_ids: list[str] = []
-        privacy_rail = PrivacyFirewallRail(block_attribution=False)
+        privacy_rail = _ChatPrivacyRail(block_attribution=False)
 
         async def _produce() -> None:
             try:
@@ -406,9 +417,12 @@ class PersonalAssistantEngine:
 
         try:
             for fn_tool in tools:
-                Runner.resource_mgr.add_tool(fn_tool)
+                registration = Runner.resource_mgr.add_tool(fn_tool)
+                if not registration.is_ok():
+                    raise RuntimeError("Could not register chat tool")
                 registered_tool_ids.append(fn_tool.card.id)
-                agent.ability_manager.add(fn_tool.card)
+                if not agent.ability_manager.add(fn_tool.card).added:
+                    raise RuntimeError("Duplicate chat tool name")
             await agent.register_rail(privacy_rail)
             producer = asyncio.create_task(_produce())
             while True:
@@ -474,6 +488,13 @@ class PersonalAssistantEngine:
                         task.exception()
                 if pending:
                     logger.warning("Chat cleanup exceeded its deadline (%d tasks)", len(pending))
+            # A unique agent registers instance-scoped callbacks in the
+            # process-wide SDK framework, even on a failed or cancelled turn.
+            try:
+                async with asyncio.timeout(1.0):
+                    await agent.aclose()
+            except TimeoutError:
+                logger.warning("Chat callback cleanup exceeded its deadline")
 
         # The SDK always emits an answer frame on success. A truncated stream
         # must never commit a partial answer or an intermediate tool preamble.

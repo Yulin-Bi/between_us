@@ -21,7 +21,7 @@
 | 入口 | 用途 |
 | --- | --- |
 | `GET /health`、`GET /ready` | 前者检查进程和配置，后者探测依赖。生产容器使用 [就绪检查](app/readiness.py)。 |
-| `POST /v1/personal-agent` | 私人助手 SSE。验证断流和重试时，同时核对请求 ID、最终消息和计费调用次数。 |
+| `POST /v1/personal-agent` | 私人助手 SSE。验证断流和重试时，同时核对请求 ID、最终消息和管理员概览中 `modelUsage.platform.requests` 的增量。 |
 | `/v1/negotiation`、`/v1/relationships`、`/v1/wish-cards` | 协商、空间与心意卡的业务入口。 |
 | `/v1/memory/recall`、`/v1/memory/sync`、`/v1/advice/*` | 记忆召回、向量同步、建议反馈和规则读取。 |
 | `POST /v1/internal/workers/run` | 内部调度，使用 `X-Worker-Secret`。 |

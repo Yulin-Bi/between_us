@@ -66,6 +66,10 @@ def test_admin_overview_enforces_secret():
         assert body["database"]["connected"] is False
         assert "llm" in body["providers"]
         assert "embedding" in body["providers"]
+        assert set(body["modelUsage"]) == {"platform", "personal", "other"}
+        for counters in body["modelUsage"].values():
+            assert counters["requests"] == counters["usageReported"] + counters["usageMissing"]
+            assert all(value is None or type(value) in (int, float) for value in counters.values())
         assert body["scheduler"]["memoryWake"] == {
             "listening": False, "notifications": 0, "earlyPolls": 0, "disconnects": 0,
         }

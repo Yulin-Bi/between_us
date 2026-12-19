@@ -13,8 +13,10 @@ from openjiuwen.core.foundation.llm import (
 from openjiuwen.core.retrieval.common.config import EmbeddingConfig
 from openjiuwen.core.retrieval.embedding.openai_embedding import OpenAIEmbedding
 
+from app import personal_keys
 from app.config import Settings
 from app.embedding import LedgerEmbedding, embedding_metrics as embedding_metrics
+from app.llm_usage import observe_model
 
 
 def resolve_provider(provider_name: str) -> ProviderType | str:
@@ -62,6 +64,19 @@ def build_model_configs(
     return client_cfg, req_cfg
 
 
+def build_chat_model_configs(settings: Settings, *, personal: bool) -> tuple[ModelClientConfig, ModelRequestConfig]:
+    """Share generation settings, but keep personal routing pinned and credential-free."""
+    if personal:
+        settings = settings.model_copy(update={
+            "llm_provider": "DeepSeek",
+            "llm_api_key": "personal-ticket",
+            "llm_api_base": personal_keys.BASE,
+            "llm_model": personal_keys.MODEL,
+            "llm_verify_ssl": True,
+        })
+    return build_model_configs(settings)
+
+
 def build_llm(
     settings: Settings,
     *,
@@ -71,7 +86,7 @@ def build_llm(
     client_cfg, req_cfg = build_model_configs(
         settings, temperature=temperature, max_tokens=max_tokens
     )
-    return Model(model_client_config=client_cfg, model_config=req_cfg)
+    return observe_model(Model(model_client_config=client_cfg, model_config=req_cfg), "other")
 
 
 def embedding_batch_size(settings: Settings) -> int:

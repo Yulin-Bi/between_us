@@ -27,6 +27,7 @@ def replay(monkeypatch):
 
     agent = MagicMock()
     agent.context_engine.create_context = AsyncMock()
+    agent.aclose = AsyncMock()
     agent.register_rail = AsyncMock()
     monkeypatch.setattr(chat, "tool", tool)
     monkeypatch.setattr(chat, "Runner", MagicMock())
@@ -34,7 +35,7 @@ def replay(monkeypatch):
     monkeypatch.setattr(chat, "ReActAgentConfig", MagicMock())
     monkeypatch.setattr(chat, "create_agent_session", MagicMock())
     engine = chat.PersonalAssistantEngine(
-        Settings(_env_file=None), SimpleNamespace(rpc_as_user=AsyncMock(return_value=[])),
+        Settings(_env_file=None, llm_api_key="synthetic-platform"), SimpleNamespace(rpc_as_user=AsyncMock(return_value=[])),
         SimpleNamespace(vector_backend="memory"),
     )
 

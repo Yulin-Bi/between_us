@@ -23,6 +23,7 @@ from app.chat_metrics import chat_metrics
 from app.config import Settings
 from app.llm import embedding_metrics
 from app.model_metrics import model_metrics
+from app.llm_usage import usage_metrics
 from app.traffic_metrics import ai_queue, auth_checks, traffic
 
 logger = logging.getLogger(__name__)
@@ -1526,6 +1527,7 @@ class AdminMonitorService:
             "system": system,
             "providers": providers,
             "modelCalls": model_metrics(),
+            "modelUsage": usage_metrics(),
             "embeddingCalls": embedding_metrics(),
             "chatTimings": chat_metrics(),
             "agentTraffic": traffic.snapshot(),
