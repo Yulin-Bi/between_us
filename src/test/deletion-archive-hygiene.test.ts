@@ -424,6 +424,56 @@ describe("073 deletion, archive restore, and pgvector hygiene", () => {
     expect(await read()).toBeNull();
   });
 
+  it("152 counts authorized new todos even without notes and rejects stale care tickets", async () => {
+    const uid = await createUser();
+    const rid = (await db.query<{ rid: string }>(
+      "select public.ensure_companion_space() as rid",
+    )).rows[0].rid;
+    await seedMemoryConsent(
+      db,
+      "select public.set_memory_consent('source_memory',true,null,array['personal_items'],now()-interval '1 day')",
+    );
+    const task = async () => {
+      await asUser(uid);
+      return (await db.query<{ id: string }>(
+        "insert into public.personal_items(kind,content) values('todo','资料整理') returning id",
+      )).rows[0].id;
+    };
+    const candidate = async () => {
+      await root();
+      const { rows } = await db.query<{
+        items: { user_id: string; source_watermark: string; source_refs: unknown[] }[];
+      }>("select public.list_mango_care_candidates(72,24,30) items");
+      return rows[0].items.find((c) => c.user_id === uid);
+    };
+    await task();
+    await task();
+    expect(await candidate()).toBeUndefined();
+    const latest = await task();
+    const ticket = (await candidate())!;
+    expect(ticket.source_refs).toHaveLength(3);
+    expect(ticket).not.toHaveProperty("recent_cards");
+    const args = [uid, rid, ticket.source_watermark, JSON.stringify(ticket.source_refs)];
+    const read = async () => (await db.query<{ data: unknown }>(
+      "select public.read_mango_care_candidate($1,$2,$3,$4::jsonb) data", args,
+    )).rows[0].data;
+    expect(await read()).toMatchObject({ recent_emotions: [], recent_cards: [] });
+    await asUser(uid);
+    await db.query("update public.personal_items set completed_at=now() where id=$1", [latest]);
+    await root();
+    expect(await read()).toBeNull();
+    expect(await candidate()).toBeUndefined();
+    await task();
+    const fresh = (await candidate())!;
+    const marked = await db.query<{ ok: boolean }>(
+      "select public.mark_mango_care_evaluated($1,$2,$3,$4::jsonb) ok",
+      [uid, rid, fresh.source_watermark, JSON.stringify(fresh.source_refs)],
+    );
+    expect(marked.rows[0].ok).toBe(true);
+    await db.query("update private.user_worker_state set last_mango_evaluated_at=now()-interval '2 days' where user_id=$1", [uid]);
+    expect(await candidate()).toBeUndefined();
+  });
+
   it("075 P1-3/4/5/6: Mango message cooldown vs invitation gate, send-time auth check, vector version verify, and feedback claim dedup", async () => {
     const uid = await createUser();
     const partner = await createUser();
@@ -450,6 +500,14 @@ describe("073 deletion, archive restore, and pgvector hygiene", () => {
     }>("select public.list_mango_care_candidates(72, 24, 10) as res")).rows[0].res.find((c) => c.user_id === uid)!;
     const myMango = await mangoCandidate();
     expect(myMango).toBeDefined();
+    expect(myMango).not.toHaveProperty("recent_cards");
+    const hydrated = await db.query<{ data: { recent_cards: unknown[] } }>(
+      "select public.read_mango_care_candidate($1,$2,$3,$4::jsonb) data",
+      [uid, mangoRid, myMango.source_watermark, JSON.stringify(myMango.source_refs)],
+    );
+    expect(hydrated.rows[0].data.recent_cards).toContainEqual({
+      kind: "message", status: "sent", content: "四天前的普通心里话",
+    });
     expect(myMango.source_refs.length).toBeGreaterThanOrEqual(1);
     const send = async (candidate: Awaited<ReturnType<typeof mangoCandidate>>, kind = "message") =>
       (await db.query<{ cid: string }>(

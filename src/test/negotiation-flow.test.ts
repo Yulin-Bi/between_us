@@ -128,7 +128,9 @@ it("parses real detail while recovering an abandoned lease, revising and voting 
   });
   const old = crypto.randomUUID(),
     replacement = crypto.randomUUID();
-  await start(a, id, old);
+  const first = await start(a, id, old);
+  expect(first).toMatchObject({ topic: "计划" });
+  expect(first).not.toHaveProperty("previous_proposal");
   expect(await start(a, id, old)).toEqual({ existing: true });
   await expect(start(b, id, replacement)).rejects.toThrow("CONFLICT");
   await db.exec("reset role");
@@ -182,7 +184,12 @@ it("parses real detail while recovering an abandoned lease, revising and voting 
     retry_required: false,
   });
   const second = crypto.randomUUID();
-  await start(b, id, second, 2);
+  const revision = await start(b, id, second, 2);
+  expect(revision).toMatchObject({
+    topic: "计划",
+    previous_proposal: { title: "散步", description: "傍晚一起散步" },
+  });
+  expect(await start(b, id, second, 2)).toEqual({ existing: true });
   const p2 = await finish(b, id, second, 2);
   for (const user of [a, b])
     await action(user, "vote", { ...v2, ...p2, decision: "accept" });

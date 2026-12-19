@@ -16,7 +16,7 @@ Strictly background-only (zero user-facing trigger buttons):
    - Claims due `advice_jobs` -> runs `SelfEvolvingAdviceEngine` (`ACEMemory + PrivacyFirewallRail`)
      -> publishes dynamic privacy-audited advice via `publish_evolved_relationship_advice`
 4. `mango_care`:
-   - Checks Mango companion-space users past cooldown (48h) -> evaluates recent mood/todo/chat
+   - Checks Mango companion-space users past cooldown (72h by default) -> evaluates recent mood/todo
      signals via `MangoCareEngine` -> delivers warm note or 1-tap relaxation invitation via
      `send_mango_care_card`
 """
@@ -121,7 +121,7 @@ async def fetch_all_confirmed_memories_for_vectors(
 
 from app.agents.advice_engine import SelfEvolvingAdviceEngine
 from app.agents.mango_care import MangoCareEngine
-from app.agents.recap_engine import CrossDomainRecapEngine, audit_recap_output
+from app.agents.recap_engine import CrossDomainRecapEngine, audit_recap_output, beijing_time
 from app.auth import SupabaseBridge
 from app.config import Settings
 from app.llm import embedding_batch_size
@@ -262,6 +262,8 @@ class BackgroundWorkerOrchestrator:
         # Strictly read-only dry_run: zero DB mutations, zero job claims, zero LLM/embedding calls!
         if dry_run:
             stats["dry_run"] = True
+            if part not in ("all", "cross_source"):
+                return stats
             if not self._settings.llm_configured:
                 stats["consolidation_skipped_reason"] = "llm_unconfigured"
             elif (
@@ -522,8 +524,9 @@ class BackgroundWorkerOrchestrator:
                     prev_list = multi_prev[:4]
 
                 recap_res = await self._recap.generate_recap(
-                    scope="combined" if (memos and emotions) else scope,
-                    period_label=f"{str(ctx.get('period_start') or '')[:10]} ~ {str(ctx.get('period_end') or '')[:10]}",
+                    scope=scope,
+                    period_label=(f"北京时间 {beijing_time(ctx.get('period_start'))} 至 "
+                                  f"{beijing_time(ctx.get('period_end'))}（不含结束时刻）"),
                     memos=memos,
                     emotions=emotions,
                     previous_reviews=prev_list,
@@ -544,10 +547,10 @@ class BackgroundWorkerOrchestrator:
                     extra_blocks.append("这段时间的变化：" + trend)
                 if extra_blocks:
                     merged_summary = summary_text + "\n\n" + "\n".join(extra_blocks)
-                    summary_text = merged_summary if len(merged_summary) <= 600 else summary_text
+                    summary_text = merged_summary
                 result_payload = {
                     "title": str(letter.get("title") or "最近的小回顾")[:40],
-                    "summary": summary_text[:600],
+                    "summary": summary_text[:1800],
                     "advice": str(letter.get("advice") or "")[:180],
                 }
                 if not audit_recap_output(result_payload).passed:
@@ -779,7 +782,8 @@ class BackgroundWorkerOrchestrator:
                 decision = await self._mango_care.evaluate(
                     recent_emotions=cand.get("recent_emotions") or [],
                     open_todos=cand.get("open_todos") or [],
-                    recent_chat=cand.get("recent_chat") or [],
+                    recent_cards=cand.get("recent_cards") or [],
+                    now=now,
                 )
                 if not decision.should_send:
                     stats["skipped"] += 1

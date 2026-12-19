@@ -421,7 +421,7 @@ async def test_background_orchestrator_and_internal_admin_endpoint() -> None:
 
             # Verify cross-domain recap enrichment (both memos + emotions + multi-period history)
             assert len(recap_calls) == 1
-            assert recap_calls[0]["scope"] == "combined"
+            assert recap_calls[0]["scope"] == "memo"
             assert len(recap_calls[0]["memos"]) == 4
             assert len(recap_calls[0]["emotions"]) == 1
             assert len(recap_calls[0]["previous_reviews"]) == 2
@@ -580,6 +580,23 @@ async def test_chat_maintenance_continues_short_pages_and_bounds_backlog(monkeyp
         result = await worker.run_memory_cycle(part="maintenance")
         assert result["extra_chat_nodes_pruned"] == expected
         assert not result["errors"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("part", ["maintenance", "extract", "vectors", "cross_source"])
+async def test_dry_run_respects_selected_lane_during_beijing_night(part):
+    calls = []
+
+    class Probe(FakeWorkerSupabase):
+        async def rpc_as_admin(self, name, params):
+            calls.append(name)
+            return []
+
+    cfg = Settings(_env_file=None, llm_api_key="fixture", llm_model="fixture",
+                   llm_api_base="https://fixture.invalid/v1")
+    worker = BackgroundWorkerOrchestrator(cfg, Probe(), None, None, None, None, None)
+    await worker.run_memory_cycle(part=part, dry_run=True, now=datetime(2026, 12, 19, 18, tzinfo=timezone.utc))
+    assert calls == (["list_cross_source_candidates"] if part == "cross_source" else [])
 
 
 @pytest.mark.asyncio

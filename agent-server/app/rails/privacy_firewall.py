@@ -39,6 +39,7 @@ _PARTIAL_IDENTIFIER = re.compile(
 # Direct attribution phrases that reveal private raw inputs in third-party mediation outputs.
 _ATTRIBUTION_RE = re.compile(
     r"(一方|对方|另一方|TA|他|她|甲方|乙方)\s*(原话|提到|表示|私下说|抱怨|悄悄说|吐槽|写道|觉得你|说你)"
+    r"|视角\s*[12一二]|(?:一方|另一方|甲方|乙方)\s*(?:希望|期待|担心|在意|需要|要求|不愿)"
 )
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _NORMALIZE_RE = re.compile(r"[\s，。！？、；：“”‘’\"'`（）()【】\[\]—\-·…,.!?;:]+")

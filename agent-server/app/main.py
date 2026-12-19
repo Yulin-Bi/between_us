@@ -79,7 +79,7 @@ class NegotiationRequest(BaseModel):
     briefRevision: UUID | None = None
     shareWithPeer: bool | None = None
     expectedAttempts: int = Field(default=0, ge=0)
-    revisionFeedback: str | None = None
+    revisionFeedback: str | None = Field(default=None, max_length=600)
 
 
 class MemoryRecallRequest(BaseModel):
@@ -809,6 +809,8 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         try:
             await anyio.lowlevel.checkpoint()
             mediation = await rt.mediator_engine.generate_proposal(
+                topic=claim.get("topic") or "",
+                previous_proposal=claim.get("previous_proposal"),
                 briefs=claim.get("briefs"),
                 shared_facts=claim.get("shared_facts") or [],
                 revision_feedback=body.revisionFeedback or "",
