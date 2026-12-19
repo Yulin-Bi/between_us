@@ -318,19 +318,14 @@ async def test_background_orchestrator_and_internal_admin_endpoint() -> None:
 
     class FakeConsolidation:
         async def consolidate(self, **kwargs) -> ConsolidationResult:
-            assert await kwargs["before_comparison"]() is True
+            assert set(kwargs) == {"memos", "emotions", "existing_memories"}
             item = {
                 "temp_id": "new_1",
                 "memory_type": "habit_pattern",
                 "content": "你在连续忙碌后更需要晚上早点关机安静恢复精力",
                 "source_kind": "cross_source",
             }
-            return ConsolidationResult(
-                candidates=[item],
-                accepted_candidates=[item],
-                conflict_actions=[],
-                checker_ran=False,
-            )
+            return ConsolidationResult(accepted_candidates=[item])
 
     recap_calls: list[dict[str, Any]] = []
 

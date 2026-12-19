@@ -406,6 +406,88 @@ it("requires a new manual retry after a failed generation and never double-debit
   ]);
 });
 
+it("adds only verified older facts from the claimed space and fences revoked proposals", async () => {
+  const rid = crypto.randomUUID(), other = crypto.randomUUID();
+  const id = crypto.randomUUID(), req = crypto.randomUUID();
+  const params = { negotiationId: id, version: 1 };
+  await db.exec("reset role; begin");
+  try {
+    await db.exec(`
+      insert into public.relationships(id,created_by,name,type)
+        values('${rid}','${a}','one','friend'),('${other}','${a}','two','friend');
+      insert into public.relationship_members(relationship_id,user_id)
+        values('${rid}','${a}'),('${rid}','${b}'),('${other}','${a}'),('${other}','${b}');
+      insert into public.relationship_wish_cards(id,relationship_id,sender_id,recipient_id,public_content,kind,created_at)
+        select gen_random_uuid(),id,'${a}','${b}','shared source','message',clock_timestamp()
+        from public.relationships where id in ('${rid}','${other}');
+      create temp table samples as
+        select gen_random_uuid() mid,i pos,c.relationship_id rid,r.source_table,r.source_id,r.revision,
+          private.memory_source_authorization(r.source_table,r.source_id) aa
+        from private.source_revisions r join public.relationship_wish_cards c on c.id=r.source_id
+        cross join generate_series(1,10) i
+        where r.source_table='relationship_wish_cards' and c.relationship_id in ('${rid}','${other}');
+      insert into private.memory_units(id,scope_type,relationship_id,memory_type,content,
+        authorization_snapshot,confirmation_state,updated_at,factual_basis)
+        select mid,'shared',rid,'shared_fact',case when pos=10 then '陶瓷展提前预约' else '话题-'||pos end,
+          aa,'confirmed',now()-pos*interval '1 second',jsonb_build_array(jsonb_build_object('source_id',source_id))
+        from samples;
+      insert into private.memory_sources(memory_id,source_table,source_id,source_version,source_authorization)
+        select mid,source_table,source_id,revision,aa from samples;
+      create table private.openjiuwen_memory_vectors(
+        collection_name text, doc_id text, scope_id text, metadata jsonb);
+      update private.ai_usage set last_call=now()-interval '1 minute' where user_id='${a}';
+    `);
+    const [foreign, target, ...more] = await one<{ id: string; version: number; content_sha256: string }[]>(
+      `(select jsonb_agg(jsonb_build_object('id',mid,'version',1,
+        'content_sha256',encode(sha256(convert_to(private.shared_memory_text(mid),'UTF8')),'hex'))
+        order by rid=$1,pos desc) from samples where rid=$1 or pos=10)`, [rid],
+    );
+    await action(a, "start", { relationshipId: rid, topic: "参观陶瓷展", requestId: id });
+    await action(b, "join", params);
+    for (const u of [a, b])
+      await action(u, "approve", { ...params, brief: "周日下午", consent: true });
+    expect(await start(a, id, req)).toMatchObject({
+      shared_facts: [1, 2, 3].map((x) => ({ content: "心里话：话题-" + x })),
+    });
+    const extend = (hints: unknown[] | null, actor = a) => one(
+      "public.extend_negotiation_recall($1,$2,1,$3,$4)",
+      [actor, id, req, hints === null ? null : JSON.stringify(hints)],
+    );
+    expect(await extend(null)).toBeNull();
+    await db.exec(`reset role;
+      insert into private.openjiuwen_memory_vectors
+        select 'zhijian_semantic_memories','ledger:'||mid,'shared:'||rid,'{"ledger_version":1}'::jsonb
+        from samples;
+      set role service_role`);
+    expect(await extend(null)).toMatchObject({ relationship_id: rid });
+    expect(await extend([foreign, { ...target, version: 2 }, { ...target, content_sha256: "bad" }])).toEqual([]);
+    await db.exec("savepoint check_owner");
+    await expect(extend([target], b)).rejects.toThrow("STALE_CONTEXT");
+    await db.exec("rollback to check_owner; savepoint revoke; reset role");
+    await db.query("update private.memory_consents set enabled=false where purpose='space_memory' and relationship_id=$1", [rid]);
+    await db.exec("set role service_role");
+    await expect(extend([target])).rejects.toThrow("STALE_CONTEXT");
+    await db.exec("rollback to revoke");
+    expect(await extend([target, target, ...more.slice(0, 3)])).toEqual([
+      { content: "心里话：陶瓷展提前预约" },
+      { content: "心里话：话题-9" },
+      { content: "心里话：话题-8" },
+    ]);
+    expect(await extend([target])).toEqual([]);
+    await db.exec("savepoint change; reset role");
+    await db.query("update private.memory_units set version=version+1 where id=$1", [target.id]);
+    await expect(finish(a, id, req)).rejects.toThrow("STALE_CONTEXT");
+    await db.exec("rollback to change");
+    const proposal = await finish(a, id, req);
+    await db.exec("reset role");
+    expect(await one(`exists(select from private.context_dependencies where artifact_kind='proposal'
+      and artifact_id=$1 and dependency_kind='memory' and dependency_id=$2 and dependency_version=1)`,
+      [proposal.proposalId, target.id])).toBe(true);
+  } finally {
+    await db.exec("rollback;reset role");
+  }
+});
+
 it("closes outstanding invitations when the sender leaves and prevents late acceptance", async () => {
   const invitation = crypto.randomUUID();
   await as(b);

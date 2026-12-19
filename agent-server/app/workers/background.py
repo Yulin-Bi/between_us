@@ -6,7 +6,7 @@ Strictly background-only (zero user-facing trigger buttons):
    - Processes queued shared-fact / daily memory jobs
    - Syncs changed, active confirmed memories into `private.openjiuwen_memory_vectors` (pgvector)
      and prunes revoked/forgotten vectors
-   - Runs `MemoryConsolidationService` (`openjiuwen.Model + MemUpdateChecker`) across
+   - Runs `MemoryConsolidationService` (single-pass extraction and comparison) across
      consented `personal_items` + `private_notes` and submits candidates
      to the versioned memory ledger
 2. `recap`:
@@ -353,7 +353,7 @@ class BackgroundWorkerOrchestrator:
             return stats
 
         # 4) Cross-source consolidation (every 3 days per user, Beijing off-peak night window 00:30-08:30 CST,
-        #    unconsumed records only, min new activity gate, MemUpdateChecker whitelist dedup)
+        #    unconsumed records only, min new activity gate, one structured comparison)
         if not self._settings.llm_configured:
             stats["consolidation_skipped_reason"] = "llm_unconfigured"
         elif (
@@ -402,25 +402,13 @@ class BackgroundWorkerOrchestrator:
                             res = await self._consolidation.consolidate(
                                 memos=user_bundle.get("memos") or [],
                                 emotions=user_bundle.get("emotions") or [],
-                                chat_messages=user_bundle.get("chat_messages") or [],
                                 existing_memories=user_bundle.get("existing_memories") or [],
-                                before_comparison=partial(
-                                    self._supabase.rpc_as_admin,
-                                    "check_consolidation_batch", {**batch, "p_defer": False},
-                                ),
-                            )
-                            # MemUpdateChecker returns a whitelist of ADD items; when checker ran,
-                            # strictly persist only accepted_candidates so redundant items are dropped.
-                            fresh = (
-                                res.accepted_candidates
-                                if res.checker_ran
-                                else (res.accepted_candidates or res.candidates)
                             )
                             # The database checks the input and advances the cursor in one commit,
                             # including when a valid batch produces no new candidates.
                             created = await self._supabase.rpc_as_admin(
                                 "finish_cross_source_memory_batch",
-                                {**batch, "p_candidates": fresh or []},
+                                {**batch, "p_candidates": res.accepted_candidates},
                             )
                             if isinstance(created, int):
                                 stats["candidates_created"] += created

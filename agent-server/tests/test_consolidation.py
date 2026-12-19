@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -6,132 +7,91 @@ import pytest
 from app.config import Settings
 from app.memory.consolidation import MemoryConsolidationService
 
-
-class FakeConsolidationLLM:
-    async def invoke(self, messages, **kwargs):
-        return SimpleNamespace(
-            parser_content={
-                "candidates": [
-                    {
-                        "memory_type": "habit_pattern",
-                        "content": "连续高强度加班后更需要独处放空来恢复精力",
-                        "source_kind": "cross_source",
-                        "evidence_quote": "连续三天加班 + 回家只想安静一会儿",
-                    },
-                    # Malformed entry should be skipped individually without dropping valid ones
-                    {"memory_type": "invalid_type", "content": "x"},
-                ]
-            },
-            content="",
-        )
+OLD = "你喜欢在周末下午和朋友一起去书店看书"
+NEW = "你不喜欢在周末下午和朋友一起去书店看书"
+MEMO = {"id": "memo-key", "kind": "memo", "content": NEW, "revision": 14}
+EMOTION = {"id": "note-key", "mood": "平静", "content": "更希望在家看书"}
+HISTORY = {"id": "memory-key", "content": OLD, "version": 7, "type": "preference", "state": "confirmed"}
 
 
-class FakeUpdateCheckerWhitelist:
-    async def check(self, *, new_memories, old_memories, base_chat_model, retries=2):
-        assert "old_1" in old_memories
-        assert "new_1" in new_memories
-        return [
-            SimpleNamespace(
-                status=SimpleNamespace(value="add"),
-                id="new_1",
-                memory="连续高强度加班后更需要独处放空来恢复精力",
-            )
-        ]
+def row(**kwargs):
+    return {
+        "memory_type": "preference", "content": NEW, "decision": "conflicting",
+        "related": "m1", "evidence": [{"source": "s1", "quote": "不喜欢在周末"}],
+        **kwargs,
+    }
 
 
-class FakeUpdateCheckerAllRedundant:
-    """Mimics openjiuwen MemUpdateChecker.check() omitting all redundant new memories."""
-
-    async def check(self, *, new_memories, old_memories, base_chat_model, retries=2):
-        return []
+def model_service(payload):
+    model = AsyncMock()
+    model.invoke.return_value = SimpleNamespace(parser_content=payload)
+    return MemoryConsolidationService(Settings(_env_file=None), llm_override=model), model
 
 
 @pytest.mark.asyncio
-async def test_revocation_between_extraction_and_comparison_prevents_second_dispatch() -> None:
-    checker = AsyncMock()
-    service = MemoryConsolidationService(
-        Settings(_env_file=None), llm_override=FakeConsolidationLLM(), checker_override=checker
-    )
-    check = AsyncMock(return_value=False)
-    with pytest.raises(PermissionError, match="STALE_CONTEXT"):
-        await service.consolidate(
-            memos=[{"content": "连续三天加班赶项目"}],
-            existing_memories=[{"id": "old_1", "content": "工作忙的时候容易累"}],
-            before_comparison=check,
-        )
-    check.assert_awaited_once()
-    checker.check.assert_not_awaited()
+async def test_one_call_carries_only_anonymous_references_and_binds_evidence_to_its_source():
+    service, llm = model_service({"candidates": [row(evidence=[
+        {"source": "s2", "quote": "在家看书"}, {"source": "s1", "quote": "不喜欢在周末"},
+    ])]})
+    result = await service.consolidate(memos=[MEMO], emotions=[EMOTION], existing_memories=[HISTORY])
+    llm.invoke.assert_awaited_once()
+    assert llm.invoke.call_args.kwargs["response_format"] == {"type": "json_object"}
+    raw = llm.invoke.call_args.args[0][-1].content
+    assert all(field not in raw for field in ["-key", "version", "revision", "chat_messages"])
+    data = json.loads(raw)
+    assert [r["id"] for r in data["sources"]] == ["s1", "s2"]
+    assert data["existing_memories"][0]["id"] == "m1"
+    assert result.accepted_candidates == [
+        {"content": NEW, "memory_type": "preference", "related_memory": "memory-key",
+         "related_memory_version": 7, "evidence": [
+             {"id": "note-key", "table": "private_notes", "quote": "在家看书"},
+             {"id": "memo-key", "table": "personal_items", "quote": "不喜欢在周末"},
+         ]},
+    ]
 
 
 @pytest.mark.asyncio
-async def test_cross_source_consolidation_includes_chat_and_resolves_conflicts() -> None:
-    settings = Settings()
-    svc = MemoryConsolidationService(
-        settings,
-        llm_override=FakeConsolidationLLM(),
-        checker_override=FakeUpdateCheckerWhitelist(),
-    )
-    res = await svc.consolidate(
-        memos=[{"title": "连续三天加班赶项目"}],
-        emotions=[{"content": "回家后只想安静一会儿"}],
-        chat_messages=[{"role": "user", "content": "每次忙完大项目我都不想社交，只想躺着放空"}],
-        existing_memories=[{"id": "old_1", "content": "工作忙的时候容易累"}],
-    )
-    assert len(res.candidates) == 1
-    assert len(res.accepted_candidates) == 1
-    assert res.checker_ran is True
-    assert res.candidates[0]["source_kind"] == "cross_source"
-    assert len(res.conflict_actions) == 1
-    assert res.conflict_actions[0]["action"] == "add"
-    assert res.meta["source_counts"]["chat_messages"] == 1
+@pytest.mark.parametrize("content", [
+    NEW, OLD.replace("下午", "上午"), OLD.replace("周末", "周一"),
+    "你喜欢在周末下午和朋友一起去书店买书",
+])
+async def test_high_overlap_is_not_a_duplicate(content):
+    service, _ = model_service({"candidates": [row(content=content, evidence=[{"source": "s1", "quote": content}])]})
+    result = await service.consolidate(memos=[{**MEMO, "content": content}], existing_memories=[HISTORY])
+    assert result.accepted_candidates[0]["content"] == content
 
 
 @pytest.mark.asyncio
-async def test_mem_update_checker_empty_whitelist_drops_all_redundant_candidates() -> None:
-    settings = Settings()
-    svc = MemoryConsolidationService(
-        settings,
-        llm_override=FakeConsolidationLLM(),
-        checker_override=FakeUpdateCheckerAllRedundant(),
+async def test_exact_duplicate_and_redundant_drop_without_losing_numerical_change():
+    content = "你每周都会跑步35公里"
+    existing = "你每周都会跑步3.5公里"
+    service, _ = model_service({"candidates": [
+        row(content=existing + "。", decision="new", related=None),
+        row(content=content, evidence=[{"source": "s2", "quote": content}]),
+        row(content="你每周跑步大约三公里半", decision="redundant"),
+    ]})
+    result = await service.consolidate(
+        memos=[MEMO, {**MEMO, "id": "distance", "content": content}],
+        existing_memories=[{**HISTORY, "content": existing}],
     )
-    res = await svc.consolidate(
-        memos=[{"title": "连续三天加班赶项目"}],
-        emotions=[{"content": "回家后只想安静一会儿"}],
-        chat_messages=[{"role": "user", "content": "每次忙完大项目我都不想社交，只想躺着放空"}],
-        existing_memories=[{"id": "old_1", "content": "工作忙完之后习惯安静独处恢复状态"}],
-    )
-    assert res.checker_ran is True
-    assert res.candidates  # LLM produced a candidate
-    # MemUpdateChecker omitted it as REDUNDANT -> accepted_candidates MUST be empty!
-    assert res.accepted_candidates == []
+    assert [c["content"] for c in result.accepted_candidates] == [content]
 
 
 @pytest.mark.asyncio
-async def test_local_near_duplicate_guard_blocks_minor_rephrasing() -> None:
-    settings = Settings()
-    svc = MemoryConsolidationService(
-        settings,
-        llm_override=FakeConsolidationLLM(),
-        checker_override=FakeUpdateCheckerWhitelist(),
-    )
-    res = await svc.consolidate(
-        memos=[{"title": "连续三天加班赶项目"}],
-        existing_memories=[
-            {"id": "old_1", "content": "连续高强度加班后更需要独处放空来恢复精力。"}
-        ],
-    )
-    assert res.candidates == []
-    assert res.accepted_candidates == []
-    assert res.checker_ran is False
+async def test_duplicates_within_batch_never_submit_twice():
+    new = row(decision="new", related=None)
+    service, _ = model_service({"candidates": [new, new]})
+    result = await service.consolidate(memos=[MEMO])
+    assert len(result.accepted_candidates) == 1
+    assert "related_memory" not in result.accepted_candidates[0]
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("payload", [{}, {"candidates": {}}, {"candidates": [{"content": "x"}]}])
-async def test_invalid_extraction_is_not_a_valid_empty_batch(payload):
-    class Invalid:
-        async def invoke(self, *args, **kwargs):
-            return SimpleNamespace(parser_content=payload)
-
-    service = MemoryConsolidationService(Settings(_env_file=None), llm_override=Invalid())
+async def test_no_sources_does_not_dispatch_and_oversized_batches_do_not_silently_truncate():
+    service, llm = model_service({"candidates": []})
+    assert not (await service.consolidate()).accepted_candidates
     with pytest.raises(ValueError):
-        await service.consolidate(memos=[{"content": "synthetic input"}])
+        await service.consolidate(memos=[MEMO] * 16)
+    with pytest.raises(ValueError):
+        await service.consolidate(memos=[MEMO], existing_memories=[HISTORY] * 26)
+    llm.invoke.assert_not_awaited()

@@ -277,7 +277,7 @@ async def test_consolidation_preserves_watermark_on_stale_context_and_advances_o
     rt.supabase.rpc_as_admin = AsyncMock(side_effect=fake_rpc_admin)
     rt.supabase.select_as_admin = AsyncMock(return_value=[])
     rt.consolidation_service.consolidate = AsyncMock(  # type: ignore[method-assign]
-        return_value=SimpleNamespace(checker_ran=True, accepted_candidates=[], candidates=[])
+        return_value=SimpleNamespace(accepted_candidates=[])
     )
     res = await rt.worker_orchestrator.run_memory_cycle(force_consolidate=True)
     assert res["consolidation_stale"] == 1

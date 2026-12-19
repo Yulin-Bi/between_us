@@ -5,10 +5,11 @@
 ## 核心模块
 
 - **对话和向量模型**。[模型适配](app/llm.py)读取[配置](app/config.py)。代码默认向量模型为 `BAAI/bge-m3`，2026-12-14 核对的香港环境使用 `LLM_MODEL=deepseek-flash`、`EMBEDDING_MODEL=text-embedding-v3`、`EMBEDDING_DIM=1024` 和 `MEMORY_VECTOR_BACKEND=pgvector`。切换模型前核对向量维度和既有索引。
-- **双域隐私记忆与混合检索**（[app/memory/](app/memory)）：`openjiuwen.core.memory.LongTermMemory` + `MemUpdateChecker` + `PGVectorBaseVectorStore`（PostgreSQL `pgvector` HNSW 索引），严格隔离 `personal:{user_id}` 与 `shared:{relationship_id}`。
+- **双域隐私记忆与混合检索**。[记忆服务](app/memory/dual_domain.py)使用 openJiuwen 和 pgvector，严格隔离 `personal:{user_id}` 与 `shared:{relationship_id}`。同一作用域内的相同正文可以合并计算。版本、授权、撤权清理和最终写回仍按每条记录独立处理。
 - **输出检查**。[隐私护栏](app/rails/privacy_firewall.py)检查内部标识和原文重合。私人助手暂存可能构成标识的流式前缀，校验回答与草案，错误或缺失的终帧不得提交。复盘同时检查关联字段与最终拼装文本。
 - **关系建议**。[建议引擎](app/agents/advice_engine.py)按关系和接收人使用反馈规则。正式环境从已认领的任务快照读取规则，反馈提交时按接收人和租约复核，禁用关系级本地文件回退。部署须配套数据库迁移 149、150。
-- **跨来源比对**。[记忆提炼](app/memory/consolidation.py)在 SDK 过滤操作前检查判定结果。异常或缺项时保留来源票据，交给后台退避重试。每条都明确判定为重复时可正常结束。
+- **跨来源比对**。[记忆提炼](app/memory/consolidation.py)一次生成候选、证据和比对结果。只把可核对的摘录关联到真实来源。异常或缺项时保留来源票据，交给后台退避重试。新旧偏好冲突时由用户确认是否替换。
+- **协商召回**。[协商检索](app/memory/negotiation.py)只用已授权的公开议题查询同空间共享向量。模型输入由数据库按租约、授权、版本及正文摘要复核。需先应用迁移 153 至 155，并确认 PostgREST 已更新。
 - **私人陪伴助手**（[app/agents/personal_assistant.py](app/agents/personal_assistant.py)）通过 `ReActAgent` 和 `ContextEngine` 接收[按 Token 估算的历史窗口与早期摘录](app/agents/chat_context.py)。长期记忆仍由 `recall_my_memories` 按需召回，只有实际召回时才展示「已参考记忆」徽章。构建镜像时缓存 `cl100k_base` 词表，服务启用模型时预加载。
 - **长期记忆召回**。先部署[迁移 151](../supabase/migrations/202612200151_extend_chat_recall.sql)。个人或共享记忆的首批 32 条已满时，pgvector 才会在对应范围补找较早的记录。同一查询复用一次向量，短词可按字面检索。向量只提供候选线索，正文必须由数据库重新授权，聊天提交仍检查快照。切换嵌入模型前，应用该模型的样本复测[相关性阈值](app/memory/relevance.py)。
 - **协商与隐私**。[调解工作流](app/agents/neutral_mediator.py)处理已授权的内容。共享同意绑定内容版本，双方达成共识后只读。心意卡约定保留双方确认流程。

@@ -39,6 +39,7 @@ from app.config import Settings, get_settings
 from app.foreground_ai import AIBusy, ForegroundAI, ReleaseSlot
 from app.memory.consolidation import MemoryConsolidationService
 from app.memory.dual_domain import DualDomainMemoryService
+from app.memory.negotiation import negotiation_facts
 from app.model_metrics import start_model_metrics
 from app.readiness import Readiness
 from app.traffic_metrics import TrafficMetricsMiddleware
@@ -469,7 +470,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 "neutral_mediator": "openjiuwen.Workflow(neutral-privacy-mediator)",
                 "longitudinal_recap": "openjiuwen.Workflow+TiktokenCounter+Dreaming",
                 "self_evolving_advice": "openjiuwen.ContextEvolver(ACEMemory)+PrivacyFirewallRail",
-                "memory_consolidation": "openjiuwen.Model+MemUpdateChecker+pgvectorSync",
+                "memory_consolidation": "openjiuwen.Model+structuredComparison+pgvectorSync",
                 "mango_proactive_care": "openjiuwen.Model+PrivacyFirewallRail",
                 "privacy_firewall": "openjiuwen.AgentRail(PrivacyFirewallRail)",
                 "memory_backend": rt.memory.vector_backend,
@@ -808,11 +809,17 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         committed = False
         try:
             await anyio.lowlevel.checkpoint()
+            facts = claim.get("shared_facts") or []
+            if facts:
+                facts = await negotiation_facts(
+                    rt.memory, rt.supabase, rt.settings, params, topic=claim.get("topic") or "",
+                    recent=facts,
+                )
             mediation = await rt.mediator_engine.generate_proposal(
                 topic=claim.get("topic") or "",
                 previous_proposal=claim.get("previous_proposal"),
                 briefs=claim.get("briefs"),
-                shared_facts=claim.get("shared_facts") or [],
+                shared_facts=facts,
                 revision_feedback=body.revisionFeedback or "",
             )
             raw_prop = mediation.proposal

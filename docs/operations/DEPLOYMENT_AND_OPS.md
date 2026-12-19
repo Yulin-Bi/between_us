@@ -1,6 +1,10 @@
 # 知间 · 生产部署、域名与运维配置
 
-2026-12-20 核对香港正式环境。Web 指向 `.releases/0c3872658bae-r1`，数据库迁移到 152，Agent 镜像摘要前缀为 `f301f3b851dd`。第二十三阶段更新协商、复盘、主动关怀和后台维护试运行。用户网页、Android 和内置管理页保持原版，线上仍未带入仓库中尚未发布的建议队列改动。下次发布先核实实际版本。
+2026-12-20 核对香港正式环境。Web 指向 `.releases/0c3872658bae-r1`，数据库迁移到 155，Agent 镜像摘要前缀为 `d826e05e9e8b`。第二十四阶段更新记忆提炼、待办增量处理、向量计算和协商召回。用户网页、Android 和内置管理页保持原版。线上仍未带入仓库中尚未发布的建议队列改动。
+
+本次备份、发布清单以及 152 → 155 → 152 → 155 隔离演练记录位于 `~/zhijian/releaseP24.ZskVmhCA/`。先按顺序应用迁移 [153](../../supabase/migrations/202612200153_memory_conflicts.sql)、[154](../../supabase/migrations/202612200154_negotiation_recall.sql)、[155](../../supabase/migrations/202612200155_todo_portrait_progress.sql)，核对 PostgREST 和服务角色权限后再切换 Agent。用合成记录验证更正、重复、用户选择替换、撤权和勾选待办。协商实测需在临时空间检查较早的事实已进入当前提案依赖，不能仅靠模型答案判断。
+
+如需回退 155，先核实没有后续部署，校验 `before.sha`、`rehearsed.sha`、`current-app.sha` 和运行镜像，等待在途工作完成。按第 6.2 节切回 `previous.id` 对应镜像（摘要前缀 `f301f3b851dd`）。从 `previous.tar.gz` 恢复 `changes` 中的四个既有文件，移走新增的 `app/memory/negotiation.py`，核对 `old.sha`。执行本次目录下的 `reverse.sql` 恢复旧函数并移除新增 RPC，确认 `initial.meta`、就绪接口和后台监听正常。回退不删除用户已处理的记忆。Agent 重启会重置进程内统计并使旧的个人密钥票据失效。
 
 第二十三阶段的数据库备份、旧代码、镜像清单和 151 → 152 → 151 → 152 隔离演练记录位于 `~/zhijian/releaseP23.chVrXz3V/`。先应用[迁移 152](../../supabase/migrations/202612200152_generation_context.sql)，再切换 Agent。用两个临时账号检查首次提案、投票修改、第二次提案及重复请求。用独立事务验证只有新增待办时的关怀候选、完成后的失效，以及两种复盘的授权和长摘要写入，验证后回滚。不要向真实用户发测试卡。
 

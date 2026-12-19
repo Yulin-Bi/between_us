@@ -6,6 +6,7 @@ Only confirmed ledger entries are indexed, after the database accepts them.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import math
@@ -99,6 +100,18 @@ class RecalledMemory:
         }
 
 
+# Document fingerprints already include the exact owner and scope. A query key
+# instead includes the requester and current relationship, even in a shared space.
+_EmbeddingKey = str | tuple[str, str | None, str]
+
+
+@dataclass(eq=False)
+class _EmbeddingBatch:
+    keys: tuple[_EmbeddingKey, ...]
+    task: asyncio.Task[dict[_EmbeddingKey, list[float]]]
+    waiters: int = 0
+
+
 class DualDomainMemoryService:
     """Orchestrates openJiuwen LongTermMemory with 知间's dual-domain privacy & decay rules."""
 
@@ -108,6 +121,7 @@ class DualDomainMemoryService:
         self._ltm: LongTermMemory | None = None
         self._vector_store: PGVectorBaseVectorStore | InMemoryBaseVectorStore | None = None
         self._embedder: Any = None
+        self._pending_embeddings: dict[_EmbeddingKey, _EmbeddingBatch] = {}
         self._pg_engine: AsyncEngine | None = None
         self._vector_backend: str = "lexical_only"
         self._initialized = False
@@ -117,6 +131,10 @@ class DualDomainMemoryService:
     @property
     def vector_backend(self) -> str:
         return self._vector_backend
+
+    @property
+    def vector_store(self) -> PGVectorBaseVectorStore | InMemoryBaseVectorStore | None:
+        return self._vector_store
 
     @property
     def ltm_ready(self) -> bool:
@@ -204,6 +222,61 @@ class DualDomainMemoryService:
                 {"name": self._SEMANTIC_COLLECTION, "dim": self._settings.embedding_dim},
             )
 
+    async def _embed_batch(
+        self, inputs: dict[_EmbeddingKey, str], *, query: bool = False,
+    ) -> dict[_EmbeddingKey, list[float]]:
+        """Coalesce only in-flight model work. Every caller retains its own ledger checks."""
+        # Registration is synchronous on the service's event loop. Overlapping
+        # pages join pending keys but send all new texts together for SDK batching.
+        pending = self._pending_embeddings
+        jobs = {k: pending[k] for k in inputs if k in pending and not pending[k].task.done()}
+        fresh = {k: v for k, v in inputs.items() if k not in jobs}
+        if fresh:
+            async def compute() -> dict[_EmbeddingKey, list[float]]:
+                if query:
+                    vectors = [await self._embedder.embed_query(next(iter(fresh.values())))]
+                else:
+                    vectors = await self._embedder.embed_documents(list(fresh.values()))
+                if len(vectors) != len(fresh) or not all(vectors):
+                    raise ValueError("Incomplete embedding response")
+                return dict(zip(fresh, vectors, strict=True))
+
+            batch = _EmbeddingBatch(tuple(fresh), asyncio.create_task(compute()))
+            for key in fresh:
+                jobs[key] = pending[key] = batch
+
+        batches = set(jobs.values())
+        for batch in batches:
+            batch.waiters += 1
+        try:
+            await asyncio.gather(*(asyncio.shield(b.task) for b in batches))
+            return {key: batch.task.result()[key] for key, batch in jobs.items()}
+        finally:
+            # Cancellation must not interrupt another request using the same
+            # computation. Cancel unused work and never cache a completed result.
+            cancelled = []
+            for batch in batches:
+                batch.waiters -= 1
+                if batch.waiters:
+                    continue
+                for key in batch.keys:
+                    if pending.get(key) is batch:
+                        del pending[key]
+                if not batch.task.done():
+                    batch.task.cancel()
+                    cancelled.append(batch.task)
+            if cancelled:
+                await asyncio.gather(*cancelled, return_exceptions=True)
+
+    async def embed_query_scoped(
+        self, *, user_id: str, relationship_id: str | None, query: str,
+    ) -> list[float]:
+        if not self._embedder or not user_id or not query.strip():
+            return []
+        key = (user_id, relationship_id, hashlib.sha256(query.encode("utf-8")).hexdigest())
+        vectors = await self._embed_batch({key: query}, query=True)
+        return list(vectors[key])
+
     async def sync_ledger_vectors(
         self,
         active_memories: list[dict[str, Any]],
@@ -214,8 +287,8 @@ class DualDomainMemoryService:
     ) -> dict[str, int]:
         """Incrementally synchronize authorized confirmed memories into pgvector and prune revoked ones.
 
-        Only newly added or content-changed memories trigger an Embedding API call; unchanged
-        vectors are skipped cleanly. Set `prune_missing=False` when syncing a per-user slice so
+        Only new, changed or stale-version entries require vector synchronization.
+        Set `prune_missing=False` when syncing a per-user slice so
         only the slice's fingerprints are fetched and vectors outside the slice are untouched.
         The PostgreSQL store checks the ledger versions and writes under the same lock.
         The in-memory fallback can use `revalidate_fn` before updating its transient cache.
@@ -266,7 +339,7 @@ class DualDomainMemoryService:
             )
             stale_ids = [f"ledger:{mid}" for mid in (invalid_ids or [])]
 
-        # Strictly incremental: only embed docs that are new or whose (scope_id, user_id, content) changed
+        # A fingerprint is valid for this document only at its current ledger version.
         entries_to_embed = [
             entry for entry in valid_entries if existing_fingerprints.get(entry[0]) != entry[-1]
         ]
@@ -274,20 +347,15 @@ class DualDomainMemoryService:
 
         docs: list[dict[str, Any]] = []
         if entries_to_embed:
-            texts = [entry[4] for entry in entries_to_embed]
-            vectors = await self._embedder.embed_documents(texts)
-            for (doc_id, version, scope_id, owner_id, content, mem_type, updated_at, fingerprint), vec in zip(
-                entries_to_embed, vectors
-            ):
-                if not vec:
-                    continue
+            vectors = await self._embed_batch({entry[-1]: entry[4] for entry in entries_to_embed})
+            for doc_id, version, scope_id, owner_id, content, mem_type, updated_at, fingerprint in entries_to_embed:
                 docs.append(
                     {
                         "id": doc_id,
                         "scope_id": scope_id,
                         "user_id": owner_id,
                         "content": content,
-                        "embedding": list(vec),
+                        "embedding": list(vectors[fingerprint]),
                         "metadata": {
                             "memory_type": mem_type,
                             "updated_at": updated_at,
@@ -329,6 +397,12 @@ class DualDomainMemoryService:
         }
 
     async def close(self) -> None:
+        tasks = {batch.task for batch in self._pending_embeddings.values()}
+        self._pending_embeddings.clear()
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
         if self._pg_engine is not None:
             await self._pg_engine.dispose()
             self._pg_engine = None
@@ -452,7 +526,9 @@ class DualDomainMemoryService:
         if (len("".join(query.split())) >= 4 and candidates and self._vector_store
                 and self._embedder and self._settings.embedding_configured):
             try:
-                qvec = await self._embedder.embed_query(query)
+                qvec = await self.embed_query_scoped(
+                    query=query, user_id=user_id, relationship_id=relationship_id,
+                )
                 if qvec:
                     hits = await self._vector_store.rank_ledger(
                         self._SEMANTIC_COLLECTION, list(qvec), list(candidates.values())

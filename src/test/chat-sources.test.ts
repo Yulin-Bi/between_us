@@ -215,6 +215,23 @@ it("only the caller can read the live tool source and a subsequent edit rejects 
   await expect(finish(req)).rejects.toThrow("STALE_CONTEXT");
 });
 
+it("155 still fences chat tool snapshots after a todo completion", async () => {
+  await db.exec("reset role; begin");
+  try {
+    await as(owner);
+    const id = await value<string>(
+      "insert into public.personal_items(kind,content) values('todo','pending task') returning id v",
+    );
+    const req = await claim();
+    await as(owner);
+    expect((await read(req, "personal_items")).some((item) => item.content === "pending task")).toBe(true);
+    await db.query("select public.toggle_personal_todo($1,true)", [id]);
+    await expect(finish(req)).rejects.toThrow("STALE_CONTEXT");
+  } finally {
+    await db.exec("rollback; reset role");
+  }
+});
+
 it("deleted notes invalidate answers and exclude their text from the next history", async () => {
   await as(owner);
   const id = await value<string>(

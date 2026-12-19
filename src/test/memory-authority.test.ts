@@ -77,6 +77,55 @@ const check = (b: Batch, defer = false) =>
     JSON.stringify(b.checkpoint),
     defer,
   ]);
+it("155 keeps a portrait on todo completion but refreshes pending tickets and invalidates on edits", async () => {
+  const owner = await newOwner();
+  await seedMemoryConsent(db,
+    "select public.set_memory_consent('source_memory',true,null,array['personal_items'],now()-interval '1 hour')",
+  );
+  const todo = await v<string>(
+    "insert into public.personal_items(kind,content) select 'todo','Evening stretch after work '||i from generate_series(1,15) i returning id v",
+  );
+  const first = (await batches()).find((b) => b.user_id === owner)!;
+  const toggle = async (done: boolean) => {
+    await asUser(owner);
+    await db.query("select public.toggle_personal_todo($1,$2)", [todo, done]);
+    await admin();
+  };
+  const queued = () => v<number>(
+    "select count(*)::int v from private.portrait_changes where owner_id=$1", [owner],
+  );
+  await toggle(true);
+  expect(await check(first)).toBe(false);
+  const next = (await batches()).find((b) => b.user_id === owner)!;
+  expect(next.source_refs).toHaveLength(15);
+  expect(await finish(next, [{ content: "You stretch after work", memory_type: "habit_pattern" }])).toBe(1);
+  const mid = await v<string>("select id v from private.memory_units where owner_id=$1", [owner]);
+  await asUser(owner);
+  await db.query("select public.manage_memory($1,'confirm')", [mid]);
+  await admin();
+  const version = () => v<number>(
+    "select version::int v from private.memory_units where id=$1 and private.memory_unit_valid(id)", [mid],
+  );
+  const oldVersion = await version();
+  await db.query("delete from private.vector_changes where memory_id=$1", [mid]);
+  await toggle(false);
+  await toggle(true);
+  expect(await version()).toEqual(oldVersion);
+  expect(await queued()).toBe(0);
+  expect(await v("select exists(select from private.vector_changes where memory_id=$1) v", [mid])).toBe(false);
+  await db.exec("savepoint revoke");
+  await asUser(owner);
+  await changeMemory(db, null, { sources: { personal_items: false } });
+  await toggle(false);
+  expect(await v("select private.memory_unit_valid($1) v", [mid])).toBe(false);
+  await db.exec("rollback to revoke");
+  await asUser(owner);
+  await db.query("update public.personal_items set content='Now I walk',completed_at=null where id=$1", [todo]);
+  await admin();
+  expect(await v("select private.memory_unit_valid($1) v", [mid])).toBe(false);
+  expect(await queued()).toBe(15);
+});
+
 async function fixture(kind: string) {
   const owner = await newOwner(),
     a = await space(),
