@@ -1,6 +1,10 @@
 # 知间 · 生产部署、域名与运维配置
 
-2026-12-20 核对香港正式环境。Web 指向 `.releases/0c3872658bae-r1`，数据库迁移至 150，Agent 镜像摘要前缀为 `25b58072b7e6`。第二十阶段只更新数据库与 Agent，保留线上原有管理后台和网页，未发布 Android 安装包。下次发版先核实实际版本。
+2026-12-20 核对香港正式环境。Web 指向 `.releases/0c3872658bae-r1`，数据库迁移至 151，Agent 镜像摘要前缀为 `f74cc7aa2327`。第二十一阶段只更新数据库与 Agent，保留线上原有管理后台和网页，未发布 Android 安装包。下次发版先核实实际版本。
+
+第二十一阶段的备份及 150 → 151 → 150 → 151 恢复演练记录位于 `~/zhijian/releaseP21.9U2vqjRn/`。先应用[迁移 151](../../supabase/migrations/202612200151_extend_chat_recall.sql)，确认 PostgREST 已向 `service_role` 提供 `extend_chat_recall`，再切换 Agent。检查公网就绪、超过首批 32 条的召回、实际回答依赖与撤权失效。首批之外的候选依赖已同步且带版本的向量，排查漏召回时同时核对向量同步进度和授权结果。
+
+如需回退 151，先确认没有后续迁移或发布，校验 `before.sha`、`rehearsed.sha`、`current-app.sha` 和运行镜像，等在途任务完成。按第 6.2 节切回 `previous.id` 中的旧镜像（摘要前缀 `25b58072b7e6`），从 `previous.tar.gz` 恢复 `changes` 列出的四个既有文件，移除本次新增的 `app/memory/relevance.py`，按 `old.sha` 核对，再执行本次目录的 `reverse.sql` 移除新增函数并核对 `initial.meta`。回退后仅在首批候选内搜索。
 
 第二十阶段的首次备份和 148 → 150 → 148 → 150 恢复演练记录位于 `~/zhijian/releaseP20.0QQRcuGQ/`。迁移 149 会清除无法归属到接收人的旧反馈规则，原始投票和建议保留。新旧规则接口不兼容。首次升级时先确认无在途任务，停止旧 Agent，在同一事务中应用 149、150，再启动配套镜像并检查 PostgREST 权限。已升级的环境不要重跑 149。
 

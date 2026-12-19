@@ -39,6 +39,7 @@ _SYSTEM_PROMPT_TEMPLATE = """你是「知间（between us）」里的陪伴助�
    - 只有当用户主动聊到过往经历、个人长期习惯、关系模式或需要结合长期记忆给个性化建议时，才调用 `{recall_tool}` 检索长期记忆；普通寒暄、简单回应或纯待办询问不要调用 `{recall_tool}`。
    - 需要调用工具时，直接发起工具调用且正文输出保持完全为空（不要先写「我先帮你看看」「好的让我翻一下」之类的过渡文字）。
    - 查到空记录时自然带过或只聊有内容的线索，不要逐项汇报「某某记录是空的」。
+   - 回忆时保留用户问的具体问题和单位。记忆只是线索，若只提到了同一主题，不能据此推断没写明的细节。
    - 只有用户明确表达想记待办或起草心意卡时，再调用 `{draft_tool}`（只生成草案，不直接写库）。如果上一轮你拟过草案而用户没有点击确认就直接继续对话、提出修改或要求重拟，旧草案会自动丢弃失效——请直接按用户最新意思重新调用 `{draft_tool}` 生成新草案，绝不要要求用户先点「暂不需要」。
 5. 严守双域隐私边界：
    - 仅使用当前用户已授权的个人记录与双方共同约定，绝不臆测或杜撰对方未公开的私人内容。
@@ -55,6 +56,7 @@ _SOLO_SYSTEM_PROMPT_TEMPLATE = """你是「知间（between us）」里的个人
 2. 顺着上下文接话，绝不复述上一轮已经说过的内容。
 3. 仅在需要最新备忘时静默调用 `{memos_tool}`；仅在需要结合个人长期画像或过往记忆回应时静默调用 `{recall_tool}`（普通寒暄与日常闲聊不要调用；调用时正文保持为空）；用户明确要记待办时调用 `{draft_tool}`（kind 固定为 todo）；若用户未确认旧草案就直接要求修改或重拟，旧草案会自动丢弃失效，请直接重新调用 `{draft_tool}` 生成新草案，不要让用户先点「暂不需要」。
 4. 绝不提及任何双人关系空间数据，绝不输出 UUID 或系统内部字段名。
+5. 回忆时保留用户问的具体问题和单位。记忆只是线索，若只提到了同一主题，不能据此推断没写明的细节。
 
 【用户的沟通偏好（作为基础互动风格，不必提及）】
 {preference_block}
@@ -229,11 +231,11 @@ class PersonalAssistantEngine:
             await event_queue.put(("status", "正在回忆相关记忆…"))
             safe_k = max(1, min(int(top_k), 6))
             term = (query or message).strip()
-            # Cache only within this turn and its immutable authorization snapshot.
+            # Cache only within this turn. Older hits extend the same leased snapshot.
             if term not in recall_tasks:
                 recall_tasks[term] = asyncio.create_task(memory_svc.recall_for_chat(
                     query=term, user_id=user_id, relationship_id=relationship_id,
-                    confirmed_memories=confirmed_memories, top_k=10,
+                    confirmed_memories=confirmed_memories, top_k=10, chat_lease=(request_id, lease_token),
                 ))
             hits = await recall_tasks[term]
             relevant = [

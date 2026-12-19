@@ -246,7 +246,7 @@ class AppRuntime:
     ) -> None:
         self.settings = settings
         self.supabase = supabase or SupabaseBridge(settings)
-        self.memory = memory or DualDomainMemoryService(settings)
+        self.memory = memory or DualDomainMemoryService(settings, supabase=self.supabase)
         self.readiness = Readiness(settings, self.supabase, self.memory)
         self.personal_engine = personal_engine or PersonalAssistantEngine(
             settings, self.supabase, self.memory
@@ -955,7 +955,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         )
         return {
             "vectorBackend": rt.memory.vector_backend,
-            "items": [m.to_dict() for m in items],
+            "items": [m.to_dict() for m in items if m.domain == "personal_preference" or m.score >= 0.25],
         }
 
     @app.post("/v1/memory/sync")

@@ -6,6 +6,7 @@ Only confirmed ledger entries are indexed, after the database accepts them.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import math
 import re
@@ -21,7 +22,9 @@ from openjiuwen.core.foundation.store.db.default_db_store import DefaultDbStore
 from openjiuwen.core.foundation.store.kv.db_based_kv_store import DbBasedKVStore
 from openjiuwen.core.memory import LongTermMemory, MemoryEngineConfig
 
+from app.auth import SupabaseBridge
 from app.config import Settings
+from app.memory.relevance import lexical_relevance, rank_score, required_measurement, semantic_threshold
 from app.llm import build_embedding, build_model_configs
 from app.memory.pgvector_adapter import (
     InMemoryBaseVectorStore,
@@ -47,7 +50,10 @@ def _char_bigrams(text: str) -> set[str]:
 
 
 def lexical_overlap_score(query: str, content: str) -> float:
-    q = _char_bigrams(query)
+    return _overlap(_char_bigrams(query), content)
+
+
+def _overlap(q: set[str], content: str) -> float:
     c = _char_bigrams(content)
     if not q or not c:
         return 0.0
@@ -96,8 +102,9 @@ class RecalledMemory:
 class DualDomainMemoryService:
     """Orchestrates openJiuwen LongTermMemory with 知间's dual-domain privacy & decay rules."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, *, supabase: SupabaseBridge | None = None) -> None:
         self._settings = settings
+        self._supabase = supabase
         self._ltm: LongTermMemory | None = None
         self._vector_store: PGVectorBaseVectorStore | InMemoryBaseVectorStore | None = None
         self._embedder: Any = None
@@ -326,6 +333,51 @@ class DualDomainMemoryService:
             await self._pg_engine.dispose()
             self._pg_engine = None
 
+    async def _older_candidates(
+        self, query: str, qvec: list[float] | None, scopes: list[str], exclude: list[str],
+        user_id: str, relationship_id: str, lease: tuple[str, str] | None, threshold: float,
+    ) -> list[tuple[dict[str, Any], float | None]]:
+        """Ask the ledger to authorize hints. Vector storage never supplies prompt text."""
+        if not self._supabase or not isinstance(self._vector_store, PGVectorBaseVectorStore):
+            return []
+        if lease is not None and not all(lease):
+            return []
+        try:
+            hints = await self._vector_store.rank_scope_hints(
+                self._SEMANTIC_COLLECTION, qvec, scopes, exclude, threshold, keyword=query.strip(),
+            )
+        except Exception as exc:
+            logger.warning("Older memory ranking unavailable (%s)", type(exc).__name__)
+            return []
+        if not hints:
+            return []
+        # Active conversations require both lease fields. Only the standalone
+        # endpoint performs read-only authorization with both fields null.
+        request, token = lease if lease is not None else (None, None)
+        rows = await self._supabase.rpc_as_admin("extend_chat_recall", {
+            "p_owner": user_id, "p_relationship": relationship_id, "p_request": request,
+            "p_token": token, "p_candidates": [{"id": h["id"], "version": h["version"]} for h in hints],
+        })
+        by_id = {h["id"]: h for h in hints}
+        verified = []
+        for row in rows:
+            hint = by_id.get(row["id"])
+            if not hint or hint["version"] != row["version"]:
+                continue
+            if row.get("scope_type") == "shared" and row.get("relationship_id") == relationship_id:
+                scope = self.shared_scope(relationship_id)
+            elif (row.get("scope_type") == "personal" and row.get("owner_id") == user_id
+                  and row.get("relationship_id") in (None, relationship_id)):
+                scope = self.personal_scope(user_id)
+            else:
+                continue
+            content = (row.get("content") or "").strip()
+            if (scope not in scopes or scope != hint["scope_id"] or not content
+                    or hashlib.sha256(content.encode()).hexdigest() != hint["content_sha256"]):
+                continue
+            verified.append((row, hint["score"]))
+        return verified
+
     async def recall_for_chat(
         self,
         *,
@@ -334,6 +386,7 @@ class DualDomainMemoryService:
         relationship_id: str | None = None,
         confirmed_memories: list[dict[str, Any]],
         top_k: int = 6,
+        chat_lease: tuple[str, str] | None = None,
     ) -> list[RecalledMemory]:
         """Rank current authorized memories, scoped to the user and optional relationship.
 
@@ -342,7 +395,12 @@ class DualDomainMemoryService:
         """
         recalled: list[RecalledMemory] = []
 
-        candidates: dict[str, tuple[dict[str, Any], RecalledMemory, float]] = {}
+        candidates: dict[str, dict[str, Any]] = {}
+        scores: dict[str, float] = {}
+        decays: dict[str, float] = {}
+        query_terms = _char_bigrams(query)
+        measurement = required_measurement(query)
+        threshold = semantic_threshold(self._settings.embedding_model)
         # 1) Score & filter Supabase-authorized memories (guarantees user consent/revocation compliance)
         for idx, row in enumerate(confirmed_memories):
             content = str(row.get("content") or row.get("answer") or "").strip()
@@ -364,9 +422,7 @@ class DualDomainMemoryService:
                 or field_name in ("care", "conflict", "tone", "avoid", "focus")
                 or "question_key" in row
             )
-            lex = lexical_overlap_score(query, content)
-            decay = recency_decay(row.get("updated_at") or row.get("created_at"))
-            score = (0.75 + 0.25 * lex) if is_pref else (0.15 + 0.65 * lex) * decay
+            score = (0.75 + 0.25 * _overlap(query_terms, content)) if is_pref else 0.0
             domain = (
                 "personal_preference"
                 if is_pref
@@ -383,34 +439,65 @@ class DualDomainMemoryService:
                 )
             )
 
+            if not is_pref:
+                decays[recalled[-1].mem_id] = recency_decay(row.get("updated_at") or row.get("created_at"))
             if not is_pref and row.get("id"):
                 scope = self.shared_scope(str(relationship_id)) if is_shared else self.personal_scope(user_id)
                 key = "ledger:" + str(row["id"])
-                candidates[key] = ({"doc_id": key, "scope_id": scope, "version": row.get("version")}, recalled[-1], decay)
+                candidates[key] = {"doc_id": key, "scope_id": scope, "version": row.get("version")}
 
         # The ledger is the only source ingested by the worker. The SDK's second
         # search embeds again before even checking that its own collections exist.
+        qvec = None
         if (len("".join(query.split())) >= 4 and candidates and self._vector_store
                 and self._embedder and self._settings.embedding_configured):
             try:
                 qvec = await self._embedder.embed_query(query)
                 if qvec:
                     hits = await self._vector_store.rank_ledger(
-                        self._SEMANTIC_COLLECTION, list(qvec), [c[0] for c in candidates.values()]
+                        self._SEMANTIC_COLLECTION, list(qvec), list(candidates.values())
                     )
+                    authorized = {"ledger:" + m.mem_id: m.content for m in recalled}
                     for key, content, sim in hits:
-                        if key not in candidates or sim < 0.48:
-                            continue
-                        _, item, decay = candidates[key]
-                        if item.content != content:
-                            continue
-                        # A vector can only improve the score of its current authorized text.
-                        if sim * decay > item.score:
-                            item.score = sim * decay
-                            item.source = f"{self._vector_backend}_semantic"
+                        if key in candidates and authorized.get(key) == content and math.isfinite(sim):
+                            scores[key] = sim
 
             except Exception as exc:
                 logger.warning("Ledger ranking unavailable (%s)", type(exc).__name__)
+
+        # Only a full initial page can have older candidates. Reuse the same
+        # embedding across both scopes and keep authorization failures fatal.
+        if relationship_id and len(candidates) >= 32:
+            scopes = [scope for scope in (self.personal_scope(user_id), self.shared_scope(relationship_id))
+                      if sum(c["scope_id"] == scope for c in candidates.values()) >= 32]
+            if scopes:
+                extra = await self._older_candidates(
+                    query, qvec or None, scopes, list(candidates), user_id, relationship_id, chat_lease, threshold,
+                )
+                for row, sim in extra:
+                    mid = row["id"]
+                    shared = row["scope_type"] == "shared"
+                    recalled.append(RecalledMemory(
+                        mem_id=mid, domain="shared_fact" if shared else "personal_inferred",
+                        content=row["content"].strip(), score=0.0, memory_type=row["field"],
+                        source="supabase_ledger",
+                    ))
+                    decays[mid] = recency_decay(row.get("updated_at"))
+                    if sim is not None and math.isfinite(sim):
+                        scores["ledger:" + mid] = sim
+
+        for item in recalled:
+            if item.domain == "personal_preference":
+                continue
+            if measurement and not measurement.search(item.content):
+                continue
+            semantic = scores.get("ledger:" + item.mem_id)
+            item.score = lexical_relevance(
+                query, item.content, _overlap(query_terms, item.content), has_vector=semantic is not None,
+            )
+            if semantic is not None and semantic >= threshold and semantic > item.score:
+                item.score = semantic
+                item.source = f"{self._vector_backend}_semantic"
 
         # Deduplicate by normalized text while keeping highest score
         deduped: dict[str, RecalledMemory] = {}
@@ -424,7 +511,7 @@ class DualDomainMemoryService:
         prefs = [m for m in deduped.values() if m.domain == "personal_preference"]
         others = sorted(
             (m for m in deduped.values() if m.domain != "personal_preference"),
-            key=lambda m: m.score,
+            key=lambda m: rank_score(m.score, decays[m.mem_id]),
             reverse=True,
         )
         return prefs + others[:top_k]

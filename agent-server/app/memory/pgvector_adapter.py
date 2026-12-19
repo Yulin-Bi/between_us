@@ -122,7 +122,9 @@ class InMemoryBaseVectorStore(BaseVectorStore):
             version = (doc.get("metadata") or {}).get("ledger_version")
             if version is not None and item["version"] not in (None, version):
                 continue
-            rows.append((item["doc_id"], doc.get("content", ""), _cosine_similarity(qvec, _extract_vector(doc))))
+            cosine = _cosine_similarity(qvec, _extract_vector(doc))
+            if math.isfinite(cosine):
+                rows.append((item["doc_id"], doc.get("content", ""), max(-1.0, min(1.0, cosine))))
         return rows
 
     async def search(
@@ -334,7 +336,7 @@ class PGVectorBaseVectorStore(BaseVectorStore):
     async def rank_ledger(
         self, collection: str, qvec: list[float], candidates: list[dict[str, Any]]
     ) -> list[tuple[str, str, float]]:
-        """Exact ranking of the small authorized set. Never ANN-filter after LIMIT."""
+        """Return raw cosine for the authorized set, just like the in-memory ledger."""
         if not candidates:
             return []
         async with self._engine.connect() as conn:
@@ -349,8 +351,75 @@ class PGVectorBaseVectorStore(BaseVectorStore):
                 where a.version is null or v.metadata->>'ledger_version' is null
                    or v.metadata->>'ledger_version' = a.version::text
             """), {"ids": json.dumps(candidates), "col": collection, "qvec": self._vector_literal(qvec)})
-            return [(doc_id, content, float(convert_cosine_distance(distance)))
-                    for doc_id, content, distance in rows if distance is not None]
+            # The SDK's search score maps orthogonal vectors to 0.5. Ledger
+            # thresholds are defined in cosine units, where orthogonal means 0.
+            return [(doc_id, content, max(-1.0, min(1.0, 1.0 - distance)))
+                    for doc_id, content, distance in rows if distance is not None and math.isfinite(distance)]
+
+    async def rank_scope_hints(
+        self, collection: str, qvec: list[float] | None, scope_ids: list[str],
+        exclude: list[str], min_similarity: float, keyword: str = "",
+    ) -> list[dict[str, Any]]:
+        """Return opaque hints. Only a fresh authorization check can supply their text."""
+        if not 1 <= len(scope_ids) <= 2:
+            return []
+        kinds = set()
+        for scope in scope_ids:
+            kind, _, owner = scope.partition(":")
+            if kind not in ("personal", "shared") or kind in kinds or not owner.strip():
+                return []
+            kinds.add(kind)
+
+        params = {"col": collection, "scopes": scope_ids, "exclude": exclude}
+        if qvec is None:
+            keyword = keyword.strip()
+            if not 2 <= len(keyword) <= 128:
+                return []
+            params["keyword"] = keyword
+            metric = "null::double precision"
+            match = "and strpos(lower(v.content), lower(:keyword)) > 0"
+            order = "updated_at desc"
+            threshold = ""
+        else:
+            if not qvec or not math.isfinite(min_similarity) or not all(map(math.isfinite, qvec)):
+                return []
+            params.update(qvec=self._vector_literal(qvec), minimum=min_similarity)
+            # Order by an expression, not a bare distance operator: the global
+            # HNSW index could discard an entire scope before its filter runs.
+            metric = "(v.embedding <=> cast(:qvec as extensions.vector)) + 0.0"
+            match = ""
+            order = "distance"
+            threshold = "where h.distance between 0 and 2 and 1.0 - h.distance >= :minimum"
+
+        # Each indexable scope gets its own bounded sort. Hash only the winners.
+        # Never include an unversioned legacy vector in the discovery path.
+        query = text(f"""
+            select substr(h.doc_id, 8), h.ver::bigint, s.scope_id, 1.0 - h.distance,
+                   encode(sha256(convert_to(h.content, 'UTF8')), 'hex')
+              from unnest(cast(:scopes as text[])) as s(scope_id)
+              cross join lateral (
+                  select v.doc_id, v.content, v.updated_at, v.metadata->>'ledger_version' as ver,
+                         {metric} as distance
+                    from private.openjiuwen_memory_vectors v
+                   where v.collection_name = :col and v.scope_id = s.scope_id
+                     and v.doc_id <> all(cast(:exclude as text[]))
+                     and v.doc_id ~ '^ledger:[0-9a-f]{{8}}-([0-9a-f]{{4}}-){{3}}[0-9a-f]{{12}}$'
+                     and case when v.metadata->>'ledger_version' ~ '^[1-9][0-9]{{0,18}}$'
+                              then (v.metadata->>'ledger_version')::numeric <= 9223372036854775807
+                              else false end
+                     {match}
+                   order by {order}, v.doc_id
+                   limit 12
+              ) h
+              {threshold}
+             order by h.{order}, h.doc_id
+        """)
+        async with self._engine.connect() as conn:
+            rows = await conn.execute(query, params)
+            return [
+                dict(id=mid, version=version, scope_id=scope, score=score, content_sha256=digest)
+                for mid, version, scope, score, digest in rows
+            ]
 
     async def reconcile_ledger_docs(
         self,
