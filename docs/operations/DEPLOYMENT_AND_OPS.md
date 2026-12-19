@@ -1,8 +1,12 @@
 # 知间 · 生产部署、域名与运维配置
 
-2026-12-20 核对香港正式环境。Web 指向 `.releases/0c3872658bae-r1`，数据库迁移到 155，Agent 镜像摘要前缀为 `d826e05e9e8b`。第二十四阶段更新记忆提炼、待办增量处理、向量计算和协商召回。用户网页、Android 和内置管理页保持原版。线上仍未带入仓库中尚未发布的建议队列改动。
+2026-12-20 核对香港正式环境。Web 指向 `.releases/0c3872658bae-r1`，数据库迁移到 158，Agent 镜像摘要前缀为 `aa0d69e8ee3a`。第二十五阶段更新长期记忆比较、协商提案、工作流日志和共享约定向量。网页、Android 和内置管理页未变。线上仍未带入仓库中尚未发布的建议队列改动。
 
-本次备份、发布清单以及 152 → 155 → 152 → 155 隔离演练记录位于 `~/zhijian/releaseP24.ZskVmhCA/`。先按顺序应用迁移 [153](../../supabase/migrations/202612200153_memory_conflicts.sql)、[154](../../supabase/migrations/202612200154_negotiation_recall.sql)、[155](../../supabase/migrations/202612200155_todo_portrait_progress.sql)，核对 PostgREST 和服务角色权限后再切换 Agent。用合成记录验证更正、重复、用户选择替换、撤权和勾选待办。协商实测需在临时空间检查较早的事实已进入当前提案依赖，不能仅靠模型答案判断。
+第二十五阶段的数据库备份、代码包及 155 → 158 → 155 → 158 隔离演练记录位于 `~/zhijian/releaseP25.N7eP2vrW/`。在同一事务内依次应用 [156](../../supabase/migrations/202612200156_long_term_comparisons.sql)、[157](../../supabase/migrations/202612200157_agreement_vector_reuse.sql)、[158](../../supabase/migrations/202612200158_private_delete_work.sql)。核对权限后切换 Agent。用合成数据验证历史更正、提案正文和执行步骤。用双方临时账号切换同一约定的进度，检查旧记忆和旧向量失效、新状态可见、后台票据已处理、嵌入文档增量为零及撤权清理。无稳定标题标记的旧向量首次变更可能需要重新计算。
+
+如需回退 158，先确认没有后续部署，检查 `before.sha`、`rehearsed.sha`、`current-app.sha` 和运行镜像，等待在途任务结束。按第 6.2 节切回 `previous.id` 对应镜像（摘要前缀 `d826e05e9e8b`），从 `previous.tar.gz` 恢复 `changes` 中的五个文件并核对 `old.sha`。执行本次目录下的 `reverse.sql` 恢复三个旧函数，复核 `initial.meta`、就绪接口和后台监听。回退保留用户数据，旧版后续状态变更按原路径重新提取。重启会重置进程内统计并使既有个人密钥票据失效。旧版 SDK 的历史日志可能包含工作流正文，排障时限制日志访问，避免转发原文。
+
+第二十四阶段的备份、发布清单以及 152 → 155 → 152 → 155 隔离演练记录位于 `~/zhijian/releaseP24.ZskVmhCA/`。先按顺序应用迁移 [153](../../supabase/migrations/202612200153_memory_conflicts.sql)、[154](../../supabase/migrations/202612200154_negotiation_recall.sql)、[155](../../supabase/migrations/202612200155_todo_portrait_progress.sql)，核对 PostgREST 和服务角色权限后再切换 Agent。用合成记录验证更正、重复、用户选择替换、撤权和勾选待办。协商实测需在临时空间检查较早的事实已进入当前提案依赖，不能仅靠模型答案判断。
 
 如需回退 155，先核实没有后续部署，校验 `before.sha`、`rehearsed.sha`、`current-app.sha` 和运行镜像，等待在途工作完成。按第 6.2 节切回 `previous.id` 对应镜像（摘要前缀 `f301f3b851dd`）。从 `previous.tar.gz` 恢复 `changes` 中的四个既有文件，移走新增的 `app/memory/negotiation.py`，核对 `old.sha`。执行本次目录下的 `reverse.sql` 恢复旧函数并移除新增 RPC，确认 `initial.meta`、就绪接口和后台监听正常。回退不删除用户已处理的记忆。Agent 重启会重置进程内统计并使旧的个人密钥票据失效。
 

@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.agents.neutral_mediator import NeutralMediatorEngine
+from app.agents.neutral_mediator import NeutralMediateComponent, NeutralMediatorEngine
 from app.config import Settings
 
 
@@ -128,3 +128,69 @@ async def test_odd_offset_private_excerpt_blocked_on_both_attempts(overlap: int)
     with pytest.raises(PermissionError, match="VERBATIM_QUOTE_LEAK"):
         await engine.generate_proposal(briefs=[{"approved_brief": source}])
     assert fake_llm.calls == 3
+
+
+_EXHIBIT = {
+    "title": "周末看展",
+    "summary": "留出充足的交通时间和休息时间。",
+    "reason": "提前准备入场事项，避免临时手忙脚乱。",
+    "steps": ["出发前备好蓝色预约码"],
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("steps", [
+    ["查看路线"] * 5 + ["备好蓝色预约码"],
+    ["甲" * 120 + "备好蓝色预约码"],
+    [" "],
+])
+async def test_unpersistable_steps_get_one_correction_without_silent_truncation(steps):
+    llm = FakeMediatorLLM([{**_EXHIBIT, "steps": steps}, _EXHIBIT])
+    result = await NeutralMediatorEngine(Settings(_env_file=None), llm_override=llm).generate_proposal(
+        briefs=["一起去看展"], shared_facts=[{"content": "入场需要蓝色预约码", "older": True}])
+    assert result.proposal == _EXHIBIT
+    assert llm.calls == 2 and not result.privacy_audit["rewrote_for_privacy"]
+    assert llm.captured_messages[0][1].content == llm.captured_messages[1][1].content
+    assert "1 到 5 条" in llm.captured_messages[1][0].content
+
+
+@pytest.mark.asyncio
+async def test_exact_task_limits_and_optional_blanks_need_no_regeneration():
+    steps = ["看天气", "查车次", "带水", "约时间", "甲" * 115 + "蓝色预约码"]
+    llm = FakeMediatorLLM([{**_EXHIBIT, "steps": ["  ", *steps]}])
+    result = await NeutralMediatorEngine(Settings(_env_file=None), llm_override=llm).generate_proposal(
+        briefs=["一起去看展"])
+    assert llm.calls == 1 and result.proposal["steps"] == steps
+
+
+@pytest.mark.asyncio
+async def test_corrected_steps_still_obey_privacy_and_total_attempt_limit():
+    private = "只有我自己知道的具体出发时间"
+    unsafe = {**_EXHIBIT, "steps": ["带蓝色预约码", private]}
+    llm = FakeMediatorLLM([{**_EXHIBIT, "steps": []}, unsafe, unsafe, _EXHIBIT])
+    with pytest.raises(PermissionError, match="VERBATIM_QUOTE_LEAK"):
+        await NeutralMediatorEngine(Settings(_env_file=None), llm_override=llm).generate_proposal(
+            briefs=[{"approved_brief": private}], shared_facts=[{"content": "入场需要蓝色预约码", "older": True}])
+    assert llm.calls == 3
+    assert all(private not in turn[0].content for turn in llm.captured_messages)
+
+
+@pytest.mark.asyncio
+async def test_blocked_draft_does_not_reach_workflow_end():
+    private = "不想让别人知道这个私人想法"
+    llm = FakeMediatorLLM([{**_EXHIBIT, "reason": private}])
+    component = NeutralMediateComponent(Settings(_env_file=None), llm_override=llm)
+    result = await component.invoke({"raw_private_texts": [private]}, None, None)
+    assert not result["privacy_passed"] and result["proposal"] == {}
+    assert private not in str(result)
+
+
+@pytest.mark.asyncio
+async def test_invalid_steps_do_not_loop_or_expose_rejected_text_in_error():
+    too_long = "私人草案" * 31
+    llm = FakeMediatorLLM([{**_EXHIBIT, "steps": [too_long]}])
+    component = NeutralMediateComponent(Settings(_env_file=None), llm_override=llm)
+    with pytest.raises(RuntimeError, match="^MEDIATION_SCHEMA_INVALID$"):
+        await component.invoke({}, None, None)
+    assert llm.calls == 2
+    assert too_long not in llm.captured_messages[1][0].content

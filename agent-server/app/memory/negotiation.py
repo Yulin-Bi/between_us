@@ -63,4 +63,9 @@ async def negotiation_facts(
     extra = await supabase.rpc_as_admin("extend_negotiation_recall", {**params, "p_candidates": candidates})
     if not isinstance(extra, list):
         raise ValueError("Invalid negotiation recall")
-    return extra + recent
+    # Only tag text from the reauthorized RPC. Vector metadata is not model input.
+    older = [
+        {"content": row["content"], "older": True}
+        for row in extra if isinstance(row, dict) and isinstance(row.get("content"), str)
+    ]
+    return older + recent

@@ -6,7 +6,7 @@ import pytest
 
 from app.config import Settings
 from app.memory.dual_domain import DualDomainMemoryService
-from app.memory.pgvector_adapter import InMemoryBaseVectorStore
+from app.memory.pgvector_adapter import InMemoryBaseVectorStore, compute_vector_doc_fingerprint
 
 
 @pytest.fixture
@@ -42,6 +42,34 @@ async def test_same_text_batched_per_scope_but_rechecked_per_id_and_version(memo
     assert saved["ledger:s"]["embedding"] == [3., 1.]
     assert saved["ledger:r3"]["embedding"] == [4., 1.]
     assert not memory._pending_embeddings
+
+
+@pytest.mark.asyncio
+async def test_agreement_embedding_keeps_status_in_the_verified_document_only(memory):
+    displays = ["共同约定（" + status + "）：周六散步" for status in ("待完成", "一方已完成", "双方已完成")]
+    docs = [dict(row(str(i), text, None, "r"), memory_type="shared_fact") for i, text in enumerate(displays)]
+    docs += [dict(row("other", displays[0], None, "s"), memory_type="shared_fact"),
+             row("private", displays[0]), row("not-fact", displays[0], None, "r"),
+             dict(row("invite", "小邀请（已接受）：周六散步", None, "r"), memory_type="shared_fact")]
+    embed = memory._embedder.embed_documents
+    dim = memory._settings.embedding_dim
+    embed.return_value = [[float(i + 1)] * dim for i in range(5)]
+    await memory.sync_ledger_vectors(docs, prune_missing=False)
+    embed.assert_awaited_once_with(["共同约定：周六散步"] * 2 + [displays[0]] * 2 + [docs[-1]["content"]])
+    saved = memory.vector_store._docs[memory._SEMANTIC_COLLECTION]
+    for i, text in enumerate(displays):
+        doc = saved["ledger:" + str(i)]
+        assert doc["content"] == text and doc["embedding"] == [1.] * dim
+        assert doc["metadata"]["content_hash"] == compute_vector_doc_fingerprint("shared:r", "", text)
+        assert doc["metadata"]["embedding_hash"] == compute_vector_doc_fingerprint("shared:r", "", "共同约定：周六散步")
+        assert doc["metadata"]["agreement_projection"] == {
+            "version": 1, "model": memory._settings.embedding_model, "dim": dim,
+        }
+    assert saved["ledger:other"]["embedding"] == [2.] * dim
+    for mid in ("private", "not-fact", "invite"):
+        assert "agreement_projection" not in saved["ledger:" + mid]["metadata"]
+    assert (await memory.sync_ledger_vectors(docs, prune_missing=False))["unchanged"] == len(docs)
+    assert embed.await_count == 1
 
 
 @pytest.mark.asyncio

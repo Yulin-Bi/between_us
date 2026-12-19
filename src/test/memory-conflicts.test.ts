@@ -50,6 +50,7 @@ type Batch = {
   user_id: string;
   source_refs: unknown[];
   existing_memory_refs: { id: string; version: number }[];
+  existing_memories: { id: string; version: number; content: string }[];
   checkpoint: unknown;
 };
 async function batches() {
@@ -253,4 +254,195 @@ it("153 editing the prior version blocks later replacement", async () => {
     [previous],
   );
   await expect(manage(fresh, "replace")).rejects.toThrow("STALE_CONTEXT");
+});
+
+// Most recent first. Seed authorized history separately from the pending
+// sources so a test cannot accidentally use the old evidence as a new input.
+async function history(owner: string, contents: string[], noteId?: string) {
+  await admin();
+  const source = !noteId
+    ? await v<string>(
+        "insert into public.personal_items(owner_id,kind,content) values($1,'memo','历史来源') returning id v",
+        [owner],
+      )
+    : noteId;
+  const kind = noteId ? "private_notes" : "personal_items";
+  const ids = await v<string[]>(
+    `with added as (
+       insert into private.memory_units(id,owner_id,scope_type,memory_type,content,
+         confirmation_state,updated_at,authorization_snapshot,context_tag)
+       select gen_random_uuid(),$1,'personal','preference',body,'confirmed',
+          now() + (1000-i)*interval '1 second',
+          private.memory_source_authorization($2,$3),'care'
+       from unnest($4::text[]) with ordinality as f(body,i)
+       returning id,updated_at)
+     select array_agg(id order by updated_at desc) v from added`,
+    [owner, kind, source, contents],
+  );
+  await db.query(
+    `insert into private.memory_sources(memory_id,source_table,source_id,source_version,source_authorization)
+     select m.id,s.source_table,s.source_id,s.revision,m.authorization_snapshot
+       from private.memory_units m cross join private.source_revisions s
+       where m.id=any($1::uuid[]) and s.source_table=$2 and s.source_id=$3`,
+    [ids, kind, source],
+  );
+  await db.query(
+    "delete from private.portrait_changes where owner_id=$1 and source_table=$2 and source_id=$3",
+    [owner, kind, source],
+  );
+  return ids;
+}
+const unrelated = (n: number) =>
+  Array.from({ length: n }, (_, i) => "独立的旅行记录和植物图鉴编号" + i);
+const batchFor = async (owner: string) =>
+  (await batches()).find((b) => b.user_id === owner)!;
+
+it("156 includes a negative correction from beyond the latest 25 without granting replacement authority", async () => {
+  const { owner, previous, candidate } = await fixture();
+  const ids = await history(owner, unrelated(99));
+  const batch = await batchFor(owner);
+  expect(batch.existing_memory_refs.map((r) => r.id)).toEqual([
+    ...ids.slice(0, 24),
+    previous,
+  ]);
+  expect(
+    batch.existing_memories.map(({ id, version }) => ({ id, version })),
+  ).toEqual(batch.existing_memory_refs);
+  expect(batch.existing_memory_refs.at(-1)).toEqual({
+    id: previous,
+    version: 2,
+  });
+  expect(await check(batch)).toBe(true);
+  await db.exec("savepoint stale");
+  await db.query(
+    "update private.memory_units set version=version+1 where id=$1",
+    [previous],
+  );
+  await expect(check(batch)).rejects.toThrow("STALE_CONTEXT");
+  await db.exec("rollback to stale");
+  expect(await finish(batch, [candidate])).toBe(1);
+  const state = () =>
+    v("select lifecycle_state v from private.memory_units where id=$1", [
+      previous,
+    ]);
+  expect(await state()).toBe("active");
+  const fresh = await v<string>(
+    "select id v from private.memory_units where owner_id=$1 and related_memory=$2",
+    [owner, previous],
+  );
+  await asUser(owner);
+  await manage(fresh, "replace");
+  await admin();
+  expect(await state()).toBe("archived");
+});
+
+async function oldFacts(sources: string[], older: string[]) {
+  const owner = await newOwner();
+  await seedMemoryConsent(
+    db,
+    "select public.set_memory_consent('source_memory',true,null,array['personal_items','private_notes'],now()-interval '1 hour')",
+  );
+  const ids = await history(owner, [...unrelated(25), ...older]);
+  await db.query(
+    "insert into public.personal_items(owner_id,kind,content) select $1,'memo',body from unnest($2::text[]) body",
+    [owner, sources],
+  );
+  const batch = await batchFor(owner);
+  expect(batch.existing_memory_refs).toHaveLength(25);
+  expect(await check(batch)).toBe(true);
+  return { owner, ids, batch };
+}
+
+it("156 matches a clock and a quantity, skipping other attributes on the same topics", async () => {
+  const { ids, batch } = await oldFacts(
+    [
+      "以后每周六河边公园慢跑时间改为上午09:00，以后始终按这个时间。",
+      "以后每天喝黑咖啡调整为两杯，打算坚持这个量。",
+      "今天河边公园慢跑又穿了跑鞋，这双鞋的颜色非常好看。",
+    ],
+    [
+      "你在河边公园慢跑时喜欢穿白色的运动鞋。",
+      "你对黑咖啡温度的偏好是常温。",
+      "你习惯一小时之内喝完黑咖啡。",
+      "你习惯下午三点到河边公园慢跑。",
+      "你每天喝黑咖啡三杯。",
+    ],
+  );
+  expect(batch.existing_memory_refs.map((r) => r.id)).toEqual([
+    ...ids.slice(0, 23),
+    ...ids.slice(-2),
+  ]);
+});
+
+it("156 ranks a short negated preference ahead of other attributes and caps repeated hints", async () => {
+  const change = "我现在不再喜欢慢跑了。".repeat(44);
+  const { ids, batch } = await oldFacts(
+    [change, change, change],
+    [
+      "你慢跑时喜欢穿白色鞋子。",
+      "你慢跑时喜欢穿蓝色上衣。",
+      "你慢跑时喜欢听轻音乐。",
+      "你慢跑时喜欢戴帽子。",
+      "你喜欢慢跑，通常会沿着河岸锻炼。",
+    ],
+  );
+  const refs = batch.existing_memory_refs.map((r) => r.id);
+  expect(refs).toContain(ids.at(-1));
+  expect(refs.slice(0, 22)).toEqual(ids.slice(0, 22));
+  expect(new Set(refs).size).toBe(25);
+});
+
+it("156 keeps unrelated items separate, even when only one carries a correction", async () => {
+  const { ids, batch } = await oldFacts(
+    [
+      "现在晚餐后散步改为晚上九点，这个时间更适合我。",
+      "今天在河边公园慢跑，偶遇几位过去认识的邻居。",
+      "大多数时候我喜欢和家人在周末一起出去游玩。",
+    ],
+    ["你习惯下午三点到河边公园慢跑。"],
+  );
+  expect(batch.existing_memory_refs.map((r) => r.id)).toEqual(ids.slice(0, 25));
+});
+
+it("156 hidden matches from another space or owner cannot consume a comparison slot", async () => {
+  const source = "每周六河边公园慢跑时间改为上午九点，原来的时间不合适了。";
+  const { owner, ids, batch } = await oldFacts(
+    [
+      source,
+      "这次重新记录生活习惯，方便以后回顾。",
+      "我会坚持这样安排每个周末，希望长期保持。",
+    ],
+    ["你习惯下午三点到河边公园慢跑。"],
+  );
+  expect(batch.existing_memory_refs.at(-1)?.id).toBe(ids.at(-1));
+  const hidden = Array.from({ length: 4 }, (_, i) => source + i);
+  const other = await newOwner();
+  await seedMemoryConsent(
+    db,
+    "select public.set_memory_consent('source_memory',true,null,array['personal_items'],now()-interval '1 hour')",
+  );
+  await history(other, hidden);
+  await asUser(owner);
+  const rid = await space();
+  const note = await v<string>(
+    "insert into public.private_notes(relationship_id,content) values($1,$2) returning id v",
+    [rid, source],
+  );
+  const scoped = await history(owner, hidden, note);
+  const expired = await history(owner, hidden);
+  await db.query(
+    "update private.memory_units set updated_at=now()-interval '1 hour' where id=any($1::uuid[])",
+    [[...expired, ...scoped]],
+  );
+  await db.query(
+    "update private.memory_units set valid_until=now()-interval '1 hour' where id=any($1::uuid[])",
+    [expired],
+  );
+  expect(
+    await v(
+      "select private.memory_unit_valid($1) and not private.portrait_in_scope($1,$2,null,'personal_chat') v",
+      [scoped[0], owner],
+    ),
+  ).toBe(true);
+  expect(await batchFor(owner)).toEqual(batch);
 });

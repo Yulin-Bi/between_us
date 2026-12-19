@@ -38,7 +38,7 @@ async def test_only_public_topic_embedded_and_only_reauthorized_hits_are_returne
         {**hint, "score": 0.5}, {**hint, "score": float("nan")}, hint,
     ]
     result = await negotiation_facts(memory, db, settings, LEASE, topic=TOPIC, recent=RECENT)
-    assert result == [{"content": "陶瓷展需提前预约"}, *RECENT]
+    assert result == [{"content": "陶瓷展需提前预约", "older": True}, *RECENT]
     memory._embedder.embed_query.assert_awaited_once_with(TOPIC)
     assert store.rank_scope_hints.await_args.args[1:4] == ([1., 0.], ["shared:space"], SCOPE["exclude"])
     assert len(db.rpc_as_admin.await_args_list) == 2

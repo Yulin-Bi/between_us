@@ -217,8 +217,11 @@ class InMemoryBaseVectorStore(BaseVectorStore):
 class PGVectorBaseVectorStore(BaseVectorStore):
     """Supabase PostgreSQL + pgvector implementation of openJiuwen's BaseVectorStore."""
 
-    def __init__(self, engine: AsyncEngine) -> None:
+    def __init__(self, engine: AsyncEngine, *, agreement_projection: dict[str, Any] | None = None) -> None:
         self._engine = engine
+        # During a rolling model change, a different worker may have registered
+        # its own projection. Check tagged vectors against this reader as well.
+        self._projection = json.dumps(agreement_projection) if agreement_projection else None
 
     @staticmethod
     def _vector_literal(vec: list[float]) -> str:
@@ -348,9 +351,12 @@ class PGVectorBaseVectorStore(BaseVectorStore):
                 join private.openjiuwen_memory_vectors v
                   on v.collection_name = :col and v.doc_id = a.doc_id
                  and v.scope_id = a.scope_id
-                where a.version is null or v.metadata->>'ledger_version' is null
-                   or v.metadata->>'ledger_version' = a.version::text
-            """), {"ids": json.dumps(candidates), "col": collection, "qvec": self._vector_literal(qvec)})
+                where (a.version is null or v.metadata->>'ledger_version' is null
+                   or v.metadata->>'ledger_version' = a.version::text)
+                  and (v.metadata->'agreement_projection' is null
+                    or v.metadata->'agreement_projection' = cast(:projection as jsonb))
+            """), {"ids": json.dumps(candidates), "col": collection, "qvec": self._vector_literal(qvec),
+                   "projection": self._projection})
             # The SDK's search score maps orthogonal vectors to 0.5. Ledger
             # thresholds are defined in cosine units, where orthogonal means 0.
             return [(doc_id, content, max(-1.0, min(1.0, 1.0 - distance)))
@@ -370,7 +376,7 @@ class PGVectorBaseVectorStore(BaseVectorStore):
                 return []
             kinds.add(kind)
 
-        params = {"col": collection, "scopes": scope_ids, "exclude": exclude}
+        params = {"col": collection, "scopes": scope_ids, "exclude": exclude, "projection": self._projection}
         if qvec is None:
             keyword = keyword.strip()
             if not 2 <= len(keyword) <= 128:
@@ -402,6 +408,8 @@ class PGVectorBaseVectorStore(BaseVectorStore):
                          {metric} as distance
                     from private.openjiuwen_memory_vectors v
                    where v.collection_name = :col and v.scope_id = s.scope_id
+                     and (v.metadata->'agreement_projection' is null
+                       or v.metadata->'agreement_projection' = cast(:projection as jsonb))
                      and v.doc_id <> all(cast(:exclude as text[]))
                      and v.doc_id ~ '^ledger:[0-9a-f]{{8}}-([0-9a-f]{{4}}-){{3}}[0-9a-f]{{12}}$'
                      and case when v.metadata->>'ledger_version' ~ '^[1-9][0-9]{{0,18}}$'
@@ -608,10 +616,13 @@ class PGVectorBaseVectorStore(BaseVectorStore):
         if doc_ids == []:
             return {}
         sql = (
-            "select doc_id, metadata->>'ledger_version', metadata->>'content_hash' "
+            "select doc_id, metadata->>'ledger_version', "
+            "case when metadata->'agreement_projection' is null "
+            "or metadata->'agreement_projection' = cast(:projection as jsonb) "
+            "then metadata->>'content_hash' end "
             "from private.openjiuwen_memory_vectors where collection_name = :col"
         )
-        params: dict[str, Any] = {"col": collection_name}
+        params: dict[str, Any] = {"col": collection_name, "projection": self._projection}
         if doc_ids is not None:
             sql += " and doc_id = any(:doc_ids)"
             params["doc_ids"] = doc_ids
@@ -653,6 +664,8 @@ class PGVectorBaseVectorStore(BaseVectorStore):
                       set metadata_json = coalesce(private.openjiuwen_vector_collections.metadata_json, '{}'::jsonb)
                                           || excluded.metadata_json,
                           updated_at = now()
+                      where private.openjiuwen_vector_collections.metadata_json is distinct from
+                            coalesce(private.openjiuwen_vector_collections.metadata_json, '{}'::jsonb) || excluded.metadata_json
                     """
                 ),
                 {"name": collection_name, "meta": json.dumps(metadata, ensure_ascii=False)},

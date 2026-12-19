@@ -49,6 +49,40 @@ async def test_invalid_keyword_does_not_issue_sql(keyword):
 
 
 @pytest.mark.skipif(os.getenv("PERF_SYNTHETIC") != "yes", reason="isolated PostgreSQL fixture only")
+async def test_projected_agreement_vectors_require_the_current_reader_model():
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    engine = create_async_engine(os.environ["PERF_FIXTURE_DSN"],
+                                 connect_args={"server_settings": {"search_path": "public,extensions"}})
+    projection = {"version": 1, "model": "text-embedding-v3", "dim": 1024}
+    name = "agreement-model-test"
+    store = PGVectorBaseVectorStore(engine, agreement_projection=projection)
+    vec = [1.] + [0.] * 1023
+    mid = str(UUID(int=602))
+    doc_id = "ledger:" + mid
+    args = [dict(doc_id=doc_id, scope_id="shared:r", version=1)]
+    try:
+        await store.update_collection_metadata(name, {"other": 17})
+        await store.update_collection_metadata(name, {"agreement_projection": projection})
+        await store.update_collection_metadata(name, {"agreement_projection": projection})
+        assert await store.get_collection_metadata(name) == {"other": 17, "agreement_projection": projection}
+        await store.add_docs(name, [dict(id=doc_id, scope_id="shared:r", content="共同约定（待完成）：散步",
+                                         embedding=vec, metadata={"ledger_version": 1, "content_hash": "digest",
+                                                                  "agreement_projection": projection})])
+        assert (await store.list_doc_fingerprints(name))[doc_id] == "digest"
+        assert (await store.rank_ledger(name, vec, args))[0][0] == doc_id
+        assert (await store.rank_scope_hints(name, vec, ["shared:r"], [], 0.5))[0]["id"] == mid
+        for wrong in (None, dict(projection, model="other"), dict(projection, dim=512)):
+            reader = PGVectorBaseVectorStore(engine, agreement_projection=wrong)
+            assert (await reader.list_doc_fingerprints(name))[doc_id] == ""
+            assert not await reader.rank_ledger(name, vec, args)
+            assert not await reader.rank_scope_hints(name, vec, ["shared:r"], [], 0.5)
+    finally:
+        await store.delete_collection(name)
+        await engine.dispose()
+
+
+@pytest.mark.skipif(os.getenv("PERF_SYNTHETIC") != "yes", reason="isolated PostgreSQL fixture only")
 async def test_scope_hints_rank_each_domain_exactly_and_return_no_content():
     from sqlalchemy.ext.asyncio import create_async_engine
 

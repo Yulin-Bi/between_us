@@ -36,6 +36,7 @@ from app.memory.pgvector_adapter import (
 logger = logging.getLogger(__name__)
 
 _TOKEN_RE = re.compile(r"[a-zA-Z0-9]+|[\u4e00-\u9fff]")
+_AGREEMENT_STATUS = re.compile(r"^共同约定（(?:待完成|一方已完成|双方已完成)）：(?=.)", re.DOTALL)
 
 
 def _char_bigrams(text: str) -> set[str]:
@@ -124,6 +125,10 @@ class DualDomainMemoryService:
         self._pending_embeddings: dict[_EmbeddingKey, _EmbeddingBatch] = {}
         self._pg_engine: AsyncEngine | None = None
         self._vector_backend: str = "lexical_only"
+        self._agreement_projection = {
+            "version": 1, "model": settings.embedding_model, "dim": settings.embedding_dim,
+        }
+        self._projection_registered = False
         self._initialized = False
 
     _SEMANTIC_COLLECTION = "zhijian_semantic_memories"
@@ -187,7 +192,7 @@ class DualDomainMemoryService:
             )
             kv_store = DbBasedKVStore(self._pg_engine)
             db_store = DefaultDbStore(self._pg_engine)
-            vector_store = PGVectorBaseVectorStore(self._pg_engine)
+            vector_store = PGVectorBaseVectorStore(self._pg_engine, agreement_projection=self._agreement_projection)
             self._vector_backend = "pgvector"
         else:
             kv_store = InMemoryKVStore()
@@ -221,6 +226,12 @@ class DualDomainMemoryService:
                 self._SEMANTIC_COLLECTION,
                 {"name": self._SEMANTIC_COLLECTION, "dim": self._settings.embedding_dim},
             )
+            self._projection_registered = False
+        if isinstance(self._vector_store, PGVectorBaseVectorStore) and not self._projection_registered:
+            await self._vector_store.update_collection_metadata(
+                self._SEMANTIC_COLLECTION, {"agreement_projection": self._agreement_projection},
+            )
+            self._projection_registered = True
 
     async def _embed_batch(
         self, inputs: dict[_EmbeddingKey, str], *, query: bool = False,
@@ -347,16 +358,36 @@ class DualDomainMemoryService:
 
         docs: list[dict[str, Any]] = []
         if entries_to_embed:
-            vectors = await self._embed_batch({entry[-1]: entry[4] for entry in entries_to_embed})
+            # The PostgreSQL formatter supplies a live progress prefix. Only the
+            # embedding ignores it. Keep display text and change detection exact.
+            inputs: dict[_EmbeddingKey, str] = {}
+            projected: dict[str, str] = {}
+            for doc_id, _, scope_id, owner_id, content, mem_type, _, fingerprint in entries_to_embed:
+                key = fingerprint
+                if not owner_id and mem_type == "shared_fact" and scope_id.startswith("shared:"):
+                    stable = _AGREEMENT_STATUS.sub("共同约定：", content)
+                    if stable != content:
+                        key = compute_vector_doc_fingerprint(scope_id, owner_id, stable)
+                        projected[doc_id] = key
+                        content = stable
+                inputs[key] = content
+            vectors = await self._embed_batch(inputs)
             for doc_id, version, scope_id, owner_id, content, mem_type, updated_at, fingerprint in entries_to_embed:
+                vector = vectors[projected.get(doc_id, fingerprint)]
+                projection = {}
+                if doc_id in projected and len(vector) == self._settings.embedding_dim:
+                    projection = {
+                        "agreement_projection": self._agreement_projection, "embedding_hash": projected[doc_id],
+                    }
                 docs.append(
                     {
                         "id": doc_id,
                         "scope_id": scope_id,
                         "user_id": owner_id,
                         "content": content,
-                        "embedding": list(vectors[fingerprint]),
+                        "embedding": list(vector),
                         "metadata": {
+                            **projection,
                             "memory_type": mem_type,
                             "updated_at": updated_at,
                             "ledger_version": version,

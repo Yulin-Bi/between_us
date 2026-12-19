@@ -90,6 +90,14 @@ it("skips empty walks and shared extraction while renewing the portrait ticket a
         "select array_agg(scene order by scene) v from private.legacy_context_blocks where owner_id=auth.uid()",
       ),
     ).toEqual(["memo_review", "personal_chat"]);
+    await db.query("delete from public.personal_items where id=$1", [id]);
+    expect(
+      await value(
+        "select deleted v from private.source_revisions where source_table='personal_items' and source_id=$1",
+        [id],
+      ),
+    ).toBe(true);
+    expect(await ticket(id)).toBeNull();
   } finally {
     await db.exec("rollback");
   }

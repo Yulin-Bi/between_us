@@ -39,7 +39,8 @@ beforeAll(async () => {
       file === "202612150137_vector_batch_validation.sql" ||
       file === "202612150138_batch_consent_invalidation.sql" ||
       file === "202612150146_shared_extraction_checks.sql" ||
-      file === "202612150147_bounded_retention.sql"
+      file === "202612150147_bounded_retention.sql" ||
+      file === "202612200157_agreement_vector_reuse.sql"
     )
       await db.exec(sql(file));
   }
@@ -67,6 +68,22 @@ afterEach(async () => {
 });
 afterAll(async () => {
   await db?.close();
+});
+
+it("157 reuses only authorized, stable agreement embeddings across progress edits", async () => {
+  // The same fixture also runs against native pgvector during rehearsal.
+  await db.exec(`
+    create schema if not exists extensions;
+    create domain extensions.vector as real[];
+    create function extensions.vector_dims(extensions.vector) returns int
+      language sql immutable as $$ select cardinality($1) $$;
+    create table private.openjiuwen_vector_collections(
+      collection_name text primary key, metadata_json jsonb not null);
+    create table private.openjiuwen_memory_vectors(
+      collection_name text, doc_id text, scope_id text, user_id text, content text,
+      embedding extensions.vector, metadata jsonb, primary key(collection_name,doc_id));
+  `);
+  await db.exec(readFileSync("src/test/agreement-vector-reuse.sql", "utf8"));
 });
 
 // A missing source simulates an event that was valid at enqueue time.

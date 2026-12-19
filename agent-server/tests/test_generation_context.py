@@ -46,6 +46,24 @@ async def test_mediator_only_passes_public_revision_and_rewrites_without_promoti
 
 
 @pytest.mark.asyncio
+async def test_mediator_keeps_recent_copy_and_never_promotes_rank_to_recency():
+    recent = ["共同约定（双方已完成）：查路线。", "心里话：上午有雨", "小邀请（待回应）：搭车"]
+    older = ["小邀请（待回应）：搭车。", "共同约定（待完成）：查路线", "心里话：上午无雨"]
+    facts = [{"content": text, "older": True, "id": "hidden", "score": .99} for text in older]
+    facts += [{"content": text} for text in recent]
+    ok = dict(title="周末出行", summary="出门前先看看天气，再决定交通方式。",
+              reason="天气有变化，留出商量的余地。", steps=["查看当天预报"])
+    llm = Responses(ok)
+    out = await NeutralMediatorEngine(Settings(), llm_override=llm).generate_proposal(
+        topic="周末出行", briefs=["当天再定"], shared_facts=facts)
+    assert out.proposal == ok
+    assert len(llm.inputs) == 1
+    assert llm.inputs[0]["shared_facts"] == recent
+    assert llm.inputs[0]["older_shared_facts"] == older[1:]
+    assert "hidden" not in str(llm.inputs) and "score" not in str(llm.inputs)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("scope", ["memo", "emotion", "combined"])
 async def test_recap_budget_is_serialized_size_with_temporal_coverage(scope):
     rows = [{"created_at": f"2026-12-{i:02d}T17:00:00Z", "content": f"第{i}天" + "天气" * 600 + "改到室内",
