@@ -1,6 +1,6 @@
 # Upstream PR #2 & Issue (`openJiuwen-ai/jiuwenswarm`)
 
-- **Live GitCode PR**: https://gitcode.com/openJiuwen/jiuwenswarm/pull/11940 (base branch: `develop`, `ci-successful`, `AI-Reviewed PASS`)
+- **Live GitCode PR**: https://gitcode.com/openJiuwen/jiuwenswarm/pull/11940 (base branch: `develop`, **已合并入 `develop`**, `ci-successful`, `AI-Reviewed PASS`)
 - **Branch**: `fix/publish-adapter-max-tokens-false-positive`
 - **Conventional Commit**: `fix(marketplace): avoid flagging LLM max_tokens config keys as sensitive credentials`
 

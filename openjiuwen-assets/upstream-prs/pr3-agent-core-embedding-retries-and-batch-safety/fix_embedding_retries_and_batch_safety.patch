@@ -1,0 +1,863 @@
+﻿From b326a7c00b442709a7fb7ba4170a5c45f41c446d Mon Sep 17 00:00:00 2001
+From: Yulin-Bi <13677173705@163.com>
+Date: Sat, 19 Dec 2026 14:01:44 +0800
+Subject: [PATCH] fix(retrieval): prevent OpenAIEmbedding retry amplification
+ and cancel failed embed_documents batches
+
+---
+ .../core/retrieval/embedding/api_embedding.py | 159 +++++++++++++----
+ .../embedding/dashscope_embedding.py          |  64 ++++---
+ .../retrieval/embedding/openai_embedding.py   |  54 ++++--
+ .../retrieval/embedding/test_api_embedding.py | 125 ++++++++++++++
+ .../embedding/test_openai_embedding.py        | 160 ++++++++++++++++++
+ 5 files changed, 495 insertions(+), 67 deletions(-)
+
+diff --git a/openjiuwen/core/retrieval/embedding/api_embedding.py b/openjiuwen/core/retrieval/embedding/api_embedding.py
+index 4f02da828..95af1f7db 100644
+--- a/openjiuwen/core/retrieval/embedding/api_embedding.py
++++ b/openjiuwen/core/retrieval/embedding/api_embedding.py
+@@ -7,8 +7,11 @@ Universal HTTP embedding client implementation.
+ """
+ 
+ import asyncio
++import math
+ import os
++import time
+ from concurrent.futures import ThreadPoolExecutor, as_completed
++from email.utils import parsedate_to_datetime
+ from itertools import chain
+ from typing import Any, List, Optional
+ 
+@@ -37,6 +40,8 @@ class APIEmbedding(Embedding):
+ 
+     _EMBEDDING_SSL_VERIFY = "EMBEDDING_SSL_VERIFY"
+     _EMBEDDING_SSL_CERT = "EMBEDDING_SSL_CERT"
++    _BACKOFF_INITIAL_SECONDS = 0.5
++    _BACKOFF_MAX_SECONDS = 8.0
+ 
+     def __init__(
+         self,
+@@ -94,11 +99,89 @@ class APIEmbedding(Embedding):
+ 
+     def __del__(self):
+         """Custom destructor to shutdown thread pool executor at delete"""
+-        if getattr(self, "_executor", None) is not None:
++        self.close()
++
++    def close(self) -> None:
++        """Shutdown the sync thread pool executor if it was created."""
++        executor = getattr(self, "_executor", None)
++        if executor is not None:
++            self._executor = None
+             try:
+-                self._executor.shutdown(wait=False, cancel_futures=True)
+-            except Exception:
+-                self._executor = None
++                executor.shutdown(wait=False, cancel_futures=True)
++            except Exception as exc:
++                logger.debug("Failed to shutdown embedding executor: %s", exc)
++
++    async def aclose(self) -> None:
++        """Async lifecycle cleanup hook for embedding clients."""
++        self.close()
++
++    def _max_attempts(self) -> int:
++        """Return total request attempts; ``max_retries <= 0`` still runs once."""
++        return max(1, int(self.max_retries))
++
++    @staticmethod
++    def _is_retryable_request_error(exc: requests.exceptions.RequestException) -> bool:
++        """Fail fast on permanent 4xx HTTP errors while retrying transient failures."""
++        if isinstance(exc, requests.exceptions.HTTPError) and exc.response is not None:
++            status = exc.response.status_code
++            return status in (408, 409, 429) or status >= 500
++        return True
++
++    @classmethod
++    def _parse_retry_after(cls, response: Any) -> Optional[float]:
++        """Parse ``retry-after-ms`` or ``Retry-After`` response headers into seconds."""
++        headers = getattr(response, "headers", None)
++        if not headers:
++            return None
++        lowered = {str(k).lower(): v for k, v in headers.items()} if hasattr(headers, "items") else {}
++        for key, scale in (("retry-after-ms", 0.001), ("retry-after", 1.0)):
++            raw = lowered.get(key)
++            if not raw:
++                continue
++            try:
++                seconds = float(raw) * scale
++            except (TypeError, ValueError):
++                if key != "retry-after":
++                    continue
++                try:
++                    seconds = parsedate_to_datetime(str(raw)).timestamp() - time.time()
++                except (TypeError, ValueError, OverflowError, OSError):
++                    continue
++            if math.isfinite(seconds) and seconds >= 0:
++                return seconds
++        return None
++
++    def _retry_delay(self, attempt: int, response: Any = None) -> float:
++        """Compute bounded retry delay, honoring ``Retry-After`` when present."""
++        cap = float(self.timeout) if self.timeout and self.timeout > 0 else self._BACKOFF_MAX_SECONDS
++        header_delay = self._parse_retry_after(response)
++        if header_delay is not None:
++            return min(header_delay, max(cap, self._BACKOFF_MAX_SECONDS))
++        return min(self._BACKOFF_INITIAL_SECONDS * (2**attempt), self._BACKOFF_MAX_SECONDS)
++
++    @staticmethod
++    def _is_valid_positive_int(value: Any) -> bool:
++        """Return True if *value* is a positive non-bool integer."""
++        if isinstance(value, bool) or not isinstance(value, int):
++            return False
++        return value > 0
++
++    def _resolve_batch_size(self, batch_size: Optional[int]) -> int:
++        """Validate and cap the effective batch size."""
++        if batch_size is not None and not self._is_valid_positive_int(batch_size):
++            raise build_error(
++                StatusCode.RETRIEVAL_EMBEDDING_INPUT_INVALID,
++                error_msg=f"batch_size must be a positive integer, got {batch_size}",
++            )
++        if self.max_batch_size is not None and not self._is_valid_positive_int(self.max_batch_size):
++            raise build_error(
++                StatusCode.RETRIEVAL_EMBEDDING_INPUT_INVALID,
++                error_msg=f"max_batch_size must be a positive integer, got {self.max_batch_size}",
++            )
++        bsz = batch_size or self.max_batch_size or 1
++        if self.max_batch_size:
++            bsz = min(bsz, self.max_batch_size)
++        return bsz
+ 
+     @property
+     def dimension(self) -> int:
+@@ -166,6 +249,19 @@ class APIEmbedding(Embedding):
+         embeddings = self._get_embeddings_sync(text, **kwargs)
+         return embeddings[0]
+ 
++    @staticmethod
++    async def _gather_with_cancel(coros: List[Any]) -> List[Any]:
++        """Run batch coroutines concurrently and cancel unfinished siblings on failure."""
++        tasks = [asyncio.create_task(coro) for coro in coros]
++        try:
++            return await asyncio.gather(*tasks)
++        except BaseException:
++            for task in tasks:
++                if not task.done():
++                    task.cancel()
++            await asyncio.gather(*tasks, return_exceptions=True)
++            raise
++
+     async def embed_documents(
+         self,
+         texts: List[str],
+@@ -174,10 +270,7 @@ class APIEmbedding(Embedding):
+     ) -> List[List[float]]:
+         non_empty = self.validate_embed_docs(texts, kwargs)
+ 
+-        # Respect caller batch_size but never exceed configured max_batch_size
+-        bsz = batch_size or self.max_batch_size or 1
+-        if self.max_batch_size:
+-            bsz = min(bsz, self.max_batch_size)
++        bsz = self._resolve_batch_size(batch_size)
+ 
+         indices = list(range(0, len(non_empty), bsz))
+         callback_obj = kwargs.get("callback_cls", BaseCallback)(seq=indices)
+@@ -191,9 +284,8 @@ class APIEmbedding(Embedding):
+                 callback_obj(start_idx=i, end_idx=j, batch=batch)
+                 return embeddings
+ 
+-        # Create and run tasks for all batches concurrently
+-        tasks = [process_batch(i) for i in indices]
+-        results = await asyncio.gather(*tasks)
++        # Create and run tasks for all batches concurrently; cancel siblings on failure.
++        results = await self._gather_with_cancel([process_batch(i) for i in indices])
+         all_embeddings = list(chain.from_iterable(results))
+ 
+         return all_embeddings
+@@ -207,10 +299,7 @@ class APIEmbedding(Embedding):
+         """Embed document texts"""
+         non_empty = self.validate_embed_docs(texts, kwargs)
+ 
+-        # Respect caller batch_size but never exceed configured max_batch_size
+-        bsz = batch_size or self.max_batch_size or 1
+-        if self.max_batch_size:
+-            bsz = min(bsz, self.max_batch_size)
++        bsz = self._resolve_batch_size(batch_size)
+ 
+         indices = list(range(0, len(non_empty), bsz))
+         callback_obj = kwargs.get("callback_cls", BaseCallback)(seq=indices)
+@@ -219,14 +308,20 @@ class APIEmbedding(Embedding):
+         results = [None] * len(non_empty)
+ 
+         for i in indices:
+-            j = i + bsz
+-            tasks[self.executor.submit(self._get_embeddings_sync, non_empty[i:j], **kwargs)] = i
++            tasks[self.executor.submit(self._get_embeddings_sync, non_empty[i:i + bsz], **kwargs)] = i
+ 
+-        for task in as_completed(tasks):
+-            i = tasks.get(task)
+-            j = i + bsz
+-            results[i:j] = batch = task.result()
+-            callback_obj(start_idx=i, end_idx=j, batch=batch)
++        try:
++            for task in as_completed(tasks):
++                i = tasks.get(task)
++                if i is None:
++                    continue
++                batch = task.result()
++                results[i:i + bsz] = batch
++                callback_obj(start_idx=i, end_idx=i + bsz, batch=batch)
++        except BaseException:
++            for future in tasks:
++                future.cancel()
++            raise
+ 
+         return results
+ 
+@@ -305,8 +400,9 @@ class APIEmbedding(Embedding):
+ 
+         payload = {"model": self.model_name, "input": text, **kwargs}
+ 
++        attempts = self._max_attempts()
+         try:
+-            for attempt in range(self.max_retries):
++            for attempt in range(attempts):
+                 try:
+                     resp = await asyncio.to_thread(
+                         requests.post,
+@@ -351,18 +447,19 @@ class APIEmbedding(Embedding):
+                         await self._trace_embedding_end(trace_tracer, trace_span, result, embeddings)
+                     return embeddings
+                 except requests.exceptions.RequestException as e:
+-                    if attempt == self.max_retries - 1:
++                    if attempt == attempts - 1 or not self._is_retryable_request_error(e):
+                         raise build_error(
+                             StatusCode.RETRIEVAL_EMBEDDING_REQUEST_CALL_FAILED,
+-                            error_msg=f"Failed to get embedding after {self.max_retries} attempts",
++                            error_msg=f"Failed to get embedding after {attempt + 1} attempts",
+                             cause=e,
+                         ) from e
+                     logger.warning(
+                         "Embedding request failed (attempt %s/%s): %s",
+                         attempt + 1,
+-                        self.max_retries,
++                        attempts,
+                         e,
+                     )
++                    await asyncio.sleep(self._retry_delay(attempt, getattr(e, "response", None)))
+             raise build_error(
+                 StatusCode.RETRIEVAL_EMBEDDING_UNREACHABLE_CALL_FAILED, error_msg="Unreachable code in _get_embeddings"
+             )
+@@ -376,8 +473,9 @@ class APIEmbedding(Embedding):
+         kwargs.pop("callback_cls", None)
+ 
+         payload = {"model": self.model_name, "input": text, **kwargs}
++        attempts = self._max_attempts()
+ 
+-        for attempt in range(self.max_retries):
++        for attempt in range(attempts):
+             try:
+                 resp = requests.post(
+                     self.api_url,
+@@ -419,18 +517,19 @@ class APIEmbedding(Embedding):
+ 
+                 return embeddings
+             except requests.exceptions.RequestException as e:
+-                if attempt == self.max_retries - 1:
++                if attempt == attempts - 1 or not self._is_retryable_request_error(e):
+                     raise build_error(
+                         StatusCode.RETRIEVAL_EMBEDDING_REQUEST_CALL_FAILED,
+-                        error_msg=f"Failed to get embedding after {self.max_retries} attempts",
++                        error_msg=f"Failed to get embedding after {attempt + 1} attempts",
+                         cause=e,
+                     ) from e
+                 logger.warning(
+                     "Embedding request failed (attempt %s/%s): %s",
+                     attempt + 1,
+-                    self.max_retries,
++                    attempts,
+                     e,
+                 )
++                time.sleep(self._retry_delay(attempt, getattr(e, "response", None)))
+         raise build_error(
+             StatusCode.RETRIEVAL_EMBEDDING_UNREACHABLE_CALL_FAILED, error_msg="Unreachable code in _get_embeddings_sync"
+         )
+diff --git a/openjiuwen/core/retrieval/embedding/dashscope_embedding.py b/openjiuwen/core/retrieval/embedding/dashscope_embedding.py
+index d05a9c9f3..19a8cd041 100644
+--- a/openjiuwen/core/retrieval/embedding/dashscope_embedding.py
++++ b/openjiuwen/core/retrieval/embedding/dashscope_embedding.py
+@@ -130,6 +130,18 @@ class DashscopeEmbedding(APIEmbedding):
+                 session.close()
+             except Exception as e:  # pragma: no cover - defensive cleanup
+                 logger.warning(f"Error closing dashscope request session: {e}")
++        super().close()
++
++    def close(self) -> None:
++        """Close the sync request session and thread pool executor."""
++        session = self.req_session
++        self.req_session = None
++        if session is not None:
++            try:
++                session.close()
++            except Exception as e:  # pragma: no cover - defensive cleanup
++                logger.warning(f"Error closing dashscope request session: {e}")
++        super().close()
+ 
+     def __del__(self):
+         """Custom destructor: best-effort synchronous cleanup at delete.
+@@ -172,10 +184,7 @@ class DashscopeEmbedding(APIEmbedding):
+         non_empty = self.validate_embed_docs(texts, kwargs)
+         non_empty = [doc.dashscope_input if isinstance(doc, MultimodalDocument) else doc for doc in non_empty]
+ 
+-        # Respect caller batch_size but never exceed configured max_batch_size
+-        bsz = batch_size or self.max_batch_size or 1
+-        if self.max_batch_size:
+-            bsz = min(bsz, self.max_batch_size)
++        bsz = self._resolve_batch_size(batch_size)
+ 
+         indices = list(range(0, len(non_empty), bsz))
+         callback_obj = kwargs.get("callback_cls", BaseCallback)(seq=indices)
+@@ -195,9 +204,8 @@ class DashscopeEmbedding(APIEmbedding):
+                     callback_obj(start_idx=i, end_idx=j, batch=batch)
+                     return embeddings
+ 
+-            # Create and run tasks for all batches concurrently
+-            tasks = [process_batch(i) for i in indices]
+-            results = await asyncio.gather(*tasks)
++            # Create and run tasks for all batches concurrently; cancel siblings on failure.
++            results = await self._gather_with_cancel([process_batch(i) for i in indices])
+ 
+         return list(chain.from_iterable(results))
+ 
+@@ -211,10 +219,7 @@ class DashscopeEmbedding(APIEmbedding):
+         non_empty = self.validate_embed_docs(texts, kwargs)
+         non_empty = [doc.dashscope_input if isinstance(doc, MultimodalDocument) else doc for doc in non_empty]
+ 
+-        # Respect caller batch_size but never exceed configured max_batch_size
+-        bsz = batch_size or self.max_batch_size or 1
+-        if self.max_batch_size:
+-            bsz = min(bsz, self.max_batch_size)
++        bsz = self._resolve_batch_size(batch_size)
+ 
+         indices = list(range(0, len(non_empty), bsz))
+         callback_obj = kwargs.get("callback_cls", BaseCallback)(seq=indices)
+@@ -223,14 +228,20 @@ class DashscopeEmbedding(APIEmbedding):
+         results = [None] * len(non_empty)
+ 
+         for i in indices:
+-            j = i + bsz
+-            tasks[self.executor.submit(self._get_embeddings_sync, non_empty[i:j], **kwargs)] = i
+-
+-        for task in as_completed(tasks):
+-            i = tasks.get(task)
+-            j = i + bsz
+-            results[i:j] = batch = task.result()
+-            callback_obj(start_idx=i, end_idx=j, batch=batch)
++            tasks[self.executor.submit(self._get_embeddings_sync, non_empty[i:i + bsz], **kwargs)] = i
++
++        try:
++            for task in as_completed(tasks):
++                i = tasks.get(task)
++                if i is None:
++                    continue
++                batch = task.result()
++                results[i:i + bsz] = batch
++                callback_obj(start_idx=i, end_idx=i + bsz, batch=batch)
++        except BaseException:
++            for future in tasks:
++                future.cancel()
++            raise
+ 
+         return results
+ 
+@@ -257,7 +268,8 @@ class DashscopeEmbedding(APIEmbedding):
+         return embeddings[0]
+ 
+     def _handle_dashscope_api_resp(self, resp: DashScopeAPIResponse, attempt: int) -> Optional[list[list[float]]]:
+-        if resp.status_code != 200 and attempt >= self.max_retries - 1:
++        attempts = self._max_attempts()
++        if resp.status_code != 200 and attempt >= attempts - 1:
+             error_msg = (
+                 f"DashscopeEmbedding request failed. "
+                 f"HTTP status: {resp.status_code}, "
+@@ -267,13 +279,13 @@ class DashscopeEmbedding(APIEmbedding):
+             logger.warning(
+                 "Embedding request failed (attempt %s/%s): %s",
+                 attempt + 1,
+-                self.max_retries,
++                attempts,
+                 error_msg,
+             )
+-            if attempt >= self.max_retries - 1:
++            if attempt >= attempts - 1:
+                 raise build_error(
+                     StatusCode.RETRIEVAL_EMBEDDING_REQUEST_CALL_FAILED,
+-                    error_msg=f"Failed to get embedding after {self.max_retries} attempts: {resp.message}",
++                    error_msg=f"Failed to get embedding after {attempts} attempts: {resp.message}",
+                 )
+             return None
+         result: dict = resp.output
+@@ -305,7 +317,8 @@ class DashscopeEmbedding(APIEmbedding):
+         payload_input = text if isinstance(text, list) else [text]
+         payload = self._request_params | dict(input=payload_input) | kwargs
+ 
+-        for attempt in range(self.max_retries):
++        attempts = self._max_attempts()
++        for attempt in range(attempts):
+             resp = await dashscope.AioMultiModalEmbedding.call(**payload)
+             embeddings = self._handle_dashscope_api_resp(resp, attempt)
+             if embeddings is not None:
+@@ -320,7 +333,8 @@ class DashscopeEmbedding(APIEmbedding):
+         payload_input = text if isinstance(text, list) else [text]
+         payload = self._request_params | dict(session=self.req_session, input=payload_input) | kwargs
+ 
+-        for attempt in range(self.max_retries):
++        attempts = self._max_attempts()
++        for attempt in range(attempts):
+             resp = dashscope.MultiModalEmbedding.call(**payload)
+             embeddings = self._handle_dashscope_api_resp(resp, attempt)
+             if embeddings is not None:
+diff --git a/openjiuwen/core/retrieval/embedding/openai_embedding.py b/openjiuwen/core/retrieval/embedding/openai_embedding.py
+index 6598b9245..7b0e9a463 100644
+--- a/openjiuwen/core/retrieval/embedding/openai_embedding.py
++++ b/openjiuwen/core/retrieval/embedding/openai_embedding.py
+@@ -6,7 +6,9 @@ OpenAI Embedding Model Implementation
+ Embedding client implementation for services following OpenAI standard.
+ """
+ 
++import asyncio
+ import ssl
++import time
+ from typing import List, Optional
+ 
+ import httpx
+@@ -70,7 +72,8 @@ class OpenAIEmbedding(APIEmbedding):
+             self.matryoshka_dimension = True
+         self.api_url = self.api_url.removesuffix("/").removesuffix("/embeddings")
+ 
+-        # Create OpenAI clients
++        # Create OpenAI clients with SDK-level retries disabled so OpenAIEmbedding's
++        # own retry loop is the single source of truth (avoids N * (N + 1) retry storms).
+         if verify is True and isinstance(self._verify_ssl, str):
+             verify = self._verify_ssl
+         client_kwargs = dict(verify=verify, timeout=self.timeout, base_url=self.api_url) | kwargs
+@@ -78,7 +81,7 @@ class OpenAIEmbedding(APIEmbedding):
+             api_key=self.api_key,
+             base_url=self.api_url,
+             timeout=self.timeout,
+-            max_retries=self.max_retries,
++            max_retries=0,
+             default_headers=self._headers,
+             http_client=httpx.AsyncClient(**client_kwargs),
+         )
+@@ -86,11 +89,34 @@ class OpenAIEmbedding(APIEmbedding):
+             api_key=self.api_key,
+             base_url=self.api_url,
+             timeout=self.timeout,
+-            max_retries=self.max_retries,
++            max_retries=0,
+             default_headers=self._headers,
+             http_client=httpx.Client(**client_kwargs),
+         )
+ 
++    def close(self) -> None:
++        """Close the sync OpenAI HTTP client and thread pool executor."""
++        client = getattr(self, "client", None)
++        if client is not None and hasattr(client, "close"):
++            client.close()
++        super().close()
++
++    async def aclose(self) -> None:
++        """Close both async and sync OpenAI HTTP clients and thread pool executor."""
++        try:
++            async_client = getattr(self, "async_client", None)
++            if async_client is not None and hasattr(async_client, "close"):
++                await async_client.close()
++        finally:
++            self.close()
++
++    @staticmethod
++    def _is_retryable_openai_error(exc: openai.APIError) -> bool:
++        """Fail fast on permanent 4xx OpenAI errors while retrying transient failures."""
++        if isinstance(exc, openai.APIStatusError):
++            return exc.status_code in (408, 409, 429) or exc.status_code >= 500
++        return True
++
+     @staticmethod
+     def parse_openai_response(resp: CreateEmbeddingResponse) -> List[List[float]]:
+         """Parse OpenAI embedding response object and return embedding result"""
+@@ -135,7 +161,8 @@ class OpenAIEmbedding(APIEmbedding):
+         if self.matryoshka_dimension and dimensions is None:
+             kwargs["dimensions"] = self._dimension
+ 
+-        for attempt in range(self.max_retries):
++        attempts = self._max_attempts()
++        for attempt in range(attempts):
+             try:
+                 resp = await self.async_client.embeddings.create(
+                     input=text,
+@@ -153,18 +180,19 @@ class OpenAIEmbedding(APIEmbedding):
+ 
+                 return embeddings
+             except openai.APIError as e:
+-                if attempt == self.max_retries - 1:
++                if attempt == attempts - 1 or not self._is_retryable_openai_error(e):
+                     raise build_error(
+                         StatusCode.RETRIEVAL_EMBEDDING_REQUEST_CALL_FAILED,
+-                        error_msg=f"{str(e)} (max_retries={self.max_retries})",
++                        error_msg=f"{str(e)} (attempts={attempt + 1}/{attempts}, max_retries={self.max_retries})",
+                         cause=e,
+                     ) from e
+                 logger.warning(
+                     "Embedding request failed (attempt %s/%s): %s",
+                     attempt + 1,
+-                    self.max_retries,
++                    attempts,
+                     e,
+                 )
++                await asyncio.sleep(self._retry_delay(attempt, getattr(e, "response", None)))
+         raise build_error(
+             StatusCode.RETRIEVAL_EMBEDDING_UNREACHABLE_CALL_FAILED, error_msg="Unreachable code in _get_embeddings"
+         )
+@@ -177,7 +205,8 @@ class OpenAIEmbedding(APIEmbedding):
+         if self.matryoshka_dimension and dimensions is None:
+             kwargs["dimensions"] = self._dimension
+ 
+-        for attempt in range(self.max_retries):
++        attempts = self._max_attempts()
++        for attempt in range(attempts):
+             try:
+                 resp = self.client.embeddings.create(input=text, model=self.model_name, timeout=self.timeout, **kwargs)
+ 
+@@ -190,18 +219,19 @@ class OpenAIEmbedding(APIEmbedding):
+ 
+                 return embeddings
+             except openai.APIError as e:
+-                if attempt == self.max_retries - 1:
++                if attempt == attempts - 1 or not self._is_retryable_openai_error(e):
+                     raise build_error(
+                         StatusCode.RETRIEVAL_EMBEDDING_REQUEST_CALL_FAILED,
+-                        error_msg=f"{str(e)} (max_retries={self.max_retries})",
++                        error_msg=f"{str(e)} (attempts={attempt + 1}/{attempts}, max_retries={self.max_retries})",
+                         cause=e,
+                     ) from e
+                 logger.warning(
+                     "Embedding request failed (attempt %s/%s): %s",
+                     attempt + 1,
+-                    self.max_retries,
++                    attempts,
+                     e,
+                 )
++                time.sleep(self._retry_delay(attempt, getattr(e, "response", None)))
+         raise build_error(
+-            StatusCode.RETRIEVAL_EMBEDDING_UNREACHABLE_CALL_FAILED, error_msg="Unreachable code in _get_embeddings"
++            StatusCode.RETRIEVAL_EMBEDDING_UNREACHABLE_CALL_FAILED, error_msg="Unreachable code in _get_embeddings_sync"
+         )
+diff --git a/tests/unit_tests/core/retrieval/embedding/test_api_embedding.py b/tests/unit_tests/core/retrieval/embedding/test_api_embedding.py
+index 4836f6c4e..eb0efe96d 100644
+--- a/tests/unit_tests/core/retrieval/embedding/test_api_embedding.py
++++ b/tests/unit_tests/core/retrieval/embedding/test_api_embedding.py
+@@ -322,6 +322,131 @@ class TestAPIEmbedding:
+             # Dimension should have been retrieved from response
+             assert model.dimension == 768
+ 
++    @pytest.mark.asyncio
++    async def test_max_retries_zero_executes_single_attempt_async_and_sync(self, embedding_config):
++        """max_retries=0 still performs one attempt instead of hitting unreachable error."""
++        mock_response = Mock()
++        mock_response.json.return_value = {"embedding": [0.1] * 4}
++        mock_response.raise_for_status = Mock()
++
++        model = APIEmbedding(config=embedding_config, max_retries=0)
++        with patch("asyncio.to_thread", return_value=mock_response) as mock_to_thread:
++            assert await model.embed_query("hello") == [0.1] * 4
++            assert mock_to_thread.call_count == 1
++
++        with patch("openjiuwen.core.retrieval.embedding.api_embedding.requests.post", return_value=mock_response) as p:
++            assert model.embed_query_sync("hello") == [0.1] * 4
++            assert p.call_count == 1
++
++    @pytest.mark.asyncio
++    async def test_permanent_http_4xx_fails_fast_while_429_retries(self, embedding_config, monkeypatch):
++        """HTTP 401 fails fast without retrying; HTTP 429 backs off honoring Retry-After."""
++        import requests
++
++        sleeps: list[float] = []
++
++        async def fake_sleep(delay: float) -> None:
++            sleeps.append(delay)
++
++        monkeypatch.setattr("openjiuwen.core.retrieval.embedding.api_embedding.asyncio.sleep", fake_sleep)
++
++        resp_401 = Mock(status_code=401, headers={})
++        err_401 = requests.exceptions.HTTPError("401 Unauthorized", response=resp_401)
++        resp_429 = Mock(status_code=429, headers={"Retry-After": "1.5"})
++        err_429 = requests.exceptions.HTTPError("429 Too Many Requests", response=resp_429)
++
++        fail_401 = Mock()
++        fail_401.raise_for_status = Mock(side_effect=err_401)
++        fail_429 = Mock()
++        fail_429.raise_for_status = Mock(side_effect=err_429)
++        ok_resp = Mock()
++        ok_resp.json.return_value = {"embedding": [0.3] * 4}
++        ok_resp.raise_for_status = Mock()
++
++        model = APIEmbedding(config=embedding_config, max_retries=3)
++        with patch("asyncio.to_thread", return_value=fail_401) as mock_to_thread:
++            with pytest.raises(BaseError):
++                await model.embed_query("hello")
++            assert mock_to_thread.call_count == 1
++            assert sleeps == []
++
++        with patch("asyncio.to_thread", side_effect=[fail_429, ok_resp]) as mock_to_thread:
++            assert await model.embed_query("hello") == [0.3] * 4
++            assert mock_to_thread.call_count == 2
++            assert sleeps == [1.5]
++
++    @pytest.mark.asyncio
++    async def test_embed_documents_cancels_sibling_batches_on_failure(self, embedding_config):
++        """When one batch fails, sibling concurrent batch tasks are cancelled."""
++        import asyncio
++
++        started = asyncio.Event()
++        cancelled = asyncio.Event()
++
++        model = APIEmbedding(config=embedding_config, max_batch_size=1, max_concurrent=4)
++
++        async def fake_get(batch, **kwargs):
++            if batch == ["a"]:
++                await started.wait()
++                raise RuntimeError("boom")
++            started.set()
++            try:
++                await asyncio.sleep(10)
++            except asyncio.CancelledError:
++                cancelled.set()
++                raise
++            return [[0.1]]
++
++        model._get_embeddings = fake_get
++        with pytest.raises(RuntimeError, match="boom"):
++            await model.embed_documents(["a", "b"], batch_size=1)
++        assert cancelled.is_set()
++
++    def test_embed_documents_sync_cancels_pending_futures_on_failure(self, embedding_config):
++        """When a batch fails in embed_documents_sync, queued futures are cancelled."""
++        import threading
++
++        release = threading.Event()
++        executed: list[list[str]] = []
++        model = APIEmbedding(config=embedding_config, max_batch_size=1, max_concurrent=1)
++
++        def fake_get_sync(batch, **kwargs):
++            executed.append(list(batch))
++            if batch == ["a"]:
++                raise RuntimeError("sync boom")
++            release.wait(timeout=2.0)
++            return [[0.1]]
++
++        model._get_embeddings_sync = fake_get_sync
++        try:
++            with pytest.raises(RuntimeError, match="sync boom"):
++                model.embed_documents_sync(["a", "b", "c", "d"], batch_size=1)
++            assert ["c"] not in executed
++            assert ["d"] not in executed
++        finally:
++            release.set()
++            model.close()
++
++    @pytest.mark.asyncio
++    @pytest.mark.parametrize("bad_batch_size", [0, -1, True])
++    async def test_embed_documents_rejects_non_positive_batch_size(self, embedding_config, bad_batch_size):
++        """Non-positive or boolean batch_size raises RETRIEVAL_EMBEDDING_INPUT_INVALID."""
++        model = APIEmbedding(config=embedding_config)
++        with pytest.raises(BaseError, match="batch_size must be a positive integer"):
++            await model.embed_documents(["a", "b"], batch_size=bad_batch_size)
++        with pytest.raises(BaseError, match="batch_size must be a positive integer"):
++            model.embed_documents_sync(["a", "b"], batch_size=bad_batch_size)
++
++    @pytest.mark.asyncio
++    async def test_close_and_aclose_shutdown_executor(self, embedding_config):
++        """close() and aclose() tear down the thread pool executor deterministically."""
++        model = APIEmbedding(config=embedding_config, max_concurrent=2)
++        _ = model.executor
++        assert model._executor is not None
++        await model.aclose()
++        assert model._executor is None
++        model.close()
++
+ 
+ class _RecordingAgentHandler(TraceExtAgentHandler):
+     """Minimal tracer agent handler recording on_embedding_* events.
+diff --git a/tests/unit_tests/core/retrieval/embedding/test_openai_embedding.py b/tests/unit_tests/core/retrieval/embedding/test_openai_embedding.py
+index a9bd90897..bc4ea1bb9 100644
+--- a/tests/unit_tests/core/retrieval/embedding/test_openai_embedding.py
++++ b/tests/unit_tests/core/retrieval/embedding/test_openai_embedding.py
+@@ -240,3 +240,163 @@ class TestOpenAIEmbedding:
+         await model.embed_query("test")
+         # Dimension should have been retrieved from response
+         assert model.dimension == 768
++
++    @pytest.mark.asyncio
++    async def test_sdk_clients_disable_internal_retries_no_amplification(self, embedding_config, monkeypatch):
++        """OpenAI SDK retries stay disabled and outer retries apply exponential backoff."""
++        http_calls = 0
++        async_sleeps: list[float] = []
++        sync_sleeps: list[float] = []
++
++        async def fake_async_sleep(delay: float) -> None:
++            async_sleeps.append(delay)
++
++        monkeypatch.setattr("openjiuwen.core.retrieval.embedding.openai_embedding.asyncio.sleep", fake_async_sleep)
++        monkeypatch.setattr("openjiuwen.core.retrieval.embedding.openai_embedding.time.sleep", sync_sleeps.append)
++
++        def handler(request: httpx.Request) -> httpx.Response:
++            nonlocal http_calls
++            http_calls += 1
++            return httpx.Response(503, json={"error": {"message": "overloaded"}}, request=request)
++
++        model = OpenAIEmbedding(
++            timeout=1,
++            config=embedding_config,
++            max_retries=3,
++            transport=httpx.MockTransport(handler),
++        )
++        try:
++            assert model.async_client.max_retries == 0
++            assert model.client.max_retries == 0
++            with pytest.raises(BaseError, match="attempts=3/3"):
++                await model.embed_query("test query")
++            assert http_calls == 3
++            assert async_sleeps == [0.5, 1.0]
++
++            http_calls = 0
++            with pytest.raises(BaseError, match="attempts=3/3"):
++                model.embed_query_sync("test query")
++            assert http_calls == 3
++            assert sync_sleeps == [0.5, 1.0]
++        finally:
++            await model.aclose()
++
++    @pytest.mark.asyncio
++    async def test_retry_honors_retry_after_header_async_and_sync(self, embedding_config, monkeypatch):
++        """429 Retry-After / retry-after-ms headers override default backoff."""
++        async_sleeps: list[float] = []
++        sync_sleeps: list[float] = []
++
++        async def fake_async_sleep(delay: float) -> None:
++            async_sleeps.append(delay)
++
++        monkeypatch.setattr("openjiuwen.core.retrieval.embedding.openai_embedding.asyncio.sleep", fake_async_sleep)
++        monkeypatch.setattr("openjiuwen.core.retrieval.embedding.openai_embedding.time.sleep", sync_sleeps.append)
++
++        req = httpx.Request("POST", "https://api.example.com/v1/embeddings")
++        err_sec = openai.RateLimitError(
++            "rate limited",
++            response=httpx.Response(429, headers={"Retry-After": "2.5"}, request=req),
++            body=None,
++        )
++        err_ms = openai.RateLimitError(
++            "rate limited",
++            response=httpx.Response(429, headers={"retry-after-ms": "1200"}, request=req),
++            body=None,
++        )
++        ok_resp = Mock(data=[Mock(embedding=[0.4] * 4)])
++        model = OpenAIEmbedding(timeout=10, config=embedding_config, max_retries=3)
++        try:
++            model.async_client.embeddings.create = AsyncMock(side_effect=[err_sec, ok_resp])
++            assert await model.embed_query("hello") == [0.4] * 4
++            assert async_sleeps == [2.5]
++
++            model.client.embeddings.create = Mock(side_effect=[err_ms, ok_resp])
++            assert model.embed_query_sync("hello") == [0.4] * 4
++            assert sync_sleeps == [1.2]
++        finally:
++            await model.aclose()
++
++    @pytest.mark.asyncio
++    async def test_max_retries_zero_runs_single_attempt_async_and_sync(self, embedding_config):
++        """max_retries=0 still performs one attempt instead of hitting unreachable error."""
++        mock_response = Mock(data=[Mock(embedding=[0.2] * 4)])
++        model = OpenAIEmbedding(timeout=1, config=embedding_config, max_retries=0)
++        try:
++            model.async_client.embeddings.create = AsyncMock(return_value=mock_response)
++            model.client.embeddings.create = Mock(return_value=mock_response)
++
++            assert await model.embed_query("hello") == [0.2] * 4
++            assert model.async_client.embeddings.create.call_count == 1
++
++            assert model.embed_query_sync("hello") == [0.2] * 4
++            assert model.client.embeddings.create.call_count == 1
++
++            req = httpx.Request("POST", "https://api.example.com/v1/embeddings")
++            model.async_client.embeddings.create = AsyncMock(
++                side_effect=openai.APIConnectionError(message="down", request=req)
++            )
++            with pytest.raises(BaseError, match="attempts=1/1, max_retries=0"):
++                await model.embed_query("hello")
++        finally:
++            await model.aclose()
++
++    @pytest.mark.asyncio
++    async def test_permanent_4xx_fails_fast_while_429_retries(self, embedding_config, monkeypatch):
++        """Permanent 4xx errors fail immediately; transient 429 errors still retry."""
++        async def fake_async_sleep(_delay: float) -> None:
++            return None
++
++        monkeypatch.setattr("openjiuwen.core.retrieval.embedding.openai_embedding.asyncio.sleep", fake_async_sleep)
++        req = httpx.Request("POST", "https://api.example.com/v1/embeddings")
++        auth_err = openai.AuthenticationError(
++            "invalid api key",
++            response=httpx.Response(401, request=req),
++            body=None,
++        )
++        rate_err = openai.RateLimitError(
++            "rate limited",
++            response=httpx.Response(429, request=req),
++            body=None,
++        )
++        model = OpenAIEmbedding(timeout=1, config=embedding_config, max_retries=3)
++        try:
++            model.async_client.embeddings.create = AsyncMock(side_effect=auth_err)
++            with pytest.raises(BaseError):
++                await model.embed_query("hello")
++            assert model.async_client.embeddings.create.call_count == 1
++
++            model.client.embeddings.create = Mock(side_effect=auth_err)
++            with pytest.raises(BaseError):
++                model.embed_query_sync("hello")
++            assert model.client.embeddings.create.call_count == 1
++
++            model.async_client.embeddings.create = AsyncMock(
++                side_effect=[rate_err, Mock(data=[Mock(embedding=[0.5] * 4)])]
++            )
++            assert await model.embed_query("hello") == [0.5] * 4
++            assert model.async_client.embeddings.create.call_count == 2
++        finally:
++            await model.aclose()
++
++    @pytest.mark.asyncio
++    async def test_aclose_and_close_release_underlying_clients(self, embedding_config):
++        """aclose() closes async and sync HTTP clients cleanly and idempotently."""
++        model = OpenAIEmbedding(timeout=1, config=embedding_config)
++        assert not model.async_client.is_closed()
++        assert not model.client.is_closed()
++        await model.aclose()
++        assert model.async_client.is_closed()
++        assert model.client.is_closed()
++        await model.aclose()
++
++    @pytest.mark.asyncio
++    async def test_aclose_still_closes_sync_client_when_async_close_fails(self, embedding_config):
++        """If async_client.close() raises, finally still tears down sync client and executor."""
++        model = OpenAIEmbedding(timeout=1, config=embedding_config)
++        _ = model.executor
++        model.async_client.close = AsyncMock(side_effect=RuntimeError("close boom"))
++        with pytest.raises(RuntimeError, match="close boom"):
++            await model.aclose()
++        assert model.client.is_closed()
++        assert model._executor is None
+-- 
+2.53.0.windows.2
+
