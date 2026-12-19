@@ -38,7 +38,7 @@ npm run dev          # 正式应用，读取根目录环境文件
 | [infra/supabase-selfhost](infra/supabase-selfhost/README.md) | 2C4G 精简自建 Supabase Docker 编排、备份脚本与 6 位 OTP 邮件模板 |
 | [supabase/migrations](supabase/migrations) | 数据库结构、RLS 和 RPC 迁移，按文件名顺序应用。见[现行数据结构](docs/architecture/README.md#数据库结构与迁移)与[数据库测试](supabase/tests/README.md) |
 | [demo1](demo1/README.md) | 独立交互原型入口、业务数据、页面和样式 |
-| [openjiuwen-assets](openjiuwen-assets/README.md) | openJiuwen 社区资产包（Expert / Plugin / Skill）与上游 PR 说明 |
+| [openjiuwen-assets](openjiuwen-assets/README.md) | openJiuwen 7 项全类型社区资产包（Plugin / Expert / Skill / Expert Team / MCP Connector / SwarmSkill）与上游 PR 说明 |
 | [docs](docs/README.md) | 现行架构、部署运维与 Android 打包文档 |
 
 正式开发修改 `src/`，原型展示修改 `demo1/src/`。构建期与单测强制保证正式包不引入 Demo，Demo 不引入正式源码或 Supabase SDK。

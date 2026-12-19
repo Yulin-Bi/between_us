@@ -1,0 +1,17 @@
+{
+  "package_type": "agent_template",
+  "name": "companion_listener",
+  "version": "1.0.0",
+  "description": "一对一日常陪伴与确认门控草案专员：负责自然克制的日常倾听、按需检索授权记忆，以及起草待办/心意卡草案（新轮次到来时自动作废旧未确认草案）。",
+  "persona": {
+    "dir": "persona"
+  },
+  "model": {
+    "file": "config/model.json"
+  },
+  "tools": [
+    {
+      "file": "tools/draft_action_tools.py"
+    }
+  ]
+}

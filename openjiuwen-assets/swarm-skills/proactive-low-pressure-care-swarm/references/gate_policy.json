@@ -1,0 +1,18 @@
+{
+  "timezone_offset_hours": 8,
+  "lookback_days": 14,
+  "min_events": 3,
+  "min_distinct_days": 2,
+  "window_hour": 20,
+  "window_minutes": 60,
+  "min_interval_hours": 48,
+  "banned_phrases": [
+    "你应该",
+    "你必须",
+    "根据你的情绪日志",
+    "检测到你近期",
+    "系统发现你",
+    "对方抱怨",
+    "对方提到"
+  ]
+}

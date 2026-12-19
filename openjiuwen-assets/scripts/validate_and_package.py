@@ -1,4 +1,4 @@
-"""Validate and package all 3 Agentic Hub assets using openJiuwen JiuwenSwarm's official contract.
+"""Validate and package all 7 Agentic Hub assets using openJiuwen JiuwenSwarm's official contract.
 
 Usage:
     python openjiuwen-assets/scripts/validate_and_package.py [--build-zips]
@@ -57,6 +57,51 @@ ASSET_SPECS = [
             "tags": ["recap", "reflection", "longitudinal-memory", "self-evolving", "openjiuwen"],
         },
     },
+    {
+        "kind": "agent_group",
+        "package_name": "privacy-care-collaboration-team",
+        "version": "1.0.0",
+        "source": ASSETS_ROOT / "expert-groups" / "privacy-care-collaboration-team",
+        "metadata": {
+            "display_name": "多主体隐私协作与自进化关怀专家团 (Privacy Care Collaboration Team)",
+            "description": "面向多主体协作与情感陪伴场景的三角色专家团：涵盖隐私域路由总控（leader）、确认门控陪伴倾听员与 ACE 自进化策略关怀师。",
+            "tags": ["agent-group", "multi-agent", "privacy", "collaboration", "self-evolving", "openjiuwen"],
+        },
+    },
+    {
+        "kind": "mcp",
+        "package_name": "postgres-ace-playbook-connector",
+        "version": "1.0.0",
+        "source": ASSETS_ROOT / "connectors" / "postgres-ace-playbook-connector",
+        "metadata": {
+            "display_name": "PostgreSQL ACE 自进化策略库连接器 (PostgreSQL ACE Playbook Connector)",
+            "description": "面向 openJiuwen ContextEvolver (ACEMemory) 的 PostgreSQL/SQLite 标准 stdio-mcp 连接器，提供策略排序加载、反馈进化落库、有害规则淘汰与零 PII 快照。",
+            "tags": ["connector", "mcp", "postgresql", "ace-memory", "context-evolver", "openjiuwen"],
+        },
+    },
+    {
+        "kind": "skill",
+        "package_name": "proactive-low-pressure-care-swarm",
+        "version": "1.0.0",
+        "source": ASSETS_ROOT / "swarm-skills" / "proactive-low-pressure-care-swarm",
+        "metadata": {
+            "display_name": "低打扰主动关怀与防疲惫门禁蜂群技能 (Proactive Low-Pressure Care SwarmSkill)",
+            "description": "面向主动关怀型 Agent 的三角色蜂群技能：信号观察员、防疲惫门禁治理员与低压关怀撰写员协同，强制执行多条跨日、发送时间窗、冷却与暂停门禁。",
+            "tags": ["teamskills", "swarm-skill", "proactive-care", "anti-fatigue", "cooling-gate", "openjiuwen"],
+            "skill_type": "teamskills",
+        },
+    },
+    {
+        "kind": "plugin",
+        "package_name": "ephemeral-byok-key-vault",
+        "version": "1.0.0",
+        "source": ASSETS_ROOT / "plugins" / "ephemeral-byok-key-vault",
+        "metadata": {
+            "display_name": "多租户会话级 BYOK 临时密钥托管插件 (Ephemeral BYOK Key Vault)",
+            "description": "面向多租户 Agent 服务的用户自备密钥（BYOK）内存 AEAD 临时票据托管、出站白名单与 CredentialRedactionRail 防泄漏插件。",
+            "tags": ["security", "byok", "multi-tenant", "aead", "guardrail", "openjiuwen"],
+        },
+    },
 ]
 
 
@@ -72,7 +117,7 @@ def _lightweight_fallback_check(spec: dict) -> dict:
     else:
         manifest = json.loads((src / "manifest.json").read_text(encoding="utf-8"))
         assert manifest.get("package_type") == spec["kind"]
-        id_field = "name" if spec["kind"] == "agent_template" else "id"
+        id_field = "name" if spec["kind"] in ("agent_template", "agent_group") else "id"
         assert manifest.get(id_field) == spec["package_name"]
         assert manifest.get("version") == spec["version"]
     return {"validator": "lightweight-contract", "files": len(list(src.rglob("*")))}

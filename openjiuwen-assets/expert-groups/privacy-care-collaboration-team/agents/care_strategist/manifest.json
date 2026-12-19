@@ -1,0 +1,17 @@
+{
+  "package_type": "agent_template",
+  "name": "care_strategist",
+  "version": "1.0.0",
+  "description": "关系策略与自进化关怀师：在零原文泄露前提下，结合 ACE 策略手册的优先级规则（避坑/时机/语气/行动）生成低压力关怀行动，并吸收用户反馈持续演进。",
+  "persona": {
+    "dir": "persona"
+  },
+  "model": {
+    "file": "config/model.json"
+  },
+  "tools": [
+    {
+      "file": "tools/strategy_advisor.py"
+    }
+  ]
+}

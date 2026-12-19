@@ -1,0 +1,11 @@
+{
+  "fields": [
+    {
+      "key": "ACE_PG_DSN",
+      "label": "Database DSN (PostgreSQL / SQLite)",
+      "description": "PostgreSQL DSN (postgresql://...), local SQLite path (sqlite:///path/to/ace.db), or memory:// for ephemeral testing.",
+      "required": true,
+      "secret": true
+    }
+  ]
+}

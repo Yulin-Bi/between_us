@@ -49,7 +49,7 @@ between_project_tokyo/
 ├── infra/supabase-selfhost/     # 精简 5 容器自建 Supabase 编排、备份脚本与 6 位 OTP 邮件模板
 ├── supabase/migrations/         # 按文件名顺序应用的 PostgreSQL 结构、权限与 RPC 迁移
 ├── demo1/                       # 独立本地交互原型（与正式前端构建期强隔离）
-├── openjiuwen-assets/           # 开源社区资产包（Expert/Plugin/Skill 与上游 PR 说明）
+├── openjiuwen-assets/           # 开源社区资产包（7 项全类型 Hub 资产：Plugin/Expert/Skill/Expert Team/MCP/SwarmSkill 与上游 PR 说明）
 ├── scripts/                     # 文档校验、Android 深链配置、数据库测试脚本
 └── docs/                        # 现行架构与运维文档
 ```

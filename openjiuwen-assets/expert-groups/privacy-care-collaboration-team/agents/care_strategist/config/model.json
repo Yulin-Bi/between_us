@@ -1,0 +1,9 @@
+{
+  "model": {
+    "provider": "DeepSeek",
+    "model_name": "deepseek-chat",
+    "api_base": "https://api.deepseek.com/v1",
+    "api_key": "${LLM_API_KEY}",
+    "temperature": 0.35
+  }
+}
