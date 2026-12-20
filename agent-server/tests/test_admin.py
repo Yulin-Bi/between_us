@@ -70,6 +70,14 @@ def test_admin_overview_enforces_secret():
         for counters in body["modelUsage"].values():
             assert counters["requests"] == counters["usageReported"] + counters["usageMissing"]
             assert all(value is None or type(value) in (int, float) for value in counters.values())
+        assert set(body["modelUsageByTask"]) == {
+            "platform", "personal", "mediation", "memoReview", "emotionReview", "combinedReview",
+            "advice", "care", "memory", "other",
+        }
+        for counters in body["modelUsageByTask"].values():
+            assert counters["requests"] == counters["usageReported"] + counters["usageMissing"]
+            assert 0 <= counters["truncated"] <= counters["requests"]
+            assert all(value is None or type(value) in (int, float) for value in counters.values())
         assert body["scheduler"]["memoryWake"] == {
             "listening": False, "notifications": 0, "earlyPolls": 0, "disconnects": 0,
         }
@@ -79,6 +87,10 @@ def test_admin_overview_enforces_secret():
             "failed", "elapsedMs", "requestsLast60s", "rateLimitedLast60s",
         }
         assert all(type(value) is int and value >= 0 for value in calls.values())
+        usage = body["embeddingUsage"]
+        assert set(usage) == {"requests", "usageReported", "usageMissing", "inputTokens"}
+        assert calls["requests"] == usage["requests"] == usage["usageReported"] + usage["usageMissing"]
+        assert all(type(value) is int and value >= 0 for value in usage.values())
         assert body["agentTraffic"]["active"] == 0
         assert body["foregroundAI"]["limit"] == 8
         assert body["foregroundAI"]["queue_limit"] == 40

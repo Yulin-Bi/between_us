@@ -12,11 +12,12 @@ from app import personal_keys
 from app.agents.personal_assistant import PersonalAssistantEngine
 from app.config import Settings
 from app.llm import build_llm
+from app.memory.consolidation import MemoryConsolidationService
 
 
 @pytest.fixture(autouse=True)
 def fresh_counts(monkeypatch):
-    monkeypatch.setattr(metrics, "_groups", {k: metrics._Totals() for k in ("platform", "personal", "other")})
+    monkeypatch.setattr(metrics, "_groups", {k: metrics._Totals() for k in metrics._groups})
 
 
 class Fallback:
@@ -116,6 +117,69 @@ async def test_cancelled_stream_propagates_and_closes():
     raw.close.assert_awaited_once()
     stats = metrics.usage_metrics()["platform"]
     assert stats["requests"] == stats["streamRequests"] == stats["usageMissing"] == 1
+
+
+async def test_task_breakdown_aggregates_tokens_not_percentages():
+    for task, prompt, hit in (("memoReview", 20, 15), ("emotionReview", 80, 5), ("platform", 120, 0)):
+        response = {"choices": [{"finish_reason": "stop"}], "usage": {
+            "prompt_tokens": prompt, "completion_tokens": 8, "prompt_cache_hit_tokens": hit,
+        }}
+        await observed(task).call(AsyncMock(return_value=response), {}, is_stream=False)
+    tasks = metrics.task_usage_metrics()
+    assert tasks["memoReview"]["cacheHitRate"] == 0.75
+    assert tasks["emotionReview"]["cacheHitRate"] == 0.0625
+    assert tasks["other"]["requests"] == tasks["platform"]["truncated"] == 0
+    total = metrics.usage_metrics()["other"]
+    assert total["requests"] == 2 and total["inputTokens"] == 100
+    assert total["outputTokens"] == 16 and total["cacheHitRate"] == 0.2
+
+
+async def test_length_frame_does_not_hide_tail_usage_or_contaminate_another_turn():
+    async def chunks():
+        yield {"choices": [{"finish_reason": "length"}, {"finish_reason": "length"}]}
+        yield {"choices": [{"finish_reason": "length"}]}
+        yield {"choices": [], "usage": {"prompt_tokens": 71, "completion_tokens": 120}}
+
+    def new_turn():
+        client = SimpleNamespace(_chat_request_fallback=Fallback())
+        return metrics.observe_model(SimpleNamespace(_client=client), "platform")
+
+    first, other = new_turn(), new_turn()
+    adapter = first._client._chat_request_fallback
+    stream = await adapter.call(AsyncMock(return_value=Stream(chunks())), {}, is_stream=True)
+    frames = [chunk async for chunk in stream]
+    assert len(frames) == 3
+    assert metrics.model_truncated(first) and not metrics.model_truncated(other)
+    stats = metrics.task_usage_metrics()["platform"]
+    assert stats["requests"] == stats["streamRequests"] == stats["usageReported"] == stats["truncated"] == 1
+    assert stats["failed"] == 0 and stats["inputTokens"] == 71 and stats["outputTokens"] == 120
+
+
+@pytest.mark.parametrize("text", ['{"candidates":[]}', '{"candidates":['])
+async def test_length_stops_even_a_parseable_memory_batch_before_advancing_without_retry(monkeypatch, text):
+    sent = []
+
+    async def send(self, request):
+        sent.append(json.loads(request.content)["max_tokens"])
+        return httpx.Response(200, json={
+            "id": "id", "created": 1, "model": "deepseek-flash", "object": "chat.completion",
+            "usage": {"prompt_tokens": 412, "completion_tokens": 1400, "total_tokens": 1812},
+            "choices": [{"index": 0, "finish_reason": "length",
+                         "message": {"role": "assistant", "content": text}}],
+        })
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
+    settings = Settings(_env_file=None, llm_provider="DeepSeek", llm_model="deepseek-flash",
+                        llm_api_base="https://fixture.invalid/v1", llm_api_key="fixture")
+    with pytest.raises(Exception, match="MODEL_OUTPUT_TRUNCATED"):
+        await MemoryConsolidationService(settings).consolidate(
+            memos=[{"id": "test", "kind": "memo", "content": "private-marker"}]
+        )
+    stats = metrics.task_usage_metrics()["memory"]
+    assert len(sent) == stats["truncated"] == stats["usageReported"] == 1
+    assert stats["inputTokens"] == 412 and stats["outputTokens"] == 1400
+    assert stats["failed"] == 0
+    assert "private-marker" not in repr(metrics._groups)
 
 
 async def test_sdk_real_stream_and_nonstream_without_network(monkeypatch):

@@ -5,8 +5,12 @@ uses max_retries=0. No global client, request, credential or callback changes.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Literal, NamedTuple
+from dataclasses import dataclass, fields
+from typing import Literal, NamedTuple, get_args
+
+
+StructuredTask = Literal["mediation", "memoReview", "emotionReview", "combinedReview", "advice", "care", "memory", "other"]
+_CHAT = ("platform", "personal")
 
 
 class _Tokens(NamedTuple):
@@ -21,6 +25,11 @@ def _field(obj, key):
 
 def _valid(n):
     return type(n) is int and n >= 0
+
+
+def _length_limited(response) -> bool:
+    choices = _field(response, "choices")
+    return isinstance(choices, (list, tuple)) and any(_field(c, "finish_reason") == "length" for c in choices)
 
 
 def _tokens(response) -> _Tokens | None:
@@ -47,6 +56,7 @@ class _Totals:
     requests: int = 0
     streams: int = 0
     failed: int = 0
+    truncated: int = 0
     reported: int = 0
     prompt: int = 0
     completion: int = 0
@@ -75,20 +85,40 @@ class _Totals:
         }
 
 
-_groups = {key: _Totals() for key in ("platform", "personal", "other")}
+_groups = {key: _Totals() for key in (*_CHAT, *get_args(StructuredTask))}
+
+
+def task_usage_metrics() -> dict[str, dict[str, int | float | None]]:
+    """Fixed task labels only. Truncated responses can include billable usage."""
+    return {key: {**counts.snapshot(), "truncated": counts.truncated} for key, counts in _groups.items()}
 
 
 def usage_metrics() -> dict[str, dict[str, int | float | None]]:
     """Missing includes in-flight, interrupted and failed attempts without token counts."""
-    return {key: counts.snapshot() for key, counts in _groups.items()}
+    # Preserve the three original billing groups and compute their cache ratio
+    # from raw token counts. No duplicate counters along the hot path.
+    other = _Totals()
+    for task, counts in _groups.items():
+        if task not in _CHAT:
+            for f in fields(_Totals):
+                setattr(other, f.name, getattr(other, f.name) + getattr(counts, f.name))
+    return {**{key: _groups[key].snapshot() for key in _CHAT}, "other": other.snapshot()}
+
+
+def model_truncated(model) -> bool:
+    """Read the completion flag only on this turn's model, never on the HTTP pool."""
+    adapter = getattr(getattr(model, "_client", None), "_chat_request_fallback", None)
+    return isinstance(adapter, _ObservedRequests) and adapter.truncated
 
 
 class _ObservedStream:
     """Pass through AsyncStream frames and lifecycle. Usage frames are cumulative."""
 
-    def __init__(self, stream, counts: _Totals):
+    def __init__(self, stream, observer: _ObservedRequests):
         self._stream = stream
-        self._counts = counts
+        self._observer = observer
+        self._counts = observer._counts
+        self._truncated = False
         self._last: _Tokens | None = None
 
     def __getattr__(self, name):
@@ -112,6 +142,10 @@ class _ObservedStream:
         except Exception:
             self._counts.failed += 1
             raise
+        # A usage-only frame can arrive *after* finish_reason. Keep draining.
+        if not self._truncated and _length_limited(chunk):
+            self._truncated = True
+            self._observer.record_truncation()
         current = _tokens(chunk)
         if current is not None:
             if self._last is not None:
@@ -122,9 +156,15 @@ class _ObservedStream:
 
 
 class _ObservedRequests:
-    def __init__(self, fallback, counts: _Totals):
+    def __init__(self, fallback, counts: _Totals, *, structured: bool):
         self._fallback = fallback
         self._counts = counts
+        self._structured = structured
+        self.truncated = False
+
+    def record_truncation(self):
+        self.truncated = True
+        self._counts.truncated += 1
 
     def apply_cached(self, params):
         return self._fallback.apply_cached(params)
@@ -141,19 +181,28 @@ class _ObservedRequests:
                 counts.failed += 1
                 raise
             if is_stream:
-                return _ObservedStream(result, counts)
+                return _ObservedStream(result, self)
             tokens = _tokens(result)
             if tokens is not None:
                 counts.add(tokens)
             return result
 
-        return await self._fallback.call(attempt, params, is_stream=is_stream)
+        result = await self._fallback.call(attempt, params, is_stream=is_stream)
+        if not is_stream and _length_limited(result):
+            self.record_truncation()
+            # Usage is final. Reject before an SDK parser can make a partial
+            # batch look complete, outside the parameter fallback retry path.
+            if self._structured or params.get("response_format"):
+                raise RuntimeError("MODEL_OUTPUT_TRUNCATED")
+        return result
 
 
-def observe_model(model, source: Literal["platform", "personal", "other"]):
+def observe_model(model, source: Literal["platform", "personal"] | StructuredTask):
     """Wrap only this model's Chat Completions adapter, never its shared HTTP pool."""
     client = getattr(model, "_client", None)
     fallback = getattr(client, "_chat_request_fallback", None)
     if fallback is not None and not isinstance(fallback, _ObservedRequests):
-        client._chat_request_fallback = _ObservedRequests(fallback, _groups[source])
+        client._chat_request_fallback = _ObservedRequests(
+            fallback, _groups[source], structured=source not in (*_CHAT, "other")
+        )
     return model

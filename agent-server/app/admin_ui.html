@@ -1629,6 +1629,17 @@
           </section>
         </div>
 
+        <section class="card" id="task-usage" hidden>
+          <div class="card-hd"><h2>各业务 Token 用量</h2><span class="sub">当前进程启动以来</span></div>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="各业务 Token 用量">
+            <table>
+              <thead><tr><th>业务</th><th class="num">请求</th><th class="num">输入</th><th class="num">缓存命中</th><th class="num">缓存未命中</th><th class="num">输出</th><th class="num">截断</th><th class="num">缺少用量</th></tr></thead>
+              <tbody id="task-usage-body"></tbody>
+            </table>
+          </div>
+          <p class="sub">按请求统计，一轮对话可能调用多次。截断仅统计模型明确报告达到长度上限的请求。输入和输出仅统计已回传的用量，缓存状态未知的输入不计入命中或未命中。个人密钥用量由用户承担。</p>
+        </section>
+
         <section class="card" id="chat-timing-detail">
           <div class="card-hd"><h2>私人助手响应耗时</h2><span class="sub" id="chat-timing-summary"></span></div>
           <p class="sub">仅计算本进程新生成并完成发送的回复耗时。流式回复边生成边发送，缓冲回复先通过校验和保存。失败和中断仅计次数。</p>
@@ -2128,7 +2139,27 @@
         ["向量请求 / 429 · 启动以来", embeddingCalls ? `${count(embeddingCalls.requests)} / ${count(embeddingCalls.rateLimited)}` : "—"],
         ["向量重试 / 冷却拦截 · 启动以来", embeddingCalls ? `${count(embeddingCalls.retries)} / ${count(embeddingCalls.cooldownBlocked)}` : "—"],
       ]);
+      renderTaskUsage(data.modelUsageByTask, data.embeddingUsage);
       renderChatTimings(data.chatTimings);
+    }
+
+    function renderTaskUsage(tasks, embedding) {
+      $("task-usage").hidden = !tasks;
+      if (!tasks) return;
+      const labels = {
+        platform: "平台聊天", personal: "个人密钥聊天", mediation: "协商", memoReview: "生活回顾",
+        emotionReview: "情绪回顾", combinedReview: "综合回顾", advice: "关系建议", care: "主动关怀",
+        memory: "个人记忆提炼", other: "其他",
+      };
+      const row = (label, u) => {
+        const tokens = value => u.usageReported && Number.isFinite(value) ? count(value) : "—";
+        const cells = [count(u.requests), tokens(u.inputTokens), tokens(u.cacheHitTokens), tokens(u.cacheMissTokens),
+          tokens(u.outputTokens), Number.isFinite(u.truncated) ? count(u.truncated) : "—", count(u.usageMissing)];
+        return `<tr><td>${label}</td>${cells.map(v => `<td class="num">${v}</td>`).join("")}</tr>`;
+      };
+      $("task-usage-body").innerHTML = Object.entries(labels)
+        .filter(([key]) => tasks[key] && (tasks[key].requests || !["other", "combinedReview"].includes(key)))
+        .map(([key, label]) => row(label, tasks[key])).join("") + (embedding ? row("向量嵌入", embedding) : "");
     }
 
     function renderChatTimings(timing) {

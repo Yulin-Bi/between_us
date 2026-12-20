@@ -80,6 +80,9 @@ async def test_splits_at_ten_and_reassembles_reversed_responses_in_input_order(a
     assert sorted(map(len, api.calls)) == [1, 10, 10]
     assert embedding_metrics()["documents"] == 21
     assert embedding_metrics()["requests"] == 3
+    assert embedding.embedding_usage_metrics() == {
+        "requests": 3, "usageReported": 3, "usageMissing": 0, "inputTokens": 6,
+    }
 
 
 @pytest.mark.parametrize("status", [400, 401, 403, 429, 503])
@@ -107,6 +110,26 @@ async def test_short_retry_succeeds_and_respects_retry_after(api):
     assert await api.client.embed_documents(["example"]) == [[1, 2]]
     assert asyncio.get_running_loop().time() - started >= 0.03
     assert len(api.calls) == embedding_metrics()["documents"] == 2
+    assert embedding.embedding_usage_metrics() == {
+        "requests": 2, "usageReported": 1, "usageMissing": 1, "inputTokens": 2,
+    }
+
+
+async def test_rejected_vector_can_still_be_billable_and_unknown_usage_is_not_zero(api):
+    async def handler(_items):
+        if len(api.calls) == 1:
+            return success([(0, [1])])
+        body = success([(0, [1, 2])]).json()
+        body.pop("usage")
+        return httpx.Response(200, json=body)
+
+    api.handler = handler
+    with pytest.raises(EmbeddingUnavailable):
+        await api.client.embed_documents([_MARKER])
+    assert await api.client.embed_query(_MARKER) == [1, 2]
+    assert embedding.embedding_usage_metrics() == {
+        "requests": 2, "usageReported": 1, "usageMissing": 1, "inputTokens": 2,
+    }
 
 
 async def test_later_shard_extends_cooldown_without_losing_the_first_retry(api):

@@ -335,7 +335,7 @@ class SelfEvolvingAdviceEngine:
         return self.get_playbook(relationship_id, recipient_id=recipient_id)
 
     async def _invoke_json(self, system_prompt: str, user_prompt: str, temperature: float = 0.4) -> dict[str, Any]:
-        llm = self._llm_override or build_llm(self._settings, temperature=temperature, max_tokens=128)
+        llm = self._llm_override or build_llm(self._settings, task="advice", temperature=temperature, max_tokens=128)
         resp = await llm.invoke(
             [SystemMessage(content=system_prompt), UserMessage(content=user_prompt)],
             response_format={"type": "json_object"},

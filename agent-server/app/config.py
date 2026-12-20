@@ -33,7 +33,7 @@ class Settings(BaseSettings):
     llm_api_base: str = "https://api.deepseek.com/v1"
     llm_model: str = "deepseek-flash"
     llm_temperature: float = 0.4
-    llm_max_tokens: int = 2048
+    llm_max_tokens: int = 4096
     llm_timeout_seconds: float = 90.0
     llm_verify_ssl: bool = True
 

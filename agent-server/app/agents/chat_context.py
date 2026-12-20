@@ -15,6 +15,9 @@ RECENT_TOKENS = 32_768
 REVIEW_TOKENS = 106_496
 EXCERPT_TOKENS = 4_096
 TOOL_TOKENS = 8_192
+PAGED_TOOL_TOKENS = 12_288
+_PAGE_RESERVE = 2_048
+_CORRECTION = re.compile(r"更正|改成|改为|取消|作废|不再|最终|instead|correction|cancelled", re.I)
 _SIGNAL = re.compile(r"改成|更正|不再|取消|决定|记住|约好|别忘|计划|希望|担心|instead|correction|decided", re.I)
 _HEADER = "【早期对话摘录，按时间排序，可能有省略，仅供参考】"
 _SUPPLEMENT = "【早期补充引文，早于近期对话，按编号与摘录合读，仅供参考】"
@@ -45,6 +48,38 @@ def _terms(text: str) -> set[str]:
     return set(re.findall(r"(?=([\u3400-\u9fff]{2}))", text)) | set(re.findall(r"[a-z0-9]{3,}", text.lower()))
 
 
+def _last_edit(text: str) -> int:
+    last = -1
+    for match in _CORRECTION.finditer(text):
+        last = match.start()
+    return last
+
+
+def _snippet(text: str, width: int, keyword: str) -> str:
+    """Keep the literal match and a later correction or ending as separate quotes."""
+    if len(text) <= width:
+        return text
+    at = text.lower().find(keyword.lower()) if keyword else -1
+    match_len = len(keyword) if at >= 0 else 0
+    at = max(0, at)
+    first = max(match_len + 4, width // 2)
+    rest = width - first
+    if rest >= 8:
+        # A correction may be followed by unrelated text. Include context
+        # before its final verb, not just the new value after it.
+        edit = _last_edit(text)
+        start = max(0, at - (first - match_len) // 2)
+        end = len(text)
+        if edit >= at:
+            end = min(end, max(start + width, edit + rest - min(12, rest // 3)))
+        if start + width <= end:
+            gap = "…" if start + width < end else ""
+            return (("…" if start else "") + text[start:start + first] + gap + text[end - rest:end]
+                    + ("…" if end < len(text) else ""))
+    start = min(len(text) - width, max(0, at - max(0, width - match_len) // 2))
+    return ("…" if start else "") + text[start:start + width] + ("…" if start + width < len(text) else "")
+
+
 def _excerpts(older: list[tuple[str, str]], query: str) -> tuple[str, str, int, int]:
     if not older:
         return "", "", 0, 0
@@ -58,8 +93,16 @@ def _excerpts(older: list[tuple[str, str]], query: str) -> tuple[str, str, int, 
     for i, (role, text) in enumerate(older):
         # Prefer the user's corrections and details shared with the question.
         # Keep the opening even if it has no words in common with the query.
-        sections = (text[j:j + 240] for j in range(0, len(text), 220))
-        relevance, part = max(((score(s), s) for s in sections), key=lambda item: item[0])
+        sections = ((j, text[j:j + 240]) for j in range(0, len(text), 220))
+        relevance, offset, part = max(((score(s), j, s) for j, s in sections), key=lambda item: item[0])
+        # A salient plan can outrank its own correction. Keep both in the
+        # same numbered quote, charged to the existing excerpt budget.
+        stop = offset + len(part)
+        if stop < len(text):
+            edit = _last_edit(text)
+            if edit >= stop - 40:
+                start = max(stop, edit - 24)
+                part += ("…" if start > stop else "") + text[start:start + 96]
         bonus = 3 * (role == "user") + 30 * (i == 0)
         ranked.append((relevance + bonus, i, role, part))
         # The same ordering without query overlap identifies which rows
@@ -82,7 +125,7 @@ def _excerpts(older: list[tuple[str, str]], query: str) -> tuple[str, str, int, 
             remaining -= cost
         if remaining < 12:
             break
-    # A query can promote an older row or select a different 240-character
+    # A query can promote an older row or select a different
     # passage. Place those quotes next to the question, outside the reusable
     # prefix. Both groups stay at user level and share one chronological index.
     common = {i for _, i in sorted(baseline, reverse=True)[:len(selected)]}
@@ -134,12 +177,14 @@ class ToolBudget:
     """Share a turn budget across ranked memories and ordered record pages."""
 
     used: int = 0
+    limit: int = TOOL_TOKENS
 
     def take(self, key: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
         kept = []
+        ceiling = min(self.limit, self.used + TOOL_TOKENS)
         for row in rows:
             cost = estimate(json.dumps(row, ensure_ascii=False, default=str)) + 2
-            if self.used + cost > TOOL_TOKENS:
+            if self.used + cost > ceiling:
                 return {key: kept, "truncated": True}
             self.used += cost
             kept.append(row)
@@ -147,15 +192,17 @@ class ToolBudget:
 
     def page(
         self, key: str, rows: list[dict[str, Any]], meta: dict[str, Any],
-        *, keyword: str = "", pending: int = 1,
+        *, keyword: str = "", pending: int = 1, pages_left: int = 0,
     ) -> dict[str, Any]:
-        """Preserve every page position, clipping text around the match if necessary."""
+        """Preserve positions and dates. Reserve space only if follow-up pages are possible."""
         def cost(value: Any) -> int:
             return estimate(json.dumps(value, ensure_ascii=False, default=str)) + 2
 
         response = {key: rows, **meta}
-        available = TOOL_TOKENS - self.used
-        share = available // max(1, pending)
+        available = self.limit - self.used
+        share = min(TOOL_TOKENS, available // max(1, pending))
+        if pages_left > 0:
+            share = min(share, max(available // (pages_left + 1), available - pages_left * _PAGE_RESERVE))
         size = cost(response)
         if size > share and rows:
             # Leave the non-text fields intact so page/row counts and dates
@@ -164,23 +211,16 @@ class ToolBudget:
             compact = [{**row, field: ""} for row in rows]
             response = {key: compact, **meta, "truncated": True}
             overhead = cost(response)
-            width = max(16, (share - overhead) // (2 * len(rows)))
+            width = max(16, (share - overhead) // len(rows))
             while True:
                 for row, short in zip(rows, compact):
                     text = str(row.get(field) or "")
-                    if len(text) <= width:
-                        short[field] = text
-                        continue
-                    at = max(0, text.lower().find(keyword.lower())) if keyword else 0
-                    start = min(len(text) - width, max(0, at - max(0, width - len(keyword)) // 2))
-                    short[field] = ("…" if start else "") + text[start:start + width] + (
-                        "…" if start + width < len(text) else ""
-                    )
+                    short[field] = _snippet(text, width, keyword)
                 size = cost(response)
                 if size <= share or width <= 16:
                     break
-                width = max(16, width // 2)
-        if size > available:
+                width = max(16, width * (share - overhead) * 9 // (max(1, size - overhead) * 10))
+        if size > min(available, TOOL_TOKENS):
             return {"error": "本轮资料较多，暂时无法展示此页，请减少每页条数或缩小范围。"}
         self.used += size
         return response

@@ -106,3 +106,21 @@ async def test_open_tasks_still_allow_an_unrelated_optional_invitation():
     assert result.should_send
     prompt = invoke.await_args.args[0][1].content
     assert '"open_todo_count":3' in prompt and "内部安排" not in prompt and "一起散步吧" not in prompt
+
+
+@pytest.mark.parametrize("text", [
+    "昨晚又加班到很晚吧，今天可以稍微放慢些脚步。",
+    "是不是刚才开会太紧张了，给自己倒杯温水吧。",
+    "已经连续三天睡不好了吧，试试闭眼靠一会儿。",
+])
+async def test_general_mood_cannot_support_specific_events_or_duration(text):
+    engine, invoke = _engine(text)
+    result = await engine.evaluate(recent_emotions=[{"content": "这几天太累了。"}])
+    assert not result.should_send and not result.content and result.reason == "unsupported_scene"
+    invoke.assert_awaited_once()
+
+
+async def test_open_tasks_do_not_establish_anxiety():
+    engine, _ = _engine("最近一定很焦虑吧，要不要一起去楼下走几步？", "invitation")
+    result = await engine.evaluate(open_todos=[{"content": "待办"}] * 3)
+    assert not result.should_send and result.reason == "unsupported_scene"

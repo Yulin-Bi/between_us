@@ -194,3 +194,29 @@ async def test_invalid_steps_do_not_loop_or_expose_rejected_text_in_error():
         await component.invoke({}, None, None)
     assert llm.calls == 2
     assert too_long not in llm.captured_messages[1][0].content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unsupported", ["人均不超过120元", "总预算为120元", "每人一百二十元以内"])
+async def test_price_basis_must_not_be_invented(unsupported):
+    changed = {**_EXHIBIT, "steps": [f"选择{unsupported}的餐厅。"]}
+    safe = {**_EXHIBIT, "steps": ["先确认餐费的口径，保留120元上限。"]}
+    llm = FakeMediatorLLM([changed, safe])
+    result = await NeutralMediatorEngine(Settings(_env_file=None), llm_override=llm).generate_proposal(
+        briefs=["每人讲五分钟，餐费控制在一百二十元以内"], previous_proposal={"title": unsupported})
+    assert result.proposal == safe and llm.calls == 2
+    assert unsupported not in llm.captured_messages[-1][0].content
+
+
+@pytest.mark.asyncio
+async def test_explicit_per_person_budget_is_kept_and_unsupported_retries_stop():
+    per_person = {**_EXHIBIT, "steps": ["选择人均不超过120元的餐厅。"]}
+    llm = FakeMediatorLLM([per_person])
+    engine = NeutralMediatorEngine(Settings(_env_file=None), llm_override=llm)
+    result = await engine.generate_proposal(briefs=["每人餐费上限是120元"])
+    assert result.proposal == per_person and llm.calls == 1
+    llm = FakeMediatorLLM([per_person])
+    with pytest.raises(RuntimeError, match="MEDIATION_SCHEMA_INVALID"):
+        await NeutralMediateComponent(Settings(_env_file=None), llm_override=llm).invoke(
+            {"mediator_prompt_json": '{"topic":"晚餐预算120元以内"}'}, None, None)
+    assert llm.calls == 2

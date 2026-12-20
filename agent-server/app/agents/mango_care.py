@@ -37,6 +37,7 @@ _MANGO_CARE_SYSTEM_PROMPT = """你是「知间（between us）」里用户专属
    避免连续推荐同类活动，拒绝过的主题（declined）即使换个说法也不要再推。不要提及旧卡片、任务名、他人或具体隐私。
 7. 只回应当下感受或给出小建议。不要在开头回顾用户做过什么，不叙述、追问或评价事情的结果。比如感到疲倦时，可以说「要不要找个舒服的地方，靠一会儿，什么都不用想？」
 8. 用户可以忽略这张卡片。不要催回复、索要承诺、制造内疚感或暗示被监控。只有待办数量时，最多给出可自由选择的小邀请，不要描述用户的情绪。
+9. 主题不能证明具体经历。疲惫不等于昨晚加班，紧张不等于考试或开会。不要虚构时间、人物或场景，即使以问句、猜测或关心的方式也不行。
 
 【严格输出 JSON 格式】
 {
@@ -180,6 +181,8 @@ def _card_issue(content: str, cards: list[dict], hour: int) -> str:
         return "pressure"
     if _wrong_time(text, hour):
         return "wrong_time"
+    if _UNSEEN_SCENE.search(text):
+        return "unsupported_scene"
     themes = set(_themes(text))
     for card in cards:
         if (card["kind"] == "invitation" and card["status"] == "declined"
@@ -189,6 +192,12 @@ def _card_issue(content: str, cards: list[dict], hour: int) -> str:
 
 
 # This channel is for low-pressure support, not follow-up on task outcomes.
+# The model receives general themes only. It cannot know the cause or
+# timing of a particular event, even when phrased as a friendly question.
+_UNSEEN_SCENE = re.compile(
+    r"昨天|昨晚|昨夜|前天|上周|上次|刚才|连续[一二三四五六七八九十两\d]+(?:天|晚|周)"
+    r"|加班|熬夜|通宵|开会|考试|吵架|出差|失恋|同事|室友|伴侣"
+)
 _TASK_OUTCOME = re.compile(
     r"(?:赶|写|忙|做|处理|交)完|交上去|交了稿|(?:已经?|终于)(?:完成|提交|搞定|交付)"
     r"|(?:报告|作业|项目|任务|工作).{0,4}(?:交了|完成|结束|搞定|收尾)"
@@ -267,7 +276,7 @@ class MangoCareEngine:
             "recent_cards": [{"kind": c["kind"], "status": c["status"],
                               "themes": _themes(str(c.get("content") or ""))} for c in cards],
         }
-        llm = self._llm_override or build_llm(self._settings, temperature=0.5, max_tokens=512)
+        llm = self._llm_override or build_llm(self._settings, task="care", temperature=0.5, max_tokens=512)
         resp = await llm.invoke(
             [
                 SystemMessage(content=_MANGO_CARE_SYSTEM_PROMPT),
@@ -306,6 +315,10 @@ class MangoCareEngine:
             )
 
         issue = _card_issue(content, cards, beijing.hour)
+        if not issue and not distress:
+            # A count of unfinished tasks cannot establish the user's mood.
+            if decision.kind != "invitation" or re.search(r"焦虑|紧张|难过|失眠|疲[倦惫]|好累|太累", content):
+                issue = "unsupported_scene"
         if issue:
             return MangoCareResult(False, decision.kind, "", issue,
                                    {"passed": True, "violations": []})

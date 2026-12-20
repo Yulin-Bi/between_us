@@ -144,7 +144,7 @@ class MemoryConsolidationService:
                 for name, row in old.items()
             ],
         }
-        llm = self._llm_override or build_llm(self._settings, temperature=0.2, max_tokens=1400)
+        llm = self._llm_override or build_llm(self._settings, task="memory", temperature=0.2, max_tokens=1400)
         response = await llm.invoke(
             [
                 SystemMessage(content=_EXTRACTOR_SYSTEM_PROMPT),

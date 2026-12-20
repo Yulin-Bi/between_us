@@ -10,7 +10,7 @@ import pytest
 from openjiuwen.core.foundation.llm import UserMessage
 from openjiuwen.core.foundation.llm.model_clients.openai_model_client import OpenAIModelClient
 
-from app import personal_keys
+from app import llm_usage, personal_keys
 from app.agents.personal_assistant import PersonalAssistantEngine
 from app.config import Settings
 from app.llm import build_chat_model_configs, build_llm
@@ -31,6 +31,63 @@ def test_personal_settings_are_pinned_without_mutating_platform_routing():
     assert platform_req.thinking is None
     with pytest.raises(RuntimeError, match="MODEL_NOT_CONFIGURED"):
         build_chat_model_configs(cfg.model_copy(update={"llm_api_key": ""}), personal=False)
+
+
+async def _synthetic_model(monkeypatch, personal, send):
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
+    monkeypatch.setattr(OpenAIModelClient, "_client_cache", {})
+    monkeypatch.setattr(personal_keys, "check_key", AsyncMock())
+    if not personal:
+        return None
+    store = personal_keys.TicketStore()
+    owner = b"fixture"
+    issued = await store.issue(owner, b"synthetic-own")
+    return personal_keys.PersonalModel(store, owner, issued["ticket"])
+
+
+@pytest.mark.parametrize("personal", [False, True])
+async def test_default_length_limit_rejects_partial_turn_after_usage_without_retry(monkeypatch, personal):
+    monkeypatch.delenv("LLM_MAX_TOKENS", raising=False)
+    cfg = Settings(
+        _env_file=None, llm_api_key="" if personal else "synthetic-platform",
+        llm_api_base="https://fixture.invalid/v1", llm_provider="DeepSeek", llm_model="deepseek-flash",
+    )
+    assert cfg.llm_max_tokens == 4096
+    limits = []
+
+    async def send(self, request):
+        body = json.loads(request.content)
+        limits.append(body["max_tokens"])
+        assert body["stream"] and body["stream_options"]["include_usage"]
+        common = dict(id="test", model=body["model"], created=100, object="chat.completion.chunk")
+        frames = [
+            dict(common, choices=[{"index": 0, "finish_reason": "length",
+                                   "delta": {"role": "assistant", "content": "回答只完成一半，"}}]),
+            dict(common, choices=[], usage={"prompt_tokens": 500, "completion_tokens": 4096, "total_tokens": 4596}),
+        ]
+        content = "".join(f"data: {json.dumps(frame)}\n\n" for frame in frames) + "data: [DONE]\n\n"
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=content)
+
+    model = await _synthetic_model(monkeypatch, personal, send)
+    engine = PersonalAssistantEngine(cfg, None, SimpleNamespace(vector_backend="synthetic"))
+    source = "personal" if personal else "platform"
+    initial = llm_usage.task_usage_metrics()[source]
+    identity = str(uuid4())
+    events = []
+    # Some SDK paths turn a length frame into an error before the engine's
+    # final guard runs. Both paths must refuse to commit this turn.
+    with pytest.raises(RuntimeError, match="^MODEL_UNAVAILABLE:"):
+        async for event in engine.stream_turn(
+            user_id=identity, access_token="fixture", request_id=identity, lease_token="lease",
+            session_id=identity, message="hi", history=[], confirmed_memories=[], personal_model=model,
+        ):
+            events.append(event)
+    assert all("result" not in event for event in events)
+    assert limits == [4096]
+    final = llm_usage.task_usage_metrics()[source]
+    for key, delta in {"truncated": 1, "requests": 1, "usageReported": 1, "failed": 0,
+                       "inputTokens": 500, "outputTokens": 4096}.items():
+        assert final[key] - initial[key] == delta
 
 
 @pytest.mark.parametrize("personal", [False, True])
@@ -60,16 +117,7 @@ async def test_chat_uses_configured_request_and_transport_settings(monkeypatch, 
             "choices": [{"index": 0, "message": {"role": "assistant", "content": "OK"}, "finish_reason": "stop"}],
         })
 
-    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
-    monkeypatch.setattr(OpenAIModelClient, "_client_cache", {})
-    monkeypatch.setattr(personal_keys, "check_key", AsyncMock())
-    model = None
-    if personal:
-        store = personal_keys.TicketStore()
-        owner = b"fixture"
-        issued = await store.issue(owner, b"synthetic-own")
-        model = personal_keys.PersonalModel(store, owner, issued["ticket"])
-
+    model = await _synthetic_model(monkeypatch, personal, send)
     engine = PersonalAssistantEngine(cfg, None, SimpleNamespace(vector_backend="synthetic"))
     identity = str(uuid4())
     turn = engine.stream_turn(

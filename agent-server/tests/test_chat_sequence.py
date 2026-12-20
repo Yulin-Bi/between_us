@@ -8,6 +8,7 @@ import httpx
 import pytest
 from openjiuwen.core.foundation.llm.model_clients.openai_model_client import OpenAIModelClient
 
+from app.agents.chat_context import PAGED_TOOL_TOKENS
 from app.agents.chat_reads import AGREEMENTS, DRAFT, EMOTIONS, MEMOS, RECALL
 from app.agents.chat_sources import public_traces
 from app.agents.personal_assistant import PersonalAssistantEngine
@@ -22,7 +23,7 @@ def script(monkeypatch):
                         llm_api_base="https://fixture.invalid/v1", llm_api_key="synthetic")
     monkeypatch.setattr(OpenAIModelClient, "_client_cache", {})
 
-    async def run(message, plan, *, empty=False, resume=None, ignore_stop=False, solo=False):
+    async def run(message, plan, *, empty=False, resume=None, ignore_stop=False, solo=False, pages=None):
         async def send(self, request):
             body = json.loads(request.content)
             i = len(requests)
@@ -44,6 +45,9 @@ def script(monkeypatch):
             reads.append(args)
             f = args.get("p_filters", {})
             page = f.get("page", 1)
+            if pages:
+                return dict(mode="list", page=page, has_more=page < len(pages), limit=args["p_limit"],
+                            rows=pages[page - 1])
             rows = [] if empty else [{"kind": "memo", "content": f"纸鸢第{page}次", "title": "本轮小约定"}]
             if fn == "chat_read_sources":
                 return rows
@@ -62,6 +66,27 @@ def script(monkeypatch):
 
 
 SEARCH = "只查备忘，找含“纸鸢”的备忘，每页2条。"
+
+
+async def test_four_dense_pages_keep_each_match_and_its_late_correction(script):
+    run, requests, reads = script
+    note = "纸鸢计划本周六去西湖放风筝。" + "开会讨论停车路线和下雨之后如何安排。" * 25
+    pages = [[dict(kind="memo", content=f"第{i}项" + note + f"更正：取消放风筝，改成在家练琴{page}。",
+                   created_at="2026-12-14T12:34:00+08:00", due_at=None, completed_at=None,
+                   id="禁止暴露的编号") for i in range(15)] for page in range(1, 5)]
+    assert max(len(row["content"]) for group in pages for row in group) <= 520
+    result = await run("只查备忘，找含“纸鸢”的备忘，每页15条。",
+                       [(MEMOS, {"page": p}) for p in range(1, 5)], pages=pages)
+    assert len(requests) == 5 and len(reads) == 4
+    tool_texts = [m["content"] for m in requests[-1]["messages"] if m["role"] == "tool"]
+    assert len(tool_texts) == 4
+    for page, text in enumerate(tool_texts, start=1):
+        assert text.count("纸鸢计划") == text.count(f"在家练琴{page}") == 15
+        assert "禁止暴露的编号" not in text
+    traces = public_traces(result)
+    assert [t["page"] for t in traces] == [1, 2, 3, 4]
+    assert all(t["truncated"] and t["outcome"] == "ok" for t in traces)
+    assert 0 < result.context_stats["tool_tokens_estimate"] <= PAGED_TOOL_TOKENS
 
 
 async def test_two_pages_keep_actual_constraints_and_private_source_labels(script):

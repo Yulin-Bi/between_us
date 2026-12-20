@@ -1,6 +1,12 @@
 # 知间 · 生产部署、域名与运维配置
 
-2026-12-20 核对香港正式环境。Web 指向 `.releases/assistant29-7fz5cwh8`，数据库迁移到 166，Agent 镜像摘要前缀为 `7e180a7e28e6`。第二十九阶段更新关系建议、主动关怀、反馈学习和周期回顾。网页包含本次反馈改动，`src/components/ui/loading.tsx` 沿用线上 `0c3872658bae` 版本。Android 和内置管理页未更新。
+2026-12-20 核对香港正式环境。第三十阶段更新 Agent 和内置管理页，镜像摘要前缀为 `67e355070944`。数据库沿用 166，Web 沿用 `.releases/assistant29-7fz5cwh8`，Android 未更新。管理页和管理 API 只往原线上版本叠加本次模型用量改动，仓库内较早的建议队列展示改动未发布，后续全量构建前需核对差异。
+
+最终发布目录为 `~/zhijian/releaseP30.m4q8tf2v-r2/`。正式库备份在 `pre/`，旧代码和镜像清单为 `previous.tar.gz` 和 `previous.id`。隔离恢复 166，核对权限、业务计数、查询和向量索引，另用样本文件演练配置往返。仅将 `agent-server/.env` 内的 `LLM_MAX_TOKENS` 从 2048 调为 4096。旧值记录在 `previous-budget`，未将密钥复制到发布包。验证时核对真实请求的长度终止原因、长清单完整度、工具读取更正、回顾证据和协商金额口径，管理页「基础设施」展示[各业务用量](../architecture/README.md#模型预算与用量)。
+
+如需退回第二十九阶段，确认无后续部署并等在途任务结束。先核对 `before.sha`、`rehearsed.sha`、`current-app.sha`、当前镜像及配置。在本次目录运行 `python3 env30.py verify` 核对新值，再运行 `python3 env30.py undo` 恢复 2048。按第 6.2 节切换到 `previous.id` 指向的 `7e180a7e28e6`，从 `previous.tar.gz` 还原 `changes` 所列 13 个文件并校验 `old.sha`。无需更改数据库或 Web。核对容器内实际配置、就绪状态、聊天、管理员鉴权及后台监听。重启会重置进程计数和个人密钥票据。
+
+第二十九阶段发布时，网页包含本次反馈改动，`src/components/ui/loading.tsx` 沿用线上 `0c3872658bae` 版本。
 
 第二十九阶段的最终发布目录为 `~/zhijian/releaseP29.7fz5cwh8-r2/`。正式库备份在 `pre/`，Agent 和网页备份分别为 `previous.tar.gz`、`previous-web.tgz`。将备份恢复到隔离库，验证 164 → 166 → 164 → 166，另在隔离目录演练网页切换、压缩响应和回滚。将 [165](../../supabase/migrations/202612200165_advice_feedback_learning.sql) 和 [166](../../supabase/migrations/202612200166_review_evidence.sql) 合成一个事务执行，替换五个函数，未新增表。随后切换 Agent 和网页。验证两名成员的反馈隔离、重复提交和改票、旧接口、暂停期限、关怀与回顾的模型输入，再清理测试账号和关联数据。
 

@@ -99,3 +99,46 @@ def test_all_read_tools_share_one_budget_without_partial_rows(monkeypatch):
     assert budget.take("memories", [row, row]) == {"memories": [row], "truncated": True}
     assert budget.take("notes", [row]) == {"notes": [], "truncated": True}
     assert ctx.TOOL_TOKENS - 200 < budget.used <= ctx.TOOL_TOKENS
+
+
+def test_selected_history_passage_and_later_correction_share_one_quote():
+    note = "旧计划是纸鸢活动去西湖。" + "填写准备清单。" * 42 + "更正：取消外出，改为在家画画。"
+    window = ctx.build_window([dict(role="user", content=note, earlier=True)], "纸鸢活动去哪里？")
+    assert window.excerpt_count == 1 and window.excerpt_tokens <= ctx.EXCERPT_TOKENS
+    number, role, part = json.loads(window.messages[0][1].splitlines()[1])
+    assert (number, role) == (1, "user")
+    assert "纸鸢活动" in part and "更正：取消外出，改为在家画画。" in part
+    assert "…" in part and all(piece in note for piece in part.split("…"))
+
+
+def test_snippet_keeps_literal_match_and_a_correction_before_unrelated_text():
+    note = "天气预报。" * 20 + "纸鸢在西湖" + "行程讨论。" * 38 + "更正：改为在家画画。" + "晚饭准备。" * 30
+    shown = ctx._snippet(note, 80, "纸鸢")
+    assert "纸鸢在西湖" in shown and "更正：改为在家画画。" in shown
+    assert "…" in shown and all(piece in note for piece in shown.split("…"))
+    assert "纸鸢在西湖" in ctx._snippet(note, 16, "纸鸢")
+    assert "晚饭准备" in ctx._snippet(note, 80, "晚饭准备")
+
+
+def test_long_review_keeps_original_total_and_reports_compaction():
+    budget = ctx.ToolBudget()
+    note = "纸鸢计划去西湖。" + "开会讨论停车路线和下雨之后如何安排。" * 25 + "更正：取消外出，改成在家练琴。"
+    rows = [dict(kind="memo", content=note, created_at="2026-12-05T20:08:00+08:00",
+                 due_at=None, completed_at=None) for _ in range(15)]
+    for left in (3, 2, 1, 0):
+        page = budget.page("items", rows, {"page": 4 - left, "has_more": left > 0},
+                           keyword="纸鸢", pages_left=left)
+        assert page["truncated"] and page["page"] == 4 - left and len(page["items"]) == len(rows)
+        assert all("纸鸢" in r["content"] and "在家练琴" in r["content"] for r in page["items"])
+    assert budget.used <= ctx.TOOL_TOKENS
+    assert rows[0]["content"] == note
+
+
+def test_short_page_and_following_stat_do_not_pay_for_unused_page_reservations():
+    budget = ctx.ToolBudget(limit=ctx.PAGED_TOOL_TOKENS)
+    rows = [dict(kind="memo", content="周六一起放风筝。")]
+    first = budget.page("items", rows, {"page": 1, "has_more": True}, pages_left=3)
+    assert first == {"items": rows, "page": 1, "has_more": True}
+    assert budget.used == ctx.estimate(json.dumps(first, ensure_ascii=False)) + 2
+    stat = budget.page("items", [], {"mode": "count", "total": 0})
+    assert stat == {"items": [], "mode": "count", "total": 0}

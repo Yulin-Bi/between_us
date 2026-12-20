@@ -15,7 +15,7 @@ from openjiuwen.core.retrieval.embedding.utils import parse_base64_embedding
 
 # Written and sampled on the Agent event loop. Only counts and elapsed time.
 _totals = dict(requests=0, documents=0, queries=0, retries=0, rateLimited=0,
-               cooldownBlocked=0, failed=0, elapsedMs=0)
+               cooldownBlocked=0, failed=0, elapsedMs=0, usageReported=0, inputTokens=0)
 _seconds: deque[list[int]] = deque(maxlen=60)
 _RETRY_WAIT_SECONDS = 2.0
 
@@ -30,9 +30,19 @@ def _second() -> list[int]:
 def embedding_metrics() -> dict[str, int]:
     cutoff = int(monotonic()) - 60
     return {
-        **_totals,
+        **{k: v for k, v in _totals.items() if k not in ("usageReported", "inputTokens")},
         "requestsLast60s": sum(x[1] for x in _seconds if x[0] > cutoff),
         "rateLimitedLast60s": sum(x[2] for x in _seconds if x[0] > cutoff),
+    }
+
+
+def embedding_usage_metrics() -> dict[str, int]:
+    """Provider-reported prompt counts per attempt, not estimates from document lengths."""
+    return {
+        "requests": _totals["requests"],
+        "usageReported": _totals["usageReported"],
+        "usageMissing": _totals["requests"] - _totals["usageReported"],
+        "inputTokens": _totals["inputTokens"],
     }
 
 
@@ -87,6 +97,11 @@ class LedgerEmbedding(OpenAIEmbedding):
                 response = await self.async_client.embeddings.create(
                     input=text, model=self.model_name, timeout=self.timeout, **kwargs
                 )
+                # The provider may charge even for a vector rejected below.
+                tokens = getattr(getattr(response, "usage", None), "prompt_tokens", None)
+                if type(tokens) is int and tokens >= 0:
+                    _totals["usageReported"] += 1
+                    _totals["inputTokens"] += tokens
                 # Never shift vectors onto another owner's text on a short or
                 # misindexed response, including at a boundary between batches.
                 rows = sorted(response.data, key=lambda row: row.index)

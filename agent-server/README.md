@@ -4,7 +4,8 @@
 
 ## 核心模块
 
-- **对话和向量模型**。[模型适配](app/llm.py)读取[配置](app/config.py)。代码默认向量模型为 `BAAI/bge-m3`，2026-12-14 核对的香港环境使用 `LLM_MODEL=deepseek-flash`、`EMBEDDING_MODEL=text-embedding-v3`、`EMBEDDING_DIM=1024` 和 `MEMORY_VECTOR_BACKEND=pgvector`。切换模型前核对向量维度和既有索引。
+- **对话和向量模型**。[模型适配](app/llm.py)读取[配置](app/config.py)。代码默认向量模型为 `BAAI/bge-m3`，2026-12-20 核对的香港环境使用 `LLM_MODEL=deepseek-flash`、`EMBEDDING_MODEL=text-embedding-v3`、`EMBEDDING_DIM=1024` 和 `MEMORY_VECTOR_BACKEND=pgvector`。切换模型前核对向量维度和既有索引。
+- **预算与用量**。平台与个人密钥聊天共用 `LLM_MAX_TOKENS`，默认单次最多 4,096。已有部署请核对环境变量的显式覆盖。结构化任务各有上限，见[模型预算与用量](../docs/architecture/README.md#模型预算与用量)。管理页的「基础设施」按业务展示进程启动以来的请求、缓存、截断与缺报。向量用量另计。
 - **双域隐私记忆与混合检索**。[记忆服务](app/memory/dual_domain.py)使用 openJiuwen 和 pgvector，严格隔离 `personal:{user_id}` 与 `shared:{relationship_id}`。同一作用域内的相同正文可以合并计算。版本、授权、撤权清理和最终写回仍按每条记录独立处理。
 - **输出检查**。[隐私护栏](app/rails/privacy_firewall.py)检查内部标识和原文重合。私人助手暂存可能构成标识的流式前缀，校验回答与草案，错误或缺失的终帧不得提交。复盘同时检查关联字段与最终拼装文本。
 - **关系建议**。[建议引擎](app/agents/advice_engine.py)在本地识别否定、拒绝、恢复和连续信号。模型仅接收需求类别、是否重复、允许的动作和简短偏好。接收人看到的文字由本地模板生成。正式环境从已认领任务读取该接收人的规则，不读取本地策略文件。

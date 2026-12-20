@@ -68,7 +68,7 @@ async def test_mediator_keeps_recent_copy_and_never_promotes_rank_to_recency():
 async def test_recap_budget_is_serialized_size_with_temporal_coverage(scope):
     rows = [{"created_at": f"2026-12-{i:02d}T17:00:00Z", "content": f"第{i}天" + "天气" * 600 + "改到室内",
              "space": "internal-space", "id": "internal-id", "version": 85} for i in range(1, 21)]
-    ctx = await AssembleLongitudinalContextComponent().invoke(
+    ctx = await AssembleLongitudinalContextComponent(max_input_tokens=3600).invoke(
         dict(scope=scope, memos=rows, emotions=[dict(r, mood="平静") for r in reversed(rows)],
              confirmed_memories=[dict(content="喜欢散步", id="internal-id")],
              previous_reviews=[dict(title="小事", summary="一起散步") for _ in range(4)]), None, None)
@@ -92,6 +92,7 @@ async def test_recap_discards_unsupported_trends_and_cross_domain_claims():
     result = await CrossDomainRecapEngine(Settings(), llm_override=llm).generate_recap(
         scope="memo", memos=[{"content": "书店"}])
     assert result.letter["cross_domain_connections"] == [] and not result.letter["longitudinal_trend"]
+    assert "周末" not in result.letter["title"] + result.letter["summary"]
 
 
 @pytest.mark.asyncio

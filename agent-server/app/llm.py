@@ -16,7 +16,7 @@ from openjiuwen.core.retrieval.embedding.openai_embedding import OpenAIEmbedding
 from app import personal_keys
 from app.config import Settings
 from app.embedding import LedgerEmbedding, embedding_metrics as embedding_metrics
-from app.llm_usage import observe_model
+from app.llm_usage import StructuredTask, observe_model
 
 
 def resolve_provider(provider_name: str) -> ProviderType | str:
@@ -80,13 +80,14 @@ def build_chat_model_configs(settings: Settings, *, personal: bool) -> tuple[Mod
 def build_llm(
     settings: Settings,
     *,
+    task: StructuredTask = "other",
     temperature: float | None = None,
     max_tokens: int | None = None,
 ) -> Model:
     client_cfg, req_cfg = build_model_configs(
         settings, temperature=temperature, max_tokens=max_tokens
     )
-    return observe_model(Model(model_client_config=client_cfg, model_config=req_cfg), "other")
+    return observe_model(Model(model_client_config=client_cfg, model_config=req_cfg), task)
 
 
 def embedding_batch_size(settings: Settings) -> int:
