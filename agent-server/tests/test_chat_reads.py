@@ -1,5 +1,6 @@
 """Real SDK transport, synthetic streaming provider and leased read tools."""
 
+import ast
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -12,7 +13,7 @@ from openjiuwen.core.foundation.llm.model_clients.openai_model_client import Ope
 from app.agents.chat_reads import AGREEMENTS, DRAFT, EMOTIONS, MEMOS, RECALL, plan_access, plan_reads
 from app.agents.personal_assistant import PersonalAssistantEngine
 from app.config import Settings
-from app.memory.dual_domain import RecalledMemory
+from app.memory.dual_domain import DualDomainMemoryService, RecalledMemory
 
 
 @pytest.mark.parametrize(("text", "expected"), [
@@ -75,7 +76,8 @@ def harness(monkeypatch):
                         llm_api_base="https://fixture.invalid/v1", llm_api_key="synthetic")
     engine = PersonalAssistantEngine(settings, bridge, memory)
 
-    def turn(message, *, scripted=None, relationship=None, preferences=False, batch=()):
+    def turn(message, *, scripted=None, relationship=None, preferences=False, batch=(),
+             recall_query="第一次学车", ledger=None):
         async def send(self, request):
             body = json.loads(request.content)
             calls.append(body)
@@ -84,7 +86,7 @@ def harness(monkeypatch):
             if scripted is not None:
                 name = scripted
             if name:
-                args = {"query": "第一次学车"} if name == RECALL else {}
+                args = {"query": recall_query} if name == RECALL else {}
                 delta = {"tool_calls": [{"index": 0, "id": f"call_{len(calls)}", "type": "function",
                                          "function": {"name": name, "arguments": json.dumps(args)}}]}
                 if batch and len(calls) == 1:
@@ -108,10 +110,41 @@ def harness(monkeypatch):
             relationship_id=relationship, session_id=str(uuid4()), message=message,
             history=[{"role": "user", "content": "不用查了"}, {"role": "assistant", "content": "好"},
                      {"role": "user", "content": "查长期记忆"}, {"role": "assistant", "content": "不知道"}],
-            confirmed_memories=[{"field": "tone", "content": "仅限内部测试的偏好标记"}] if preferences else [],
+            confirmed_memories=[{"field": "tone", "content": "仅限内部测试的偏好标记"}] if preferences else ledger or [],
         )
 
     return turn, calls, bridge.rpc_as_user, memory.recall_for_chat
+
+
+async def test_ledger_updates_distinguish_conflicting_preferences_without_exposing_metadata(harness):
+    turn, calls, _, recall = harness
+    recall.side_effect = DualDomainMemoryService(Settings(_env_file=None)).recall_for_chat
+    rows = [
+        dict(id="jan", owner_id="account", content="我喜欢喝咖啡", updated_at="2026-01-02T03:00:00Z"),
+        dict(id="mar", owner_id="account", content="我改喝茶，不爱喝咖啡", updated_at="2026-03-20T18:00:00Z"),
+        dict(id="apr", owner_id="account", content="我不喜欢喝咖啡", updated_at="2026-04-16T18:20:00Z"),
+        dict(id="jun", owner_id="account", content="我爱跑步", updated_at="2026-06-01T01:00:00Z"),
+        dict(id="other", owner_id="not-me", content="他喜欢喝咖啡", updated_at="2026-06-02T03:00:00Z"),
+    ]
+    for swapped in (False, True):
+        if swapped:
+            rows[0]["updated_at"], rows[2]["updated_at"] = rows[2]["updated_at"], rows[0]["updated_at"]
+        events = [e async for e in turn("查一下长期记忆，我现在还喜欢喝咖啡吗？", relationship="space",
+                                       recall_query="喜欢喝咖啡", ledger=rows)]
+        wire = calls[-1]["messages"]
+        memories = ast.literal_eval(wire[-1]["content"])["memories"]
+        assert {m["content"]: m["updated_at"] for m in memories} == {
+            "我喜欢喝咖啡": "2026-04-17 02:20" if swapped else "2026-01-02 11:00",
+            "我不喜欢喝咖啡": "2026-01-02 11:00" if swapped else "2026-04-17 02:20",
+            "我改喝茶，不爱喝咖啡": "2026-03-21 02:00",
+        }
+        assert all(set(m) == {"content", "domain", "score", "updated_at"} for m in memories)
+        system = wire[0]["content"]
+        assert "更正" in system and "更新时间" in system and "相关度" in system
+        result = events[-1]["result"]
+        assert result.tool_calls == [{"tool": RECALL, "count": 3}]
+        assert all("updated_at" not in m for m in result.recalled_memories)
+        assert "updated_at" not in str(result.source_details)
 
 
 @pytest.mark.parametrize("relationship", [None, "space"])
@@ -225,6 +258,8 @@ def test_current_message_only_does_not_use_context_or_tools(message):
     ("不查待办，只读备忘", MEMOS, "personal_items_memo"),
     ("不看备忘，只看待办", MEMOS, "personal_items_todo"),
     ("只查备忘和待办", MEMOS, "personal_items"),
+    ("不要从待办里找，只查备忘", MEMOS, "personal_items_memo"),
+    ("别拿长期记忆当参考，只查小约定", AGREEMENTS, "lightweight_agreements"),
 ])
 async def test_only_registered_scope_is_read_and_seed_context_is_removed(harness, message, selection, table):
     turn, calls, read, recall = harness
@@ -252,6 +287,9 @@ async def test_only_registered_scope_is_read_and_seed_context_is_removed(harness
     ("只查情绪", MEMOS),
     ("请只看小约定", RECALL),
     ("不要调用任何工具", DRAFT),
+    ("不要从长期记忆里找答案", RECALL),
+    ("别在我的备忘里找答案", MEMOS),
+    ("别拿我的长期记忆当参考", RECALL),
     ("仅参考当前消息", MEMOS),
     ("查一下对方的情绪笔记", EMOTIONS),
 ])

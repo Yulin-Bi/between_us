@@ -10,6 +10,7 @@ const listKey = ["personal-items", account, "todo"];
 const dueKey = ["due-todos", account];
 const cache = new QueryClient();
 const rpc = vi.fn();
+const from = vi.fn();
 vi.mock("@tanstack/react-query", async (load) => ({
   ...(await load<typeof import("@tanstack/react-query")>()),
   useInfiniteQuery: () => ({}),
@@ -19,6 +20,7 @@ vi.mock("../app/provider", () => ({ useApp: () => ({ user: account }) }));
 vi.mock("../lib/api", () => ({
   requireClient: () => ({
     rpc,
+    from,
     auth: {
       getSession: async () => ({
         data: { session: { user: { id: account }, access_token: "A" } },
@@ -56,7 +58,77 @@ beforeEach(() => {
 afterEach(() => {
   cache.clear();
   rpc.mockReset();
+  from.mockReset();
   setSessionOwner(null);
+});
+
+const initial = {
+  ...todo(item), kind: "todo", ai_opt_in: false, repeat_rule: "weekly",
+  created_at: "2026-03-31T16:00:00Z", due_at: "2026-04-07",
+  content: "周末ABC_96%\\咖啡",
+};
+
+function seed(kind: string, date = "", search = "", completed = "all", owner = account, hasItem = false) {
+  const key = ["personal-items", owner, kind, completed, date, search];
+  const cursor = { created_at: initial.created_at, id: other };
+  cache.setQueryData(key, {
+    pages: [{ items: [], next: cursor }, { items: hasItem ? [initial] : [] }],
+    pageParams: [null, cursor],
+  });
+  return () => cache.getQueryData<{ pages: { items: typeof initial[] }[] }>(key)!
+    .pages.flatMap((p) => p.items.map((row) => row.id));
+}
+
+it("does not mix newly saved todos into memo, other-owner or unrelated filtered pages", async () => {
+  const memo = seed("memo");
+  const peer = seed("todo", "", "", "all", "B");
+  const done = seed("todo", "", "", "done");
+  const wrongDay = seed("todo", "2025-04-07");
+  const wrongText = seed("todo", "", "abcz96");
+  const matched = seed("todo", initial.due_at, "abc_96%\\", "open");
+  from.mockReturnValue({ insert: () => Object.assign(Promise.resolve({}), { setHeader: vi.fn() }) });
+  await usePersonalItems("all").save({
+    kind: "todo", content: initial.content, due_at: initial.due_at,
+  }, other);
+  for (const read of [memo, peer, done, wrongDay, wrongText]) expect(read()).toEqual([]);
+  expect(matched()).toEqual([other]);
+});
+
+it("filters a spawned recurrence by Beijing creation day, due date and literal search", async () => {
+  const memo = seed("memo");
+  const wrongDate = seed("todo", "2026-03-31");
+  const wrongText = seed("todo", "", "ABC_96%X");
+  const due = seed("todo", initial.due_at, "咖啡");
+  const created = seed("todo", "2026-04-01", "abc_96%\\");
+  const { finish } = pending();
+  const toggled = usePersonalItems("todo").toggleCompleted(item, null);
+  finish({ data: { item: { ...initial, completed_at: initial.created_at }, spawned: { ...initial, id: other } } });
+  await toggled;
+  for (const read of [memo, wrongDate, wrongText]) expect(read()).not.toContain(other);
+  for (const read of [due, created]) expect(read()).toEqual([other]);
+});
+
+it("removes edited items from old matches without moving later-page entries or changing another owner", async () => {
+  const oldWord = seed("todo", "", "咖啡", "all", account, true);
+  const oldDay = seed("todo", initial.due_at, "", "all", account, true);
+  const sameDay = seed("todo", "2026-04-01", "", "all", account, true);
+  const peer = seed("todo", "", "咖啡", "all", "B", true);
+  const write = {
+    update: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), select: vi.fn().mockReturnThis(),
+    maybeSingle: () => Object.assign(Promise.resolve({ data: { id: item } }), { setHeader: vi.fn() }),
+  };
+  from.mockReturnValue(write);
+  await usePersonalItems("all").save({ kind: "todo", content: "绿茶", due_at: null }, item, initial.updated_at);
+  expect(oldWord()).toEqual([]);
+  expect(oldDay()).toEqual([]);
+  expect(sameDay()).toEqual([item]);
+  expect(peer()).toEqual([item]);
+  expect(cache.getQueryData([...listKey, "all", "2026-04-01", ""])).toMatchObject({
+    pages: [{ items: [], next: { id: other } }, { items: [{ id: item, content: "绿茶" }] }],
+    pageParams: [null, { id: other }],
+  });
+  await usePersonalItems("all").save({ kind: "memo", content: "绿茶", due_at: null }, item, initial.updated_at);
+  expect(sameDay()).toEqual([]);
 });
 
 it("never dispatches a queued action after logout and return to the same account", async () => {

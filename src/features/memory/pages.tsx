@@ -121,6 +121,7 @@ export function PreferencesPage() {
 }
 
 function SuppressedEntries({ data }: { data: Omit<PersonalMemory, "memories"> }) {
+  const { user } = useApp();
   const cache = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -140,7 +141,7 @@ function SuppressedEntries({ data }: { data: Omit<PersonalMemory, "memories"> })
                 setBusy(true);
                 setError("");
                 try {
-                  await memoryProvider().restore("profile_entries", e.id);
+                  await memoryProvider(user).restore("profile_entries", e.id);
                   await cache.invalidateQueries({
                     queryKey: ["personal-memory"],
                   });

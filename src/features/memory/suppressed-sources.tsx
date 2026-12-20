@@ -2,7 +2,8 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApp } from "../../app/provider";
 import { useConfirm } from "../../components/confirmation";
-import { requireClient } from "../../lib/api";
+import { ownedRpc } from "../../lib/api";
+import { sessionGuard } from "../../lib/session-boundary";
 export function SuppressedSources({
   relationshipId,
 }: {
@@ -23,7 +24,7 @@ export function SuppressedSources({
     queryKey: ["memory-suppressed", user, relationshipId],
     enabled: !!user,
     queryFn: async () => {
-      const r = await requireClient().rpc("memory_suppressed_sources", {
+      const r = await ownedRpc(user, "memory_suppressed_sources", {
         p_relationship: relationshipId ?? null,
       });
       if (r.error) throw r.error;
@@ -42,17 +43,19 @@ export function SuppressedSources({
                 className="text-action"
                 disabled={busy}
                 onClick={async () => {
+                  const current = sessionGuard(user);
                   if (
                     !(await confirm(
                       "重新允许从这条来源分析；仍需当前授权。",
                       "恢复记忆来源？",
-                    ))
+                    )) || !current()
                   )
                     return;
                   setBusy(true);
                   setError("");
                   try {
-                    const r = await requireClient().rpc(
+                    const r = await ownedRpc(
+                      user,
                       "restore_memory_source",
                       { p_table: s.table, p_source: s.id },
                     );

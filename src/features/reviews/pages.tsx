@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { usePersonalItems } from "../memo/service";
 import { useQuery } from "@tanstack/react-query";
@@ -12,6 +12,7 @@ import { CalendarSheet } from "../../components/calendar-picker";
 import { useLetterFontReady } from "./letter-font";
 import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
+import { forOwner, isCurrentUser } from "../../lib/session-boundary";
 import { supabase } from "../../lib/client";
 import { useAIPermissions, type InsightScope } from "../insights/service";
 import {
@@ -24,6 +25,10 @@ import {
 import { dayKey } from "./dates";
 
 const titles = { memo: "最近生活", emotion: "情绪回顾" };
+
+function preparingReview(status: string | null | undefined) {
+  return status === "pending" || status === "running";
+}
 
 function ReviewPostcard({ review }: { review: Review }) {
   const isEmotion = review.scope === "emotion";
@@ -121,44 +126,77 @@ export function ReviewsPage() {
     };
   }, [user]);
   const permissions = useAIPermissions();
-  const permission = permissions.data?.find((p) => p.scope === scope);
+  const permission = permissions.isSuccess
+    ? permissions.data.find((p) => p.scope === scope)
+    : undefined;
   const query = useReviews(scope);
   const selected = useQuery({
     queryKey: ["personal-reviews", user, scope, "selected", selectedId],
-    enabled: !!selectedId && !isWelcomeLetter,
-    queryFn: async () => {
-      const { data, error } = await requireClient()
-        .from("personal_reviews")
-        .select(
-          "id,scope,title,summary,advice,source_count,period_start,period_end,created_at",
-        )
-        .eq("id", selectedId!)
-        .eq("scope", scope)
-        .maybeSingle();
+    enabled: !!permission?.enabled && !!selectedId && !isWelcomeLetter,
+    queryFn: async ({ signal }) => {
+      const db = requireClient();
+      const { data, error } = await forOwner(
+        db,
+        user,
+        db.from("personal_reviews")
+          .select(
+            "id,scope,title,summary,advice,source_count,period_start,period_end,created_at",
+          )
+          .eq("id", selectedId!)
+          .eq("scope", scope)
+          .abortSignal(signal)
+          .maybeSingle(),
+      );
       if (error) throw Error("这封回顾暂时无法读取。");
       return data ? reviewSchema.parse(data) : null;
     },
   });
-  const latestJob = useQuery({
+  const latestJob = useQuery<string | null>({
     queryKey: ["review-status", user, scope],
     enabled: !!permission?.auto_enabled,
     staleTime: 3 * 60_000,
-    refetchInterval: (q) =>
-      q.state.data && ["pending", "running"].includes(q.state.data.status)
-        ? 30_000
-        : false,
-    queryFn: async () => {
-      const { data, error } = await requireClient()
-        .from("review_jobs")
-        .select("status,period_end")
-        .eq("scope", scope)
-        .order("created_at", { ascending: false })
-        .limit(1);
+    refetchInterval: (q) => preparingReview(q.state.data) ? 30_000 : false,
+    queryFn: async ({ signal }) => {
+      const db = requireClient();
+      const { data, error } = await forOwner(
+        db,
+        user,
+        db.from("review_jobs")
+          .select("status")
+          .eq("scope", scope)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .abortSignal(signal),
+      );
       if (error) throw Error("状态读取失败");
-      return data?.[0];
+      const status = data?.[0]?.status;
+      return typeof status === "string" ? status : null;
     },
   });
-  const reviews = query.data?.pages.flat() ?? [];
+  const jobStatus = permission?.auto_enabled ? latestJob.data : undefined;
+  const waiting = preparingReview(jobStatus);
+  const pendingJob = useRef<{ owner: string; scope: InsightScope } | null>(null);
+  const { isFetching, refetch } = query;
+  useEffect(() => {
+    if (waiting && user) {
+      pendingJob.current = { owner: user, scope };
+      return;
+    }
+    // A status poll can finish before an older list read. Wait for it to
+    // settle, then refresh this account and scope exactly once.
+    const pending = pendingJob.current;
+    if (
+      pending && pending.owner === user && pending.scope === scope &&
+      jobStatus === "done" && isCurrentUser(user)
+    ) {
+      if (isFetching) return;
+      pendingJob.current = null;
+      void refetch({ cancelRefetch: false });
+      return;
+    }
+    pendingJob.current = null;
+  }, [waiting, user, scope, jobStatus, isFetching, refetch]);
+  const reviews = permission?.enabled ? (query.data?.pages.flat() ?? []) : [];
   const review = selectedId
     ? isWelcomeLetter
       ? null
@@ -178,7 +216,20 @@ export function ReviewsPage() {
           日历
         </Link>
       </header>
-      {permission?.auto_enabled ? (
+      {permissions.isError ? (
+        <p role="alert" className="review-schedule">
+          暂时无法读取回顾权限。
+          <button
+            className="text-action"
+            disabled={permissions.isFetching}
+            onClick={() => void permissions.refetch()}
+          >
+            重试读取权限
+          </button>
+        </p>
+      ) : permissions.isPending ? (
+        <p role="status" className="review-schedule">正在读取回顾权限…</p>
+      ) : permission?.auto_enabled ? (
         <p className="review-schedule">
           {permission.next_run_at
             ? `下一封信预计于 ${dayKey(permission.next_run_at)} 到来`
@@ -201,20 +252,21 @@ export function ReviewsPage() {
           <button
             className="text-action"
             onClick={() => {
-              void query.refetch();
-              if (selectedId) void selected.refetch();
+              if (query.error) void query.refetch();
+              if (selected.error && selectedId && !isWelcomeLetter && permission?.enabled)
+                void selected.refetch();
             }}
           >
             重试
           </button>
         </p>
       )}
-      {latestJob.data?.status === "failed" && (
+      {jobStatus === "failed" && (
         <p role="status">
           上次整理暂未成功，下个周期会继续尝试；你的记录都还在。
         </p>
       )}
-      {["pending", "running"].includes(latestJob.data?.status ?? "") && (
+      {waiting && (
         <p role="status">你的回顾正在准备中，稍后回来就能看到。</p>
       )}
       {isWelcomeLetter ? (
@@ -230,6 +282,7 @@ export function ReviewsPage() {
           <Loading variant="detail" label="正在展开信纸" />
         )
       ) : (
+        permissions.isSuccess &&
         !query.isLoading &&
         !selected.isFetching &&
         !query.error &&
@@ -252,7 +305,7 @@ export function ReviewsPage() {
       <section className="review-history">
         <div className="section-heading">
           <h2>往期来信</h2>
-          <small>{reviews.length + 1} 封信</small>
+          {permissions.isSuccess && <small>{reviews.length + 1} 封信</small>}
         </div>
         <div className="d1-group">
           <button
@@ -285,7 +338,7 @@ export function ReviewsPage() {
             </button>
           ))}
         </div>
-        {query.hasNextPage && (
+        {permission?.enabled && query.hasNextPage && (
           <Button
             variant="ghost"
             disabled={query.isFetchingNextPage}

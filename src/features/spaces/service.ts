@@ -4,14 +4,14 @@ import { useRealtimeActive } from "../../lib/realtime-active";
 import { watchRealtimeQueries } from "../../lib/realtime-postgres";
 import { minutePoll } from "../../lib/realtime-timing";
 import { forOwner, sessionGuard } from "../../lib/session-boundary";
-import { requireClient, invoke } from "../../lib/api";
+import { requireClient, invoke, ownedRpc } from "../../lib/api";
 import { supabase } from "../../lib/client";
 import { spaceInput, type Space } from "../../lib/domain";
 import { useApp } from "../../app/provider";
 import { z } from "zod";
 /** 空间改名：任意成员可改，名称双方可见（btrim 后 1-40 字）。 */
-export async function renameRelationship(id: string, name: string) {
-  const { error } = await requireClient().rpc("rename_relationship", {
+export async function renameRelationship(id: string, name: string, owner: string | null) {
+  const { error } = await ownedRpc(owner, "rename_relationship", {
     p_relationship: id,
     p_name: name,
   });
@@ -63,7 +63,6 @@ export function useSpaceMembers(id: string) {
     })),
   );
 }
-let ensuredInSession: (() => boolean) | undefined;
 const spaceRowSchema = spaceInput.extend({
   id: z.uuid(),
   is_companion: z.boolean().optional(),
@@ -123,21 +122,35 @@ export function useSpaces(withBadges = false) {
         );
         return { spaces, cards: undefined };
       };
-      const result = await load();
-      if (
-        current() &&
-        !ensuredInSession?.() &&
-        !result.spaces.some((s) => s.is_companion)
-      ) {
-        ensuredInSession = current;
-        const { data: ensuredId } = await forOwner(
-          db,
-          user,
-          db.rpc("ensure_companion_space").abortSignal(signal),
-        );
-        if (typeof ensuredId === "string") return load();
+      let result = await load();
+      if (current() && !signal.aborted && !result.spaces.some((s) => s.is_companion)) {
+        // Share one attempt across both projections. Account changes clear the
+        // cache. A successful null (e.g. pending deletion) is final, errors aren't.
+        let ensuredId: unknown;
+        try {
+          ensuredId = await client.fetchQuery({
+            queryKey: ["ensure-companion", user],
+            staleTime: Infinity,
+            gcTime: Infinity,
+            retry: false,
+            queryFn: async ({ signal: ensureSignal }) => {
+              if (!current()) throw Error("账号已切换。");
+              const { data, error } = await forOwner(
+                db,
+                user,
+                db.rpc("ensure_companion_space").abortSignal(ensureSignal),
+              );
+              if (error) throw Error("陪伴空间加载失败。");
+              return data;
+            },
+          });
+        } catch (error) {
+          if (!current() || signal.aborted) throw error;
+          return { ...result, companionError: true };
+        }
+        if (typeof ensuredId === "string" && !signal.aborted) result = await load();
       }
-      return result;
+      return { ...result, companionError: false };
     },
   });
   useEffect(() => {
@@ -161,12 +174,14 @@ export function useSpaces(withBadges = false) {
   return {
     spaces: query.data?.spaces ?? [],
     cards: query.data?.cards,
+    companionError: query.data?.companionError,
     loading: query.isLoading,
     error: query.error,
     refresh: query.refetch,
     create: async (input: Pick<Space, "name" | "type">) => {
-      spaceInput.parse(input);
-      await invoke("relationships", { action: "create", ...input }, user);
+      const parsed = spaceInput.safeParse(input);
+      if (!parsed.success) throw Error("请输入 1 至 40 个字的空间名称。");
+      await invoke("relationships", { action: "create", ...parsed.data }, user);
       await client.invalidateQueries({ queryKey: ["spaces", user] });
     },
   };

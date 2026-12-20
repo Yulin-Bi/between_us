@@ -9,6 +9,8 @@
 
 查看[系统架构与数据流](docs/architecture/README.md)、[部署与运维手册](docs/operations/DEPLOYMENT_AND_OPS.md)或[文档导航](docs/README.md)。
 
+换账号或新会话接手时，先读[协作约定](AGENTS.md)与[项目交接指南](docs/PROJECT_HANDOVER.md)，再查[回归清单](docs/REGRESSION_TESTS.md)和[后续工作](docs/ROADMAP.md)。
+
 ## 快速开始
 
 在仓库根目录安装依赖：

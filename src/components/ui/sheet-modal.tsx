@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 export type SheetModalVariant = "sheet" | "center";
@@ -67,14 +67,57 @@ export function SheetModal({
   const autoId = useId();
   const headingId = titleId ?? `d1-sheet-title-${autoId}`;
   const backdropDownRef = useRef(false);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!open || !panel) return;
+    // React may already have focused an explicit autoFocus child.
+    if (!panel.contains(document.activeElement)) {
+      if (document.activeElement instanceof HTMLElement)
+        openerRef.current = document.activeElement;
+      panel.focus({ preventScroll: true });
+    }
+    return () => {
+      const opener = openerRef.current;
+      openerRef.current = null;
+      if (
+        opener?.isConnected &&
+        (panel.contains(document.activeElement) || document.activeElement === document.body)
+      )
+        opener.focus({ preventScroll: true });
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
     backdropDownRef.current = false;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) onCloseRef.current();
+      if (e.defaultPrevented || (e.key !== "Escape" && e.key !== "Tab")) return;
+      const panel = panelRef.current;
+      const sheets = document.querySelectorAll(".d1-sheet-panel");
+      if (!panel || sheets[sheets.length - 1] !== panel || document.querySelector("dialog[open]"))
+        return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (!busy) onCloseRef.current();
+        return;
+      }
+      const stops = Array.from(panel.querySelectorAll<HTMLElement>(
+        "a[href], button, input, select, textarea, [tabindex], [contenteditable=true]",
+      )).filter((node) =>
+        node.tabIndex >= 0 && !node.matches(":disabled") && !node.closest("[inert]") &&
+        node.getClientRects().length && getComputedStyle(node).visibility !== "hidden",
+      );
+      const first = stops[0], last = stops.at(-1);
+      const active = document.activeElement;
+      if (!first || !panel.contains(active) || active === panel || active === (e.shiftKey ? first : last)) {
+        e.preventDefault();
+        ((e.shiftKey ? last : first) ?? panel).focus();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -102,6 +145,14 @@ export function SheetModal({
     >
       <div
         className={`d1-sheet-panel is-${variant}${className ? ` ${className}` : ""}`}
+        ref={panelRef}
+        tabIndex={-1}
+        onFocusCapture={(event) => {
+          // Capture the opener when autoFocus moves focus before the layout effect.
+          if (!openerRef.current && event.relatedTarget instanceof HTMLElement &&
+              !event.currentTarget.contains(event.relatedTarget))
+            openerRef.current = event.relatedTarget;
+        }}
         role="dialog"
         aria-modal="true"
         aria-labelledby={title !== undefined ? headingId : undefined}

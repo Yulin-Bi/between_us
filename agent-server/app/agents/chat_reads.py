@@ -26,10 +26,17 @@ _REQUEST = re.compile(
     rf"(?:{_ACTION}|参考|结合|对照|比对|核对|汇总|(?:我的|个人|长期|最近|最新|备忘|记忆|工具).{{0,12}}?{_ACTION})"
 )
 _NEGATIVE = r"(?:(?<!分)别|不要|不用|不必|无需|请勿|禁止|不允许|不可以|不许|不准|拒绝|(?<!能)不能|不希望|不愿意|不同意|不想|不需要|没让|没有让|不)"
+_REFUSAL = rf"{_NEGATIVE}(?:让|你|再|去|帮我|用|直接|主动|随便|自己|任何|擅自){{0,5}}"
 _DENY = re.compile(
-    rf"{_NEGATIVE}(?:让|你|再|去|帮我|用|直接|主动|随便|自己|任何|擅自){{0,5}}"
-    rf"(?:{_ACTION}|参考|依据|结合|对照|比对|核对|汇总|调用|调工具|使用|碰|动用|"
+    rf"{_REFUSAL}(?:{_ACTION}|参考|依据|结合|对照|比对|核对|汇总|调用|调工具|使用|碰|动用|"
     r"用(?:任何|我的|个人|长期|相关)*(?:工具|记录|备忘|待办|记忆|历史|情绪|心情|约定|偏好))"
+)
+# The source can precede the action, as in "别从记忆中找" or "不要拿备忘作依据".
+# Limit these everyday prepositions to clauses that actually mention a source.
+_INDIRECT_DENY = re.compile(
+    rf"{_REFUSAL}(?:从|拿|把|根据|依照|基于|通过|借助|凭|以(?!前|往|后)"
+    # Bare 不在 can describe the speaker's location (我不在家时有哪些待办).
+    r"|(?<!不)在(?!意|乎)|在(?=.{0,32}[里中内]))"
 )
 _ONLY = re.compile(rf"(?:只|仅)(?:想|能|允许|需要|要|帮我)?(?:{_ACTION}|参考|根据|使用|用|依据|结合|调用|基于|从)")
 _THIS_MESSAGE = re.compile(
@@ -139,6 +146,9 @@ def plan_access(message: str) -> TurnAccess:
             denied.update(_READS)
             no_history = True
             continue
+        if not refusal and (sources or _HISTORY.search(clause) or _PREFERENCES.search(clause)
+                            or re.search(r"资料|记录|工具|回忆", clause)):
+            refusal = _INDIRECT_DENY.search(clause)
         if _ALL_TOOLS.search(clause) or _ONLY_THREAD.search(clause):
             denied.update(_TOOLS)
             if _HISTORY.search(clause) and refusal:

@@ -8,7 +8,7 @@ import { z } from "zod";
 import { forOwner, sessionGuard } from "../../lib/session-boundary";
 import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
-import { beijingDayRangeUtc } from "../../lib/date-groups";
+import { beijingDateKey, beijingDayRangeUtc } from "../../lib/date-groups";
 import { fetchCalendarActiveDays } from "../../lib/calendar";
 import { updateCalendarEvents } from "../reviews/calendar-cache";
 import { recordContent } from "../../lib/record-content";
@@ -60,6 +60,20 @@ type PersonalPage = {
   items: PersonalItem[];
   next: Cursor;
 };
+
+// Mirror the list query until its authoritative refresh completes. The
+// search pattern on the wire escapes LIKE metacharacters for literal matches.
+function matchesList(key: readonly unknown[], item: PersonalItem) {
+  const [, , kind, completed, date, keyword] = key;
+  if (kind !== "all" && kind !== item.kind) return false;
+  if (kind === "todo") {
+    if (completed === "open" && item.completed_at !== null) return false;
+    if (completed === "done" && item.completed_at === null) return false;
+  }
+  if (date && beijingDateKey(item.created_at) !== date &&
+      !(kind === "todo" && item.due_at === date)) return false;
+  return typeof keyword !== "string" || item.content.toLowerCase().includes(keyword.toLowerCase());
+}
 
 // 按条串行化快速连续切换，避免快点「勾上→取消→勾上」时并发写竞态乱序
 const toggleQueues = new Map<string, Promise<unknown>>();
@@ -226,6 +240,33 @@ export function usePersonalItems(
     await refresh(includeCalendar);
     await client.invalidateQueries({ queryKey: ["personal-item", user, id] });
   };
+  const updateLists = (id: string, change: PersonalItem | ((row: PersonalItem) => PersonalItem)) => {
+    const lists = client.getQueriesData<InfiniteData<PersonalPage>>({
+      queryKey: ["personal-items", user],
+    });
+    for (const [key, old] of lists) {
+      if (!old?.pages.length) continue;
+      if (typeof change !== "function" && !matchesList(key, change)) continue;
+      const pages = old.pages.slice();
+      const index = pages.findIndex((page) => page.items.some((row) => row.id === id));
+      if (typeof change === "function") {
+        // Absent edits have no known page position. Let the refetch place them.
+        if (index < 0) continue;
+        const page = pages[index];
+        const items = page.items.flatMap((row) => {
+          if (row.id !== id) return [row];
+          const next = change(row);
+          return matchesList(key, next) ? [next] : [];
+        });
+        pages[index] = { ...page, items };
+      } else {
+        // A late response or retry can already be present on an older page.
+        if (index >= 0) continue;
+        pages[0] = { ...pages[0], items: [change, ...pages[0].items] };
+      }
+      client.setQueryData(key, { ...old, pages });
+    }
+  };
   return {
     ...query,
     items: query.data?.pages.flatMap((page) => page.items) ?? [],
@@ -270,29 +311,12 @@ export function usePersonalItems(
       }
       const nowIso = new Date().toISOString();
       if (expectedUpdatedAt) {
-        client.setQueriesData<InfiniteData<PersonalPage>>(
-          { queryKey: ["personal-items", user] },
-          (old) =>
-            old
-              ? {
-                  ...old,
-                  pages: old.pages.map((p) => ({
-                    ...p,
-                    items: p.items.map((it) =>
-                      it.id === id
-                        ? {
-                            ...it,
-                            ...input,
-                            completed_at:
-                              input.kind === "memo" ? null : it.completed_at,
-                            updated_at: nowIso,
-                          }
-                        : it,
-                    ),
-                  })),
-                }
-              : old,
-        );
+        updateLists(id, (it) => ({
+          ...it,
+          ...input,
+          completed_at: input.kind === "memo" ? null : it.completed_at,
+          updated_at: nowIso,
+        }));
       } else {
         const created: PersonalItem = {
           id,
@@ -305,25 +329,7 @@ export function usePersonalItems(
           created_at: nowIso,
           updated_at: nowIso,
         };
-        client.setQueriesData<InfiniteData<PersonalPage>>(
-          { queryKey: ["personal-items", user] },
-          (old) => {
-            if (!old || old.pages.length === 0) return old;
-            return {
-              ...old,
-              pages: [
-                {
-                  ...old.pages[0],
-                  items: [
-                    created,
-                    ...old.pages[0].items.filter((it) => it.id !== id),
-                  ],
-                },
-                ...old.pages.slice(1),
-              ],
-            };
-          },
-        );
+        updateLists(id, created);
       }
       void refreshItem(id);
     },
@@ -404,27 +410,7 @@ export function usePersonalItems(
           }
           throw Error("更新失败，已恢复原状态，请重试。");
         }
-        if (spawned) {
-          client.setQueriesData<InfiniteData<PersonalPage>>(
-            { queryKey: ["personal-items", user] },
-            (old) => {
-              if (!old || old.pages.length === 0) return old;
-              return {
-                ...old,
-                pages: [
-                  {
-                    ...old.pages[0],
-                    items: [
-                      spawned,
-                      ...old.pages[0].items.filter((it) => it.id !== spawned.id),
-                    ],
-                  },
-                  ...old.pages.slice(1),
-                ],
-              };
-            },
-          );
-        }
+        if (spawned) updateLists(spawned.id, spawned);
         // A plain toggle changes no date or marker. Avoid replaying every
         // loaded day page unless a new occurrence was actually created.
         void refreshItem(id, !!spawned);

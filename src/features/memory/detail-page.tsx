@@ -10,7 +10,9 @@ import { useConfirm } from "../../components/confirmation";
 import { Button } from "../../components/ui/button";
 import { Icon } from "../../components/ui/icons";
 import { Loading } from "../../components/ui/loading";
-import { requireClient } from "../../lib/api";
+import { useApp } from "../../app/provider";
+import { ownedRpc } from "../../lib/api";
+import { sessionGuard } from "../../lib/session-boundary";
 import type { MemoryItem } from "../../lib/memory/types";
 import {
   memoryProvider,
@@ -35,6 +37,7 @@ const sourceLabels: Record<string, string> = {
 };
 
 export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
+  const { user } = useApp();
   const { id = "", memoryId = "" } = useParams();
   const [params] = useSearchParams();
   const archived = !shared && params.get("archived") === "1";
@@ -100,19 +103,20 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
       ],
     };
     const destructive = action === "forget" || action === "archive";
+    const current = sessionGuard(user);
     if (
       !(await confirm(
         messages[action][0],
         messages[action][1],
         destructive ? "danger" : undefined,
-      ))
+      )) || !current()
     )
       return;
     setBusyAction(action);
     setError("");
     try {
       if (shared) {
-        const r = await requireClient().rpc("manage_shared_memory", {
+        const r = await ownedRpc(user, "manage_shared_memory", {
           p_relationship: id,
           p_id: item.id,
           p_version: item.version,
@@ -120,8 +124,9 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
         });
         if (r.error) throw r.error;
       } else {
-        await memoryProvider().manage(item.id, action);
+        await memoryProvider(user).manage(item.id, action);
       }
+      if (!current()) return;
       if (action === "archive" || action === "forget")
         navigate(back, { replace: true });
       else if (action === "restore")
@@ -222,18 +227,19 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
                   className="d1-journal-composer d1-mem-edit-box"
                   onSubmit={async (e) => {
                     e.preventDefault();
+                    const current = sessionGuard(user);
                     if (
                       !correction.trim() ||
                       !(await confirm(
                         "将使用你修改后的结论，并标记为已确认。",
                         "保存这次更正？",
-                      ))
+                      )) || !current()
                     )
                       return;
                     setBusyAction("correct");
                     setError("");
                     try {
-                      const r = await requireClient().rpc("correct_memory", {
+                      const r = await ownedRpc(user, "correct_memory", {
                         p_id: item.id,
                         p_version: item.version,
                         p_content: correction.trim(),

@@ -578,9 +578,19 @@ label.d1-model-option {
   line-height: 1.5;
 }
 
+.d1-sheet-panel.is-sheet.assistant-model-dialog {
+  margin-bottom: var(--model-keyboard, 0px);
+  max-height: min(86dvh, 740px, calc(100dvh - 32px - var(--model-keyboard, 0px)));
+}
+@media (max-width: 700px) {
+  .d1-sheet-panel.is-sheet.assistant-model-dialog {
+    max-height: calc(100dvh - max(28px, var(--safe-top, 0px) + 12px) - var(--model-keyboard, 0px));
+  }
+}
+
 /* ---- Error Alert ---- */
 .d1-model-error {
-  margin: 12px 0 0;
+  margin: 0 0 8px;
   padding: 10px 13px;
   border-radius: 13px;
   background: var(--art-rose-grad);

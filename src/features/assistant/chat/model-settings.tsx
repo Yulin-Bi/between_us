@@ -120,6 +120,32 @@ export function ModelSettingsSheet({
   useEffect(() => () => controller.current?.abort(), []);
 
   useEffect(() => {
+    const field = input.current;
+    if (!open || !personal || !field) return;
+    const viewport = window.visualViewport;
+    const backdrop = field.closest<HTMLElement>(".d1-sheet-backdrop");
+    const sync = () => {
+      // Some keyboards shrink just the visual viewport, leaving 100dvh unchanged.
+      const inset = viewport && viewport.scale === 1
+        ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop)
+        : 0;
+      backdrop?.style.setProperty("--model-keyboard", `${inset}px`);
+      if (document.activeElement === field)
+        field.scrollIntoView({ block: "nearest", inline: "nearest" });
+    };
+    sync();
+    field.addEventListener("focus", sync);
+    viewport?.addEventListener("resize", sync);
+    window.addEventListener("resize", sync);
+    return () => {
+      field.removeEventListener("focus", sync);
+      viewport?.removeEventListener("resize", sync);
+      window.removeEventListener("resize", sync);
+      backdrop?.style.removeProperty("--model-keyboard");
+    };
+  }, [open, personal]);
+
+  useEffect(() => {
     if (!open) return;
     setNow(Date.now());
     setPersonal(!!value);
@@ -254,15 +280,22 @@ export function ModelSettingsSheet({
       closeLabel="关闭模型设置"
       className="assistant-model-dialog"
       footer={
-        <button
-          type="button"
-          className="model-save d1-model-save"
-          disabled={working || busy}
-          onClick={() => void save()}
-        >
-          {working && <span className="d1-model-spinner" aria-hidden="true" />}
-          <span>{saveLabel}</span>
-        </button>
+        <>
+          {error && (
+            <p className="d1-model-error" role="alert">
+              {error}
+            </p>
+          )}
+          <button
+            type="button"
+            className="model-save d1-model-save"
+            disabled={working || busy}
+            onClick={() => void save()}
+          >
+            {working && <span className="d1-model-spinner" aria-hidden="true" />}
+            <span>{saveLabel}</span>
+          </button>
+        </>
       }
     >
       <fieldset className="d1-model-fieldset" disabled={working}>
@@ -456,7 +489,7 @@ export function ModelSettingsSheet({
                   </div>
                   <ul>
                     <li>
-                      加密凭据仅存于本标签页（最长 8 小时），关闭页面或服务重启后自动失效，不写入数据库。
+                      加密凭据仅存于本标签页，最长 8 小时，服务重启后需重连。同一账号保留最近使用的 16 个连接，聊天次数不限。
                     </li>
                     <li>
                       仅用于本轮对话与已授权记忆转发，费用由你的 DeepSeek 账号承担；后台任务不使用此 Key。
@@ -475,12 +508,6 @@ export function ModelSettingsSheet({
               </div>
             )}
           </fieldset>
-
-          {error && (
-            <p className="d1-model-error" role="alert">
-              {error}
-            </p>
-          )}
     </SheetModal>
   );
 }

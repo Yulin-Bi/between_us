@@ -73,6 +73,23 @@ async def test_one_embedding_for_two_full_scopes_and_only_verified_authorized_te
                        "p_candidates": [{"id": h["id"], "version": 7} for h in authorized + unwanted[:5]]}
 
 
+async def test_timestamps_only_come_from_the_verified_ledger():
+    svc, store, db = fixture()
+    old = record(99)
+    old["updated_at"] = "2026-02-03T04:05:06Z"
+    store.rank_scope_hints.return_value = [dict(hint(old), updated_at="2026-06-01T00:00:00Z")]
+    db.rpc_as_admin.return_value = [old]
+    rows = page()
+    rows[0].update(updated_at="unknown", created_at="2026-04-01T00:00:00Z")
+    rows[1].pop("updated_at")
+    hits = await svc.recall_for_chat(query="睡前放松方法", user_id="u", relationship_id="r",
+                                     confirmed_memories=rows, chat_lease=("req", "lease"))
+    by_id = {m.mem_id: m for m in hits}
+    assert by_id[old["id"]].updated_at == datetime(2026, 2, 3, 4, 5, 6, tzinfo=timezone.utc)
+    assert by_id[rows[0]["id"]].updated_at is None and by_id[rows[1]["id"]].updated_at is None
+    assert all("updated_at" not in m.to_dict() for m in hits)
+
+
 async def test_only_the_full_domain_expands_and_standalone_has_no_lease():
     svc, store, db = fixture()
     rows = page()[:-1] + [record(33, shared=True)]

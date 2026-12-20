@@ -1,9 +1,9 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useApp } from "../../app/provider";
-import { requireClient } from "../../lib/api";
+import { ownedRpc, requireClient } from "../../lib/api";
 import { SupabaseMemoryProvider } from "../../lib/memory/supabase-provider";
 import { type MemoryProvider, type MemoryItem, type PersonalMemory } from "../../lib/memory/types";
-export function memoryProvider(owner?: string | null): MemoryProvider {
+export function memoryProvider(owner: string | null): MemoryProvider {
   return new SupabaseMemoryProvider(requireClient(), owner);
 }
 
@@ -19,7 +19,7 @@ export function usePreferenceState(mode: "startup" | "edit" | "overview" = "star
     // The shell rechecks active personal-memory grants after a stable reconnect.
     refetchOnReconnect: false,
     queryFn: async (): Promise<PreferenceState> => {
-      const { data, error } = await requireClient().rpc("personal_memory_state", {
+      const { data, error } = await ownedRpc(user, "personal_memory_state", {
         p_preferences: mode !== "startup",
         p_count: mode === "overview",
       });
@@ -40,7 +40,7 @@ export function usePortraits(archived: boolean, detail?: string, enabled = true)
     gcTime: 0,
     initialPageParam: null as PortraitCursor | null,
     queryFn: async ({ pageParam }): Promise<PortraitPage> => {
-      const { data, error } = await requireClient().rpc("personal_portraits", {
+      const { data, error } = await ownedRpc(user, "personal_portraits", {
         p_archived: archived,
         p_detail: detail ?? null,
         p_before: pageParam?.updated_at ?? null,

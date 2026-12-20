@@ -497,20 +497,21 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             headers={"Cache-Control": "no-store"},
         )
 
-    async def model_owner(request: Request):
+    async def model_owner(request: Request) -> tuple[str, bytes]:
         token = extract_bearer_token(request)
         user = await request.app.state.runtime.supabase.verify_jwt(token, fresh=True)
-        return binding(user.user_id, token)
+        return user.user_id, binding(user.user_id, token)
 
     @app.post("/v1/personal-agent/key")
     async def connect_key(request: Request):
-        owner = await model_owner(request)
-        result = await tickets.issue(owner, await read_secret(request))
+        account_id, owner = await model_owner(request)
+        result = await tickets.issue(owner, await read_secret(request), account_id=account_id)
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     @app.post("/v1/personal-agent/key/remove")
     async def remove_key(body: ModelTicket, request: Request):
-        tickets.revoke(await model_owner(request), body.ticket)
+        _, owner = await model_owner(request)
+        tickets.revoke(owner, body.ticket)
         return {"ok": True}
 
     @app.get("/v1/personal-agent/queue/{request_id}")

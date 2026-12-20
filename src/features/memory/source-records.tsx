@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useApp } from "../../app/provider";
-import { requireClient } from "../../lib/api";
+import { ownedRpc } from "../../lib/api";
 import { Button } from "../../components/ui/button";
 import { portraitUpdatedDate } from "./portrait-model";
 type SourceRecord = {
@@ -17,7 +17,7 @@ export function MemorySourceRecords({ memoryId }: { memoryId: string }) {
     staleTime: 0,
     gcTime: 0,
     queryFn: async () => {
-      const { data, error } = await requireClient().rpc("get_memory_sources", {
+      const { data, error } = await ownedRpc(user, "get_memory_sources", {
         p_id: memoryId,
       });
       if (error) throw error;

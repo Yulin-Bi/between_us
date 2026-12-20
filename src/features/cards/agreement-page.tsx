@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { agreementSchema, useAgreementToggle } from "./agreement";
@@ -261,7 +261,10 @@ export function AgreementsPage() {
   const { id = "" } = useParams();
   const { spaces } = useSpaces();
   const isCompanion = !!spaces.find((s) => s.id === id)?.is_companion;
-  const [filter, setFilter] = useState<AgreementFilter>("ongoing");
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("tab");
+  const filter: AgreementFilter =
+    tab === "done" || (tab === "negotiation" && !isCompanion) ? tab : "ongoing";
   const {
     allItems: visible,
     counts,
@@ -280,6 +283,8 @@ export function AgreementsPage() {
   const committedOpenCount = counts.ongoing;
   const committedDoneCount = counts.done;
   const totalCount = counts.ongoing + counts.done;
+  const onlyConsensus =
+    !isCompanion && totalCount === 0 && counts.negotiation > 0;
   const [liveDoneCount, setLiveDoneCount] = useState<number | null>(null);
 
   const effectiveDoneCount = liveDoneCount ?? committedDoneCount;
@@ -336,7 +341,7 @@ export function AgreementsPage() {
             key={value}
             type="button"
             aria-pressed={value === filter}
-            onClick={() => setFilter(value)}
+            onClick={() => setParams({ tab: value }, { replace: true })}
           >
             <span>{label}</span>
             <em className="d1-seg-count">{count}</em>
@@ -363,20 +368,24 @@ export function AgreementsPage() {
               ? "还没有协商共识"
               : filter === "done"
                 ? "还没有已完成的约定"
-                : totalCount === 0
-                  ? "暂时还没有约定"
-                  : "进行中的约定都完成啦"}
+                : onlyConsensus
+                  ? "暂无进行中的约定"
+                  : totalCount === 0
+                    ? "暂时还没有约定"
+                    : "进行中的约定都完成啦"}
           </h3>
           <p>
             {filter === "negotiation"
               ? "在「一起决定」里双方确认的方案会归档在这里。"
               : filter === "done"
-                ? "完成的小邀请和行动项会留在这里。"
-                : totalCount === 0
-                  ? isCompanion
-                    ? "向 Mango 发出小邀请，或接受 Mango 的邀请后，都会出现在这里；心里话不会进入约定。"
-                    : "发一个小邀请，或把商量好的方案变成行动项吧。"
-                  : "可以切换到「已完成」回看一起做到的事。"}
+                ? "完成的小邀请会留在这里。"
+                : onlyConsensus
+                  ? "双方确认的方案可以在「协商」中查看。"
+                  : totalCount === 0
+                    ? isCompanion
+                      ? "向 Mango 发出小邀请，或接受 Mango 的邀请后，都会出现在这里；心里话不会进入约定。"
+                      : "发个小邀请吧，对方接受后就会出现在这里。"
+                    : "可以切换到「已完成」回看一起做到的事。"}
           </p>
         </div>
       )}

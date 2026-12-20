@@ -8,13 +8,13 @@ import type {
 } from "./types";
 
 export class SupabaseMemoryProvider implements MemoryProvider {
-  constructor(private readonly client: SupabaseClient, private readonly owner?: string | null) {}
+  constructor(private readonly client: SupabaseClient, private readonly owner: string | null) {}
   private async rpc<T>(
     name: string,
     args?: Record<string, unknown>,
   ): Promise<T> {
     const rpc = this.client.rpc(name, args);
-    const { data, error } = this.owner === undefined ? await rpc : await forOwner(this.client, this.owner, rpc);
+    const { data, error } = await forOwner(this.client, this.owner, rpc);
     if (error) {
       if (error.message.includes("PREFERENCES_CONFLICT"))
         throw Error("偏好已在其他页面或设备更新，请重新载入后再修改。");

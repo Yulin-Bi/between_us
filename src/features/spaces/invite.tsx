@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Button } from "../../components/ui/button";
 import { invoke } from "../../lib/api";
+import { useApp } from "../../app/provider";
+import { sessionGuard } from "../../lib/session-boundary";
 import { useQueryClient } from "@tanstack/react-query";
 import { BrandIllustration } from "../../components/brand/assets";
 import { useInvitations } from "./invite-service";
@@ -78,7 +80,8 @@ function InviteForm({ id, hideHeading }: { id: string; hideHeading: boolean }) {
     expiresAt: string;
     spaceId: string;
   }>();
-  const invitations = useInvitations(id);
+  const { user } = useApp();
+  const { query: invitations, refreshAfterChange } = useInvitations(id);
   const pendingInvite = invitations.data?.find(
     (invite) => invite.status === "pending",
   );
@@ -137,6 +140,7 @@ function InviteForm({ id, hideHeading }: { id: string; hideHeading: boolean }) {
       <Button
         loading={busy}
         onClick={async () => {
+          const current = sessionGuard(user);
           setBusy(true);
           setMessage("");
           try {
@@ -147,7 +151,8 @@ function InviteForm({ id, hideHeading }: { id: string; hideHeading: boolean }) {
             }>("relationships", {
               action: "invite",
               relationshipId: id,
-            });
+            }, user);
+            if (!current()) return;
             setGenerated({
               url: invitationLink(
                 result.token,
@@ -158,7 +163,7 @@ function InviteForm({ id, hideHeading }: { id: string; hideHeading: boolean }) {
               expiresAt: result.expiresAt,
               spaceId: id,
             });
-            await invitations.refetch();
+            await refreshAfterChange(current);
           } catch (e) {
             setMessage(e instanceof Error ? e.message : "生成失败");
           } finally {
@@ -169,7 +174,7 @@ function InviteForm({ id, hideHeading }: { id: string; hideHeading: boolean }) {
         {hasPending ? "重新生成邀请码" : "生成一次性邀请"}
       </Button>
 
-      {activeShortCode && (
+      {!busy && activeShortCode && (
         <div className="d1-invite-code-card">
           <span className="d1-invite-code-label">8 位空间邀请码</span>
           <strong className="d1-invite-code-value" aria-label="空间邀请码">
@@ -200,7 +205,7 @@ function InviteForm({ id, hideHeading }: { id: string; hideHeading: boolean }) {
         </div>
       )}
 
-      {link && (
+      {!busy && link && (
         <>
           <label>
             或复制邀请链接发送给对方
@@ -248,18 +253,20 @@ function InviteForm({ id, hideHeading }: { id: string; hideHeading: boolean }) {
             variant="ghost"
             disabled={busy || (!hasPending && !invitations.error)}
             onClick={async () => {
+              const current = sessionGuard(user);
               setBusy(true);
               setMessage("");
               try {
                 await invoke("relationships", {
                   action: "revoke-invite",
                   relationshipId: id,
-                });
+                }, user);
+                if (!current()) return;
                 setGenerated(undefined);
                 setMessage("未使用的邀请已撤销");
-                await invitations.refetch();
-              } catch {
-                setMessage("撤销失败，请重试");
+                await refreshAfterChange(current);
+              } catch (e) {
+                setMessage(e instanceof Error ? e.message : "撤销失败，请重试");
               } finally {
                 setBusy(false);
               }
@@ -309,6 +316,7 @@ export function Join() {
 }
 
 function JoinForm({ hash }: { hash: string }) {
+  const { user } = useApp();
   const token = hash.slice(1);
   const hasHexToken = /^[a-f0-9]{64}$/.test(token);
   const checkCode = useInviteCheck(hasHexToken ? token : "");
@@ -329,6 +337,7 @@ function JoinForm({ hash }: { hash: string }) {
 
   const handleJoin = async () => {
     if (!canSubmit || busy || !current()) return;
+    const sameUser = sessionGuard(user);
     setBusy(true);
     setMessage("");
     try {
@@ -337,10 +346,11 @@ function JoinForm({ hash }: { hash: string }) {
         hasHexToken
           ? { action: "accept", token }
           : { action: "accept", code: formatShortCodeInput(codeInput) },
+        user,
       );
-      if (!current()) return;
-      await client.invalidateQueries({ queryKey: ["spaces"] });
-      if (current()) navigate("/spaces/" + result.id, { replace: true });
+      if (!sameUser()) return;
+      await client.invalidateQueries({ queryKey: ["spaces", user] });
+      if (sameUser() && current()) navigate("/spaces/" + result.id, { replace: true });
     } catch (e) {
       if (current()) setMessage(e instanceof Error ? e.message : "加入失败");
     } finally {

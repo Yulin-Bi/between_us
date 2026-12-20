@@ -453,7 +453,16 @@ export function Assistant() {
     }
   };
 
-  const restoreInput = () => {
+  const restoreInput = async (button: HTMLButtonElement) => {
+    if (message && message !== stream.pendingText) {
+      const current = sessionGuard(user);
+      const replace = await confirm(
+        "收回刚才的话会替换输入框里的新内容。",
+        "替换当前草稿？",
+      );
+      // The cancellation may have resolved to an already saved answer meanwhile.
+      if (!replace || !current() || !button.isConnected) return;
+    }
     setMessage(stream.pendingText);
     stream.reset();
     requestAnimationFrame(() => {
@@ -539,7 +548,11 @@ export function Assistant() {
           </button>
         )}
         {stream.pendingText && (
-          <button type="button" className="text-action" onClick={restoreInput}>
+          <button
+            type="button"
+            className="text-action"
+            onClick={(event) => void restoreInput(event.currentTarget)}
+          >
             收回输入
           </button>
         )}
@@ -553,16 +566,22 @@ export function Assistant() {
         type="button"
         className="text-action"
         onClick={() => {
-          void threadsQuery.refetch();
-          void messagesQuery.refetch();
+          if (threadsQuery.isError && !threadsQuery.data) void threadsQuery.refetch();
+          if (activeThreadId && messagesQuery.isError && !messagesQuery.data)
+            void messagesQuery.refetch();
         }}
       >
-        重试
+        重试读取会话
       </button>
     </div>
   ) : null;
 
-  const notice = streamNotice ?? loadNotice;
+  const notice = (
+    <>
+      {streamNotice}
+      {loadNotice}
+    </>
+  );
   const empty = isLoading ? (
     <Loading variant="chat" label="正在恢复私人会话" />
   ) : !loadFailed && !messages.length && stream.status === "idle" ? (

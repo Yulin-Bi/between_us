@@ -10,6 +10,7 @@ import json
 import re
 import secrets
 import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -22,6 +23,8 @@ from openai import AsyncOpenAI
 BASE = "https://api.deepseek.com/v1"
 MODEL = "deepseek-flash"
 TTL = 8 * 3600
+TICKETS_PER_ACCOUNT = 16
+MAX_TICKETS = 4096
 
 
 def binding(owner: str, verified_token: str) -> bytes:
@@ -64,6 +67,7 @@ async def read_secret(request: Request) -> bytes:
 @dataclass(repr=False)
 class _Entry:
     owner: bytes
+    account: bytes
     cipher: AESGCM
     deadline: float
     timer: asyncio.TimerHandle
@@ -72,9 +76,20 @@ class _Entry:
 class TicketStore:
     def __init__(self):
         self.entries: dict[str, _Entry] = {}
+        self._recent: dict[bytes, OrderedDict[str, None]] = {}
         self.checking: set[bytes] = set()
 
-    async def issue(self, owner: bytes, raw: bytes) -> dict:
+    def _drop(self, ident: str) -> None:
+        entry = self.entries.pop(ident, None)
+        if entry is None:
+            return
+        entry.timer.cancel()
+        recent = self._recent[entry.account]
+        del recent[ident]
+        if not recent:
+            del self._recent[entry.account]
+
+    async def issue(self, owner: bytes, raw: bytes, *, account_id: str) -> dict:
         if owner in self.checking or len(self.checking) >= 8:
             raise HTTPException(429, "KEY_CHECK_BUSY")
         self.checking.add(owner)
@@ -82,14 +97,22 @@ class TicketStore:
             await check_key(raw)
         finally:
             self.checking.remove(owner)
-        if len(self.entries) >= 4096:
+        # No await between the capacity check and insertion. Session binding
+        # controls key use, while the account budget spans all its sessions.
+        account = hashlib.sha256(account_id.encode()).digest()
+        recent = self._recent.get(account)
+        replace = recent is not None and len(recent) >= TICKETS_PER_ACCOUNT
+        if len(self.entries) >= MAX_TICKETS and not replace:
             raise HTTPException(503, "KEY_CHECK_BUSY")
         ident = secrets.token_hex(16)
         cipher = AESGCM(AESGCM.generate_key(bit_length=256))
         nonce = secrets.token_bytes(12)
         data = cipher.encrypt(nonce, raw, owner)
-        timer = asyncio.get_running_loop().call_later(TTL, self.entries.pop, ident, None)
-        self.entries[ident] = _Entry(owner, cipher, time.monotonic() + TTL, timer)
+        if replace and recent is not None:
+            self._drop(next(iter(recent)))
+        timer = asyncio.get_running_loop().call_later(TTL, self._drop, ident)
+        self.entries[ident] = _Entry(owner, account, cipher, time.monotonic() + TTL, timer)
+        self._recent.setdefault(account, OrderedDict())[ident] = None
         return {"ticket": ident + "." + base64.urlsafe_b64encode(nonce + data).decode(),
                 "expiresAt": int((time.time() + TTL) * 1000)}
 
@@ -97,7 +120,7 @@ class TicketStore:
         ident = ticket.partition(".")[0]
         entry = self.entries.get(ident)
         if entry and entry.owner == owner:
-            self.entries.pop(ident).timer.cancel()
+            self._drop(ident)
 
     def open(self, owner: bytes, ticket: str) -> bytes:
         ident, _, payload = ticket.partition(".")
@@ -105,7 +128,9 @@ class TicketStore:
         if entry and entry.deadline > time.monotonic() and entry.owner == owner:
             try:
                 raw = base64.b64decode(payload, altchars=b"-_", validate=True)
-                return entry.cipher.decrypt(raw[:12], raw[12:], owner)
+                secret = entry.cipher.decrypt(raw[:12], raw[12:], owner)
+                self._recent[entry.account].move_to_end(ident)
+                return secret
             except (InvalidTag, ValueError):
                 pass
         raise HTTPException(409, "KEY_EXPIRED")

@@ -61,6 +61,43 @@ def test_restrictions_do_not_reopen_tools(text, blocked):
     assert not access.required and blocked <= access.blocked
 
 
+@pytest.mark.parametrize(("text", "blocked"), [
+    ("不要从长期记忆里找答案", {RECALL}),
+    ("不允许从记忆中找答案", {RECALL}),
+    ("别再从长期记忆中检索了", {RECALL}),
+    ("别拿我的长期记忆当参考", {RECALL}),
+    ("请不要根据之前的偏好给建议", {RECALL}),
+    ("别在最近的备忘录里搜", {MEMOS, RECALL}),
+    ("不在我的长期记忆里查", {RECALL}),
+    ("这次不要把情绪记录当依据", {EMOTIONS, RECALL}),
+    ("不要以共同约定为依据", {AGREEMENTS, RECALL}),
+    ("请不要基于聊天记录来判断", READS),
+])
+def test_refusals_with_the_source_before_the_action(text, blocked):
+    access = plan_access(text)
+    assert not access.required and blocked <= access.blocked
+    assert not access.include_preferences and not access.include_history
+
+
+def test_source_first_refusal_keeps_an_explicit_other_read():
+    access = plan_access("不要从待办里找，帮我查备忘")
+    assert access.required == (MEMOS,) and access.item_kind == "memo"
+    assert RECALL in access.blocked and not access.include_history
+    assert not plan_access("查长期记忆。算了，别拿我的记忆做参考。").required
+    assert READS <= plan_access("别从我的任何记录里推断").blocked
+    assert READS <= plan_access("别在他的备忘录里找答案").blocked
+    assert plan_access("我不在家时有哪些待办？").required == (MEMOS,)
+
+
+@pytest.mark.parametrize("text", [
+    "我不在乎别人怎么评价我的心情", "我特别在意自己的情绪", "把“别从备忘里找”翻译成英文",
+    "我不在家，今天心情好多了", "我不想拿快递，今天很累",
+])
+def test_conversation_without_a_lookup_refusal_keeps_context(text):
+    access = plan_access(text)
+    assert not access.blocked and access.include_history and access.include_preferences
+
+
 def test_combination_preserves_omissions_and_item_kind():
     access = plan_access("只看我的待办和我们的小约定")
     assert access.required == (MEMOS, AGREEMENTS) and access.item_kind == "todo"

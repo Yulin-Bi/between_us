@@ -217,7 +217,7 @@ async def test_sdk_real_stream_and_nonstream_without_network(monkeypatch):
 
     monkeypatch.setattr(personal_keys, "check_key", AsyncMock())
     store = personal_keys.TicketStore()
-    ticket = await store.issue(b"owner", b"sk-synthetic-ticket-no-production-key")
+    ticket = await store.issue(b"owner", b"sk-synthetic-ticket-no-production-key", account_id="a")
     own = personal_keys.PersonalModel(store, b"owner", ticket["ticket"])
     engine = PersonalAssistantEngine(settings, None, SimpleNamespace(vector_backend="synthetic"))
     for source, personal in (("platform", None), ("personal", own)):

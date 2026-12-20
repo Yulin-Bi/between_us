@@ -316,3 +316,68 @@ test("an uncertain request retains its ID and a newly typed draft until recovery
   expect(posts[1].message).toBe(message);
   await expect(page.getByRole("textbox")).toHaveValue("这是一条新的草稿");
 });
+
+test("恢复请求结束且会话列表加载失败时仍能单独重试列表", async ({ page }) => {
+  const posts = await fixture(page, "missing");
+  let available = false;
+  let threadReads = 0;
+  let messageReads = 0;
+  await page.route("https://p2-fixture.supabase.co/rest/v1/**", async (route) => {
+    const req = route.request();
+    if (req.method() === "OPTIONS") return route.fallback();
+    const path = new URL(req.url()).pathname;
+    if (path.endsWith("/agent_messages")) messageReads++;
+    if (path.endsWith("/chat_threads_page")) {
+      threadReads++;
+      if (!available)
+        return route.fulfill({ status: 400, json: { message: "暂时无法连接" } });
+    }
+    return route.fallback();
+  });
+  await page.goto("/spaces/" + rid + "/assistant");
+  await expect(page.getByText(/原文未保存在本机/)).toBeVisible();
+  const retry = page.getByRole("button", { name: "重试读取会话" });
+  await expect(retry).toBeVisible();
+  await expect(page.getByRole("textbox")).toBeDisabled();
+  const before = threadReads;
+  available = true;
+  await retry.click();
+  await expect(page.getByRole("textbox")).toBeEnabled();
+  await expect(retry).toHaveCount(0);
+  expect(threadReads).toBe(before + 1);
+  expect(messageReads).toBe(0);
+  expect(posts).toHaveLength(0);
+});
+
+test("停止生成后收回输入需确认才能替换新草稿", async ({ page }) => {
+  await fixture(page, "normal");
+  const endpoint = "https://p2-agent.fixture.invalid/v1/personal-agent";
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(endpoint, async (route) => {
+    if (route.request().method() === "OPTIONS") return route.fallback();
+    await hold;
+    return route.abort();
+  });
+  try {
+    await page.goto("/spaces/" + rid + "/assistant");
+    const input = page.getByRole("textbox");
+    await input.fill(message);
+    const sent = page.waitForRequest((r) => r.url() === endpoint && r.method() === "POST");
+    await page.getByRole("button", { name: "发送", exact: true }).click();
+    await sent;
+    await input.fill("新写的草稿");
+    await page.getByRole("button", { name: "停止生成" }).click();
+    const restore = page.getByRole("button", { name: "收回输入" });
+    await restore.click();
+    const dialog = page.getByRole("dialog", { name: "替换当前草稿？" });
+    await dialog.getByRole("button", { name: "先不" }).click();
+    await expect(input).toHaveValue("新写的草稿");
+    await restore.click();
+    await dialog.getByRole("button", { name: "确认" }).click();
+    await expect(input).toHaveValue(message);
+    await expect(restore).toHaveCount(0);
+  } finally {
+    release();
+  }
+});

@@ -270,7 +270,7 @@ export function SpaceSettings({ invite = false }: { invite?: boolean }) {
             setNameBusy(true);
             setNameError(false);
             try {
-              await renameRelationship(id, trimmed);
+              await renameRelationship(id, trimmed, user);
               setRenameOpen(false);
               void queryClient.invalidateQueries({ queryKey: ["spaces"] });
             } catch {

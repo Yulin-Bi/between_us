@@ -15,6 +15,8 @@ import {
 } from "../../components/brand/crayon-fx";
 import { kinds, type Space } from "../../lib/domain";
 import { invoke } from "../../lib/api";
+import { useApp } from "../../app/provider";
+import { sessionGuard } from "../../lib/session-boundary";
 import { useSpaces } from "./service";
 import { RelationshipCover } from "./relationship-cover";
 import { useSpaceHome } from "./summary";
@@ -23,7 +25,8 @@ import { formatShortCodeInput, isValidShortCode } from "./invite";
 import { PullToRefresh } from "../../components/pull-to-refresh";
 
 export function Spaces() {
-  const { spaces, cards, loading, error, create, refresh } = useSpaces(true);
+  const { user } = useApp();
+  const { spaces, cards, loading, error, companionError, create, refresh } = useSpaces(true);
   const navigate = useNavigate();
   const qc = useQueryClient();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -43,9 +46,9 @@ export function Spaces() {
       <p className="d1-poetic-sub">记录属于我们的一切。</p>
 
       {loading && <Loading label="正在加载你的空间" />}
-      {error && (
+      {(error || companionError) && (
         <div role="alert" className="empty">
-          <p>暂时无法读取空间。</p>
+          <p>{error ? "暂时无法读取空间。" : "Mango 陪伴空间暂时无法加载。"}</p>
           <Button onClick={() => void refresh()}>重新加载</Button>
         </div>
       )}
@@ -63,7 +66,7 @@ export function Spaces() {
         ))}
       </div>
 
-      {!loading && !error && !spaces.length && (
+      {!loading && !error && !companionError && !spaces.length && (
         <section className="first-space theme-sage">
           <BrandIllustration name="empty-space" />
           <h2>为一段关系留个位置</h2>
@@ -185,17 +188,19 @@ export function Spaces() {
           onSubmit={async (e) => {
             e.preventDefault();
             if (!isValidShortCode(joinCode) || joinBusy) return;
+            const current = sessionGuard(user);
             setJoinBusy(true);
             setJoinFailure("");
             try {
               const result = await invoke<{ id: string }>("relationships", {
                 action: "accept",
                 code: formatShortCodeInput(joinCode),
-              });
+              }, user);
+              if (!current()) return;
               setJoinCode("");
               joinDialog.current?.close();
-              await qc.invalidateQueries({ queryKey: ["spaces"] });
-              navigate("/spaces/" + result.id);
+              await qc.invalidateQueries({ queryKey: ["spaces", user] });
+              if (current()) navigate("/spaces/" + result.id);
             } catch (err) {
               setJoinFailure(err instanceof Error ? err.message : "加入失败，请核对邀请码");
             } finally {

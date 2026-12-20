@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useApp } from "../../app/provider";
-import { requireClient } from "../../lib/api";
+import { ownedRpc } from "../../lib/api";
 export type SharedMemoryItem = {
   id: string;
   version: number;
@@ -38,7 +38,7 @@ export function useSharedMemory(id: string) {
     enabled: !!user && !!id,
     staleTime: 3 * 60_000,
     queryFn: async () => {
-      const r = await requireClient().rpc("shared_memory_state", {
+      const r = await ownedRpc(user, "shared_memory_state", {
         p_relationship: id,
       });
       if (r.error) throw r.error;
@@ -61,7 +61,7 @@ export function useSharedMemoryOverview() {
     enabled: !!user,
     staleTime: 3 * 60_000,
     queryFn: async () => {
-      const r = await requireClient().rpc("shared_memory_overview");
+      const r = await ownedRpc(user, "shared_memory_overview");
       if (r.error) throw r.error;
       return r.data;
     },

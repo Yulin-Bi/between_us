@@ -68,7 +68,7 @@ async def test_ciphertext_binding_revocation_and_expiry(monkeypatch):
     monkeypatch.setattr(keys, "check_key", AsyncMock())
     store = keys.TicketStore()
     owner = b"a"
-    ticket = (await store.issue(owner, SECRET))["ticket"]
+    ticket = (await store.issue(owner, SECRET, account_id="a"))["ticket"]
     assert SECRET.decode() not in ticket and store.open(owner, ticket) == SECRET
     for other, value in [(b"b", ticket), (owner, ticket[:-6] + "aaaaaa"), (owner, "bad")]:
         with pytest.raises(HTTPException):
@@ -78,10 +78,55 @@ async def test_ciphertext_binding_revocation_and_expiry(monkeypatch):
     store.revoke(owner, ticket)
     with pytest.raises(HTTPException):
         store.open(owner, ticket)
-    value = (await store.issue(owner, SECRET))["ticket"]
+    value = (await store.issue(owner, SECRET, account_id="a"))["ticket"]
     store.entries[value.split(".")[0]].deadline = time.monotonic() - 1
     with pytest.raises(HTTPException):
         store.open(owner, value)
+
+
+async def test_account_ticket_budget_keeps_recent_sessions_and_separate_owners(monkeypatch):
+    store = keys.TicketStore()
+    monkeypatch.setattr(keys, "check_key", AsyncMock())
+    monkeypatch.setattr(keys, "MAX_TICKETS", 17)
+
+    async def connect(account, session):
+        owner = keys.binding(account, session)
+        issued = await store.issue(owner, SECRET, account_id=account)
+        return owner, issued["ticket"]
+
+    other = await connect("b", "device-0")
+    tabs = [await connect("a", f"device-{i}") for i in range(16)]
+    assert store.open(*tabs[0]) == SECRET
+    obsolete = store.entries[tabs[1][1].split(".")[0]].timer
+    with pytest.raises(HTTPException):
+        store.open(other[0], tabs[1][1])
+    with pytest.raises(HTTPException) as full:
+        await connect("c", "device-0")
+    assert full.value.status_code == 503 and not obsolete.cancelled()
+    new = await connect("a", "device-16")
+    assert obsolete.cancelled() and len(store.entries) == 17
+    with pytest.raises(HTTPException) as expired:
+        store.open(*tabs[1])
+    assert expired.value.detail == "KEY_EXPIRED"
+    for pair in [other, new, tabs[0], *tabs[2:]]:
+        assert store.open(*pair) == SECRET
+        store.revoke(*pair)
+    assert not store.entries and not store._recent
+
+
+async def test_key_validation_failure_preserves_connection_and_ttl_frees_budget(monkeypatch):
+    store = keys.TicketStore()
+    monkeypatch.setattr(keys, "check_key", AsyncMock())
+    monkeypatch.setattr(keys, "TICKETS_PER_ACCOUNT", 1)
+    monkeypatch.setattr(keys, "TTL", 0)
+    issued = await store.issue(b"session", SECRET, account_id="a")
+    ident = issued["ticket"].split(".")[0]
+    monkeypatch.setattr(keys, "check_key", AsyncMock(side_effect=HTTPException(400, "KEY_INVALID")))
+    with pytest.raises(HTTPException):
+        await store.issue(b"new", SECRET, account_id="a")
+    assert ident in store.entries
+    await until(lambda: not store.entries)
+    assert not store._recent
 
 
 async def test_http_ticket_invalid_or_revoked_never_falls_back(monkeypatch):
@@ -138,7 +183,7 @@ async def test_real_sdk_routes_each_key_without_global_cache(monkeypatch, caplog
         raw = SECRET + str(n).encode()
         identity = str(uuid4())
         owner = identity.encode()
-        ticket = (await store.issue(owner, raw))["ticket"]
+        ticket = (await store.issue(owner, raw, account_id="a"))["ticket"]
         turn = engine.stream_turn(user_id=identity, access_token="fixture", request_id=identity,
                                   lease_token="lease", session_id=identity, message=f"input-{n}",
                                   history=[dict(role="user" if i % 2 == 0 else "assistant",

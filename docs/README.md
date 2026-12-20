@@ -1,6 +1,8 @@
 # 知间 · 文档导航
 
-2026-12-14 核对。正式站由香港 Caddy 提供 HTTPS 和静态文件，Cloudflare 仅提供 DNS。自建 Supabase 负责认证、数据与实时推送，`agent-server` 负责业务接口和后台任务。
+2026-12-20 核对。正式站由香港 Caddy 提供 HTTPS 和静态文件，Cloudflare 仅提供 DNS。自建 Supabase 负责认证、数据与实时推送，`agent-server` 负责业务接口和后台任务。
+
+新会话从[协作约定](../AGENTS.md)和[交接指南](PROJECT_HANDOVER.md)开始。另有[阶段历史](OPTIMIZATION_HISTORY.md)、[回归清单](REGRESSION_TESTS.md)和[后续工作](ROADMAP.md)。
 
 ## 文档索引
 

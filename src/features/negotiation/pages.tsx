@@ -86,6 +86,7 @@ export function Negotiations({ compose = false }: { compose?: boolean }) {
   const isCompanion = !!spaces.find((s) => s.id === id)?.is_companion;
   const action = useRefresh(id);
   const [topic, setTopic] = useState("");
+  const pendingStart = useRef<{ key: string; requestId: string } | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const navigateTo = useNavigate();
@@ -201,15 +202,22 @@ export function Negotiations({ compose = false }: { compose?: boolean }) {
             className="d1-journal-composer d1-topic-composer"
             onSubmit={async (e) => {
               e.preventDefault();
-              if (!topic.trim() || needsPeer) return;
+              const text = topic.trim();
+              if (busy || !text || needsPeer) return;
               setBusy(true);
               try {
+                // The server uses requestId as the topic ID. A lost reply may
+                // already have created the invitation on both devices.
+                const key = JSON.stringify([user, id, text]);
+                if (pendingStart.current?.key !== key)
+                  pendingStart.current = { key, requestId: crypto.randomUUID() };
                 await action({
                   action: "start",
                   relationshipId: id,
-                  topic: topic.trim(),
-                  requestId: crypto.randomUUID(),
+                  topic: text,
+                  requestId: pendingStart.current.requestId,
                 });
+                pendingStart.current = null;
                 setTopic("");
                 setError("");
                 navigateTo(`/spaces/${id}/negotiations`);
@@ -227,6 +235,7 @@ export function Negotiations({ compose = false }: { compose?: boolean }) {
                 required
                 rows={3}
                 maxLength={120}
+                disabled={busy}
                 value={topic}
                 onChange={(e) => setTopic(e.target.value)}
                 placeholder="写一件想一起商量的事，例如：周末去哪里散步？"
@@ -393,8 +402,12 @@ export function Negotiation() {
   const client = useQueryClient();
   const visibilityEpoch = useRef(0);
   const action = useRefresh(id, true);
-  const [brief, setBrief] = useState("");
-  const [draftShare, setDraftShare] = useState(false);
+  const [edit, setEdit] = useState<{
+    scope: string;
+    revision?: string;
+    text: string;
+    share: boolean;
+  } | null>(null);
   const [sharing, setSharing] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -469,10 +482,26 @@ export function Negotiation() {
 
   const savedBrief = query.data?.c?.private_draft ?? "";
   const version = query.data?.n.current_version;
+  const scope = [user, id, version].join(":");
+  const revision = query.data?.c?.brief_revision;
+  const local = edit?.scope === scope ? edit : null;
+  const brief = local?.text ?? savedBrief;
+  const conflict = !!local && local.revision !== revision && brief !== savedBrief;
+  const draftShare = !!local?.share && local.revision === revision;
+  const resolveDraft = (keepLocal: boolean) => {
+    setError("");
+    setEdit(keepLocal ? { scope, revision, text: brief, share: false } : null);
+  };
   useEffect(() => {
-    setBrief(savedBrief);
-    setDraftShare(false);
-  }, [id, version, savedBrief, query.data?.c?.brief_revision]);
+    // A matching write can retire the edit. Never replace different local
+    // text on a conflict, background refresh or realtime notification.
+    setEdit((current) =>
+      current?.scope === scope &&
+      (current.revision === revision || current.text !== savedBrief)
+        ? current
+        : null,
+    );
+  }, [scope, savedBrief, revision]);
   useEffect(() => {
     setReader(null);
   }, [
@@ -931,10 +960,43 @@ export function Negotiation() {
               maxLength={2000}
               value={brief}
               disabled={busy}
-              onChange={(e) => setBrief(e.target.value)}
+              readOnly={conflict}
+              onChange={(e) =>
+                setEdit({
+                  scope,
+                  revision,
+                  text: e.target.value,
+                  share: draftShare,
+                })
+              }
               placeholder="写下你最在意的部分或期望的安排……"
               style={{ width: "100%" }}
             />
+            {conflict && (
+              <>
+                <p role="alert">
+                  另一处更新了草稿。本机输入尚未保存，请选择要继续编辑的版本。
+                </p>
+                <details>
+                  <summary>查看另一处草稿</summary>
+                  <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                    {savedBrief}
+                  </p>
+                </details>
+                <div className="d1-step-btn-row">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => resolveDraft(false)}
+                  >
+                    使用另一处草稿
+                  </Button>
+                  <Button type="button" onClick={() => resolveDraft(true)}>
+                    保留本机输入
+                  </Button>
+                </div>
+              </>
+            )}
             <div className="d1-brief-share-bar">
               <span>提交后允许{peerName}查看原文</span>
               <button
@@ -943,8 +1005,10 @@ export function Negotiation() {
                 aria-checked={shareBrief}
                 aria-label={`允许${peerName}查看原文`}
                 className={`d1-ios-switch is-sm${shareBrief ? " is-on" : ""}`}
-                disabled={busy || sharing}
-                onClick={() => setDraftShare(!shareBrief)}
+                disabled={busy || sharing || conflict || !n.shareable}
+                onClick={() =>
+                  setEdit({ scope, revision, text: brief, share: !shareBrief })
+                }
               >
                 <span className="d1-ios-switch-thumb" aria-hidden="true" />
               </button>
@@ -954,7 +1018,7 @@ export function Negotiation() {
                 type="button"
                 variant="outline"
                 className="d1-step-outline-btn"
-                disabled={busy || sharing || !brief.trim()}
+                disabled={busy || sharing || conflict || !brief.trim()}
                 onClick={() => void run("draft", { brief })}
               >
                 保存草稿
@@ -962,12 +1026,12 @@ export function Negotiation() {
               <Button
                 type="button"
                 className="d1-step-primary-btn"
-                disabled={busy || sharing || !brief.trim()}
+                disabled={busy || sharing || conflict || !brief.trim()}
                 onClick={() =>
                   void run("approve", {
                     brief,
                     consent: true,
-                    shareWithPeer: draftShare,
+                    shareWithPeer: shareBrief,
                   })
                 }
               >
@@ -1153,7 +1217,7 @@ export function Negotiation() {
             {n.status === "AGREED" ? (
               <Link
                 className="d1-step-link-btn"
-                to={"/spaces/" + n.relationship_id + "/tasks"}
+                to={"/spaces/" + n.relationship_id + "/tasks?tab=negotiation"}
               >
                 <span>查看我们的约定</span>
                 <Icon name="next" size={16} />
@@ -1217,6 +1281,14 @@ export function Negotiation() {
 
       <h1 className="d1-neg-title">{n.topic}</h1>
       {error && <p role="alert">{error}</p>}
+      {approved && conflict && (
+        <details>
+          <summary>另一处已提交想法，查看本机未保存的输入</summary>
+          <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+            {brief}
+          </p>
+        </details>
+      )}
 
       <nav className="d1-step-pills" aria-label="协商步骤">
         {STEP_LABELS.map((label, idx) => {

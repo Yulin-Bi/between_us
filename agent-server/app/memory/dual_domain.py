@@ -63,19 +63,22 @@ def _overlap(q: set[str], content: str) -> float:
     return inter / math.sqrt(len(q) * len(c))
 
 
-def recency_decay(updated_at: str | datetime | None, *, half_life_days: float = 45.0) -> float:
-    """Exponential Ebbinghaus-style salience decay in [0.25, 1.0]."""
-    if updated_at is None:
-        return 0.85
+def _ledger_time(updated_at: str | datetime | None) -> datetime | None:
     if isinstance(updated_at, str):
         try:
-            dt = datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
+            updated_at = datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
         except ValueError:
-            return 0.85
-    else:
-        dt = updated_at
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
+            return None
+    if not isinstance(updated_at, datetime):
+        return None
+    return updated_at if updated_at.tzinfo else updated_at.replace(tzinfo=timezone.utc)
+
+
+def recency_decay(updated_at: str | datetime | None, *, half_life_days: float = 45.0) -> float:
+    """Exponential Ebbinghaus-style salience decay in [0.25, 1.0]."""
+    dt = _ledger_time(updated_at)
+    if dt is None:
+        return 0.85
     age_days = max(0.0, (datetime.now(timezone.utc) - dt).total_seconds() / 86400.0)
     decayed = math.exp(-math.log(2.0) * age_days / half_life_days)
     return max(0.25, min(1.0, decayed))
@@ -89,6 +92,8 @@ class RecalledMemory:
     score: float
     memory_type: str = "semantic"
     source: str = "supabase"
+    # Only used inside authorized model context. Deliberately omitted from to_dict().
+    updated_at: datetime | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -541,11 +546,12 @@ class DualDomainMemoryService:
                     score=score,
                     memory_type=kind,
                     source="supabase_ledger",
+                    updated_at=_ledger_time(row.get("updated_at")),
                 )
             )
 
             if not is_pref:
-                decays[recalled[-1].mem_id] = recency_decay(row.get("updated_at") or row.get("created_at"))
+                decays[recalled[-1].mem_id] = recency_decay(recalled[-1].updated_at or row.get("created_at"))
             if not is_pref and row.get("id"):
                 scope = self.shared_scope(str(relationship_id)) if is_shared else self.personal_scope(user_id)
                 key = "ledger:" + str(row["id"])
@@ -588,8 +594,9 @@ class DualDomainMemoryService:
                         mem_id=mid, domain="shared_fact" if shared else "personal_inferred",
                         content=row["content"].strip(), score=0.0, memory_type=row["field"],
                         source="supabase_ledger",
+                        updated_at=_ledger_time(row.get("updated_at")),
                     ))
-                    decays[mid] = recency_decay(row.get("updated_at"))
+                    decays[mid] = recency_decay(recalled[-1].updated_at)
                     if sim is not None and math.isfinite(sim):
                         scores["ledger:" + mid] = sim
 

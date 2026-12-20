@@ -41,7 +41,7 @@ async def _synthetic_model(monkeypatch, personal, send):
         return None
     store = personal_keys.TicketStore()
     owner = b"fixture"
-    issued = await store.issue(owner, b"synthetic-own")
+    issued = await store.issue(owner, b"synthetic-own", account_id="a")
     return personal_keys.PersonalModel(store, owner, issued["ticket"])
 
 
