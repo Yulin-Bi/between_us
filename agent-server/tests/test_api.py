@@ -207,6 +207,11 @@ async def test_health_and_sse_personal_agent_and_negotiation_endpoints() -> None
             types = [f["type"] for f in frames]
             assert "mode" in types
             assert "insight" in types
+            view = next(frame for frame in frames if frame["type"] == "insight")
+            assert view["recalledMemories"] == []
+            assert view["toolCalls"] == [{"tool": "read_my_memos", "count": 2}]
+            assert "沟通时希望温和简短" not in sse_resp.text
+            assert runtime.supabase.saved_metadata[-1]["recalledMemories"] == [{"id": "m1"}]
             assert "delta" in types
             assert types[-1] == "done"
             done_frame = frames[-1]

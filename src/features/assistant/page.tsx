@@ -88,7 +88,6 @@ export function Assistant() {
     open: boolean;
   }>({ kind: "idle", text: "", open: false });
   const bannerTimerRef = useRef<number | null>(null);
-  const consultedStepsRef = useRef<string[]>([]);
   const listHandleRef = useRef<MessageListHandle>(null);
 
   const clearBannerTimer = useCallback(() => {
@@ -314,14 +313,8 @@ export function Assistant() {
         ],
       };
     });
-    const steps = consultedStepsRef.current;
-    const memCount = result.insight?.recalledMemories.length ?? 0;
-    const summaryParts = [...steps];
-    if (memCount > 0) summaryParts.push(`${memCount} 条记忆`);
-    const doneLabel =
-      summaryParts.length > 0
-        ? `回复完成 · 查阅${summaryParts.join("、")}`
-        : "回复完成";
+    const lookups = result.insight?.toolCalls.filter((t) => t.tool !== "draft_action_suggestion").length;
+    const doneLabel = lookups ? `回复完成 · ${lookups} 次查询` : "回复完成";
     flashBanner("done", doneLabel, 2000);
     void refreshChatPage(
       client,
@@ -329,6 +322,7 @@ export function Assistant() {
       (cursor) => loadMessages(result.threadId, cursor),
       (row) => row.id,
       messageCursor,
+      result.assistantMessageId,
     );
     void refreshThreads(result.threadId);
   };
@@ -341,10 +335,6 @@ export function Assistant() {
     onFinish,
     onRejected: (text) => setMessage((draft) => draft || text),
   });
-
-  useEffect(() => {
-    consultedStepsRef.current = stream.consultedSteps;
-  }, [stream.consultedSteps]);
 
   const send = (text: string) => {
     const trimmed = text.trim();

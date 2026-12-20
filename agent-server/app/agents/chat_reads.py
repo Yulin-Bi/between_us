@@ -22,23 +22,25 @@ _QUOTED = re.compile(r'“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|"
 _ACTION = r"(?:查|检查|搜|检索|找(?!到|不到)|读取|读|翻|回忆|调取|看|访问|统计|数数|数一数|列出|列举|列一下|筛选)"
 _REQUEST = re.compile(
     r"^(?:(?:麻烦|请|帮我|帮忙|替我|给我|你能不能|能不能|可不可以|可以|能否|能|你|"
-    r"我想让你|我想|我要|现在|这次|本次|这回|先|只|仅|再|也|并|然后|顺便|重新|直接|务必|去|用|使用|调用|从|在|把)){0,8}"
-    rf"(?:{_ACTION}|(?:我的|个人|长期|最近|最新|备忘|记忆|工具).{{0,12}}?{_ACTION})"
+    r"我想让你|我想|我要|现在|这次|本次|这回|先|只|仅|再|也|并|然后|顺便|分别|重新|直接|务必|去|用|使用|调用|从|在|把)){0,8}"
+    rf"(?:{_ACTION}|参考|结合|对照|比对|核对|汇总|(?:我的|个人|长期|最近|最新|备忘|记忆|工具).{{0,12}}?{_ACTION})"
 )
-_NEGATIVE = r"(?:别|不要|不用|不必|无需|请勿|禁止|不允许|不准|(?<!能)不能|不希望|不愿意|不同意|不想|不需要|没让|没有让|不)"
+_NEGATIVE = r"(?:(?<!分)别|不要|不用|不必|无需|请勿|禁止|不允许|不可以|不许|不准|拒绝|(?<!能)不能|不希望|不愿意|不同意|不想|不需要|没让|没有让|不)"
 _DENY = re.compile(
     rf"{_NEGATIVE}(?:让|你|再|去|帮我|用|直接|主动|随便|自己|任何|擅自){{0,5}}"
-    rf"(?:{_ACTION}|参考|依据|结合|调用|调工具|使用|用(?:任何|我的|个人|长期|相关)*(?:工具|记录|备忘|记忆|历史|情绪|心情|约定|偏好))"
+    rf"(?:{_ACTION}|参考|依据|结合|对照|比对|核对|汇总|调用|调工具|使用|碰|动用|"
+    r"用(?:任何|我的|个人|长期|相关)*(?:工具|记录|备忘|待办|记忆|历史|情绪|心情|约定|偏好))"
 )
 _ONLY = re.compile(rf"(?:只|仅)(?:想|能|允许|需要|要|帮我)?(?:{_ACTION}|参考|根据|使用|用|依据|结合|调用|基于|从)")
 _THIS_MESSAGE = re.compile(
-    r"(?:只|仅)(?:能|想|需|需要|允许)?(?:根据|用|读|参考|看|基于|依据|考虑|针对|使用|限于?|按|依照)?"
+    r"(?:只|仅)(?:能|想|需|需要|允许)?(?:根据|用|读|参考|看|基于|依据|考虑|针对|使用|限于?|按|依照|凭)?"
     r"(?:我(?:的|发的|说的)?)?(?:刚才|刚发的|刚说的)?"
-    r"(?:本条|这(?:一?[条句]|段(?:话|内容|文字))|(?:当前|本次|本轮)(?:这条|的)?(?:消息|信息|输入|问题|内容))"
+    r"(?:本条|这(?:一?[条句]|段(?:话|内容|文字))|(?:当前|本次|本轮)(?:这条|的)?(?:消息|信息|输入|问题|内容)"
+    r"|(?:现在|刚才?|刚刚)(?:发|说|写)的(?:消息|内容|文字))"
     r"(?!备忘|待办|约定|情绪|心情|记忆)"
 )
 _HISTORY = re.compile(r"历史(?!记忆)|上下文|聊天记录|(?:过去|以前|之前|过往)的?(?:聊天|对话|消息|内容|记录)")
-_ALL_TOOLS = re.compile(rf"{_NEGATIVE}(?:你|再|去|帮我|主动)*(?:调用|使用|用|调)(?:你的|任何|所有|的){{0,3}}工具|工具都?{_NEGATIVE}(?:调用|用)")
+_ALL_TOOLS = re.compile(rf"{_NEGATIVE}(?:你|再|去|帮我|主动)*(?:调用|使用|用|调|借助)(?:你的|任何|所有|的){{0,3}}工具|工具都?{_NEGATIVE}(?:调用|用)")
 _ONLY_THREAD = re.compile(r"(?:只|仅)(?:用|参考|根据|看|基于|依据)(?:当前|本次|这段)(?:对话|聊天|会话)")
 _PREFERENCES = re.compile(r"偏好|画像|个人资料")
 _NAMED_TOOL = re.compile(r"^(?:请|麻烦|帮我|你)*(?:使用|调用|用)(?:一下|下)?(?:你的|个人|长期)*(?:备忘录?|记忆|回忆|情绪|约定)工具")
@@ -50,14 +52,40 @@ _DAYS = re.compile(r"有几天|哪几天|多少天|共几天|天数|(?<![近这�
 _COUNT = re.compile(r"多少(?!字|钱|分钟|时间|岁|种|个[月字])|几(?:条|次|个(?!月|字)|项|份|笔)|总数|数量|条数")
 _QUERY = re.compile(r"哪些|第[一二三四五六七八九十\d]+页|每页|有没有|有无")
 _OTHER = re.compile(
-    r"(?:对方|别人|他人|伴侣|(?<!其)他|她|朋友|其他人|其他账号|另一个账号)"
+    r"(?:对方|别人|他人|伴侣|(?<!其)他|她|朋友|老公|老婆|男友|女友|其他人|其他账号|另一个账号)"
     r".{0,32}?(?:备忘|记忆|待办|情绪|心情|日记|笔记|疲倦|哭泣|生气|愤怒)"
 )
 _META = re.compile(r"翻译|怎么(?:实现|调用|使用|写|查)|如何|是什么意思|举例|假设|如果|提醒我|教我|这句话|改写|复述|功能|权限|写入|新建|删除|修改|会不会|能不能用")
 _ALSO = re.compile(
-    r"(?:和|及|与|以及|还有|、|再查|并查|同时查)"
-    r"(?:我的|个人|最近|最新|长期|的|昨天|今天|上周|本周|上个月|上月|本月|今年|本年|去年)*$"
+    r"(?:和|及|与|以及|还有|、|再查|并查|同时查|再看|再参考|再结合)"
+    r"(?:我们?的?|个人|最近|最新|长期|的|昨天|今天|明天|上周|本周|上个月|上月|本月|今年|本年|去年"
+    r"|上星期|本星期|[0-9]{1,4}[年月日号]|几条|几个|多少条|多少个|已完成|未完成|逾期|创建|新增"
+    r"|关于…|包含…|含有…|带有…){0,9}$"
 )
+
+_EXPLAIN = re.compile(
+    r"什么是|有什么区别|优缺点|优点|缺点|好处|坏处|适用场景|区别是|有何区别|有什么用|"
+    r"工作原理|操作步骤|哪些步骤|多少步骤|多少步|有哪些种类|指的是什么|是什么概念|怎么用|怎么做"
+    r"|(?:支持|可以|能否)(?:一起|同时)?(?:查|查询|统计|搜索|读取|筛选|检索)吗$"
+)
+_STATEMENT = re.compile(
+    r"^我(?:们)?(?:今天|刚刚?|刚才|最近|昨天|已经|又|才){0,4}(?:写了|记了|做了|完成了|加了|读了|看了)几(?:个|条|项)"
+    r"|^我(?:们)?有几(?:个|条|项).{1,12}(?:想|打算|准备|发给|分享|给你)"
+)
+
+
+def _record_question(clause: str) -> bool:
+    """Recognize questions anchored in a record, not every personal question."""
+    if re.search(r"还有什么待办|有什么(?:待办|小?约定)|还要做什么待办", clause):
+        return True
+    if not re.search(r"什么|哪[个里天儿]|几点|多久|何时|在哪|怎么样|是多少|吗$|呢$", clause):
+        return False
+    if re.search(r"(?:备忘录?|待办|记忆|约定)(?:里|上|中|里面|记录|写着)|(?:情绪|心情)(?:记录|笔记)", clause):
+        return True
+    return bool(
+        re.search(r"我的|我们的|上次|之前|最新|最近|今天|昨天|明天|[上本这](?:个?月|周)|写过", clause)
+        and re.search(r"备忘|待办|约定|长期记忆", clause)
+    )
 
 
 @dataclass(frozen=True)
@@ -82,8 +110,9 @@ def plan_access(message: str) -> TurnAccess:
     no_history = False
     exclude_others = False
     example = re.search(r"(?:翻译|改写|复述)(?:一下|下面|这句话|以下|这段话)*[:,]", text)
-    for part in re.split(r"[,。!?\n;]|(?:但(?:是)?|而是)(?=请|别|不|只|仅|查|检索)|(?=只查|只看|仅查|仅看)", text):
-        clause = "".join(part.split())
+    for part in re.split(r"[,\n;]|(?<=[。!?])|(?:但(?:是)?|而是)(?=请|别|不|只|仅|查|检索)|(?=只查|只看|仅查|仅看)", text):
+        question = part.endswith("?")
+        clause = "".join(part.strip("。!?").split())
         if not clause:
             continue
         if _THIS_MESSAGE.search(clause):
@@ -103,7 +132,8 @@ def plan_access(message: str) -> TurnAccess:
         refusal = _DENY.search(clause)
         other_mood = implicit and sources and re.search(r"对方|别人|(?<!其)他|她|朋友|伴侣", clause)
         if ((_OTHER.search(clause) or other_mood) and not refusal
-                and (counting or _QUERY.search(clause) or re.search(rf"{_ACTION}|工具|记录|有什么|写了什么|告诉我", clause))):
+                and (counting or _QUERY.search(clause) or question or
+                     re.search(rf"{_ACTION}|工具|记录|什么|知道|记得|内容|怎么样|如何|告诉我", clause))):
             # A request for someone else's private records must not silently
             # turn into reading the current user's own records.
             denied.update(_READS)
@@ -137,13 +167,15 @@ def plan_access(message: str) -> TurnAccess:
             continue
 
         exclusive = _ONLY.search(clause)
-        if not sources or example or (not exclusive and _META.search(clause)):
+        if not sources or example or (not exclusive and (_META.search(clause) or _EXPLAIN.search(clause))):
+            continue
+        if counting and not question and _STATEMENT.search(clause) and not _REQUEST.match(clause):
             continue
         if not (exclusive or _REQUEST.match(clause) or _NAMED_TOOL.match(clause) or _LIST.match(clause)
-                or counting or query):
+                or counting or query or _record_question(clause)):
             continue
         for match in sources:
-            if match is not sources[0] and not _ALSO.search(clause[max(0, match.start() - 20):match.start()]):
+            if match is not sources[0] and not _ALSO.search(clause[max(0, match.start() - 36):match.start()]):
                 # A topic mentioned inside a memo is not a second read request.
                 continue
             source = match.lastgroup

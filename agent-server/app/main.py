@@ -32,6 +32,7 @@ from app.agents.mango_care import MangoCareEngine
 from app.agents.neutral_mediator import NeutralMediatorEngine
 from app.agents.chat_context import history_encoder
 from app.agents.chat_filters import wants_next_page
+from app.agents.chat_sources import public_traces
 from app.agents.personal_assistant import PersonalAssistantEngine, validate_chat_output
 from app.agents.recap_engine import CrossDomainRecapEngine
 from app.auth import SupabaseBridge, SupabaseRpcError, extract_bearer_token
@@ -692,16 +693,24 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             metadata = None
             if result.recalled_memories or result.tool_calls or result.draft_actions:
                 metadata = {
-                    "recalledMemories": result.recalled_memories,
-                    "toolCalls": result.tool_calls,
+                    "recalledMemories": [],
+                    "toolCalls": public_traces(result),
                     "draftActions": result.draft_actions,
                     "privacyAudit": result.privacy_audit,
                     "contextStats": result.context_stats,
                 }
+            # The DB checks these IDs against this turn's authorized snapshot.
+            # They belong only to its private dependency graph, never to SSE.
+            save_metadata = metadata
+            if metadata and result.recalled_memories:
+                save_metadata = {
+                    **metadata,
+                    "recalledMemories": [{"id": item["id"]} for item in result.recalled_memories],
+                }
             save_started = monotonic()
             saved = await rt.supabase.rpc_as_admin(
                 "finish_chat_request",
-                {**lease, "p_message": body.message.strip(), "p_answer": result.answer, "p_metadata": metadata},
+                {**lease, "p_message": body.message.strip(), "p_answer": result.answer, "p_metadata": save_metadata},
             )
             if not isinstance(saved, dict) or saved.get("status") != "completed":
                 raise RuntimeError("Chat result is unavailable")

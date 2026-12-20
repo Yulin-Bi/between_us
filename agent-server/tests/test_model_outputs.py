@@ -20,7 +20,7 @@ def replay(monkeypatch):
 
     def tool(*, name, **kwargs):
         def decorate(fn):
-            fn.card = SimpleNamespace(id=name)
+            fn.card = SimpleNamespace(id=name, name=name)
             tools[fn.__name__] = fn
             return fn
         return decorate

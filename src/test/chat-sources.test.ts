@@ -566,7 +566,8 @@ it("only actual recall hits attach portrait dependencies to a turn and its draft
   const arithmetic = await finish(await claim(), { draftActions });
   const actual = await finish(await claim(), {
     draftActions,
-    recalledMemories: [{ id: mid }],
+    toolCalls: [{ tool: "recall_my_memories", count: 1, mode: "memory" }],
+    recalledMemories: [{ id: mid, content: "private source marker" }],
   });
   await expect(
     finish(await claim(), { recalledMemories: [{ id: crypto.randomUUID() }] }),
@@ -579,6 +580,13 @@ it("only actual recall hits attach portrait dependencies to a turn and its draft
     );
   expect(await refs(arithmetic.assistantMessageId)).toBe(0);
   expect(await refs(actual.assistantMessageId)).toBe(1);
+  expect(
+    await value("select metadata v from public.agent_messages where id=$1", [actual.assistantMessageId]),
+  ).toEqual({
+    draftActions,
+    toolCalls: [{ tool: "recall_my_memories", count: 1, mode: "memory" }],
+    recalledMemories: [],
+  });
   await as(owner);
   await db.query("select public.manage_memory($1,'archive')", [mid]);
   await expect(

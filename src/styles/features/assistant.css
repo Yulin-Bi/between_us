@@ -903,6 +903,8 @@
 }
 .chat-thought > summary {
   display: inline-flex;
+  max-width: 100%;
+  min-height: 32px;
   align-items: center;
   gap: 6px;
   padding: 2px 4px 2px 2px;
@@ -928,11 +930,14 @@
   flex: 0 0 auto;
 }
 .chat-thought-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--text-12);
   letter-spacing: 0.01em;
 }
 .chat-thought-chevron {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   opacity: 0.6;
   transition: transform 180ms ease;
@@ -941,6 +946,7 @@
   transform: rotate(90deg);
 }
 .chat-thought-trace {
+  max-width: 32rem;
   margin: 4px 0 2px 5px;
   padding: 4px 0 4px 12px;
   border-left: 2px solid var(--line);
@@ -950,53 +956,46 @@
   color: var(--secondary);
   font-size: var(--text-12);
 }
-.chat-message .chat-thought-line {
+.chat-message .chat-source-list {
+  display: grid;
+  gap: 10px;
+  list-style: none;
+  padding: 0;
   margin: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 8px;
-  font-size: var(--text-12);
-  line-height: 1.6;
-  color: var(--text);
-  opacity: 0.86;
 }
-.chat-thought-key {
-  font-size: var(--text-12);
-  font-weight: 600;
-  line-height: 1.6;
-  color: var(--secondary);
-  flex: 0 0 auto;
-}
-.chat-thought-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.chat-thought-list ul {
+.chat-message .chat-source-entry {
+  min-width: 0;
   margin: 0;
   padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+  font-size: var(--text-12);
+  color: var(--secondary);
 }
-.chat-message .chat-thought-list li {
+.chat-source-heading {
   display: flex;
+  gap: 2px 12px;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 8px;
-  font-size: var(--text-12);
-  line-height: 1.6;
+  justify-content: space-between;
   color: var(--text);
-  opacity: 0.86;
 }
-.chat-message .chat-thought-list li em {
-  font-style: normal;
-  flex: 0 0 auto;
-  font-size: var(--text-12);
-  line-height: 1.6;
-  color: var(--accent);
-  font-weight: 500;
+.chat-source-name {
+  font-weight: 600;
+}
+.chat-source-result {
+  font-variant-numeric: tabular-nums;
+}
+.chat-source-scope {
+  margin-block-start: 2px;
+  text-wrap: pretty;
+}
+.chat-source-note {
+  display: block;
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
 }
 
 /* Integrated editorial stationery draft slip inside assistant bubble */

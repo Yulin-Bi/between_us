@@ -75,7 +75,7 @@ def harness(monkeypatch):
                         llm_api_base="https://fixture.invalid/v1", llm_api_key="synthetic")
     engine = PersonalAssistantEngine(settings, bridge, memory)
 
-    def turn(message, *, scripted=None, relationship=None, preferences=False):
+    def turn(message, *, scripted=None, relationship=None, preferences=False, batch=()):
         async def send(self, request):
             body = json.loads(request.content)
             calls.append(body)
@@ -87,6 +87,12 @@ def harness(monkeypatch):
                 args = {"query": "第一次学车"} if name == RECALL else {}
                 delta = {"tool_calls": [{"index": 0, "id": f"call_{len(calls)}", "type": "function",
                                          "function": {"name": name, "arguments": json.dumps(args)}}]}
+                if batch and len(calls) == 1:
+                    delta["tool_calls"] = [
+                        {"index": i, "id": f"batch_{i}", "type": "function",
+                         "function": {"name": tool, "arguments": "{}"}}
+                        for i, tool in enumerate(batch)
+                    ]
             else:
                 delta = {"content": "一段直接生成的答复" * 12}
             chunk = {"id": "test", "model": body["model"], "created": 100, "object": "chat.completion.chunk",
@@ -121,12 +127,28 @@ async def test_two_reads_require_real_results_then_restore_auto(harness, relatio
         {"type": "function", "function": {"name": RECALL}}, "auto",
     ]
     assert [c["messages"][-1]["role"] for c in calls] == ["user", "tool", "tool"]
-    assert all(c["tools"] == calls[0]["tools"] for c in calls)
+    offered = [[t["function"]["name"] for t in c["tools"]] for c in calls]
+    assert offered[:2] == [[MEMOS], [RECALL]]
+    assert set(offered[2]) == {MEMOS, RECALL, DRAFT} | ({EMOTIONS, AGREEMENTS} if relationship else set())
     read.assert_awaited_once_with("jwt", "chat_read_sources", {
         "p_request": "req", "p_token": "lease", "p_tool": "personal_items", "p_limit": 8,
     })
     recall.assert_awaited_once_with(query="第一次学车", user_id="account", relationship_id=relationship,
                                    confirmed_memories=[], top_k=10, chat_lease=("req", "lease"))
+
+
+@pytest.mark.parametrize("batch", [(MEMOS, RECALL), (RECALL, MEMOS), (MEMOS, MEMOS, EMOTIONS)])
+async def test_unsolicited_parallel_calls_are_dropped_before_dispatch_and_history(harness, batch):
+    turn, calls, read, recall = harness
+    events = [e async for e in turn("只查备忘和长期记忆", batch=batch)]
+    assert [r["tool"] for r in events[-1]["result"].tool_calls] == [MEMOS, RECALL]
+    read.assert_awaited_once()
+    recall.assert_awaited_once()
+    assert recall.await_args.kwargs["query"] == "第一次学车"
+    assert len(calls) == 3
+    selected = calls[1]["messages"][-2]["tool_calls"]
+    assert [t["function"]["name"] for t in selected] == [MEMOS]
+    assert calls[1]["messages"][-1]["tool_call_id"] == selected[0]["id"]
 
 
 async def test_empty_is_a_completed_read(harness):
@@ -291,5 +313,5 @@ async def test_four_required_reads_and_final_answer_fit_the_turn(harness):
     turn, calls, read, recall = harness
     events = [e async for e in turn("帮我查一下备忘、情绪记录、小约定和长期记忆", relationship="space")]
     assert [entry["tool"] for entry in events[-1]["result"].tool_calls] == [MEMOS, EMOTIONS, AGREEMENTS, RECALL]
-    assert len(calls) == 5 and calls[-1]["tool_choice"] == "auto"
+    assert len(calls) == 5 and "tool_choice" not in calls[-1] and "tools" not in calls[-1]
     assert read.await_count == 3 and recall.await_count == 1

@@ -1,6 +1,12 @@
 # 知间 · 生产部署、域名与运维配置
 
-2026-12-20 核对香港正式环境。Web 指向 `.releases/0c3872658bae-r1`，数据库迁移到 163，Agent 镜像摘要前缀为 `b885d0ec870c`。第二十七阶段更新私人助手的记录检索、日期筛选、统计及翻页。网页、Android 和内置管理页未变。线上仍未带入仓库中尚未发布的建议队列改动。
+2026-12-20 核对香港正式环境。Web 指向 `.releases/assistant28-k67yihgt`，数据库迁移到 164，Agent 镜像摘要前缀为 `f4798917044e`。第二十八阶段更新私人助手的工具选择、连续查询和来源展示。网页在原线上版本 `0c3872658bae-r1` 上只叠加本次助手改动。Android 和内置管理页未更新，建议队列的待发布改动仍留在仓库。
+
+第二十八阶段的备份和演练目录为 `~/zhijian/releaseP28.k67yihgt/`。正式库备份在 `pre/`，Agent 及网页备份分别是 `previous.tar.gz`、`previous-web.tgz`。先在隔离库做 163 → 164 → 163 → 164，检查 [164](../../supabase/migrations/202612200164_chat_source_privacy.sql) 的命中校验和私有依赖，确认统计、分页、撤权、归档及旧接口权限正常。另在隔离目录验证网页切换、回滚、旧资源和压缩响应。依次发布数据库、Agent 和网页。测试账号应验证真实模型是否按要求查询、流式与历史来源是否一致、同空间另一成员是否无法读取消息，并清理临时数据。
+
+本阶段追加修复了模型一次返回多项调用时的执行顺序。最终 Agent 备份与复测目录为 `~/zhijian/releaseP28.k67yihgt-r2/`。在此目录单独备份并演练恢复 164，不重复执行迁移或切换网页。仅回退这次修复时，确认无后续部署并核对该目录中备份、演练记录和当前镜像，按第 6.2 节切回该目录 `previous.id` 指向的 `bb928b5f5c9c`，用该目录的 `previous.tar.gz` 还原 `app/agents/personal_assistant.py` 并核对 `old.sha`。该版本在模型一次返回多个调用时可能中止核对。
+
+如需退回第二十七阶段，先按上段回退追加修复。随后在首发目录 `~/zhijian/releaseP28.k67yihgt/` 从 164 回退到 163。先排除后续部署，核对 `before.sha`、`rehearsed.sha`、`web-drill.sha`、`current-app.sha`、线上镜像及网页指向。执行 `python3 ~/zhijian/publish-web.py rollback 0c3872658bae-r1` 恢复网页。在途聊天结束后按第 6.2 节切回 `previous.id` 中的镜像（摘要前缀 `b885d0ec870c`）。从备份恢复 `changes` 列出的六个原有文件，将新增的 `app/agents/chat_sources.py` 移出代码目录并校验 `old.sha`。在本次发布目录执行 `reverse.sql` 恢复原保存函数，检查 `initial.meta`、授权、就绪状态、后台监听与聊天。回退后旧函数会再次保留命中明细，注意隐私影响。已保存的聊天内容不做重写。
 
 第二十七阶段的数据库备份、旧代码和 161 → 163 → 161 → 163 恢复演练记录位于 `~/zhijian/releaseP27.5vyzo7c2/`。先在同一事务内应用 [162](../../supabase/migrations/202612200162_chat_search.sql) 和 [163](../../supabase/migrations/202612200163_chat_search_lifecycle.sql)。核查旧版读取接口、两个新 RPC 的权限、统计失效触发器和业务数据，等 PostgREST 刷新后再切换镜像。用临时账号核对跨月边界、同日重复情绪、逾期和完成状态、连续翻页、他人记录不可见、重放及清理。隔离回归样例见 [筛选](../../src/test/chat-search.sql)及[续页和失效](../../src/test/chat-search-lifecycle.sql)，均在回滚事务中执行。
 

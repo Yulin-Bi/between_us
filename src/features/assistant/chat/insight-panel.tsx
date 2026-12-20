@@ -4,21 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Icon } from "../../../components/ui/icons";
 import { InlineSpinner } from "../../../components/ui/loading";
 import { requireClient } from "../../../lib/api";
-import type { ChatInsight, DraftAction } from "../../../lib/agent-client";
-
-const domainLabels: Record<string, string> = {
-  personal_inferred: "个人画像",
-  personal_ltm: "长期记忆",
-  shared_fact: "共同记忆",
-  shared_ltm: "共同记忆",
-};
-
-const toolLabels: Record<string, string> = {
-  read_my_memos: "近期备忘",
-  read_my_emotions: "情绪记录",
-  read_shared_agreements: "共同约定",
-  draft_action_suggestion: "行动草案",
-};
+import type { ChatInsight, DraftAction, ToolCallTrace } from "../../../lib/agent-client";
 
 function cleanDraftText(text: string, singleLine = false): string {
   const normalized = (text || "")
@@ -29,86 +15,106 @@ function cleanDraftText(text: string, singleLine = false): string {
   return normalized.replace(/\n{3,}/g, "\n\n").trim();
 }
 
-const fixedPreferencePrefixes = [
-  "希望被关心的方式：",
-  "分歧时的沟通偏好：",
-  "喜欢的建议语气：",
-  "不喜欢的提醒方式：",
-  "近期关注的目标：",
-];
-
-function isDynamicMemory(m: { domain: string; content: string }): boolean {
-  if (m.domain === "personal_preference") return false;
-  const text = m.content.trim();
-  return !fixedPreferencePrefixes.some((prefix) => text.startsWith(prefix));
+function sourceName(trace: ToolCallTrace) {
+  switch (trace.tool) {
+    case "read_my_memos":
+      return trace.kind === "todo" ? "待办" : trace.kind === "memo" ? "备忘" : "备忘与待办";
+    case "read_my_emotions":
+      return "情绪记录";
+    case "read_shared_agreements":
+      return "共同约定";
+    case "recall_my_memories":
+      return "长期记忆";
+    default:
+      return "";
+  }
 }
 
-function activeRecalledMemories(insight: ChatInsight) {
-  const invoked = insight.toolCalls.some(
-    (t) => t.tool === "recall_my_memories",
-  );
-  if (!invoked) return [];
-  return insight.recalledMemories.filter(isDynamicMemory);
+function sourceResult(trace: ToolCallTrace) {
+  if (trace.outcome === "budget") return "达到本轮资料上限";
+  if (trace.mode === "count" || trace.mode === "days") {
+    if (trace.total === undefined) return "已统计";
+    return `共 ${trace.total} ${trace.mode === "days" ? "天" : "条"}`;
+  }
+  if (trace.outcome === "empty" || (trace.count === 0 && (trace.mode || trace.tool === "recall_my_memories")))
+    return trace.page && trace.page > 1 ? "本页无记录" : "未找到匹配记录";
+  // The old count=0 can also mean a successful aggregate with no rows returned.
+  return trace.count ? `返回 ${trace.count} 条` : "已查询";
 }
 
-export function hasVisibleThought(insight?: ChatInsight): boolean {
-  if (!insight) return false;
-  const dynamicMemCount = activeRecalledMemories(insight).length;
-  const consultedToolCount = insight.toolCalls.filter(
-    (t) =>
-      t.tool !== "draft_action_suggestion" && t.tool !== "recall_my_memories",
-  ).length;
-  return dynamicMemCount > 0 || consultedToolCount > 0;
+function sourceScope(t: ToolCallTrace) {
+  const parts: string[] = [];
+  if (t.tool === "recall_my_memories") {
+    if (t.personalCount !== undefined && t.sharedCount !== undefined && t.personalCount + t.sharedCount === t.count) {
+      if (t.personalCount > 0) parts.push(`个人 ${t.personalCount} 条`);
+      if (t.sharedCount > 0) parts.push(`共同 ${t.sharedCount} 条`);
+    }
+  } else {
+    if (t.startDate || t.endDate || t.mode === "days") {
+      const field = t.dateField === "due" ? "截止日" : t.dateField === "completed" ? "完成日" : "创建日";
+      const dates = t.startDate === t.endDate ? t.startDate
+        : t.startDate && t.endDate ? `${t.startDate} 至 ${t.endDate}`
+          : t.startDate ? `${t.startDate} 起` : `截至 ${t.endDate}`;
+      parts.push(dates ? `${field} ${dates}` : `按${field}统计`);
+    }
+    if (t.status) {
+      const label = t.status === "overdue" ? "已逾期且未完成" : t.status === "done" ? "已完成" : "未完成";
+      parts.push(t.tool === "read_shared_agreements"
+        ? t.status === "done" ? "查询时双方均已完成" : "查询时尚未共同完成"
+        : label);
+    }
+    if (t.mood) parts.push(t.mood === "distress" ? "疲倦、哭泣、纠结、生气、愤怒、CPU烧了、做错事" : t.mood);
+    if (t.keyword) parts.push("已按关键词筛选");
+    if (t.mode === "days") parts.push("按北京时间去重");
+    if (t.page && (t.page > 1 || t.hasMore)) {
+      const size = t.limit ? `，每页 ${t.limit} 条` : "";
+      parts.push(`第 ${t.page} 页${size}`);
+    }
+    if (t.hasMore) parts.push("还有下一页");
+  }
+  if (t.truncated) parts.push("内容有节选");
+  return parts.join(" · ");
 }
 
-/** 气泡左上角默认折叠的思考与参考来源（仅主动调用记忆或查阅工具时才显示，克制不打扰）。 */
+export function hasVisibleThought(insight?: ChatInsight) {
+  return !!insight?.toolCalls.some(sourceName);
+}
+
+/** Show actual lookups in order, without claiming that a hit informed the answer. */
 export function AssistantThoughtBlock({ insight }: { insight: ChatInsight }) {
-  const dynamicMemories = activeRecalledMemories(insight);
-  const memCount = dynamicMemories.length;
-  const consultedTools = insight.toolCalls
-    .filter(
-      (t) =>
-        t.tool !== "draft_action_suggestion" && t.tool !== "recall_my_memories",
-    )
-    .map((t) => toolLabels[t.tool] ?? t.tool);
-  const uniqueTools = [...new Set(consultedTools)];
-
-  if (memCount === 0 && uniqueTools.length === 0) return null;
-
-  const summaryParts: string[] = [];
-  if (memCount > 0) summaryParts.push(`已参考 ${memCount} 条记忆`);
-  if (uniqueTools.length > 0)
-    summaryParts.push(`查阅 ${uniqueTools.join("、")}`);
+  const traces = insight.toolCalls.filter(sourceName);
+  if (!traces.length) return null;
+  const labels = [...new Set(traces.map(sourceName))];
+  const names = labels.length <= 2 ? labels.join("、") : `${labels.slice(0, 2).join("、")}等 ${labels.length} 类`;
+  const summary = traces.length === 1
+    ? `${labels[0]} · ${sourceResult(traces[0])}`
+    : `${traces.length} 次查询 · ${names}`;
 
   return (
     <details className="chat-thought">
       <summary>
         <span className="chat-thought-dot" aria-hidden="true" />
-        <span className="chat-thought-label">{summaryParts.join(" · ")}</span>
+        <span className="chat-thought-label">{summary}</span>
         <span className="chat-thought-chevron" aria-hidden="true">
           <Icon name="next" size={16} />
         </span>
       </summary>
       <div className="chat-thought-trace">
-        {uniqueTools.length > 0 && (
-          <p className="chat-thought-line">
-            <span className="chat-thought-key">查阅记录</span>
-            <span>{uniqueTools.join(" · ")}</span>
-          </p>
-        )}
-        {memCount > 0 && (
-          <div className="chat-thought-list">
-            <span className="chat-thought-key">参考记忆</span>
-            <ul>
-              {dynamicMemories.slice(0, 5).map((m) => (
-                <li key={`${m.id}-${m.domain}`}>
-                  <em>{domainLabels[m.domain] ?? "相关记忆"}</em>
-                  <span>{m.content}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
+        <ol className="chat-source-list" aria-label="本次查询记录">
+          {traces.map((trace, index) => {
+            const scope = sourceScope(trace);
+            return (
+              <li key={index} className="chat-source-entry">
+                <div className="chat-source-heading">
+                  <span className="chat-source-name">{sourceName(trace)}</span>
+                  <span className="chat-source-result">{sourceResult(trace)}</span>
+                </div>
+                {scope && <div className="chat-source-scope">{scope}</div>}
+              </li>
+            );
+          })}
+        </ol>
+        <span className="chat-source-note">查询结果供回答参考，未必全部采用。</span>
       </div>
     </details>
   );

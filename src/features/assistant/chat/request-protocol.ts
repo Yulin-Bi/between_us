@@ -1,4 +1,4 @@
-import type { ChatInsight } from "../../../lib/agent-client";
+import { parseChatInsight, type ChatInsight } from "../../../lib/agent-client";
 export type { ChatInsight } from "../../../lib/agent-client";
 
 export type ChatRequest = {
@@ -44,12 +44,14 @@ export class ChatRequestError extends Error {
 function completed(state: RequestState): ChatFinish {
   if (!state.threadId || !state.answer?.trim() || !state.message)
     throw new ChatRequestError("回复已不可恢复，请查看会话记录", true);
+  const insight = state.assistantMessageId ? parseChatInsight(state.insight) : undefined;
   return {
     threadId: state.threadId,
     answer: state.answer,
     message: state.message,
     userMessageId: state.userMessageId,
     assistantMessageId: state.assistantMessageId,
+    ...(insight ? { insight } : {}),
   };
 }
 function checkTerminal(state: RequestState) {
@@ -233,20 +235,11 @@ export async function executeChatRequest(
           else if (event.type === "status" && typeof event.text === "string") {
             onStatus?.(event.text);
           } else if (event.type === "reset") {
+            latestInsight = undefined;
             onRestore("");
           } else if (event.type === "insight") {
-            latestInsight = {
-              recalledMemories: Array.isArray(event.recalledMemories)
-                ? event.recalledMemories
-                : [],
-              toolCalls: Array.isArray(event.toolCalls) ? event.toolCalls : [],
-              draftActions: Array.isArray(event.draftActions)
-                ? event.draftActions
-                : [],
-              privacyAudit: event.privacyAudit,
-              contextStats: event.contextStats,
-            };
-            onInsight?.(latestInsight);
+            latestInsight = parseChatInsight(event);
+            if (latestInsight) onInsight?.(latestInsight);
           } else if (event.type === "delta" && typeof event.text === "string") {
             hasBody = true;
             clearTimeout(firstTimer);

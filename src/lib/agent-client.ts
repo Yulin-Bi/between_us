@@ -1,3 +1,4 @@
+import { moods } from "../components/brand/dogcat";
 import { agentServerUrl, requireClient } from "./api";
 
 export type RecalledMemoryItem = {
@@ -9,11 +10,68 @@ export type RecalledMemoryItem = {
   source: string;
 };
 
+const sourceTools = [
+  "read_my_memos", "read_my_emotions", "read_shared_agreements", "recall_my_memories",
+  "draft_action_suggestion",
+] as const;
+
 export type ToolCallTrace = {
-  tool: string;
+  tool: (typeof sourceTools)[number];
   count?: number;
-  kind?: string;
+  kind?: "memo" | "todo" | "wish_card";
+  mode?: "list" | "count" | "days" | "memory";
+  total?: number;
+  page?: number;
+  limit?: number;
+  hasMore?: boolean;
+  truncated?: boolean;
+  keyword?: boolean;
+  status?: "open" | "done" | "overdue";
+  dateField?: "created" | "due" | "completed";
+  startDate?: string;
+  endDate?: string;
+  mood?: keyof typeof moods | "distress";
+  outcome?: "ok" | "empty" | "budget";
+  personalCount?: number;
+  sharedCount?: number;
 };
+
+function isDate(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function isOneOf<T extends string>(value: unknown, allowed: readonly T[]): value is T {
+  return typeof value === "string" && allowed.includes(value as T);
+}
+
+// Only display and retain bounded metadata, including when replaying legacy rows.
+// In particular, never spread the tool's arguments, record bodies or a query into the UI.
+function parseToolCall(input: unknown): ToolCallTrace[] {
+  if (!input || typeof input !== "object") return [];
+  const row = input as Record<string, unknown>;
+  if (!isOneOf(row.tool, sourceTools)) return [];
+  const trace: ToolCallTrace = { tool: row.tool };
+  if (isOneOf(row.kind, ["memo", "todo", "wish_card"] as const)) trace.kind = row.kind;
+  if (isOneOf(row.mode, ["list", "count", "days", "memory"] as const)) trace.mode = row.mode;
+  if (isOneOf(row.status, ["open", "done", "overdue"] as const)) trace.status = row.status;
+  if (isOneOf(row.outcome, ["ok", "empty", "budget"] as const)) trace.outcome = row.outcome;
+  if (isOneOf(row.dateField, ["created", "due", "completed"] as const)) trace.dateField = row.dateField;
+  if (isDate(row.startDate)) trace.startDate = row.startDate;
+  if (isDate(row.endDate)) trace.endDate = row.endDate;
+  if (typeof row.mood === "string" && (row.mood === "distress" || Object.hasOwn(moods, row.mood)))
+    trace.mood = row.mood as ToolCallTrace["mood"];
+  for (const key of ["keyword", "hasMore", "truncated"] as const) {
+    if (typeof row[key] === "boolean") trace[key] = row[key];
+  }
+  for (const key of ["total", "count", "personalCount", "sharedCount", "page", "limit"] as const) {
+    const value = row[key];
+    const min = key === "page" || key === "limit" ? 1 : 0;
+    if (typeof value === "number" && Number.isSafeInteger(value) && value >= min) trace[key] = value;
+  }
+  return [trace];
+}
 
 export type DraftAction = {
   kind: "todo" | "wish_card";
@@ -34,17 +92,11 @@ export type ChatInsight = {
 export function parseChatInsight(raw: unknown): ChatInsight | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const obj = raw as Record<string, unknown>;
-  const recalledMemories = Array.isArray(obj.recalledMemories)
-    ? (obj.recalledMemories as RecalledMemoryItem[])
-    : [];
-  const toolCalls = Array.isArray(obj.toolCalls)
-    ? (obj.toolCalls as ToolCallTrace[])
-    : [];
+  const toolCalls = Array.isArray(obj.toolCalls) ? obj.toolCalls.flatMap(parseToolCall) : [];
   const draftActions = Array.isArray(obj.draftActions)
     ? (obj.draftActions as DraftAction[])
     : [];
-  if (!recalledMemories.length && !toolCalls.length && !draftActions.length)
-    return undefined;
+  if (!toolCalls.length && !draftActions.length) return undefined;
   const rawStates =
     obj.draftStates && typeof obj.draftStates === "object"
       ? (obj.draftStates as Record<string, unknown>)
@@ -56,12 +108,10 @@ export function parseChatInsight(raw: unknown): ChatInsight | undefined {
     }
   }
   return {
-    recalledMemories,
+    recalledMemories: [],
     toolCalls,
     draftActions,
     ...(Object.keys(draftStates).length ? { draftStates } : {}),
-    privacyAudit: obj.privacyAudit as ChatInsight["privacyAudit"],
-    contextStats: obj.contextStats as ChatInsight["contextStats"],
   };
 }
 

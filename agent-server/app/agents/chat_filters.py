@@ -156,20 +156,30 @@ def infer_filters(message: str, tool: str, today: date) -> dict:
     """Return only unambiguous constraints. All dates include both endpoints in Beijing time."""
     if tool not in (MEMOS, EMOTIONS, AGREEMENTS) or tool in plan_access(message).blocked:
         return {}
-    quotes = []
+    quoted = []
 
     def protect(match: re.Match) -> str:
-        quotes.append(match[0][1:-1])
-        return "…"
+        quoted.append(match[0][1:-1])
+        return f"\x00{len(quoted) - 1}\x00"
 
     # Literal keywords cannot instruct the assistant or introduce a date or a different tool.
-    text = unicodedata.normalize("NFKC", _QUOTED.sub(protect, message)).replace("...", "…")
+    text = unicodedata.normalize("NFKC", _QUOTED.sub(protect, message.replace("\x00", ""))).replace("...", "…")
     text = re.sub(r"\s", "", text.replace("\n", ","))
-    # Scope independently dated clauses before resolving each source's filters.
-    text = re.sub(r"(?:和|及|与|、)(?=(?:上周|本周|上个月|上月|本月|今年|去年|昨天|今天))", ",", text)
+    # Shared count requests must survive splitting independent date ranges.
+    separate_counts = re.search(r"(?:分别|各)(?:统计|有多少|有几|多少条|几条|多少个|几个|的数量)", text)
+    count_group = re.match(r"(?:麻烦|请|帮我|只|仅|再|先)*统计[^,。!?\n;]+$", text.rstrip("。!?"))
+    # Keep a shared prefix ("上月待办和约定") on both sources, but separate
+    # independently qualified clauses ("上月待办和本月约定").
+    text = re.sub(
+        rf"(?:以及|还有|和|及|与|、)(?=(?:我们?的?)?(?:{_STAMP.pattern}|包含|关于|含有|带有|逾期|未完成|已完成))",
+        ",", text,
+    )
+    if len(quoted) > 1:
+        text = re.sub(rf"(?:以及|还有|和|及|与|、)(?=(?:我们?的?)?(?:{_SOURCE.pattern}))", ",", text)
     parts = []
     found = False
     kinds = set()
+    scope = set()
     for part in re.split(r"[,。!?\n;]", text):
         if _DENY.search(part):
             continue
@@ -179,7 +189,9 @@ def infer_filters(message: str, tool: str, today: date) -> dict:
             sources.add(MEMOS)
         if not sources and _MOOD.search(part) and (_DAYS.search(part) or _COUNT.search(part)):
             sources.add(EMOTIONS)
-        if sources and tool not in sources:
+        if sources:
+            scope = sources
+        if scope and tool not in scope:
             continue
         if tool in sources:
             found = True
@@ -187,7 +199,15 @@ def infer_filters(message: str, tool: str, today: date) -> dict:
         parts.append(part)
     if not found:
         return {}
-    text = ",".join(parts)
+    quotes = []
+
+    def restore(match: re.Match) -> str:
+        # A second query may name a different keyword or mood. Resolve only
+        # literals still present after scoping, never copy another tool's text.
+        quotes.append(quoted[int(match[1])])
+        return "…"
+
+    text = re.sub(r"\x00(\d+)\x00", restore, ",".join(parts))
     result = {}
     if (tool == EMOTIONS and len(quotes) == 1 and _MOOD.fullmatch(quotes[0])
             and not re.search(r"含|提到|带有|关键词|关键字|关于", text)):
@@ -200,7 +220,8 @@ def infer_filters(message: str, tool: str, today: date) -> dict:
     result.update(_dates(text, today))
     if _DAYS.search(text):
         result["mode"] = "days"
-    elif _COUNT.search(text) or re.search(r"统计(?!.*(?:列表|列出|明细))", text):
+    elif _COUNT.search(text) or ((separate_counts or count_group or "统计" in text)
+                                 and not re.search(r"列表|列出|明细", text)):
         result["mode"] = "count"
     elif re.search(r"哪些|列出|列一下|列举|列表|明细|每页|第\d+页", text):
         result["mode"] = "list"
@@ -221,8 +242,10 @@ def infer_filters(message: str, tool: str, today: date) -> dict:
         if tool == MEMOS and ("start_date" in result or "end_date" in result):
             if re.search(r"创建|新建|新增|添加|记录于", text):
                 result["date_field"] = "created"
-            elif re.search(r"截止(?!到)|到期|应完成", text):
+            elif re.search(r"截止(?!到)|到期|应完成|要做的?待办|要办的?待办|(?:今天|明天|后天)还?有(?:什么|哪些)待办", text):
                 result["date_field"] = "due"
+                if not status and re.search(r"还有|要做的?待办|要办的?待办", text):
+                    result["status"] = "open"
             elif status == "done":
                 result["date_field"] = "completed"
     if result and tool == MEMOS and len(kinds) == 1:
