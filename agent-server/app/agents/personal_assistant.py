@@ -6,7 +6,8 @@ import asyncio
 from uuid import uuid4
 import logging
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import datetime
 from typing import Any, AsyncIterator
 
 from openjiuwen.core.foundation.llm import SystemMessage
@@ -22,6 +23,7 @@ from openjiuwen.core.single_agent.rail import AgentCallbackContext
 
 from app.agents.chat_context import ToolBudget
 from app.agents.chat_reads import AGREEMENTS, DRAFT, EMOTIONS, MEMOS, RECALL, plan_access
+from app.agents.chat_search import BEIJING, SEARCH_RULES, SOURCES, record_page, record_query
 from app.agents.chat_transport import prepare_history, prepare_model
 from app.auth import SupabaseBridge
 from app.config import Settings
@@ -40,10 +42,10 @@ _SYSTEM_PROMPT_TEMPLATE = """你是「知间（between us）」里的陪伴助�
 3. 顺着上下文聊，绝不重复：前几轮已经说过的备忘、判断或建议不要再复述一遍，直接接住用户当下这句话往下聊；如果用户反馈你太死板或太啰嗦，立刻自然接住并放轻松，别把刚才的话换个说法再背一遍。
 4. 工具调用克制且静默：
    - 用户明确要求查阅个人备忘或检索长期记忆时，本轮必须分别按需调用 `{memos_tool}` 或 `{recall_tool}`。以前查过不能替代本次查询。用户说不用查时不要调用。
-   - 需要最新情绪或约定时才查相关记录；普通闲聊或顺着上一轮继续聊时直接回应。
+   - 需要核对情绪记录、小约定或统计时才查相关记录。明确翻页必须查新的一页；普通闲聊时直接回应。
    - 只有当用户主动聊到过往经历、个人长期习惯、关系模式或需要结合长期记忆给个性化建议时，才调用 `{recall_tool}` 检索长期记忆；普通寒暄、简单回应或纯待办询问不要调用 `{recall_tool}`。
    - 需要调用工具时，直接发起工具调用且正文输出保持完全为空（不要先写「我先帮你看看」「好的让我翻一下」之类的过渡文字）。
-   - 查到空记录时自然带过或只聊有内容的线索，不要逐项汇报「某某记录是空的」。
+   - 查询没有命中时只说明所查范围内没有匹配。明确问数量时要报告零值。
    - 回忆时保留用户问的具体问题和单位。记忆只是线索，若只提到了同一主题，不能据此推断没写明的细节。
    - 只有用户明确表达想记待办或起草心意卡时，再调用 `{draft_tool}`（只生成草案，不直接写库）。如果上一轮你拟过草案而用户没有点击确认就直接继续对话、提出修改或要求重拟，旧草案会自动丢弃失效——请直接按用户最新意思重新调用 `{draft_tool}` 生成新草案，绝不要要求用户先点「暂不需要」。
 5. 严守双域隐私边界：
@@ -57,7 +59,7 @@ _SOLO_SYSTEM_PROMPT_TEMPLATE = """你是「知间（between us）」里的个人
 当前处于纯个人空间，与任何双人关系空间完全隔离：
 1. 像真人聊天一样自然、温暖、简洁（一般 2–4 句即可），不说教、不写汇报式长清单（除非用户要求列计划）。
 2. 顺着上下文接话，绝不复述上一轮已经说过的内容。
-3. 仅在需要最新备忘时静默调用 `{memos_tool}`；仅在需要结合个人长期画像或过往记忆回应时静默调用 `{recall_tool}`（普通寒暄与日常闲聊不要调用；调用时正文保持为空）；用户明确要记待办时调用 `{draft_tool}`（kind 固定为 todo）；若用户未确认旧草案就直接要求修改或重拟，旧草案会自动丢弃失效，请直接重新调用 `{draft_tool}` 生成新草案，不要让用户先点「暂不需要」。
+3. 需要检索、统计或翻查个人备忘与待办时静默调用 `{memos_tool}`；仅在需要结合个人长期画像或过往记忆回应时静默调用 `{recall_tool}`（普通寒暄与日常闲聊不要调用；调用时正文保持为空）；用户明确要记待办时调用 `{draft_tool}`（kind 固定为 todo）；若用户未确认旧草案就直接要求修改或重拟，旧草案会自动丢弃失效，请直接重新调用 `{draft_tool}` 生成新草案，不要让用户先点「暂不需要」。
 4. 绝不提及任何双人关系空间数据，绝不输出 UUID 或系统内部字段名。
 5. 回忆时保留用户问的具体问题和单位。记忆只是线索，若只提到了同一主题，不能据此推断没写明的细节。
 
@@ -187,6 +189,7 @@ class PersonalAssistantEngine:
         confirmed_memories: list[dict[str, Any]],
         expanded_history: bool = False,
         personal_model: personal_keys.PersonalModel | None = None,
+        search_resume: dict[str, Any] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """Stream live tool status updates and token deltas from openJiuwen ReActAgent.stream()."""
         is_solo = relationship_id is None
@@ -196,6 +199,20 @@ class PersonalAssistantEngine:
         memos_tool_name = MEMOS
         draft_tool_name = DRAFT
         access = plan_access(message)
+        if search_resume is not None:
+            previous = search_resume.get("tool")
+            if (previous not in SOURCES or previous in access.blocked or (is_solo and previous != MEMOS)
+                    or search_resume.get("has_more") is not True):
+                # No provider call, context or speculative fallback to page 1.
+                at_end = previous in SOURCES and previous not in access.blocked and (not is_solo or previous == MEMOS)
+                answer = ("上次查询已经到最后一页了。" if at_end else
+                          "没有可以继续翻页的查询。你想查哪类记录、什么时间范围？")
+                yield {"type": "result", "result": PersonalChatResult(answer=answer, privacy_audit={"passed": True})}
+                return
+            access = replace(
+                access, required=(previous,), include_history=False, include_preferences=False,
+                blocked=frozenset({MEMOS, EMOTIONS, AGREEMENTS, RECALL, DRAFT} - {previous}),
+            )
         pending_reads = [name for name in access.required if not is_solo or name in (MEMOS, RECALL)]
         if not access.include_history:
             history = []
@@ -216,6 +233,9 @@ class PersonalAssistantEngine:
             draft_tool=draft_tool_name,
         ).rstrip()
 
+        system_prompt += SEARCH_RULES
+        if search_resume is not None:
+            system_prompt += "\n本轮只翻到上一查询的下一页。直接调用提供的工具，筛选条件由系统延续，展示这页的新内容。"
         if access.blocked or not access.include_history:
             system_prompt += (
                 "\n本轮范围限制优先。只准使用本轮实际提供的工具，不要用其他来源替代被拒绝的查询。"
@@ -245,6 +265,7 @@ class PersonalAssistantEngine:
             if preferences:
                 system_prompt += "\n\n" + preferences
         budget = ToolBudget()
+        budget_lock = asyncio.Lock()
 
         # 3. Define RLS-scoped read & confirmation-gated draft tools for this request
         tool_traces: list[dict[str, Any]] = []
@@ -264,13 +285,39 @@ class PersonalAssistantEngine:
                     or (pending_reads and pending_reads[0] != name)):
                 raise PermissionError("TOOL_NOT_ALLOWED")
 
-        async def read_sources(table: str, limit: int) -> list[dict[str, Any]]:
-            return await supabase.rpc_as_user(access_token, "chat_read_sources", {
-                "p_request": request_id,
-                "p_token": lease_token,
-                "p_tool": table,
-                "p_limit": limit,
-            })
+        today = datetime.now(BEIJING).date()
+
+        async def read_sources(name: str, limit: int, **filters: Any) -> dict[str, Any]:
+            check_access(name)
+            try:
+                query = record_query(name, message, today, limit, filters, access.item_kind, search_resume)
+            except ValueError:
+                if name in pending_reads:
+                    pending_reads.remove(name)
+                return {"error": "日期、页码或筛选条件无效。没有读取记录，请用户确认查询范围。"}
+            args = {"p_request": request_id, "p_token": lease_token, "p_tool": query.source, "p_limit": query.limit}
+            if query.filters:
+                args["p_filters"] = query.filters
+            rpc = "chat_search_sources" if query.filters else "chat_read_sources"
+            status = {MEMOS: "备忘和待办", EMOTIONS: "情绪记录", AGREEMENTS: "小约定"}[name]
+            if query.source.startswith("personal_items_") or "kind" in query.filters:
+                status = "待办" if query.source.endswith("_todo") or query.filters.get("kind") == "todo" else "备忘"
+            await event_queue.put(("status", f"正在查阅{status}…"))
+            payload = await supabase.rpc_as_user(access_token, rpc, args)
+            rows, meta = record_page(name, query, payload)
+            key = SOURCES[name][1]
+            # Tokenizing long pages must not block unrelated chat streams.
+            # Parallel reads still consume one turn-local budget.
+            async with budget_lock:
+                result = await asyncio.to_thread(
+                    budget.page, key, rows, meta, keyword=query.filters.get("q", ""), pending=len(pending_reads),
+                )
+            if name != AGREEMENTS:
+                private_sources.extend(row["content"] for row in rows if row.get("content"))
+            tool_traces.append({"tool": name, "count": len(result.get(key, []))})
+            if name in pending_reads:
+                pending_reads.remove(name)
+            return result
 
         @tool(
             name=recall_tool_name,
@@ -297,10 +344,11 @@ class PersonalAssistantEngine:
                 for m in hits
                 if m.domain != "personal_preference" and m.score >= 0.25
             ][:safe_k]
-            result = budget.take("memories", [
-                {"domain": m.domain, "content": m.content, "score": round(m.score, 2)}
-                for m in relevant
-            ])
+            async with budget_lock:
+                result = budget.take("memories", [
+                    {"domain": m.domain, "content": m.content, "score": round(m.score, 2)}
+                    for m in relevant
+                ])
             for m in relevant[:len(result["memories"])]:
                 dedup_key = f"{m.mem_id}:{m.domain}"
                 if dedup_key not in recalled_seen_ids:
@@ -315,53 +363,52 @@ class PersonalAssistantEngine:
 
         @tool(
             name=memos_tool_name,
-            description="读取当前用户自己的最近个人备忘和待办（仅限本人数据，受 RLS 保护）。",
+            description=(
+                "只查本人的备忘和待办。q 搜正文，kind=memo 或 todo。待办 status=open 未完成、done 已完成、"
+                "overdue 截止日早于北京今天且未完成。date_field 可选 created 创建、due 截止、completed 完成。"
+                "mode=list 列表、count 总条数、days 去重天数。每页最多 15 条。"
+            ),
         )
-        async def read_my_memos(limit: int = 8) -> dict[str, Any]:
-            check_access(MEMOS)
-            await event_queue.put(("status", "正在查阅近期备忘…"))
-            safe_limit = max(1, min(int(limit), 15))
-            table = f"personal_items_{access.item_kind}" if access.item_kind else "personal_items"
-            rows = await read_sources(table, safe_limit)
-            if access.item_kind:
-                rows = [row for row in rows if row.get("kind") == access.item_kind]
-            result = budget.take("items", rows)
-            private_sources.extend(item["content"] for item in result["items"] if item.get("content"))
-            tool_traces.append({"tool": MEMOS, "count": len(result["items"])})
-            if MEMOS in pending_reads:
-                pending_reads.remove(MEMOS)
-            return result
+        async def read_my_memos(
+            limit: int = 8, q: str = "", kind: str = "", status: str = "",
+            start_date: str = "", end_date: str = "", date_field: str = "",
+            mode: str = "list", page: int = 1,
+        ) -> dict[str, Any]:
+            return await read_sources(
+                MEMOS, limit, q=q, kind=kind, status=status, start_date=start_date, end_date=end_date,
+                date_field=date_field, mode=mode, page=page,
+            )
 
         @tool(
             name=EMOTIONS,
-            description="读取当前用户在这个关系空间里写下的最近情绪记录（仅本人可见）。",
+            description=(
+                "只查本人在本空间的情绪记录。q 搜正文，mood 填具体情绪标签，或用 distress 统计困扰标签，"
+                "不能等同于用户每次真实感受。按创建日期筛选。mode=list 列表、count 总条数、days 去重天数。每页最多 12 条。"
+            ),
         )
-        async def read_my_emotions(limit: int = 6) -> dict[str, Any]:
-            check_access(EMOTIONS)
-            await event_queue.put(("status", "正在查阅情绪记录…"))
-            safe_limit = max(1, min(int(limit), 12))
-            rows = await read_sources("private_notes", safe_limit)
-            result = budget.take("notes", rows)
-            private_sources.extend(note["content"] for note in result["notes"] if note.get("content"))
-            tool_traces.append({"tool": EMOTIONS, "count": len(result["notes"])})
-            if EMOTIONS in pending_reads:
-                pending_reads.remove(EMOTIONS)
-            return result
+        async def read_my_emotions(
+            limit: int = 6, q: str = "", mood: str = "", start_date: str = "", end_date: str = "",
+            mode: str = "list", page: int = 1,
+        ) -> dict[str, Any]:
+            return await read_sources(
+                EMOTIONS, limit, q=q, mood=mood, start_date=start_date, end_date=end_date, mode=mode, page=page,
+            )
 
         @tool(
             name=AGREEMENTS,
-            description="读取当前空间中已确认的小约定与进行中事项（含心意卡接受的小约定）。",
+            description=(
+                "查询当前空间的小约定，含已接受的邀请。q 搜标题，status=open 仍在进行、done 双方均完成。"
+                "日期只能按约定创建时间筛选，不能据此推断完成时间，回答时说明此范围。"
+                "mode=list 列表、count 总条数、days 去重天数。每页最多 15 条。"
+            ),
         )
-        async def read_shared_agreements(limit: int = 8) -> dict[str, Any]:
-            check_access(AGREEMENTS)
-            await event_queue.put(("status", "正在查阅小约定…"))
-            safe_limit = max(1, min(int(limit), 15))
-            rows = await read_sources("lightweight_agreements", safe_limit)
-            result = budget.take("agreements", rows)
-            tool_traces.append({"tool": AGREEMENTS, "count": len(result["agreements"])})
-            if AGREEMENTS in pending_reads:
-                pending_reads.remove(AGREEMENTS)
-            return result
+        async def read_shared_agreements(
+            limit: int = 8, q: str = "", status: str = "", start_date: str = "", end_date: str = "",
+            mode: str = "list", page: int = 1,
+        ) -> dict[str, Any]:
+            return await read_sources(
+                AGREEMENTS, limit, q=q, status=status, start_date=start_date, end_date=end_date, mode=mode, page=page,
+            )
 
         @tool(
             name=draft_tool_name,
@@ -620,6 +667,7 @@ class PersonalAssistantEngine:
         history: list[dict[str, Any]],
         confirmed_memories: list[dict[str, Any]],
         expanded_history: bool = False,
+        search_resume: dict[str, Any] | None = None,
     ) -> PersonalChatResult:
         result: PersonalChatResult | None = None
         async for ev in self.stream_turn(
@@ -633,6 +681,7 @@ class PersonalAssistantEngine:
             history=history,
             confirmed_memories=confirmed_memories,
             expanded_history=expanded_history,
+            search_resume=search_resume,
         ):
             if ev.get("type") == "result":
                 result = ev["result"]

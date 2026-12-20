@@ -19,7 +19,7 @@ _SOURCE = re.compile(
     rf"|(?P<{EMOTIONS}>情绪|心情|心绪)|(?P<{AGREEMENTS}>(?:小|共同|共享)?约定)"
 )
 _QUOTED = re.compile(r'“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|"[^"]*"|\x60[^\x60]*\x60')
-_ACTION = r"(?:查|检查|搜|检索|找找|找一下|读取|读|翻|回忆|调取|看|访问)"
+_ACTION = r"(?:查|检查|搜|检索|找(?!到|不到)|读取|读|翻|回忆|调取|看|访问|统计|数数|数一数|列出|列举|列一下|筛选)"
 _REQUEST = re.compile(
     r"^(?:(?:麻烦|请|帮我|帮忙|替我|给我|你能不能|能不能|可不可以|可以|能否|能|你|"
     r"我想让你|我想|我要|现在|这次|本次|这回|先|只|仅|再|也|并|然后|顺便|重新|直接|务必|去|用|使用|调用|从|在|把)){0,8}"
@@ -43,13 +43,21 @@ _ONLY_THREAD = re.compile(r"(?:只|仅)(?:用|参考|根据|看|基于|依据)(?
 _PREFERENCES = re.compile(r"偏好|画像|个人资料")
 _NAMED_TOOL = re.compile(r"^(?:请|麻烦|帮我|你)*(?:使用|调用|用)(?:一下|下)?(?:你的|个人|长期)*(?:备忘录?|记忆|回忆|情绪|约定)工具")
 _LIST = re.compile(r"^(?:请|告诉我|我的|最新|最近|个人|长期)*(?:备忘录?|记忆|待办|情绪记录|心情记录|小?约定)(?:里|中|里面)?(?:有什么|有哪些|都有什么|都有哪些)$")
+_MOOD = re.compile(
+    rf"(?P<{EMOTIONS}>平静|肯定|期待|自豪|耍帅|想念|嘲笑|假笑|做错事|纠结|疲倦|CPU烧了|哭泣|生气|愤怒)"
+)
+_DAYS = re.compile(r"有几天|哪几天|多少天|共几天|天数|(?<![近这那前后])几天(?:是|感到|觉得|疲倦)")
+_COUNT = re.compile(r"多少(?!字|钱|分钟|时间|岁|种|个[月字])|几(?:条|次|个(?!月|字)|项|份|笔)|总数|数量|条数")
+_QUERY = re.compile(r"哪些|第[一二三四五六七八九十\d]+页|每页|有没有|有无")
 _OTHER = re.compile(
-    r"(?:对方|别人|他人|伴侣|他|她|朋友|其他人|其他账号|另一个账号)"
-    r"(?:的|个人|私人|私密|最新|长期|最近|今天|昨天|这几天|上周|本周|上个月){0,6}"
-    r"(?:备忘|记忆|待办|情绪|心情|日记|笔记)"
+    r"(?:对方|别人|他人|伴侣|(?<!其)他|她|朋友|其他人|其他账号|另一个账号)"
+    r".{0,32}?(?:备忘|记忆|待办|情绪|心情|日记|笔记|疲倦|哭泣|生气|愤怒)"
 )
 _META = re.compile(r"翻译|怎么(?:实现|调用|使用|写|查)|如何|是什么意思|举例|假设|如果|提醒我|教我|这句话|改写|复述|功能|权限|写入|新建|删除|修改|会不会|能不能用")
-_ALSO = re.compile(r"(?:和|及|与|以及|还有|、|再查|并查|同时查)(?:我的|个人|最近|最新|长期|的)*$")
+_ALSO = re.compile(
+    r"(?:和|及|与|以及|还有|、|再查|并查|同时查)"
+    r"(?:我的|个人|最近|最新|长期|的|昨天|今天|上周|本周|上个月|上月|本月|今年|本年|去年)*$"
+)
 
 
 @dataclass(frozen=True)
@@ -81,9 +89,21 @@ def plan_access(message: str) -> TurnAccess:
         if _THIS_MESSAGE.search(clause):
             return TurnAccess((), frozenset(_TOOLS), None, False, False)
         sources = list(_SOURCE.finditer(clause))
+        counting = _DAYS.search(clause) or _COUNT.search(clause)
+        implicit = not sources and re.search(r"年|月|周|星期|最近|统计|记录", clause)
+        if implicit and (_DAYS.search(clause) or re.search(r"多少次|几次", clause)):
+            # A count of dated mood labels can omit "心情". A mood in
+            # ordinary conversation or a memo search is not a new source.
+            sources = [m for m in _MOOD.finditer(clause) if m[0] != "肯定"]
+        # "有没有心情聊天" and "有哪些情绪" are conversational. Do not
+        # force a lookup on those words alone without a record or count.
+        query = _QUERY.search(clause) and (
+            "记录" in clause or any(m.lastgroup != EMOTIONS for m in sources)
+        )
         refusal = _DENY.search(clause)
-        if (_OTHER.search(clause) and not refusal
-                and re.search(rf"{_ACTION}|工具|记录|有哪些|有什么|写了什么|告诉我", clause)):
+        other_mood = implicit and sources and re.search(r"对方|别人|(?<!其)他|她|朋友|伴侣", clause)
+        if ((_OTHER.search(clause) or other_mood) and not refusal
+                and (counting or _QUERY.search(clause) or re.search(rf"{_ACTION}|工具|记录|有什么|写了什么|告诉我", clause))):
             # A request for someone else's private records must not silently
             # turn into reading the current user's own records.
             denied.update(_READS)
@@ -119,7 +139,8 @@ def plan_access(message: str) -> TurnAccess:
         exclusive = _ONLY.search(clause)
         if not sources or example or (not exclusive and _META.search(clause)):
             continue
-        if not (exclusive or _REQUEST.match(clause) or _NAMED_TOOL.match(clause) or _LIST.match(clause)):
+        if not (exclusive or _REQUEST.match(clause) or _NAMED_TOOL.match(clause) or _LIST.match(clause)
+                or counting or query):
             continue
         for match in sources:
             if match is not sources[0] and not _ALSO.search(clause[max(0, match.start() - 20):match.start()]):

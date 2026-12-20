@@ -31,6 +31,7 @@ from app.agents.advice_engine import ACEMemory, FeedbackVote, SelfEvolvingAdvice
 from app.agents.mango_care import MangoCareEngine
 from app.agents.neutral_mediator import NeutralMediatorEngine
 from app.agents.chat_context import history_encoder
+from app.agents.chat_filters import wants_next_page
 from app.agents.personal_assistant import PersonalAssistantEngine, validate_chat_output
 from app.agents.recap_engine import CrossDomainRecapEngine
 from app.auth import SupabaseBridge, SupabaseRpcError, extract_bearer_token
@@ -624,6 +625,13 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 confirmed_memories=confirmed_memories,
                 expanded_history=ctx.get("expanded_history") is True,
             )
+            if wants_next_page(params["message"]):
+                # Only the authorized, still-current tail of this thread can
+                # supply a continuation. Missing or stale pages fail closed.
+                page = await rt.supabase.rpc_as_admin("chat_search_resume", lease)
+                params["search_resume"] = page or {
+                    "tool": "", "filters": {}, "has_more": False, "limit": 1,
+                }
             if personal:
                 params["personal_model"] = personal
             result = None

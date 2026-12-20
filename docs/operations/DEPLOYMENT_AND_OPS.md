@@ -1,6 +1,10 @@
 # 知间 · 生产部署、域名与运维配置
 
-2026-12-20 核对香港正式环境。Web 指向 `.releases/0c3872658bae-r1`，数据库迁移到 161，Agent 镜像摘要前缀为 `2909a02373dc`。第二十六阶段更新私人助手查询、关系建议和主动关怀。网页、Android 和内置管理页未变。线上仍未带入仓库中尚未发布的建议队列改动。
+2026-12-20 核对香港正式环境。Web 指向 `.releases/0c3872658bae-r1`，数据库迁移到 163，Agent 镜像摘要前缀为 `b885d0ec870c`。第二十七阶段更新私人助手的记录检索、日期筛选、统计及翻页。网页、Android 和内置管理页未变。线上仍未带入仓库中尚未发布的建议队列改动。
+
+第二十七阶段的数据库备份、旧代码和 161 → 163 → 161 → 163 恢复演练记录位于 `~/zhijian/releaseP27.5vyzo7c2/`。先在同一事务内应用 [162](../../supabase/migrations/202612200162_chat_search.sql) 和 [163](../../supabase/migrations/202612200163_chat_search_lifecycle.sql)。核查旧版读取接口、两个新 RPC 的权限、统计失效触发器和业务数据，等 PostgREST 刷新后再切换镜像。用临时账号核对跨月边界、同日重复情绪、逾期和完成状态、连续翻页、他人记录不可见、重放及清理。隔离回归样例见 [筛选](../../src/test/chat-search.sql)及[续页和失效](../../src/test/chat-search-lifecycle.sql)，均在回滚事务中执行。
+
+从 163 回退到 161 时先确认没有后续部署，核对本次目录的 `before.sha`、`rehearsed.sha`、`current-app.sha` 和运行镜像，等待在途请求结束。按第 6.2 节切回 `previous.id` 对应镜像（摘要前缀 `2909a02373dc`）。从 `previous.tar.gz` 恢复 `changes` 内的四个原有文件，另将本次新增的 `app/agents/chat_filters.py` 和 `app/agents/chat_search.py` 移至代码目录外，核对 `old.sha`。执行本次目录的 `reverse.sql`，检查 `initial.meta`、旧接口、就绪状态和后台监听。回退会清空续页条件并停用统计回答的上下文资格，聊天正文保留。
 
 第二十六阶段的数据库备份、代码包和 158 → 161 → 158 → 161 隔离演练记录位于 `~/zhijian/releaseP26.D4y6Ur2Q/`。先在同一事务内依次应用 [159](../../supabase/migrations/202612200159_care_quiet.sql)、[160](../../supabase/migrations/202612200160_advice_action_context.sql)、[161](../../supabase/migrations/202612200161_chat_item_scope.sql)。核对三项 RPC 的权限、库结构和业务数据后切换 Agent。用临时账号检查限定来源、拒查、跨账号隔离与重放。免打扰和失效票据使用回滚事务验证。关系建议的任务认领与冷却演练只在隔离恢复库执行。禁止在正式库为验收调整全局窗口或认领其他用户的任务。
 

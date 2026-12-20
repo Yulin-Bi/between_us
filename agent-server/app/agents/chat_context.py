@@ -131,7 +131,7 @@ def build_window(history: list[dict[str, Any]], query: str, expanded: bool = Fal
 
 @dataclass
 class ToolBudget:
-    """Shared by all reads in one turn. Keep complete rows in relevance order."""
+    """Share a turn budget across ranked memories and ordered record pages."""
 
     used: int = 0
 
@@ -144,3 +144,43 @@ class ToolBudget:
             self.used += cost
             kept.append(row)
         return {key: kept}
+
+    def page(
+        self, key: str, rows: list[dict[str, Any]], meta: dict[str, Any],
+        *, keyword: str = "", pending: int = 1,
+    ) -> dict[str, Any]:
+        """Preserve every page position, clipping text around the match if necessary."""
+        def cost(value: Any) -> int:
+            return estimate(json.dumps(value, ensure_ascii=False, default=str)) + 2
+
+        response = {key: rows, **meta}
+        available = TOOL_TOKENS - self.used
+        share = available // max(1, pending)
+        size = cost(response)
+        if size > share and rows:
+            # Leave the non-text fields intact so page/row counts and dates
+            # stay correct. Never present the next page as a missing suffix.
+            field = "title" if key == "agreements" else "content"
+            compact = [{**row, field: ""} for row in rows]
+            response = {key: compact, **meta, "truncated": True}
+            overhead = cost(response)
+            width = max(16, (share - overhead) // (2 * len(rows)))
+            while True:
+                for row, short in zip(rows, compact):
+                    text = str(row.get(field) or "")
+                    if len(text) <= width:
+                        short[field] = text
+                        continue
+                    at = max(0, text.lower().find(keyword.lower())) if keyword else 0
+                    start = min(len(text) - width, max(0, at - max(0, width - len(keyword)) // 2))
+                    short[field] = ("…" if start else "") + text[start:start + width] + (
+                        "…" if start + width < len(text) else ""
+                    )
+                size = cost(response)
+                if size <= share or width <= 16:
+                    break
+                width = max(16, width // 2)
+        if size > available:
+            return {"error": "本轮资料较多，暂时无法展示此页，请减少每页条数或缩小范围。"}
+        self.used += size
+        return response
