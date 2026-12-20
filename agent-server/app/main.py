@@ -28,6 +28,7 @@ from app.admin import AdminMonitorService
 from app.personal_keys import PersonalModel, TicketStore, binding, read_secret
 
 from app.agents.advice_engine import ACEMemory, FeedbackVote, SelfEvolvingAdviceEngine
+from app.agents.brief_alignment import align_brief, may_use_context
 from app.agents.mango_care import MangoCareEngine
 from app.agents.neutral_mediator import NeutralMediatorEngine
 from app.agents.chat_context import history_encoder
@@ -66,6 +67,24 @@ class PersonalKeyChat(PersonalChatRequest, ModelTicket):
     pass
 
 
+class AlignmentRequest(BaseModel):
+    """Private, non-persistent draft. Never forward this payload to the voting RPC."""
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["align"]
+    negotiationId: UUID
+    version: int = Field(ge=1)
+    briefRevision: UUID | None = None
+    brief: str = Field(min_length=1, max_length=2000, repr=False)
+    question: str = Field(default="", max_length=250, repr=False)
+    clarification: str = Field(default="", max_length=600, repr=False)
+
+    @model_validator(mode="after")
+    def valid_turn(self):
+        if not self.brief.strip() or bool(self.question.strip()) != bool(self.clarification.strip()):
+            raise ValueError("Invalid alignment turn")
+        return self
+
+
 class NegotiationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -81,6 +100,8 @@ class NegotiationRequest(BaseModel):
     consent: bool | None = None
     briefRevision: UUID | None = None
     shareWithPeer: bool | None = None
+    shareOriginal: bool | None = Field(default=None, strict=True)
+    originalBrief: str | None = Field(default=None, min_length=1, max_length=2000, repr=False)
     expectedAttempts: int = Field(default=0, ge=0)
     revisionFeedback: str | None = Field(default=None, max_length=600)
 
@@ -395,6 +416,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
     settings = runtime_override.settings if runtime_override else get_settings()
     tickets = TicketStore()
     waiting: set[tuple[str, str]] = set()
+    aligning: set[str] = set()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -783,10 +805,28 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         )
 
     @app.post("/v1/negotiation")
-    async def negotiation(body: NegotiationRequest, request: Request) -> JSONResponse:
+    async def negotiation(
+        body: Annotated[Union[NegotiationRequest, AlignmentRequest], Field(discriminator="action")],
+        request: Request,
+    ) -> JSONResponse:
         rt: AppRuntime = request.app.state.runtime
         token = extract_bearer_token(request)
-        user = await rt.supabase.verify_jwt(token, fresh=body.action == "generate")
+        user = await rt.supabase.verify_jwt(token, fresh=body.action in ("generate", "align"))
+
+        if isinstance(body, AlignmentRequest):
+            if user.user_id in aligning:
+                raise HTTPException(status_code=409, detail={"message": "正在整理，请稍等。"})
+            aligning.add(user.user_id)
+            try:
+                async with _json_ai(request):
+                    return await _align(rt, body, token)
+            finally:
+                aligning.discard(user.user_id)
+
+        if (body.action != "approve" and (body.shareOriginal is not None or body.originalBrief is not None)) or (
+            body.shareOriginal and not (body.shareWithPeer and body.originalBrief and body.originalBrief.strip())
+        ):
+            raise HTTPException(status_code=400, detail={"message": "请重新核对要分享的内容。"})
 
         payload = body.model_dump(mode="json", exclude_none=True)
         if body.action != "generate":
@@ -805,6 +845,29 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
 
         async with _json_ai(request):
             return await _generate_proposal(rt, body, user.user_id)
+
+    async def _align(rt: AppRuntime, body: AlignmentRequest, token: str) -> JSONResponse:
+        include = may_use_context(body.brief, body.clarification)
+        params = {
+            "p_negotiation_id": str(body.negotiationId), "p_version": body.version,
+            "p_revision": str(body.briefRevision) if body.briefRevision else None, "p_context": include,
+        }
+        snapshot = await rt.supabase.rpc_as_user(token, "negotiation_alignment_input", params)
+        rows = snapshot.get("items", []) if include else []
+        try:
+            result = await align_brief(
+                rt.settings, topic=snapshot["topic"], brief=body.brief,
+                question=body.question.strip(), clarification=body.clarification.strip(),
+                context=[{"kind": item["kind"], "text": item["text"]} for item in rows],
+            )
+        except Exception:
+            # Upstream exceptions may include a whole private prompt or a malformed response.
+            raise HTTPException(
+                status_code=502, detail={"message": "暂时没能整理好，原文仍在，可以自己修改或直接提交。"},
+            ) from None
+        if await rt.supabase.rpc_as_user(token, "negotiation_alignment_input", params) != snapshot:
+            raise HTTPException(status_code=409, detail={"message": "想法或参考资料已变，请重新整理。"})
+        return JSONResponse(content=result, headers={"Cache-Control": "no-store"})
 
     async def _generate_proposal(rt: AppRuntime, body: NegotiationRequest, actor: str) -> JSONResponse:
         params = {

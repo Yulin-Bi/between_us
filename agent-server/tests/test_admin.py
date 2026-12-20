@@ -71,7 +71,7 @@ def test_admin_overview_enforces_secret():
             assert counters["requests"] == counters["usageReported"] + counters["usageMissing"]
             assert all(value is None or type(value) in (int, float) for value in counters.values())
         assert set(body["modelUsageByTask"]) == {
-            "platform", "personal", "mediation", "memoReview", "emotionReview", "combinedReview",
+            "platform", "personal", "alignment", "mediation", "memoReview", "emotionReview", "combinedReview",
             "advice", "care", "memory", "other",
         }
         for counters in body["modelUsageByTask"].values():

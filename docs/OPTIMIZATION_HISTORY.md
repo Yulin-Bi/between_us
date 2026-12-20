@@ -41,5 +41,7 @@
 | 29 | 关怀信号、反馈学习及周期回顾依据 | a145b04 |
 | 30 | 聊天与回顾预算、提案事实约束、分业务用量统计 | 58054b4 |
 | 补充 | 后台按可发送窗口统计积压，网页加载区避免重复朗读 | f4866a9 |
+| 31 | 账号边界、助手拒查与更正、协商恢复、回顾和手机体验 | af2ad9a |
+| 32 | 协商前私人整理、默认参考近况、双稿回看、单稿分享及共同建议的拒绝与预算校验 | [迁移 167](../supabase/migrations/202612210167_negotiation_editions.sql)及 [168](../supabase/migrations/202612210168_private_alignment_input.sql) |
 
 当前阶段结论见 [专项审计](architecture/API_AND_VECTOR_MEMORY_AUDIT.md) 和 [回归清单](REGRESSION_TESTS.md)。数据库演进以 [迁移目录](../supabase/migrations) 为准，部署对应版本见 [运维手册](operations/DEPLOYMENT_AND_OPS.md)。

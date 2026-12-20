@@ -72,7 +72,7 @@ test("已达成的商量断网后清除原文，重新核对后才显示，到�
   await page.goto("/negotiations/" + source);
   await page.getByRole("button", { name: "想法", exact: true }).click();
   const card = page.locator(".d1-brief-card.is-peer");
-  const reader = page.getByRole("dialog", { name: "同伴的想法原文" });
+  const reader = page.getByRole("dialog", { name: "同伴分享的想法" });
   await card.click();
   await expect(reader).toContainText(brief);
   hold = true;
@@ -87,7 +87,7 @@ test("已达成的商量断网后清除原文，重新核对后才显示，到�
   await expect(reader).toContainText(brief);
   await page.clock.fastForward(31_000);
   await expect(page.getByText(brief, { exact: true })).toHaveCount(0);
-  await expect(page.getByRole("switch", { name: "允许同伴查看原文" })).toBeDisabled();
+  await expect(page.getByRole("switch", { name: "允许同伴查看这段话" })).toBeDisabled();
 });
 
 test("海边约定弹窗盖住回信时不发送已读，关闭后才确认当前正文", async ({ page }) => {

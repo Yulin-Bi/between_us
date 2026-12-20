@@ -1,5 +1,19 @@
 # 知间 · 生产部署、域名与运维配置
 
+### 第三十二阶段
+
+2026-12-21 01:14（北京时间），香港正式网页切至 `.releases/p32-32d8f217`，Agent 镜像 ID 为 `sha256:fba2f371177ce49fc55fc8d34837e89d43248712d6bc2dcc0183dc60d8205cae`。数据库用同一事务应用 [167](../../supabase/migrations/202612210167_negotiation_editions.sql) 和 [168](../../supabase/migrations/202612210168_private_alignment_input.sql)，保留 74 张业务表。新增私人整理、按版本回看双稿、选择一份向对方分享。Android 未发包。详见[协商验收](../architecture/API_AND_VECTOR_MEMORY_AUDIT.md)。
+
+发布目录 `~/zhijian/releaseP32.32d8f217/`。数据库备份为 `pre/zhijian-pg-20261220T171216663485296Z.dump`，旧 Agent、旧网页和镜像记录分别为 `previous.tar.gz`、`previous-web.tgz`、`previous.id`。校验清单 `SHA256SUMS` 的 SHA-256 为 `572c1460f1c6aa1370c1e86b79c6be14e7f3f1c672ed8ede47162547dc2b15d1`。
+
+隔离恢复 166，演练升级、兼容回退、再升级，两次升级后的结构一致。验证 RLS、版本分享与收回、旧授权测试及向量查询。隔离网页演练往返切换，验证 106 组压缩资源。正式环境核对健康、后台监听、管理鉴权、网页新旧入口和协商资源。公网 390、375 像素视口分别登录两名专用用户，完成建空间、加入、私密笔记与助手隔离、私人整理、双稿回看、分享切换和撤回、另一方直接提交、双方同意与只读共识。测试用户和关联数据 11 项检查归零，业务快照仅记忆审计增加 3 条。
+
+**回退至第三十一阶段**
+
+1. 核对没有后续发布，暂停受影响的写入，留存当时版本和新备份。校验上述清单以及 `before.sha`、`rehearsed.sha`、`web-drill.sha`、`current-app.sha`。确认 `previous.id` 指向下节的 `ffb2d6579667` 镜像。
+2. 用 `python3 ~/zhijian/publish-web.py rollback p31-ef313901` 切回旧网页。按第 6.2 节切回旧镜像。从隔离解包的 `previous.tar.gz` 恢复 `changes` 中原有四个文件，把新增的 `app/agents/brief_alignment.py` 和 `app/agents/negotiation_privacy.py` 移出应用目录，核对 `old.sha` 与容器内容。
+3. 如果需要回退数据库接口，待新版请求退出后，用具备相应权限的数据库账号以 `ON_ERROR_STOP=1` 执行发布目录的 `reverse.sql`。它会关闭原稿分享，恢复旧接口并保留两列及已保存的原稿。不得用旧转储覆盖发布后的写入。检查 PostgREST、登录、笔记隔离、旧版提交与撤回、后台监听，再开放流量。重启后个人密钥需要重连。
+
 ### 第三十一阶段
 
 2026-12-20 23:33（北京时间）香港正式环境的 Web 切到 `.releases/p31-ef313901`，Agent 镜像 ID 为 `sha256:ffb2d657966737a29c0bc2dc42eb824fcd1f2efcbc736f0379d9f4de5dd40975`。数据库保持 166，模型预算和服务器配置未改，Android 未发包。发布修复涉及账号边界、助手、记忆、协商、回顾、手机弹窗及备忘缓存。详见[专项审计](../architecture/API_AND_VECTOR_MEMORY_AUDIT.md)。

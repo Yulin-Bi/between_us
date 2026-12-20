@@ -45,6 +45,7 @@ export const negotiationDetailSchema = z.object({
       revoked_at: z.string().nullable(),
       consent_version: z.number().nullable(),
       share_with_peer: z.boolean(),
+      share_original: z.boolean().optional(),
       brief_revision: z.uuid(),
     })
     .nullable(),
@@ -53,6 +54,7 @@ export const negotiationDetailSchema = z.object({
     z.object({
       version: z.number(),
       brief: z.string(),
+      original_brief: z.string().nullish(),
       created_at: z.string(),
     }),
   ),
@@ -77,6 +79,10 @@ export const negotiationDetailSchema = z.object({
       brief: null,
     }),
 });
+
+export type ContributionVersion = z.infer<
+  typeof negotiationDetailSchema
+>["contributionVersions"][number];
 
 export function currentProposalOf(
   detail: z.infer<typeof negotiationDetailSchema>,

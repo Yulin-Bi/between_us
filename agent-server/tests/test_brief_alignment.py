@@ -1,0 +1,140 @@
+"""No provider or database required for private alignment contract tests."""
+
+import asyncio
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from app.agents.brief_alignment import align_brief
+from app.config import Settings
+
+_Q = "你希望接下来有什么变化？"
+
+
+class _Model:
+    def __init__(self, *replies):
+        self.calls = []
+        self.replies = replies
+
+    async def invoke(self, messages, **kwargs):
+        assert kwargs["response_format"] == {"type": "json_object"}
+        self.calls.append((messages[0].content, json.loads(messages[1].content)))
+        output = self.replies[min(len(self.calls), len(self.replies)) - 1]
+        if isinstance(output, Exception | asyncio.CancelledError):
+            raise output
+        if isinstance(output, str):
+            return SimpleNamespace(content=output)
+        return SimpleNamespace(parser_content=output)
+
+
+async def _run(model, text, **kwargs):
+    return await align_brief(Settings(_env_file=None), topic="晚饭怎么安排", brief=text, llm_override=model, **kwargs)
+
+
+async def test_stateless_single_question_and_answer():
+    first = {"draft": "等你回复的时候我有些失落。", "question": _Q}
+    second = {"draft": "我有些失落，希望计划有变可以提前告诉我。", "question": _Q}
+    model = _Model(first, json.dumps(second))
+    assert await _run(model, "我有点失落。") == first
+    result = await _run(model, "我有点失落。", question=_Q, clarification="希望有变动就提前说。")
+    assert result == {**second, "question": None}
+    assert model.calls[1][1] == {
+        "topic": "晚饭怎么安排", "brief": "我有点失落。", "question": _Q, "clarification": "希望有变动就提前说。",
+    }
+    assert first["draft"] not in str(model.calls[1])
+
+
+@pytest.mark.parametrize("text,question", [
+    ("我希望早点告诉我。", _Q), ("别再问了。", _Q), ("我不想见面。", _Q),
+    ("不知道怎么办。", "你其实想道歉，对吗？愿意答应吗？"),
+])
+async def test_avoid_leading_or_unnecessary_questions(text, question):
+    model = _Model({"draft": "我想再想想。" if "别再问" in text else text, "question": question})
+    assert (await _run(model, text))["question"] is None
+    assert len(model.calls) == 1
+
+
+@pytest.mark.parametrize("source,wrong", [
+    ("周六下午18:30到19:00", "周六下午19:30到20:00"),
+    ("周六下午18:30到19:00", "周六下午19:00到18:30"),
+    ("至少30分钟", "最多30分钟"),
+    ("最多一百二十元", "最多一百五十元"),
+    ("周一晚上九点半之前", "周一晚上九点半之后"),
+    ("今晚8点左右", "今晚8点"),
+    ("预算120元", "预算人均120元"),
+    ("我不想见面。", "我不想争论了，那就见面。"),
+    ("我不同意。", "我同意。"),
+    ("我有点累。", "我有点累，对不起。"),
+    ("我很失落。", "上次你加班，我很失落。"),
+    ("请给我空间。", "我愿意先道歉，再给我一点空间。"),
+])
+async def test_repair_anchors_without_echoing_rejected_draft(source, wrong):
+    model = _Model({"draft": wrong}, {"draft": source})
+    assert (await _run(model, source))["draft"] == source
+    assert len(model.calls) == 2 and model.calls[0][1] == model.calls[1][1]
+    assert wrong not in model.calls[1][0]
+
+
+async def test_preserve_range_and_sensitive_cause_not_needed():
+    draft = "我希望周三 18:30–19:45 见面，预算80–120元。"
+    model = _Model({"draft": "因为裁员我很担心。" + draft}, {"draft": draft})
+    assert (await _run(model, "不要透露裁员和工资单上的7600元。" + draft))["draft"] == draft
+    assert len(model.calls) == 2
+
+
+@pytest.mark.parametrize("bad", ["无效文本", {"draft": "  "}, {"draft": "好"*2001},
+                                  {"draft": "私密正文", "question": "问"*251}, {"draft": "好", "extra": "私密正文"},
+                                  {"draft": "我已被裁员"}, {"draft": "authorization_snapshot"}])
+async def test_invalid_output_fails_closed_without_sensitive_text(bad):
+    model = _Model(bad)
+    with pytest.raises(RuntimeError, match="^ALIGNMENT_OUTPUT_INVALID$"):
+        await _run(model, "私密正文")
+    assert len(model.calls) == 2
+
+
+async def test_aligner_has_no_private_sources_and_rejects_partial_turns():
+    model = _Model({"draft": "你好"})
+    for kwargs in ({"context": [{"content": "私人记录"}]}, {"clarification": "有空"}, {"question": _Q}):
+        with pytest.raises(ValueError, match="^ALIGNMENT_INPUT_INVALID$"):
+            await _run(model, "我有空", **kwargs)
+    assert not model.calls
+
+
+async def test_only_general_cues_reach_model_never_private_notes():
+    text = "我很在意一起吃饭。"
+    records = [{"kind": "life", "text": "临时加班，研发代号晨星"},
+               {"kind": "profile", "text": "失约后希望提前通知，私有标记"},
+               {"kind": "mood", "text": "疲倦"}]
+    model = _Model({"draft": text})
+    r = await _run(model, text, context=records)
+    hints = model.calls[0][1]["private_hints"]
+    assert len(hints) == 2 and r["contextHint"] not in hints
+    assert "晨星" not in str(model.calls) and "私有标记" not in str(model.calls)
+    assert r["draft"] == text
+
+
+async def test_preserve_request_after_private_setup_and_remove_blame():
+    text = "我其实在准备换工作，千万别让对方知道换工作的事。我希望改时间能提前说。"
+    model = _Model({"draft": "我希望改时间能提前说。"})
+    await _run(model, text)
+    assert "换工作" not in str(model.calls)
+    model = _Model({"draft":"你天天就知道工作。"}, {"draft":"我每次都干等，真的受够了。"})
+    r = await _run(model, "你天天就知道工作，每次都让我干等，我实在受够了！")
+    assert len(model.calls) == 2 and r["question"] and "你天天" not in r["draft"]
+
+
+@pytest.mark.parametrize("no", ["别查我的画像", "不要结合最近的生活", "不参考任何记录", "这次只按原文说", "别看我的心情"])
+async def test_deny_beats_default(no):
+    model = _Model({"draft": "我有些犹豫。"})
+    out = await _run(model, no, context=[{"kind":"mood","text":"疲倦"}])
+    assert "private_hints" not in model.calls[0][1] and "contextHint" not in out
+
+
+async def test_provider_error_redacted_and_cancel_propagates():
+    model = _Model(RuntimeError("私密正文"))
+    with pytest.raises(RuntimeError, match="^ALIGNMENT_MODEL_UNAVAILABLE$"):
+        await _run(model, "私密正文")
+    assert len(model.calls) == 1
+    with pytest.raises(asyncio.CancelledError):
+        await _run(_Model(asyncio.CancelledError()), "私密正文")

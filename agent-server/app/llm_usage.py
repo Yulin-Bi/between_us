@@ -9,7 +9,7 @@ from dataclasses import dataclass, fields
 from typing import Literal, NamedTuple, get_args
 
 
-StructuredTask = Literal["mediation", "memoReview", "emotionReview", "combinedReview", "advice", "care", "memory", "other"]
+StructuredTask = Literal["mediation", "alignment", "memoReview", "emotionReview", "combinedReview", "advice", "care", "memory", "other"]
 _CHAT = ("platform", "personal")
 
 
