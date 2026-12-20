@@ -115,18 +115,6 @@ export function parseChatInsight(raw: unknown): ChatInsight | undefined {
   };
 }
 
-export type AdviceFeedbackEvolutionResponse = {
-  workspace_id: string;
-  vote: "helpful" | "not_helpful" | "not_now";
-  updated_rule_ids: string[];
-  distilled_rule: {
-    id: string;
-    section: string;
-    content: string;
-  } | null;
-  total_rules: number;
-};
-
 export function isAgentServerEnabled(): boolean {
   return agentServerUrl("/health") !== null;
 }
@@ -158,20 +146,6 @@ async function postAgentJson<T>(
     throw Error(msg);
   }
   return data as T;
-}
-
-export function submitAdviceEvolutionFeedback(payload: {
-  relationshipId: string;
-  adviceId: string;
-  vote: "helpful" | "not_helpful" | "not_now";
-  appliedRuleIds?: string[];
-  suggestionText?: string;
-  reason?: string;
-}) {
-  return postAgentJson<AdviceFeedbackEvolutionResponse>(
-    "/v1/advice/feedback",
-    payload,
-  );
 }
 
 export type AcePlaybookRule = {

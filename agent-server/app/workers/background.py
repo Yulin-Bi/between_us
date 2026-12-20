@@ -555,7 +555,7 @@ class BackgroundWorkerOrchestrator:
                 )
                 stats["done"] += 1
             except Exception as exc:
-                logger.warning("recap job %s failed: %s", job_id[:8], exc)
+                logger.warning("recap job %s failed: %s", job_id[:8], type(exc).__name__)
                 try:
                     await self._supabase.rpc_as_admin(
                         "fail_review_job",
@@ -606,7 +606,7 @@ class BackgroundWorkerOrchestrator:
                     raise ValueError("INVALID_ADVICE_ENRICHMENT")
                 recipient_id = str(UUID(enrichment["recipient_id"]))
                 prefer_brief = ctx.get("recipient_tone") == "brief" or any(
-                    isinstance(fb, dict) and (fb.get("feedback") == "not_now" or fb.get("reason") == "offensive")
+                    isinstance(fb, dict) and fb.get("feedback") == "not_helpful" and fb.get("reason") == "offensive"
                     for fb in (enrichment.get("recent_feedback") or [])[:4]
                 )
 
@@ -772,7 +772,7 @@ class BackgroundWorkerOrchestrator:
                     }
                 )
             except Exception as exc:
-                logger.warning("Mango care evaluation failed for %s: %s", uid[:8], exc)
+                logger.warning("Mango care evaluation failed for %s: %s", uid[:8], type(exc).__name__)
                 stats["skipped"] += 1
 
         return stats

@@ -166,7 +166,7 @@ class FakeWorkerSupabase:
                 "recipient_id": "12345678-0000-4000-8000-000000000001",
                 "ace_playbook": [{"id": "target_rule"}],
                 "shared_memories": ["晚饭后喜欢散步二十分钟"],
-                "recent_feedback": [{"feedback": "helpful", "reason": None}],
+                "recent_feedback": [{"feedback": "not_now", "reason": "too_generic"}],
             }
         if fn_name == "check_advice_dispatch":
             return params == {"p_job": "adv-1", "p_token": "tok-adv-1"}

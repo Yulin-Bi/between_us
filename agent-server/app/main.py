@@ -1004,8 +1004,13 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 status_code=400,
                 detail={"code": "ADVICE_ID_REQUIRED", "message": "缺少对应的建议编号"},
             )
-        async with _json_ai(request):
-            return await _record_feedback(rt, body, token, user.user_id)
+        # Legacy clients may still sync after submitting their vote. This
+        # authenticated path only reconciles stored state and never calls a model.
+        try:
+            async with _watch_disconnect(request.receive), asyncio.timeout(_AI_JSON_BUDGET_SECONDS):
+                return await _record_feedback(rt, body, token, user.user_id)
+        except TimeoutError as exc:
+            raise HTTPException(status_code=504, detail="反馈同步超时，请刷新后重试。") from exc
 
     async def _record_feedback(
         rt: AppRuntime, body: AdviceFeedbackRequest, token: str, user_id: str,

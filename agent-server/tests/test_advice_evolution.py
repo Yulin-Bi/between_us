@@ -164,6 +164,7 @@ async def test_advice_feedback_updates_only_the_recipient_without_forwarding_sug
     )
     assert fb["distilled_rule"]["id"] in gen.advice["applied_rule_ids"]
     assert "方便" in gen.advice["suggestion"]
+    assert "改天" in gen.advice["suggestion"]
     for other in [
         engine.get_playbook("r", recipient_id="a"),
         engine.get_playbook("other", recipient_id="b"),
@@ -266,3 +267,113 @@ async def test_unrecognized_decisions_never_become_copy_or_exception_details(tmp
         await engine.generate_advice(
             relationship_id="r", recipient_id="b", sender_private_signals=["疲倦: 今天很累"],
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refusal", ["不想有人陪", "我不需要人陪", "请不要让任何人陪着", "不想让对方担心"])
+async def test_refusal_is_not_a_request_for_company(tmp_path: Path, refusal: str) -> None:
+    llm = FakeAdviceLLM([])
+    engine = SelfEvolvingAdviceEngine(Settings(_env_file=None), playbook_dir=tmp_path, llm_override=llm)
+    for notes in (["很累", "担心", refusal], ["很累", refusal, "希望有人陪我"]):
+        result = await engine.generate_advice(
+            relationship_id="r", recipient_id="b", sender_private_signals=[f"疲倦: {n}" for n in notes],
+            private_note_texts=notes,
+        )
+        assert not result.advice["should_suggest"]
+    assert llm.calls == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("latest", [
+    "平静: 同事很焦虑，我在安慰她", "平静: 我朋友说她很累", "平静: 朋友现在很累",
+    "疲倦: 我并没有焦虑", "焦虑: 今天压力不大", "疲倦: 心情好很多了",
+])
+async def test_recovered_or_other_peoples_strain_is_not_current_evidence(tmp_path: Path, latest: str) -> None:
+    llm = FakeAdviceLLM([])
+    engine = SelfEvolvingAdviceEngine(Settings(_env_file=None), playbook_dir=tmp_path, llm_override=llm)
+    result = await engine.generate_advice(
+        relationship_id="r", recipient_id="b", sender_private_signals=["疲倦", "焦虑", latest],
+    )
+    assert not result.advice["should_suggest"] and llm.calls == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("middle, latest", [
+    ("我已经没事了", "现在有点焦虑"), ("今天挺平静", "今天很累"), ("很累", "之前好多了，但现在又很累"),
+])
+async def test_recovery_breaks_a_run_of_support_signals(tmp_path: Path, middle: str, latest: str) -> None:
+    llm = FakeAdviceLLM([{"should_suggest": False, "category": "none"}])
+    engine = SelfEvolvingAdviceEngine(Settings(_env_file=None), playbook_dir=tmp_path, llm_override=llm)
+    await engine.generate_advice(
+        relationship_id="r", recipient_id="b", sender_private_signals=["很累", middle, latest],
+    )
+    assert llm.calls == 1 and not json.loads(llm.prompts[0])["repeated"]
+
+
+@pytest.mark.asyncio
+async def test_incomplete_recovery_is_not_a_recovery(tmp_path: Path) -> None:
+    llm = FakeAdviceLLM([{"should_suggest": False, "category": "none"}])
+    engine = SelfEvolvingAdviceEngine(Settings(_env_file=None), playbook_dir=tmp_path, llm_override=llm)
+    await engine.generate_advice(
+        relationship_id="r", recipient_id="b", sender_private_signals=["很累", "疲倦", "疲倦: 还没缓过来"],
+    )
+    assert llm.calls == 1 and json.loads(llm.prompts[0])["repeated"]
+
+
+@pytest.mark.asyncio
+async def test_a_positive_activity_preference_is_not_a_refusal(tmp_path: Path) -> None:
+    llm = FakeAdviceLLM([{"should_suggest": True, "category": "light_activity"}])
+    engine = SelfEvolvingAdviceEngine(Settings(_env_file=None), playbook_dir=tmp_path, llm_override=llm)
+    result = await engine.generate_advice(
+        relationship_id="r", recipient_id="b", sender_private_signals=["焦虑", "很累", "疲倦: 我特别喜欢听歌"],
+        allowed_actions=["light_activity"],
+    )
+    assert result.advice["category"] == "light_activity" and llm.calls == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("latest,excluded", [
+    ("很累，不想听歌", "light_activity"), ("好累，不喜欢听 音 乐", "light_activity"),
+    ("已经很烦躁", "light_activity"), ("我想有人陪", "give_space"),
+])
+async def test_incompatible_choices_are_removed_before_and_after_dispatch(
+    tmp_path: Path, latest: str, excluded: str,
+) -> None:
+    llm = FakeAdviceLLM([{"should_suggest": True, "category": excluded}])
+    engine = SelfEvolvingAdviceEngine(Settings(_env_file=None), playbook_dir=tmp_path, llm_override=llm)
+    notes = ["很累", "焦虑", latest]
+    for actions in ([excluded], None):
+        result = await engine.generate_advice(
+            relationship_id="r", recipient_id="b", sender_private_signals=notes,
+            private_note_texts=notes, allowed_actions=actions,
+        )
+        assert not result.advice["should_suggest"]
+    assert llm.calls == 1 and excluded not in json.loads(llm.prompts[0])["allowed_actions"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["offer_company", "give_space", "light_activity", "gentle_check_in"])
+async def test_feedback_changes_the_delivered_copy_not_just_rule_ids(tmp_path: Path, action: str) -> None:
+    llm = FakeAdviceLLM([{"should_suggest": True, "category": action}])
+    engine = SelfEvolvingAdviceEngine(Settings(_env_file=None), playbook_dir=tmp_path, llm_override=llm)
+    scope = dict(relationship_id="r", recipient_id="b")
+
+    async def generate():
+        result = await engine.generate_advice(**scope, sender_private_signals=["焦虑", "疲倦", "很累"])
+        assert result.advice["category"] == action
+        return result.advice
+
+    before = await generate()
+    assert (await engine.record_feedback(**scope, vote="not_now"))["distilled_rule"] is None
+    assert await generate() == before
+    concrete = (await engine.record_feedback(**scope, vote="not_helpful", reason="too_generic"))["distilled_rule"]
+    after = await generate()
+    assert after["suggestion"] != before["suggestion"]
+    assert concrete["id"] in after["applied_rule_ids"]
+    assert llm.prompts[-1] == llm.prompts[0]
+    brief = (await engine.record_feedback(**scope, vote="not_helpful", reason="offensive"))["distilled_rule"]
+    final = await generate()
+    assert final["tone"] == "brief" and len(final["suggestion"]) < len(after["suggestion"])
+    assert {concrete["id"], brief["id"]} <= set(final["applied_rule_ids"])
+    assert "seed_1" not in final["applied_rule_ids"]
+    assert json.loads(llm.prompts[-1])["brief"] is True

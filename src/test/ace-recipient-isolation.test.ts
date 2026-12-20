@@ -40,10 +40,12 @@ async function claim(rid: string, sender: string, recipient: string) {
     "insert into public.relationship_advice(relationship_id,source_user_id,target_user_id,title,advice) values($1,$2,$3,'synthetic','synthetic') returning id v",
     [rid, sender, recipient],
   );
+  // Exercise the compatibility lease on an unsynced pre-165 vote.
+  await db.query(
+    "insert into public.advice_feedback(advice_id,user_id,feedback,policy_version) select id,target_user_id,'helpful',policy_version from public.relationship_advice where id=$1",
+    [advice],
+  );
   await asUser(recipient);
-  await db.query("select public.submit_advice_feedback($1,'helpful')", [
-    advice,
-  ]);
   const lease = await value<Lease>(
     "select public.claim_advice_feedback_evolution($1,$2) v",
     [advice, rid],
@@ -220,4 +222,8 @@ it("exposes no raw table, unscoped RPC or helper to API roles", async () => {
       role === "service_role",
     ]);
   }
+});
+it.each(["feedback-learning", "review-evidence"])("checks %s in an isolated transaction", async (name) => {
+  await db.exec("reset role");
+  await db.exec(readFileSync(`src/test/${name}.sql`, "utf8"));
 });

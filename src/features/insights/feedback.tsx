@@ -5,17 +5,10 @@ import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
 import {
   fetchAdvicePlaybook,
-  isAgentServerEnabled,
-  submitAdviceEvolutionFeedback,
   type AcePlaybookRule,
 } from "../../lib/agent-client";
 import { Icon } from "../../components/ui/icons";
 import { Button } from "../../components/ui/button";
-const reasonLabels: Record<string, string> = {
-  too_generic: "太笼统，缺少具体贴合当下的小动作",
-  not_relevant: "不符合当下节奏或时机",
-  offensive: "语气让人不舒服或过于说教",
-};
 const schema = z.object({
   advice_id: z.string(),
   feedback: z.enum(["helpful", "not_helpful", "not_now"]),
@@ -100,19 +93,12 @@ export function AdvicePlaybookSummary({
 export function AdviceFeedback({
   adviceId,
   pageIds = [adviceId],
-  relationshipId,
-  suggestionText,
-  appliedRuleIds,
 }: {
   adviceId: string;
   pageIds?: string[];
-  relationshipId?: string;
-  suggestionText?: string;
-  appliedRuleIds?: string[];
 }) {
   const { user } = useApp();
   const details = useRef<HTMLDetailsElement>(null);
-  const [evolvedNote, setEvolvedNote] = useState("");
   const query = useQuery({
     queryKey: ["advice-feedback", user, pageIds],
     enabled: !!user,
@@ -132,11 +118,7 @@ export function AdviceFeedback({
     <details className="advice-feedback" ref={details}>
       <summary>
         <span>
-          {evolvedNote
-            ? evolvedNote
-            : saved
-              ? "反馈已保存 · 修改"
-              : "这条建议有帮助吗？"}
+          {saved ? "反馈已保存 · 修改" : "这条建议有帮助吗？"}
         </span>
         <Icon name="next" size={16} />
       </summary>
@@ -151,16 +133,10 @@ export function AdviceFeedback({
         <FeedbackEditor
           key={saved?.updated_at ?? adviceId}
           adviceId={adviceId}
-          relationshipId={relationshipId}
-          suggestionText={suggestionText}
-          appliedRuleIds={appliedRuleIds}
           saved={saved}
           disabled={query.isLoading}
           onSaved={() => {
             if (details.current) details.current.open = false;
-          }}
-          onEvolved={() => {
-            setEvolvedNote("已记下你的偏好，下次建议会跟着调整");
           }}
         />
       )}
@@ -169,24 +145,17 @@ export function AdviceFeedback({
 }
 function FeedbackEditor({
   adviceId,
-  relationshipId,
-  suggestionText,
-  appliedRuleIds,
   saved,
   disabled,
   onSaved,
-  onEvolved,
 }: {
   adviceId: string;
-  relationshipId?: string;
-  suggestionText?: string;
-  appliedRuleIds?: string[];
   saved?: Feedback;
   disabled: boolean;
   onSaved: () => void;
-  onEvolved: () => void;
 }) {
   const cache = useQueryClient();
+  const { user } = useApp();
   const [feedback, setFeedback] = useState(saved?.feedback),
     [reason, setReason] = useState(saved?.reason ?? "");
   const [busy, setBusy] = useState(false),
@@ -202,30 +171,15 @@ function FeedbackEditor({
         p_reason: reason || null,
       });
       if (result.error) throw result.error;
-      await cache.invalidateQueries({
-        queryKey: ["advice-feedback"],
-        predicate: ({ queryKey }) => Array.isArray(queryKey[2]) && queryKey[2].includes(adviceId),
-      });
+      await Promise.all([
+        cache.invalidateQueries({
+          queryKey: ["advice-feedback", user],
+          predicate: ({ queryKey }) =>
+            Array.isArray(queryKey[2]) && queryKey[2].includes(adviceId),
+        }),
+        cache.invalidateQueries({ queryKey: ["advice-playbook", user] }),
+      ]);
       onSaved();
-      if (isAgentServerEnabled() && relationshipId) {
-        void submitAdviceEvolutionFeedback({
-          relationshipId,
-          adviceId,
-          vote: feedback,
-          appliedRuleIds: appliedRuleIds ?? [],
-          suggestionText: suggestionText ?? "",
-          reason: reason ? (reasonLabels[reason] ?? reason) : "",
-        })
-          .then((evo) => {
-            if (evo.distilled_rule) {
-              onEvolved();
-              void cache.invalidateQueries({ queryKey: ["advice-playbook"] });
-            }
-          })
-          .catch(() => {
-            /* Supabase feedback already succeeded; evolution sync is best-effort */
-          });
-      }
     } catch {
       setError("反馈保存失败，请重试。");
     } finally {
@@ -295,10 +249,10 @@ function FeedbackEditor({
           {reason === "offensive"
             ? "暂停此类建议 14 天，给你留些空间。"
             : feedback === "not_now"
-              ? "此类建议会暂停 7 天。"
+              ? "暂停 7 天，不会改变建议的语气。"
               : saved
                 ? "可以随时修改，已开始的暂停会继续生效。"
-                : "只用于调整给你的建议。"}
+                : "只用于调整给你的建议，修改后按最新反馈计算。"}
         </p>
         <Button
           variant="outline"

@@ -610,7 +610,13 @@ describe("073 deletion, archive restore, and pgvector hygiene", () => {
     ).rejects.toThrow("FEEDBACK_NOT_FOUND");
 
     // A running attempt is distinct from a completed one, and a released attempt can be retried.
-    await db.query("select public.submit_advice_feedback($1, 'helpful', null)", [advId]);
+    // Simulate an unsynced pre-165 row so the legacy lease is exercised.
+    await root();
+    await db.query(
+      "insert into public.advice_feedback(advice_id,user_id,feedback,policy_version) select id,target_user_id,'helpful',policy_version from public.relationship_advice where id=$1",
+      [advId],
+    );
+    await asUser(partner);
     const claim = async () => (await db.query<{ res: { claimed: boolean; duplicate: boolean; token: string; vote: string; applied_rule_ids: string[] } }>(
       "select public.claim_advice_feedback_evolution($1, $2) as res",
       [advId, spRid],

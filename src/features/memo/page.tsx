@@ -1419,9 +1419,6 @@ export function PersonalHub() {
                 <AdviceFeedback
                   adviceId={item.id}
                   pageIds={item.pageIds}
-                  relationshipId={item.relationship_id}
-                  suggestionText={item.advice}
-                  appliedRuleIds={item.applied_rule_ids}
                 />
               </article>
             ))}

@@ -41,12 +41,13 @@ _DEFAULT_ACE_RULES: list[tuple[str, str]] = [
     ),
 ]
 
-_ADVICE_SYSTEM_PROMPT = """你是低压力关怀建议的动作选择器。输入只有本地提取的有限信号，不能推断具体事件或诊断。
-只可从 allowed_actions 选择一项，允许不建议。support 表示可能需要支持，company 表示希望有人陪伴，
-overload 时优先留出空间，单次弱信号或时机不合适时选 none。repeated 仅表示同批信号重复出现。
-尊重接收方的 brief 偏好。不要生成文案、理由、规则编号或其他字段。只返回 JSON：
-{"should_suggest":true,"category":"offer_company | give_space | light_activity | gentle_check_in | none","tone":"gentle | brief"}
-若不建议，返回 {"should_suggest":false,"category":"none"}。"""
+_ADVICE_SYSTEM_PROMPT = """为接收方选择一个低压力的关心动作。输入只有有限信号，不能据此推断具体事件或诊断。
+need 表示对方当前可能的需要。company 优先提议陪伴 offer_company，overload 优先留出空间 give_space。
+support 表示可能需要支持，可考虑一句问候 gentle_check_in。light_activity 是邀请一起听歌，需要考虑时机。
+repeated 仅表示最近两条信号同类，不代表程度或持续时间。单次弱信号、依据不足、没有合适动作时不建议。
+只能从 allowed_actions 选一项或放弃。brief 为真时用简短语气。不要生成文案、理由、规则编号或其他字段。
+只返回 JSON。建议时 should_suggest 为 true，category 填动作名，tone 填 gentle 或 brief。
+放弃时返回 {"should_suggest":false,"category":"none"}。"""
 
 # The model has no free-form channel to a second user. All copy is first-party,
 # and never includes interpolated source text, model output or saved rules.
@@ -73,6 +74,27 @@ _COPY = {
     ),
 }
 
+# For a "too generic" vote, make the same eligible action more specific
+# without requesting any personal details or changing the model's decision.
+_CONCRETE_COPY = {
+    "offer_company": (
+        "可以问一句「想一起坐五分钟吗？」对方点头了再陪一会儿，不必找话题。",
+        "问句「一起坐五分钟吗？」不必找话题。",
+    ),
+    "give_space": (
+        "下次想追问时，可以先把问题写进自己的备忘，等对方愿意聊时再提。",
+        "先把想问的事记下来，等对方愿意聊。",
+    ),
+    "light_activity": (
+        "可以挑一首三分钟左右的歌，问一句「想一起听听吗？」对方没兴趣就放一放。",
+        "选一首三分钟的歌，问句「一起听吗？」",
+    ),
+    "gentle_check_in": (
+        "可以只发一句「今天送你一朵小花 🌷，不用回复」，发完就先去忙自己的事。",
+        "发句「送你一朵花 🌷，不用回」就好。",
+    ),
+}
+
 # Materialize only the user's actual feedback tag. A negative vote alone
 # changes weights, but cannot justify a permanent rule about a private event.
 _FEEDBACK_RULES = {
@@ -84,7 +106,7 @@ _QUIET = re.compile(
     r"免打扰|勿扰|请保密|不要外传|(?:想|让我)(?:自己|一个人)?(?:静静|静一静|安静|独处|单独待)"
     r"|想(?:自己|一个人)待一会"
     r"|(?:不要|(?<!特)别(?!人)|不想|不愿|不希望|不用|不必|无需|不需要|不允许|请勿|禁止|暂停|停止|关闭|取消)"
-    r".{0,16}(?:打扰|联系|回应|安慰|关心|关怀|发卡|卡片|消息|建议|过问|问我|陪我|找我|提醒|推送|私信"
+    r".{0,16}(?:打扰|联系|回应|安慰|关心|关怀|发卡|卡片|消息|建议|过问|问我|陪|找我|提醒|推送|私信|让.{0,6}担心"
     r"|知道|知晓|看到|看见|告诉|透露|提起|告知|转告|转达|分享|通知|外传|说出去|说给|说这件事)"
 )
 _RESUME_ADVICE = re.compile(
@@ -92,11 +114,19 @@ _RESUME_ADVICE = re.compile(
     r"(?:给|向)对方(?:发|发送|推送)(?:关怀|关系)?建议[。！!]*"
 )
 _RECOVERED = re.compile(
-    r"好(?:多|些)了|没事了|已经好了|恢复了|缓过来|不(?:再|太)?(?:累|焦虑|紧张|担心|难过|生气)了?"
-    r"|没(?:有)?压力|心情(?:很好|不错|好转|平复)|问题解决了|已经解决"
+    r"好(?:很多|多|些)了|没事了|已经好了|恢复了|(?<!没)(?<!没有)缓过来"
+    r"|(?:不(?:再|太|是|怎么|觉得)?|没(?:有)?)(?:那么|很)?(?:累|疲倦|疲惫|焦虑|紧张|担心|难过|生气|失眠)"
+    r"|没(?:有)?压力|压力不大|心情(?:很好|不错|好转|平复)|问题解决了|已经解决"
 )
 _STRAIN = re.compile(r"好累|太累|有点累|很累|疲倦|疲惫|焦虑|失眠|睡不着|撑不住|压力大|压力好大|委屈|难过|崩溃|低落|担心|紧张")
-_NO_ACTIVITY = re.compile(r"(?:别|不想|不要|避免|不喜欢|拒绝).{0,8}(?:邀请|活动|听歌|音乐|出门|约我)")
+_NO_ACTIVITY = re.compile(
+    r"(?:(?<!特)别(?!人)|不想|不要|避免|不喜欢|拒绝|不愿意|没心情).{0,8}(?:邀请|活动|听.{0,3}歌|音乐|出门|约我)"
+)
+_OTHER_SUBJECT = re.compile(r"^(?:今天|最近|昨天)?(?:我的?|身边的)?(?:他|她|朋友|同事|同学|对方|家人|室友|伴侣|别人|男友|女友)")
+
+
+def _compact(text: str) -> str:
+    return re.sub(r"[\W_]", "", normalize_for_leak_check(text))
 
 
 def _active_signals(signals: list[str], notes: list[str] | None) -> list[str]:
@@ -104,8 +134,7 @@ def _active_signals(signals: list[str], notes: list[str] | None) -> list[str]:
     # Only an explicit instruction in the full note can restart cross-user
     # advice. A mood label, a question or resuming personal care cannot do so.
     def quiet(text: str) -> bool:
-        compact = re.sub(r"[\W_]", "", normalize_for_leak_check(text))
-        return bool(_QUIET.search(compact))
+        return bool(_QUIET.search(_compact(text)))
 
     if notes and len(notes) != len(signals):
         # A partial audit list has no reliable chronology for a restart.
@@ -122,16 +151,21 @@ def _active_signals(signals: list[str], notes: list[str] | None) -> list[str]:
 
 
 def _need(signal: str) -> str | None:
-    """Classify locally. Even mood labels can be arbitrary user strings."""
-    if _RECOVERED.search(normalize_for_leak_check(signal)):
-        return None
-    if re.search(r"想(?:要|有)?(?:人|你|朋友)陪|希望有人陪", signal):
-        return "company"
-    if re.search(r"CPU烧了|生气|愤怒|烦躁|透支", signal):
-        return "overload"
-    if _STRAIN.search(signal) or re.search(r"哭泣|纠结|做错事", signal):
-        return "support"
-    return None
+    """A later statement can correct a mood label or an earlier state."""
+    need = None
+    for clause in re.split(r"[，,。！？!?；;：:\n]+|但是|不过|可是|但", signal):
+        text = _compact(clause)
+        if not text or _OTHER_SUBJECT.match(text):
+            continue
+        if _RECOVERED.search(text):
+            need = None
+        elif re.search(r"想(?:要|有)?(?:人|你|朋友)陪|希望有人陪", text):
+            need = "company"
+        elif re.search(r"cpu烧了|生气|愤怒|烦躁|透支", text):
+            need = "overload"
+        elif _STRAIN.search(text) or re.search(r"哭泣|纠结|做错事", text):
+            need = "support"
+    return need
 
 
 class AdviceChoice(BaseModel):
@@ -145,6 +179,8 @@ def _policy(rule: ACEMemory) -> str | None:
     # preferences locally, never pass arbitrary rule IDs or wording upstream.
     if rule.content == _DEFAULT_ACE_RULES[0][1]:
         return "gentle"
+    if rule.content == _DEFAULT_ACE_RULES[2][1]:
+        return "small_action"
     if rule.section == "tone":
         if re.search(r"简短|精简|一句话", rule.content):
             return "brief"
@@ -160,13 +196,17 @@ def _policy(rule: ACEMemory) -> str | None:
 def _render(choice: AdviceChoice, rules: list[ACEMemory], prefer_brief: bool) -> dict[str, Any]:
     title, gentle, brief = _COPY[choice.category]
     policies = [(rule.id, _policy(rule)) for rule in rules]
-    use_brief = prefer_brief or choice.tone == "brief" or any(key == "brief" for _, key in policies)
+    active = {key for _, key in policies}
+    use_brief = prefer_brief or choice.tone == "brief" or "brief" in active
+    if "concrete" in active:
+        gentle, brief = _CONCRETE_COPY[choice.category]
     body = brief if use_brief else gentle
-    if any(key == "timing" for _, key in policies):
-        body = "先看看现在是否方便。" + body
+    if "timing" in active:
+        timing = "先看看现在是否合适。" if "改天" in body or "留到下次" in body else "先看看现在是否方便，改天也行。"
+        body = timing + body
     # Only locally applied policies can receive credit. The model cannot
     # choose a rule to upvote or submit identifiers from a different space.
-    applied = {"timing", "concrete", "brief" if use_brief else "gentle"}
+    applied = {"timing", "concrete", "small_action", "brief" if use_brief else "gentle"}
     return {
         "should_suggest": True, "category": choice.category, "tone": "brief" if use_brief else "gentle",
         "title": title, "suggestion": body,
@@ -343,13 +383,20 @@ class SelfEvolvingAdviceEngine:
         ):
             raise ValueError("INVALID_ADVICE_ACTIONS")
         allowed = [a for a in _COPY if allowed_actions is None or a in allowed_actions]
-        if any(_NO_ACTIVITY.search(text) for text in [
-            *(shared_memories or []), *(rule.content for rule in active_rules)
-        ]):
-            allowed = [a for a in allowed if a != "light_activity"]
         active = _active_signals(sender_private_signals, private_note_texts)
         need = _need(active[-1]) if active else None
         if not allowed or not need:
+            return result()
+        if need == "company":
+            allowed = [a for a in allowed if a != "give_space"]
+        notes = private_note_texts or []
+        if len(notes) == len(sender_private_signals):
+            notes = notes[-len(active):]
+        if need == "overload" or any(_NO_ACTIVITY.search(_compact(text)) for text in [
+            *active, *notes, *(shared_memories or []), *(rule.content for rule in active_rules)
+        ]):
+            allowed = [a for a in allowed if a != "light_activity"]
+        if not allowed:
             return result()
 
         # The only variable strings here come from closed enums. No notes,
@@ -358,7 +405,9 @@ class SelfEvolvingAdviceEngine:
         prefer_brief = prefer_brief or any(_policy(r) == "brief" for r in active_rules)
         payload = {
             "need": need,
-            "repeated": any(_need(s) == need for s in active[:-1]),
+            "repeated": (
+                len(active) > 1 and _need(active[-2]) == need and not _RECOVERED.search(_compact(active[-1]))
+            ),
             "allowed_actions": allowed,
             "brief": bool(prefer_brief),
         }

@@ -1,10 +1,14 @@
 # 知间 · 生产部署、域名与运维配置
 
-2026-12-20 核对香港正式环境。Web 指向 `.releases/assistant28-k67yihgt`，数据库迁移到 164，Agent 镜像摘要前缀为 `f4798917044e`。第二十八阶段更新私人助手的工具选择、连续查询和来源展示。网页在原线上版本 `0c3872658bae-r1` 上只叠加本次助手改动。Android 和内置管理页未更新，建议队列的待发布改动仍留在仓库。
+2026-12-20 核对香港正式环境。Web 指向 `.releases/assistant29-7fz5cwh8`，数据库迁移到 166，Agent 镜像摘要前缀为 `7e180a7e28e6`。第二十九阶段更新关系建议、主动关怀、反馈学习和周期回顾。网页包含本次反馈改动，`src/components/ui/loading.tsx` 沿用线上 `0c3872658bae` 版本。Android 和内置管理页未更新。
+
+第二十九阶段的最终发布目录为 `~/zhijian/releaseP29.7fz5cwh8-r2/`。正式库备份在 `pre/`，Agent 和网页备份分别为 `previous.tar.gz`、`previous-web.tgz`。将备份恢复到隔离库，验证 164 → 166 → 164 → 166，另在隔离目录演练网页切换、压缩响应和回滚。将 [165](../../supabase/migrations/202612200165_advice_feedback_learning.sql) 和 [166](../../supabase/migrations/202612200166_review_evidence.sql) 合成一个事务执行，替换五个函数，未新增表。随后切换 Agent 和网页。验证两名成员的反馈隔离、重复提交和改票、旧接口、暂停期限、关怀与回顾的模型输入，再清理测试账号和关联数据。
+
+如需退回第二十八阶段，先确认没有后续发布，核对该目录的 `before.sha`、`rehearsed.sha`、`web-drill.sha`、`current-app.sha`、线上镜像和网页指向。新网页依赖 165 在提交时同步规则，先执行 `python3 ~/zhijian/publish-web.py rollback assistant28-k67yihgt`。等在途任务完成后按第 6.2 节切回 `previous.id` 指向的镜像（摘要前缀 `f4798917044e`），从 `previous.tar.gz` 恢复 `changes` 列出的五个文件，校验 `old.sha`。在本次目录执行 `reverse.sql` 恢复五个函数，保留已保存的反馈和用户数据。核对 `initial.meta`、PostgREST 权限、行级安全、就绪状态及旧网页反馈写入与同步。
 
 第二十八阶段的备份和演练目录为 `~/zhijian/releaseP28.k67yihgt/`。正式库备份在 `pre/`，Agent 及网页备份分别是 `previous.tar.gz`、`previous-web.tgz`。先在隔离库做 163 → 164 → 163 → 164，检查 [164](../../supabase/migrations/202612200164_chat_source_privacy.sql) 的命中校验和私有依赖，确认统计、分页、撤权、归档及旧接口权限正常。另在隔离目录验证网页切换、回滚、旧资源和压缩响应。依次发布数据库、Agent 和网页。测试账号应验证真实模型是否按要求查询、流式与历史来源是否一致、同空间另一成员是否无法读取消息，并清理临时数据。
 
-本阶段追加修复了模型一次返回多项调用时的执行顺序。最终 Agent 备份与复测目录为 `~/zhijian/releaseP28.k67yihgt-r2/`。在此目录单独备份并演练恢复 164，不重复执行迁移或切换网页。仅回退这次修复时，确认无后续部署并核对该目录中备份、演练记录和当前镜像，按第 6.2 节切回该目录 `previous.id` 指向的 `bb928b5f5c9c`，用该目录的 `previous.tar.gz` 还原 `app/agents/personal_assistant.py` 并核对 `old.sha`。该版本在模型一次返回多个调用时可能中止核对。
+第二十八阶段追加修复了模型一次返回多项调用时的执行顺序。最终 Agent 备份与复测目录为 `~/zhijian/releaseP28.k67yihgt-r2/`。在此目录单独备份并演练恢复 164，不重复执行迁移或切换网页。仅回退这次修复时，确认无后续部署并核对该目录中备份、演练记录和当前镜像，按第 6.2 节切回该目录 `previous.id` 指向的 `bb928b5f5c9c`，用该目录的 `previous.tar.gz` 还原 `app/agents/personal_assistant.py` 并核对 `old.sha`。该版本在模型一次返回多个调用时可能中止核对。
 
 如需退回第二十七阶段，先按上段回退追加修复。随后在首发目录 `~/zhijian/releaseP28.k67yihgt/` 从 164 回退到 163。先排除后续部署，核对 `before.sha`、`rehearsed.sha`、`web-drill.sha`、`current-app.sha`、线上镜像及网页指向。执行 `python3 ~/zhijian/publish-web.py rollback 0c3872658bae-r1` 恢复网页。在途聊天结束后按第 6.2 节切回 `previous.id` 中的镜像（摘要前缀 `b885d0ec870c`）。从备份恢复 `changes` 列出的六个原有文件，将新增的 `app/agents/chat_sources.py` 移出代码目录并校验 `old.sha`。在本次发布目录执行 `reverse.sql` 恢复原保存函数，检查 `initial.meta`、授权、就绪状态、后台监听与聊天。回退后旧函数会再次保留命中明细，注意隐私影响。已保存的聊天内容不做重写。
 

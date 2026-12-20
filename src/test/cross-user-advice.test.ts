@@ -716,7 +716,7 @@ it("receiver feedback during generation invalidates even a no-output commit", as
     finish(j, { shouldSuggest: false, action: "none", tone: "gentle" }),
   ).rejects.toThrow("STALE_CONTEXT");
 });
-it("three distinct not-helpful feedbacks affect only receiver tone, offensive pauses 14 days", async () => {
+it("generic feedback changes the action, not the tone, and offensive pauses 14 days", async () => {
   for (let i = 0; i < 3; i++) {
     await root();
     const id = await v<string>(
@@ -731,7 +731,7 @@ it("three distinct not-helpful feedbacks affect only receiver tone, offensive pa
   }
   await ready();
   const j = (await claim())!;
-  expect((await context(j)).recipient_tone).toBe("brief");
+  expect((await context(j)).recipient_tone).toBe("gentle");
   await finish(j);
   const id = await v<string>(
     "select id v from public.relationship_advice where source_user_id=$1 and policy_version='p4a-template-v1'",
@@ -741,7 +741,7 @@ it("three distinct not-helpful feedbacks affect only receiver tone, offensive pa
     await v("select advice v from public.relationship_advice where id=$1", [
       id,
     ]),
-  ).toBe("如果彼此方便，可以一起坐坐，陪伴不必急着给建议。");
+  ).toBe("如果彼此方便，可以留一点轻松相伴的时间。先听听对方愿意分享的内容，也尊重不想聊的选择。");
   await as(b);
   await v(
     "select public.submit_advice_feedback($1,'not_helpful','offensive') v",

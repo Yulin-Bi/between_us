@@ -33,8 +33,10 @@ _MANGO_CARE_SYSTEM_PROMPT = """你是「知间（between us）」里用户专属
 3. 像真实好朋友一样说话：自然、简短（18–75 字），绝不出现「根据你的情绪日志」「检测到你近期…」这种机器腔，也不要大段复述原文。
 4. 严禁输出 UUID 或系统内部字段名。
 5. 以最新状态为准。已恢复、明确不想被打扰或没有足够信号时不发送。待办数量不代表焦虑，未完成的事不能当成已完成。不要猜测已经交付、见面、失眠或其他未记录的事实。
-6. 参考北京时间，避免连续推荐同类活动，尤其不要重复用户拒绝过的邀请。不要提及旧卡片、任务名、他人或具体隐私。
+6. 以当前北京时间为准，优先推荐现在就能做的事。不要把上午说成睡前，也不要晚上邀请用户参加今天上午的活动。
+   避免连续推荐同类活动，拒绝过的主题（declined）即使换个说法也不要再推。不要提及旧卡片、任务名、他人或具体隐私。
 7. 只回应当下感受或给出小建议。不要在开头回顾用户做过什么，不叙述、追问或评价事情的结果。比如感到疲倦时，可以说「要不要找个舒服的地方，靠一会儿，什么都不用想？」
+8. 用户可以忽略这张卡片。不要催回复、索要承诺、制造内疚感或暗示被监控。只有待办数量时，最多给出可自由选择的小邀请，不要描述用户的情绪。
 
 【严格输出 JSON 格式】
 {
@@ -65,7 +67,8 @@ class MangoCareResult:
 
 _BEIJING = timezone(timedelta(hours=8))
 _THEMES = {
-    "喝水": r"喝.{0,4}水|杯.{0,2}水|热茶", "散步": r"散步|走走|走一走", "伸展": r"伸展|拉伸|伸个懒腰",
+    "喝水": r"喝.{0,4}水|杯.{0,2}水|热茶", "散步": r"散步|走走|走一走|散散步|遛弯|散个步|走几步",
+    "伸展": r"伸展|拉伸|伸个懒腰|舒展|活动.{0,3}肩", "音乐": r"听.{0,6}(?:音乐|歌|曲)|放.{0,4}(?:首歌|音乐)",
     "休息": r"睡|休息|闭眼|发呆", "呼吸": r"呼吸", "放下屏幕": r"屏幕|电脑|手机",
 }
 
@@ -85,12 +88,12 @@ _QUIET_REQUEST = re.compile(
     r"(关心我|关怀|找我|打扰|消息|卡片|关怀卡|私信|提醒|推送|联系我|发卡))"
 )
 _MOOD_THEMES = {
-    "疲惫": r"疲[倦惫]|[好太点很]累|透支|撑不住|熬夜|加班",
-    "紧张": r"纠结|焦虑|压力大|CPU烧了|做错事|烦躁",
+    "疲惫": r"疲[倦惫]|(?<![积连拖])累(?![计积])|透支|撑不住|熬夜|加班",
+    "紧张": r"纠结|紧张|焦虑|压力大|CPU烧了|做错事|烦躁",
     "难过": r"委屈|哭泣|难过|伤心|低落|崩溃",
     "生气": r"生气|愤怒",
     "睡眠困扰": r"失眠|睡不着",
-    "好转": r"已经(好了|休息好了|恢复)|好多了|好些了|缓过来[了啦]",
+    "好转": r"已经(好了|休息好了|恢复)|好多了|好些了|好转了|缓过来[了啦]|没事了",
     "平稳": r"平静|轻松|开心|放松",
 }
 
@@ -110,14 +113,80 @@ def _care_paused(rows: list[dict[str, Any]]) -> bool:
     return False
 
 
-def _mood_signal(note: dict[str, str]) -> dict[str, Any]:
-    # Neither content nor the arbitrary user-provided mood label is safe
-    # to forward. Send only fixed vocabulary and a normalized timestamp.
-    text = f"{note.get('mood', '')} {note['content']}"
-    signal: dict[str, Any] = {"themes": [key for key, pattern in _MOOD_THEMES.items() if re.search(pattern, text)]}
-    if "time" in note:
-        signal["time"] = note["time"]
-    return signal
+_NEGATED = re.compile(r"(?:没(?:有)?|不|并非|不是|未)(?:再|太|那么|感到|觉得|怎么|很|特别|一直|继续|在){0,3}$")
+_RESOLVED = re.compile(r"(?:的情况|的问题)?(?:已经|现在|终于|也|都){0,3}(?:好了|好多了|好些了|好转了|缓解了|过去了|消失了)")
+_SETTLED = {"好转", "平稳"}
+
+
+def _mood_signals(notes: list[dict[str, str]]) -> list[dict[str, Any]]:
+    """Newest first. A correction takes precedence over a label or older note."""
+    signals = []
+    resolved: set[str] = set()
+    for note in notes:
+        text = re.sub(r"\s+", "", note["content"])
+        themes = []
+        labels = []
+        corrected = set()
+        for key, pattern in _MOOD_THEMES.items():
+            if key in resolved:
+                continue
+            hits = list(re.finditer(pattern, text))
+            if hits:
+                # Denial is local. “没有失眠，仍然很焦虑” retains anxiety.
+                if all(_NEGATED.search(text[:hit.start()]) or _RESOLVED.match(text[hit.end():]) for hit in hits):
+                    corrected.add(key)
+                    continue
+                themes.append(key)
+            elif re.search(pattern, note.get("mood", "")):
+                labels.append(key)
+        resolved.update(corrected)
+        # A general recovery supersedes the mood label. A specific change
+        # (“失眠好了”) need not resolve another problem in this or older notes.
+        specific = corrected - _SETTLED
+        if specific or "好转" not in themes:
+            themes.extend(labels)
+        if not themes:
+            continue
+        signals.append({"themes": themes, **({"time": note["time"]} if "time" in note else {})})
+        if not specific and set(themes) <= _SETTLED:
+            # Older distress should not override a newer recovery.
+            break
+    return signals
+
+
+def _wrong_time(text: str, hour: int) -> bool:
+    if hour >= 18:
+        today = re.sub(r"(?:明天|明日|明儿|明|后天|次日)(?:早上?|清晨|上午|中午|下午)", "", text)
+        return bool(re.search(r"早安|今早|早上|上午|中午|下午|清晨", today))
+    return hour < 16 and bool(re.search(r"夜深了|夜已深|晚安|现在.{0,3}睡前", text))
+
+
+_PRESSURE = re.compile(
+    r"检测到|监测到|根据.{0,6}(情绪|心情|记录|待办)|情绪日志|情绪记录|待办数量"
+    r"|(?:必须|务必|立刻|马上|赶紧|一定要|记得).{0,6}(?:回复|回我|答复|告诉我|打卡|完成|做到)"
+    r"|(?:否则|不然|不回我).{0,6}(?:担心|难过|生气|失望)|别让我(?:担心|失望)"
+)
+
+
+def _card_issue(content: str, cards: list[dict], hour: int) -> str:
+    text = normalize_for_leak_check(content)
+    if _TASK_OUTCOME.search(text):
+        return "task_outcome"
+    if any(text == normalize_for_leak_check(str(c.get("content") or "")) for c in cards):
+        return "duplicate_card"
+    if not 18 <= len(content) <= 75:
+        return "card_length"
+    if _PRESSURE.search(re.sub(r"(?:不用|无需|不必|不需要)(?:立刻|马上|赶紧|一定要)", "", text)):
+        return "pressure"
+    if _wrong_time(text, hour):
+        return "wrong_time"
+    themes = set(_themes(text))
+    for card in cards:
+        if (card["kind"] == "invitation" and card["status"] == "declined"
+                and themes.intersection(_themes(str(card.get("content") or "")))):
+            return "declined_activity"
+    return ""
+
 
 # This channel is for low-pressure support, not follow-up on task outcomes.
 _TASK_OUTCOME = re.compile(
@@ -175,7 +244,9 @@ class MangoCareEngine:
                                    {"passed": True, "violations": []})
         notes = _signals(recent_emotions, emotions=True)
         todos = _signals(open_todos, emotions=False)
-        if not notes and not todos:
+        moods = _mood_signals(notes)
+        distress = any(set(signal["themes"]) - _SETTLED for signal in moods)
+        if not distress and (not todos or (moods and "好转" in moods[0]["themes"])):
             return MangoCareResult(
                 should_send=False,
                 kind="message",
@@ -187,9 +258,10 @@ class MangoCareEngine:
         cards = [c for c in (recent_cards or [])[:3] if isinstance(c, dict)
                  and c.get("kind") in ("message", "invitation")
                  and c.get("status") in ("sent", "accepted", "declined", "revise")]
+        beijing = (now or datetime.now(_BEIJING)).astimezone(_BEIJING)
         signals = {
-            "beijing_time": (now or datetime.now(_BEIJING)).astimezone(_BEIJING).strftime("%Y-%m-%d %H:%M"),
-            "recent_emotions": [_mood_signal(note) for note in notes],
+            "beijing_time": beijing.strftime("%Y-%m-%d %H:%M"),
+            "recent_emotions": moods,
             # Load is a signal. Keep task names local for the disclosure check.
             "open_todo_count": len(todos),
             "recent_cards": [{"kind": c["kind"], "status": c["status"],
@@ -212,7 +284,7 @@ class MangoCareEngine:
             parsed = json.loads(getattr(resp, "content", "") or "{}")
         decision = MangoCareDecision.model_validate(parsed)
 
-        if not decision.should_send or len(decision.content.strip()) < 8:
+        if not decision.should_send:
             return MangoCareResult(
                 should_send=False,
                 kind=decision.kind,
@@ -221,14 +293,7 @@ class MangoCareEngine:
                 privacy_audit={"passed": True, "violations": []},
             )
 
-        content = decision.content.strip()[:140]
-        if _TASK_OUTCOME.search(normalize_for_leak_check(content)):
-            return MangoCareResult(False, decision.kind, "", "task_outcome",
-                                   {"passed": True, "violations": []})
-        if any(normalize_for_leak_check(content) == normalize_for_leak_check(str(c.get("content") or ""))
-               for c in cards):
-            return MangoCareResult(False, decision.kind, "", "duplicate_card",
-                                   {"passed": True, "violations": []})
+        content = decision.content.strip()
         audit = audit_private_disclosure(content, [v["content"] for v in notes + todos],
                                          block_attribution=False, window_size=12)
         if not audit.passed:
@@ -240,6 +305,10 @@ class MangoCareEngine:
                 privacy_audit={"passed": False, "violations": audit.violations},
             )
 
+        issue = _card_issue(content, cards, beijing.hour)
+        if issue:
+            return MangoCareResult(False, decision.kind, "", issue,
+                                   {"passed": True, "violations": []})
         return MangoCareResult(
             should_send=True,
             kind=decision.kind,

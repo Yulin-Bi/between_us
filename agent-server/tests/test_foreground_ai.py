@@ -381,6 +381,29 @@ async def test_claim_timeout_never_retries_or_guesses_a_lease(monkeypatch):
     assert not calls and rt.foreground_ai.snapshot()["active"] == 0
 
 
+async def test_feedback_replay_does_not_wait_for_a_model_slot():
+    app, body, _ = setup_chat(None)
+    rt = app.state.runtime
+    rt.foreground_ai = gate = capacity(limit=1, queue=0)
+    release = await gate.acquire()
+
+    async def rpc(_token, name, params):
+        if name == "verify_relationship_membership":
+            return True
+        assert name == "claim_advice_feedback_evolution"
+        return {"duplicate": True, "vote": "helpful"}
+
+    rt.supabase.rpc_as_user.side_effect = rpc
+    payload = {"adviceId": str(uuid4()), "relationshipId": body["relationshipId"], "vote": "not_now"}
+    try:
+        async with client(app) as http:
+            result = await http.post("/v1/advice/feedback", json=payload)
+        assert result.status_code == 200 and result.json()["vote"] == "helpful"
+        assert gate.snapshot()["active"] == 1 and gate.snapshot()["rejected"] == 0
+    finally:
+        release()
+
+
 async def test_disconnect_during_feedback_claim_releases_returned_token_without_model():
     app, body, _ = setup_chat(None)
     rt = app.state.runtime
