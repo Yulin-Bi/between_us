@@ -53,7 +53,7 @@ async function seedNote(
   const note = rows[0];
   await db.query(
     `insert into private.advice_source_events(relationship_id, owner_id, source_id, revision, event_type, created_at, retry_at)
-     values ($1, $2, $3, $4, 'upsert', now() - $5::interval, now() - interval '1 minute')
+     values ($1, $2, $3, $4, 'upsert', now() - $5::interval, now() - $5::interval)
      on conflict (source_id, revision) do update
        set processed_at = null,
            created_at = excluded.created_at,
@@ -221,4 +221,42 @@ it("keeps newly-qualified batches out of ready backlog until their first daily s
   expect(beforeWindow.readyCount).toBe(0);
   expect(beforeWindow.readyBatches).toBe(0);
   expect(beforeWindow.waitingThresholdCount).toBe(3);
+});
+
+// Freeze Beijing time before tonight's window, regardless of the CI host timezone.
+const today = "((now() at time zone 'Asia/Shanghai')::date::timestamp at time zone 'Asia/Shanghai')";
+const evening = SQL.replace("now() AS now_ts", `${today} + interval '18 hours' AS now_ts`);
+
+async function backlog(size = 3) {
+  for (let i = 0; i < size; i++) await seedNote(A, S1, i ? "3 days" : "4 days");
+  await db.exec("update private.advice_source_events set retry_at = created_at");
+}
+
+it("does not age a retried batch from before its backoff expired", async () => {
+  await backlog();
+  await db.exec(`update private.advice_source_events set attempts=1, retry_at=${today}+interval '10 hours'`);
+  const [row] = (await db.query<QueueRow>(evening)).rows;
+  expect(Number(row.ready_batches)).toBe(0);
+  expect(Number(row.waiting_threshold_count)).toBe(3);
+});
+
+it("does not reuse a previous window already taken by a completed batch", async () => {
+  await backlog();
+  await db.query(`insert into private.advice_jobs(
+    owner_id,relationship_id,target_id,setting_epoch,membership_epoch,source_epoch,target_epoch,
+    sources,event_ids,status,window_start,window_end,recipient_epoch,policy_version,runtime_snapshot,policy_hash)
+    values($1,$2,$3,0,0,0,0,'[]','{}','done',${today}-interval '4 hours',${today}-interval '3 hours',
+           0,'fixture','{}','fixture')`, [A, S1, B]);
+  const [row] = (await db.query<QueueRow>(evening)).rows;
+  expect(Number(row.ready_batches)).toBe(0);
+  await db.exec("update private.advice_jobs set status='failed'");
+  expect(Number((await db.query<QueueRow>(evening)).rows[0].ready_batches)).toBe(1);
+});
+
+it("counts only the ten events a worker can claim in a single window", async () => {
+  await backlog(12);
+  const [row] = (await db.query<QueueRow>(evening)).rows;
+  expect(Number(row.ready_batches)).toBe(1);
+  expect(Number(row.ready_count)).toBe(10);
+  expect(Number(row.waiting_threshold_count)).toBe(2);
 });

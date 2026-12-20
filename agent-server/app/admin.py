@@ -151,9 +151,15 @@ ORDER BY day
 _QUEUE_ACCESS_SQL = """
     SELECT
       has_table_privilege('private.advice_jobs', 'SELECT')
-        AND NOT row_security_active('private.advice_jobs'::regclass)
-        AND has_table_privilege('private.advice_source_events', 'SELECT')
-        AND NOT row_security_active('private.advice_source_events'::regclass) AS advice,
+        AND NOT row_security_active('private.advice_jobs'::regclass) AS advice,
+      (SELECT bool_and(has_table_privilege(rel, 'SELECT') AND NOT row_security_active(rel))
+       FROM unnest(ARRAY[
+         'private.advice_source_events', 'private.advice_runtime', 'public.private_notes',
+         'public.relationships', 'public.relationship_members', 'private.membership_epochs',
+         'private.advice_setting_epochs', 'public.relationship_advice_settings',
+         'public.deletion_requests', 'public.relationship_advice', 'private.advice_deliveries',
+         'private.advice_recipient_state'
+       ]::regclass[]) AS source_tables(rel)) AS advice_sources,
       has_table_privilege('private.portrait_changes', 'SELECT')
         AND NOT row_security_active('private.portrait_changes'::regclass)
         AND has_table_privilege('private.user_worker_state', 'SELECT')
@@ -179,7 +185,8 @@ _ADVICE_SOURCE_QUEUE_SQL = """
     ),
     active_events AS (
       SELECT e.id, e.owner_id, e.relationship_id, e.source_id, e.revision,
-             e.created_at, n.created_at AS note_created_at
+             e.created_at, greatest(e.created_at, e.retry_at) AS available_at,
+             n.created_at AS note_created_at
       FROM private.advice_source_events e
       CROSS JOIN cfg
       JOIN public.private_notes n
@@ -194,12 +201,12 @@ _ADVICE_SOURCE_QUEUE_SQL = """
         AND n.created_at >= cfg.now_ts - interval '14 days'
     ),
     eligible_events AS (
-      SELECT u.id, u.owner_id, u.relationship_id, u.created_at,
+      SELECT u.id, u.owner_id, u.relationship_id, u.available_at,
              (u.note_created_at AT TIME ZONE 'Asia/Shanghai')::date AS note_day,
              greatest(cfg.introduced_at, me.changed_at, se.changed_at) AS start_at,
              row_number() OVER (
                PARTITION BY u.owner_id, u.relationship_id
-               ORDER BY u.created_at, u.id
+               ORDER BY u.available_at, u.id
              ) AS rn
       FROM active_events u
       CROSS JOIN cfg
@@ -238,41 +245,41 @@ _ADVICE_SOURCE_QUEUE_SQL = """
         )
     ),
     day_arrivals AS (
-      SELECT ee.owner_id, ee.relationship_id, ee.note_day,
-             min(ee.created_at) AS first_event_at,
-             row_number() OVER (
-               PARTITION BY ee.owner_id, ee.relationship_id
-               ORDER BY min(ee.created_at), ee.note_day
-             ) AS day_order
-      FROM eligible_events ee
-      GROUP BY ee.owner_id, ee.relationship_id, ee.note_day
+      SELECT owner_id, relationship_id, note_day, min(available_at) AS first_event_at, min(id) AS seed
+      FROM eligible_events
+      GROUP BY owner_id, relationship_id, note_day
+    ),
+    days AS (
+      SELECT owner_id, relationship_id,
+             (array_agg(first_event_at ORDER BY first_event_at))[2] AS second_day_event_at,
+             (array_agg(seed ORDER BY seed))[1:2] AS seeds
+      FROM day_arrivals
+      GROUP BY owner_id, relationship_id
+      HAVING count(*) >= 2
     ),
     grouped AS (
-      SELECT ee.owner_id,
-             ee.relationship_id,
-             count(*) AS event_cnt,
-             min(ee.created_at) FILTER (WHERE ee.rn = 3) AS third_event_at,
-             (
-               SELECT da.first_event_at
-               FROM day_arrivals da
-               WHERE da.owner_id = ee.owner_id
-                 AND da.relationship_id = ee.relationship_id
-                 AND da.day_order = 2
-             ) AS second_day_event_at,
-             max(ee.start_at) AS start_at
+      SELECT ee.owner_id, ee.relationship_id, d.seeds,
+             ee.available_at AS third_event_at, d.second_day_event_at, ee.start_at
       FROM eligible_events ee
-      GROUP BY ee.owner_id, ee.relationship_id
-      HAVING count(*) >= 3
-         AND count(DISTINCT ee.note_day) >= 2
+      JOIN days d USING (owner_id, relationship_id)
+      WHERE ee.rn = 3
     ),
     gated AS (
       SELECT g.owner_id,
              g.relationship_id,
-             g.event_cnt,
+             g.seeds,
              greatest(
                g.third_event_at,
                g.second_day_event_at,
                g.start_at,
+               -- One batch per owner and space per Beijing window. A completed
+               -- or invalid job also reserves its window, a failed one does not.
+               (
+                 SELECT max(j.window_start) + interval '24 hours'
+                 FROM private.advice_jobs j
+                 WHERE j.owner_id = g.owner_id AND j.relationship_id = g.relationship_id
+                   AND j.status <> 'failed' AND j.window_start IS NOT NULL
+               ),
                (
                  SELECT max(a.created_at) + make_interval(hours => cfg.min_interval_hours)
                  FROM public.relationship_advice a
@@ -312,57 +319,42 @@ _ADVICE_SOURCE_QUEUE_SQL = """
     windowed AS (
       SELECT g.owner_id,
              g.relationship_id,
-             g.event_cnt,
+             g.seeds,
              g.now_ts,
              CASE
                WHEN g.ready_base_at < win.w_day THEN win.w_day
                WHEN g.ready_base_at < win.w_day + make_interval(mins => g.window_minutes) THEN g.ready_base_at
                ELSE win.w_day + interval '1 day'
-             END AS first_due_at,
-             win.w_today
+             END AS first_due_at
       FROM gated g
       CROSS JOIN LATERAL (
         SELECT
           (((g.ready_base_at AT TIME ZONE 'Asia/Shanghai')::date::timestamp
-            + make_interval(hours => g.window_hour)) AT TIME ZONE 'Asia/Shanghai') AS w_day,
-          (((g.now_ts AT TIME ZONE 'Asia/Shanghai')::date::timestamp
-            + make_interval(hours => g.window_hour)) AT TIME ZONE 'Asia/Shanghai') AS w_today
+            + make_interval(hours => g.window_hour)) AT TIME ZONE 'Asia/Shanghai') AS w_day
       ) win
     ),
     ready_groups AS (
-      SELECT w.owner_id,
-             w.relationship_id,
-             w.event_cnt,
-             w.first_due_at
-      FROM windowed w
-      WHERE w.first_due_at <= w.now_ts
-        AND NOT EXISTS (
-          SELECT 1
-          FROM private.advice_jobs j
-          WHERE j.owner_id = w.owner_id
-            AND j.relationship_id = w.relationship_id
-            AND j.window_start = w.w_today
-            AND j.status <> 'failed'
-        )
+      SELECT owner_id, relationship_id, seeds, first_due_at
+      FROM windowed
+      WHERE first_due_at <= now_ts
     ),
-    waiting_threshold AS (
-      SELECT u.id, u.created_at
-      FROM active_events u
-      WHERE NOT EXISTS (
-        SELECT 1
-        FROM ready_groups rg
-        JOIN eligible_events ee
-          ON ee.owner_id = rg.owner_id
-         AND ee.relationship_id = rg.relationship_id
-        WHERE ee.id = u.id
-      )
+    batch_positions AS (
+      -- Same two day seeds, event order and ten-row cap as next_advice_candidate.
+      SELECT ee.id, row_number() OVER (
+        PARTITION BY ee.owner_id, ee.relationship_id
+        ORDER BY (ee.id = ANY(rg.seeds)) DESC, ee.id
+      ) AS position
+      FROM eligible_events ee
+      JOIN ready_groups rg USING (owner_id, relationship_id)
     )
     SELECT
-      coalesce((SELECT sum(event_cnt) FROM ready_groups), 0)::bigint AS ready_count,
-      (SELECT count(*) FROM ready_groups)::bigint AS ready_batches,
+      count(bp.id) AS ready_count,
+      (SELECT count(*) FROM ready_groups) AS ready_batches,
       (SELECT min(first_due_at) FROM ready_groups) AS ready_oldest,
-      (SELECT count(*) FROM waiting_threshold)::bigint AS waiting_threshold_count,
-      (SELECT min(created_at) FROM waiting_threshold) AS waiting_threshold_oldest
+      count(*) FILTER (WHERE bp.id IS NULL) AS waiting_threshold_count,
+      min(u.created_at) FILTER (WHERE bp.id IS NULL) AS waiting_threshold_oldest
+    FROM active_events u
+    LEFT JOIN batch_positions bp ON bp.id = u.id AND bp.position <= 10
 """
 
 # Portrait entries are changes awaiting selection, not one executable job each.
@@ -714,7 +706,7 @@ class AdminMonitorService:
                     row["queue"]: {"count": int(row["count"]), "oldestCst": _fmt_cst(row["oldest"])}
                     for row in waiting
                 }
-                if access["advice"]:
+                if access["advice"] and access["advice_sources"]:
                     advice_src = (
                         await conn.execute(text(_ADVICE_SOURCE_QUEUE_SQL))
                     ).mappings().one()

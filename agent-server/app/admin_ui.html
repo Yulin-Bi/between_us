@@ -1982,7 +1982,7 @@
             const age = minutesSince(waiting?.oldestCst, sys.serverTimeCst);
             if (waiting?.count > 0 && age !== null && age >= cadence * 2) {
               const detail = key === "adviceSources" && Number.isFinite(waiting.readyBatches) && waiting.readyBatches > 0
-                ? `${count(waiting.readyBatches)} 批（${count(waiting.count)} 项）已满足触发门槛未消费，最早已等待 ${duration(age)}。`
+                ? `${count(waiting.readyBatches)} 批（${count(waiting.count)} 项）已到发送时间，尚未处理，最早已等待 ${duration(age)}。`
                 : `${count(waiting.count)} 项待处理，最早已等待 ${duration(age)}。`;
               put("warn", `${label}积压`, detail, "jobs", "queue-detail");
             }
@@ -2194,13 +2194,13 @@
           const row = waiting?.[key];
           const elapsed = minutesSince(row?.oldestCst, data.system?.serverTimeCst);
           if (key === "adviceSources") {
-            const readyText = !row ? "—"
+            const readyText = !row ? "暂无统计"
               : `${row.count > 0 && Number.isFinite(row.readyBatches) && row.readyBatches > 0 ? `${count(row.readyBatches)} 批（${qty(row.count, "项")}）` : qty(row.count, "项")}${row.count > 0 && elapsed !== null ? ` · 最早等待 ${duration(elapsed)}` : ""}`;
-            const rows = [[`待处理${label}（已达门槛）`, readyText]];
+            const rows = [[`待处理${label}（已到发送时间）`, readyText]];
             if (row && Number.isFinite(row.waitingThresholdCount)) {
               const gateAge = minutesSince(row.waitingThresholdOldestCst, data.system?.serverTimeCst);
               rows.push([
-                `${label}（待满足门槛）`,
+                `${label}（等待条件或下个窗口）`,
                 `${qty(row.waitingThresholdCount, "条")}${row.waitingThresholdCount > 0 && gateAge !== null ? ` · 最早写入 ${duration(gateAge)}前` : ""}`,
               ]);
             }

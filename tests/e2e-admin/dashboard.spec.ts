@@ -292,8 +292,8 @@ test("separates advice sources waiting on gates from true overdue backlog alerts
   await expect(page.getByText("建议来源积压", { exact: true })).toHaveCount(0);
   await expect(page.locator("#badge-jobs")).toHaveText("6");
   await page.getByRole("button", { name: /任务与巡检/ }).click();
-  await expect(page.locator("#worker-summary-kv .kv").filter({ hasText: "待处理建议来源（已达门槛）" })).toContainText("0 项");
-  await expect(page.locator("#worker-summary-kv .kv").filter({ hasText: "建议来源（待满足门槛）" })).toContainText("2 条 · 最早写入 3 天 5 小时前");
+  await expect(page.locator("#worker-summary-kv .kv").filter({ hasText: "待处理建议来源（已到发送时间）" })).toContainText("0 项");
+  await expect(page.locator("#worker-summary-kv .kv").filter({ hasText: "建议来源（等待条件或下个窗口）" })).toContainText("2 条 · 最早写入 3 天 5 小时前");
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
 
   // Once a batch satisfies trigger gates and misses its send window past 2*cadence, alert fires.
@@ -303,10 +303,10 @@ test("separates advice sources waiting on gates from true overdue backlog alerts
   await expect(page.locator("#status-label")).toHaveText("运行需关注");
   await expect(page.locator("#badge-jobs")).toHaveText("9");
   await expect(page.getByText("建议来源积压", { exact: true })).toBeVisible();
-  await expect(page.locator("#issue-list")).toContainText("1 批（3 项）已满足触发门槛未消费，最早已等待 2 小时 32 分。");
+  await expect(page.locator("#issue-list")).toContainText("1 批（3 项）已到发送时间，尚未处理，最早已等待 2 小时 32 分。");
   await page.getByRole("button", { name: /任务与巡检/ }).click();
-  await expect(page.locator("#worker-summary-kv .kv").filter({ hasText: "待处理建议来源（已达门槛）" })).toContainText("1 批（3 项） · 最早等待 2 小时 32 分");
-  await expect(page.locator("#worker-summary-kv .kv").filter({ hasText: "建议来源（待满足门槛）" })).toContainText("2 条 · 最早写入 3 天 5 小时前");
+  await expect(page.locator("#worker-summary-kv .kv").filter({ hasText: "待处理建议来源（已到发送时间）" })).toContainText("1 批（3 项） · 最早等待 2 小时 32 分");
+  await expect(page.locator("#worker-summary-kv .kv").filter({ hasText: "建议来源（等待条件或下个窗口）" })).toContainText("2 条 · 最早写入 3 天 5 小时前");
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
   expect(pageErrors).toEqual([]);
 });

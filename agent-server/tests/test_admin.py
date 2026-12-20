@@ -156,7 +156,7 @@ def test_admin_job_view_passes_attention_filter(monkeypatch):
     assert [call.kwargs["attention_only"] for call in list_jobs.await_args_list] == [True, False]
 
 
-def _queue_monitor(monkeypatch, *, visible: bool):
+def _queue_monitor(monkeypatch, *, visible: bool, sources_visible: bool = True):
     service = AdminMonitorService(Settings(_env_file=None, database_url=""))
     engine = MagicMock()
     monkeypatch.setattr(service, "_get_engine", lambda: engine)
@@ -171,12 +171,14 @@ def _queue_monitor(monkeypatch, *, visible: bool):
         rows.all.return_value = []
         result.scalar_one.return_value = False
         if "row_security_active" in sql:
-            rows.one.return_value = {"advice": visible, "memory": visible, "vectors": visible}
+            rows.one.return_value = {
+                "advice": visible, "advice_sources": sources_visible, "memory": visible, "vectors": visible,
+            }
         elif "private.vector_changes" in sql:
             assert visible and "available_at <= now()" in sql
             rows.one.return_value = dict(cnt=3, oldest=stamp)
         elif "private.advice_source_events" in sql:
-            assert visible and "waiting_threshold" in sql
+            assert visible and sources_visible and "waiting_threshold" in sql
             rows.one.return_value = dict(
                 ready_count=0,
                 ready_batches=0,
@@ -204,6 +206,14 @@ def _queue_monitor(monkeypatch, *, visible: bool):
 
     engine.connect.return_value.__aenter__.return_value.execute = execute
     return service, calls
+
+
+@pytest.mark.asyncio
+async def test_advice_source_permissions_do_not_hide_job_metrics_or_report_false_zero(monkeypatch):
+    service, _ = _queue_monitor(monkeypatch, visible=True, sources_visible=False)
+    queues = (await service.collect_database_metrics())["queues"]
+    assert "adviceSources" not in queues["waiting"]
+    assert queues["adviceJobs"] is not None
 
 
 @pytest.mark.asyncio

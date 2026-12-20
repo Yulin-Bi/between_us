@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | 项目入口与常用命令 | [项目 README](../README.md) | 本地开发、构建、测试与目录总览 |
 | 系统架构与数据流 | [项目架构](architecture/README.md) | 前端、openJiuwen 智能体引擎、自建 Supabase、隐私边界与后台调度粒度 |
+| 大模型 API 与向量记忆审计 | [API 与向量记忆深度审计](architecture/API_AND_VECTOR_MEMORY_AUDIT.md) | 全链路大模型/向量调用粒度、提示词与上下文审查，以及分阶段整改追踪清单 |
 | 生产部署与运维手册 | [部署、域名与运维配置](operations/DEPLOYMENT_AND_OPS.md) | 域名直连、Caddy、邮件、备份恢复、发版顺序与验收 |
 | Android APK 打包 | [Android APK 指南](operations/ANDROID_APK.md) | Capacitor 8 打包、深链配置、Windows 构建注意事项与安装方法 |
 | 智能体后端说明 | [agent-server README](../agent-server/README.md) | Python / openJiuwen 后端模块、本地启动与 Docker 部署 |
