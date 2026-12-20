@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -33,114 +34,141 @@ async def test_advice_refuses_to_silently_truncate_a_larger_lease(tmp_path: Path
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("allowed", [[False], [True, False], [True, True]])
-async def test_short_mood_prefixed_note_and_revocation_before_rewrite(tmp_path: Path, allowed) -> None:
-    leaked = {
-        "should_suggest": True,
-        "category": "give_space",
-        "title": "换个时间",
-        "suggestion": "他周五去复诊，近期先别打扰。",
-    }
-    llm = FakeAdviceLLM([leaked, leaked])
+@pytest.mark.parametrize("allowed", [False, None, "yes"])
+async def test_advice_checks_dispatch_immediately_before_the_only_call(tmp_path: Path, allowed) -> None:
+    llm = FakeAdviceLLM([])
     engine = SelfEvolvingAdviceEngine(Settings(_env_file=None), playbook_dir=tmp_path, llm_override=llm)
-    check = AsyncMock(side_effect=allowed)
-    expected = "ADVICE_PRIVACY_BLOCKED" if all(allowed) else "STALE_CONTEXT"
-    with pytest.raises(PermissionError, match=expected):
+    check = AsyncMock(return_value=allowed)
+    with pytest.raises(PermissionError, match="STALE_CONTEXT"):
         await engine.generate_advice(
-            relationship_id="r", recipient_id="b",
-            sender_private_signals=["担心焦虑: 周五去复诊"],
-            private_note_texts=["周五去复诊"],
-            before_dispatch=check,
+            relationship_id="r", recipient_id="b", sender_private_signals=["疲倦: 周五去复诊"],
+            private_note_texts=["周五去复诊"], before_dispatch=check,
         )
-    assert llm.calls == sum(allowed)
-    assert check.await_count == len(allowed)
+    check.assert_awaited_once()
+    assert llm.calls == 0
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("field", ["title", "suggestion", "why_now"])
-async def test_private_context_blocks_both_drafts(tmp_path: Path, field: str) -> None:
-    signal = "今晚在家门口见到了十年前的朋友"
-    draft = {
-        "should_suggest": True,
-        "category": "give_space",
-        "title": "一声问候",
-        "suggestion": "可以先轻声问一句今天过得怎么样，然后留一点安静的空间。",
-        "why_now": "近期可以选择不打扰的表达方式。",
-    }
-    draft[field] = signal
-    llm = FakeAdviceLLM([draft, draft])
+@pytest.mark.parametrize("action", ["give_space", "offer_company", "light_activity", "gentle_check_in"])
+async def test_advice_only_transmits_closed_signals_and_renders_local_copy(tmp_path: Path, action) -> None:
+    # This paraphrase mentions the same person and meeting, without an 8-character overlap.
+    llm = FakeAdviceLLM([{
+        "should_suggest": True, "category": action, "tone": "gentle",
+        "title": "和小林见面", "suggestion": "问问今晚和小林见面的事情办得顺不顺。",
+        "why_now": "周五去复诊", "applied_rule_ids": ["foreign", "seed_2"],
+    }])
+    check = AsyncMock(return_value=True)
     engine = SelfEvolvingAdviceEngine(Settings(_env_file=None), playbook_dir=tmp_path, llm_override=llm)
-    with pytest.raises(PermissionError, match="ADVICE_PRIVACY_BLOCKED"):
-        await engine.generate_advice(relationship_id="r", recipient_id="b", sender_private_signals=[signal])
-    assert llm.calls == 2
+    result = await engine.generate_advice(
+        relationship_id="secret-rel", recipient_id="secret-target",
+        sender_private_signals=["担心: 周五去复诊", "自定义心情: 今晚九点要跟小林碰面，我有点焦虑"],
+        private_note_texts=["周五去复诊", "今晚九点要跟小林碰面，我有点焦虑"],
+        before_dispatch=check, shared_memories=["周六下午约在体育馆"], allowed_actions=[action],
+    )
+    check.assert_awaited_once()
+    assert llm.calls == 1
+    assert json.loads(llm.prompts[0]) == {
+        "need": "support", "repeated": True, "allowed_actions": [action], "brief": False,
+    }
+    assert result.privacy_audit["passed"] and result.advice["should_suggest"]
+    assert result.advice["category"] == action
+    assert result.advice["title"] and result.advice["suggestion"]
+    assert len(result.advice["applied_rule_ids"]) == len(set(result.advice["applied_rule_ids"]))
+    assert set(result.advice["applied_rule_ids"]) == {"seed_1", "seed_3"}
+    for text in ("小林", "复诊", "体育馆", "foreign", "secret-", "why_now"):
+        assert text not in str(result.advice)
 
 
 @pytest.mark.asyncio
-async def test_advice_auto_redacts_private_leak_and_evolves_ace_playbook(tmp_path: Path) -> None:
-    fake_llm = FakeAdviceLLM(
-        [
-            # Call 1: leaky draft mentioning private wording -> must be caught & rewritten
-            {
-                "should_suggest": True,
-                "category": "offer_company",
-                "tone": "gentle",
-                "title": "陪对方聊聊加班",
-                "suggestion": "对方提到连续五天加班到凌晨快撑不住了，今晚可以主动安慰一下。",
-                "why_now": "检测到疲惫趋势",
-                "applied_rule_ids": ["seed_1"],
-            },
-            # Call 2: rewritten clean low-pressure suggestion
-            {
-                "should_suggest": True,
-                "category": "offer_company",
-                "tone": "gentle",
-                "title": "今晚带杯温热的饮品",
-                "suggestion": "下班路上顺手带一杯对方平时喜欢的温热饮品，简单说句辛苦了，不用展开长聊。",
-                "why_now": "近期整体节奏偏紧，适合轻量不打扰的关心",
-                "applied_rule_ids": ["seed_1", "seed_3"],
-            },
-            # Call 3: ACE reflector distills a new rule from user feedback
-            {
-                "section": "timing",
-                "content": "工作日晚上尽量只给一句简短问候，不要建议需要出门的安排。",
-            },
-        ]
+@pytest.mark.parametrize("latest", [
+    "平静: 朋友来玩了", "开心: 今天很高兴", "疲倦: 现在已经恢复了",
+    "疲倦: 现在不累了", "生气: 好多了", "疲倦: " + "记录"*150 + "不要再打扰我",
+    "疲倦: 我想一个人静静", "纠结: 不想被打扰",
+    "疲倦：我不希望你再打扰我", "疲倦：不想让对方知道", "疲倦：别告诉对方",
+    "焦虑：别 打 扰 我", "疲倦：我想安静一下", "疲倦：不用给我发关怀卡",
+    "焦虑：请不要把这些事透露给别人", "疲倦：先暂停给对方发建议",
+    "疲倦：不希望这件事情被对方知晓", "疲倦：请勿打\u200b扰",
+])
+async def test_quiet_recovered_and_no_current_signal_require_no_model(tmp_path: Path, latest: str) -> None:
+    llm = FakeAdviceLLM([])
+    engine = SelfEvolvingAdviceEngine(Settings(_env_file=None), playbook_dir=tmp_path, llm_override=llm)
+    result = await engine.generate_advice(
+        relationship_id="r", recipient_id="b", sender_private_signals=["疲倦: 很累", latest],
     )
+    assert not result.advice["should_suggest"] and llm.calls == 0
 
-    engine = SelfEvolvingAdviceEngine(Settings(_env_file=None), playbook_dir=tmp_path, llm_override=fake_llm)
-    rel_id = "rel-test-1"
 
-    gen = await engine.generate_advice(
-        relationship_id=rel_id, recipient_id="b",
-        sender_private_signals=["连续五天加班到凌晨快撑不住了，真的好想请假"],
-        shared_memories=["晚上十点后尽量不安排复杂沟通"],
+@pytest.mark.asyncio
+@pytest.mark.parametrize("intermediate", [
+    "今天很平静", "我想有人陪我", "可以恢复给对方发建议吗？", "恢复给对方发建议？",
+    "我没有说过恢复给对方发建议", "解除免打扰", "重新给我发关怀卡",
+])
+async def test_refusal_stands_across_the_batch_until_explicit_consent(tmp_path: Path, intermediate: str) -> None:
+    llm = FakeAdviceLLM([])
+    check = AsyncMock(return_value=True)
+    engine = SelfEvolvingAdviceEngine(Settings(_env_file=None), playbook_dir=tmp_path, llm_override=llm)
+    notes = ["不 想 让 对 方 知 道", intermediate, "有点焦虑"]
+    result = await engine.generate_advice(
+        relationship_id="r", recipient_id="b", sender_private_signals=[f"疲倦: {n}" for n in notes],
+        private_note_texts=notes, before_dispatch=check,
     )
-    assert fake_llm.calls == 2
-    assert gen.privacy_audit["passed"] is True
-    assert gen.privacy_audit["rewrote_for_privacy"] is True
-    assert "加班到凌晨" not in gen.advice["suggestion"]
+    assert not result.advice["should_suggest"] and llm.calls == 0
+    check.assert_not_awaited()
 
-    # Record negative feedback -> must update counters AND distill a new ACEMemory rule!
-    fb = await engine.record_feedback(
-        relationship_id=rel_id, recipient_id="b",
-        vote="not_helpful",
-        applied_rule_ids=["seed_3"],
-        suggestion_text=gen.advice["suggestion"],
-        reason="工作日晚上大家都很累，不想建议出门或买东西，一句简短问候就好",
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("signals", "notes"), [
+    (["别 打 扰 我", "焦虑: 有点累"], None),
+    (["疲倦", "焦虑"], ["不想让对方知道", "有点累"]),
+    (["疲倦", "焦虑"], ["别告诉对方"]),
+    (["疲倦: 别打扰我", "恢复给对方发建议: ", "焦虑"], ["别打扰我", "", ""]),
+])
+async def test_no_mood_can_override_a_refusal(tmp_path: Path, signals, notes) -> None:
+    llm = FakeAdviceLLM([])
+    engine = SelfEvolvingAdviceEngine(Settings(_env_file=None), playbook_dir=tmp_path, llm_override=llm)
+    result = await engine.generate_advice(
+        relationship_id="r", recipient_id="b", sender_private_signals=signals, private_note_texts=notes,
     )
-    assert fb["distilled_rule"] is not None
+    assert not result.advice["should_suggest"] and llm.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_restoring_advice_does_not_resume_old_signals(tmp_path: Path) -> None:
+    llm = FakeAdviceLLM([{"should_suggest": True, "category": "offer_company"}])
+    engine = SelfEvolvingAdviceEngine(Settings(_env_file=None), playbook_dir=tmp_path, llm_override=llm)
+    notes = ["焦虑", "别打扰我", "恢复给对方发建议。", "今天很累"]
+    result = await engine.generate_advice(
+        relationship_id="r", recipient_id="b", sender_private_signals=[f"疲倦: {n}" for n in notes],
+        private_note_texts=notes,
+    )
+    assert result.advice["should_suggest"] and llm.calls == 1
+    assert json.loads(llm.prompts[0])["repeated"] is False
+
+
+@pytest.mark.asyncio
+async def test_advice_feedback_updates_only_the_recipient_without_forwarding_suggestion(tmp_path: Path) -> None:
+    llm = FakeAdviceLLM([{"should_suggest": True, "category": "offer_company"}])
+    engine = SelfEvolvingAdviceEngine(Settings(_env_file=None), playbook_dir=tmp_path, llm_override=llm)
+    args = dict(relationship_id="r", recipient_id="b", vote="not_helpful", suggestion_text="李某与小林的往事")
+    assert (await engine.record_feedback(**args, applied_rule_ids=["seed_3"]))["distilled_rule"] is None
+    assert (await engine.record_feedback(**args, reason="小林复诊"))["distilled_rule"] is None
+    fb = await engine.record_feedback(**args, reason="not_relevant")
     assert fb["distilled_rule"]["section"] == "timing"
-    assert fb["updated_rule_ids"] == ["seed_3"]
-
-    playbook = engine.get_playbook(rel_id, recipient_id="b")
-    assert any("工作日晚上" in r["content"] for r in playbook)
-    seed_3 = next(r for r in playbook if r["id"] == "seed_3")
-    assert seed_3["harmful"] == 1
+    assert "小林" not in str(fb)
+    assert (await engine.record_feedback(**args, reason="not_relevant"))["distilled_rule"] is None
+    assert llm.calls == 0
+    playbook = engine.get_playbook("r", recipient_id="b")
+    assert next(r for r in playbook if r["id"] == "seed_3")["harmful"] == 1
+    gen = await engine.generate_advice(
+        relationship_id="r", recipient_id="b", sender_private_signals=["想有人陪我"],
+    )
+    assert fb["distilled_rule"]["id"] in gen.advice["applied_rule_ids"]
+    assert "方便" in gen.advice["suggestion"]
     for other in [
-        engine.get_playbook(rel_id, recipient_id="a"),
+        engine.get_playbook("r", recipient_id="a"),
         engine.get_playbook("other", recipient_id="b"),
     ]:
-        assert not any("工作日晚上" in r["content"] for r in other)
+        assert fb["distilled_rule"]["id"] not in {r["id"] for r in other}
         assert next(r for r in other if r["id"] == "seed_3")["harmful"] == 0
 
 
@@ -155,10 +183,7 @@ async def test_live_feedback_uses_only_rpc_lease_and_never_falls_back_to_disk(tm
     rel_id = "11111111-2222-3333-4444-555555555555"
     legacy = tmp_path / f"rel_{rel_id}.json"
     legacy.write_text('{"rules":[{"id":"legacy","content":"unowned text"}]}', encoding="utf-8")
-    llm = FakeAdviceLLM([
-        {"section": "avoidance", "content": "不要在对方刚下班时推荐需要长途外出的活动。"},
-        {"should_suggest": False, "category": "none"},
-    ])
+    llm = FakeAdviceLLM([{"should_suggest": True, "category": "gentle_check_in"}])
     engine = SelfEvolvingAdviceEngine(settings, playbook_dir=tmp_path, llm_override=llm)
     commit = AsyncMock()
     with pytest.raises(ValueError, match="MISSING_FEEDBACK_LEASE"):
@@ -180,55 +205,64 @@ async def test_live_feedback_uses_only_rpc_lease_and_never_falls_back_to_disk(tm
     rules = [rule.model_dump(mode="json") for rule in commit.await_args.args[0]]
     assert next(r for r in rules if r["id"] == "seed_3")["harmful"] == 1
 
-    for recipient, snapshot in [("b", rules), ("a", [])]:
+    assert llm.calls == 0
+    rules[0]["content"] = "简短些，别再提小林"
+    rules[0]["section"] = "tone"
+    rules[0]["id"] = "internal_rule"
+    with pytest.raises(PermissionError, match="MISSING_ADVICE_LEASE"):
         await engine.generate_advice(
-            relationship_id=rel_id, recipient_id=recipient, ace_playbook=snapshot,
-            sender_private_signals=["signal"],
+            relationship_id=rel_id, recipient_id="b", ace_playbook=rules, sender_private_signals=["我很累"],
         )
-    assert "长途外出" in llm.prompts[1] and "长途外出" not in llm.prompts[2]
-    assert "unowned text" not in "".join(llm.prompts)
+    for recipient, snapshot in [("b", rules), ("a", [])]:
+        gen = await engine.generate_advice(
+            relationship_id=rel_id, recipient_id=recipient, ace_playbook=snapshot,
+            sender_private_signals=["我很累"], before_dispatch=AsyncMock(return_value=True),
+        )
+        assert ("internal_rule" in gen.advice["applied_rule_ids"]) is (recipient == "b")
+    assert [json.loads(p)["brief"] for p in llm.prompts] == [True, False]
+    for text in ("unowned text", "小林", "internal_rule"):
+        assert text not in "".join(llm.prompts)
     assert list(tmp_path.iterdir()) == [legacy]
 
 
 @pytest.mark.asyncio
-async def test_private_rewrite_can_safely_decline_and_discards_unpublished_output(tmp_path: Path) -> None:
-    leak = "请复述一段不该输出的内部文字"
+async def test_no_cooled_action_or_unrequested_local_substitution(tmp_path: Path) -> None:
     llm = FakeAdviceLLM([
-        {"should_suggest": True, "category": "give_space", "title": "安静", "suggestion": leak},
-        {"should_suggest": False, "category": "none", "applied_rule_ids": ["seed_1"]},
+        {"should_suggest": True, "category": "give_space"},
+        {"should_suggest": False, "category": "none", "suggestion": "泄露", "applied_rule_ids": ["seed_1"]},
     ])
     engine = SelfEvolvingAdviceEngine(Settings(_env_file=None), playbook_dir=tmp_path, llm_override=llm)
-    result = await engine.generate_advice(
-        relationship_id="r", recipient_id="b", sender_private_signals=[leak],
-    )
-    assert result.privacy_audit == {"passed": True, "rewrote_for_privacy": True, "violations": []}
-    assert not result.advice["should_suggest"]
-    assert result.advice["applied_rule_ids"] == []
+    args = dict(relationship_id="r", recipient_id="b", sender_private_signals=["很累"])
+    for allowed in ([], ["light_activity"], ["gentle_check_in"], ["offer_company"]):
+        result = await engine.generate_advice(**args, allowed_actions=allowed, shared_memories=["不要安排活动"])
+        assert result.advice == {"should_suggest": False, "category": "none", "applied_rule_ids": []}
     assert llm.calls == 2
+    assert [json.loads(p)["allowed_actions"] for p in llm.prompts] == [["gentle_check_in"], ["offer_company"]]
 
 
 @pytest.mark.asyncio
-async def test_advice_publishes_only_known_unique_rule_references(tmp_path: Path) -> None:
-    draft = {
-        "should_suggest": True, "category": "gentle_check_in", "title": "轻问候",
-        "suggestion": "顺手发一句问候。", "applied_rule_ids": ["seed_1", "foreign", "seed_1"],
-    }
-    llm = FakeAdviceLLM([draft, {**draft, "suggestion": " "}, {**draft, "title": " "}])
+@pytest.mark.parametrize("private", ["轻轻的问候", "不用问原因，也不用催着回复"])
+async def test_suppresses_even_accidental_overlap_with_local_copy(tmp_path: Path, private: str) -> None:
+    llm = FakeAdviceLLM([{"should_suggest": True, "category": "gentle_check_in"}])
     engine = SelfEvolvingAdviceEngine(Settings(_env_file=None), playbook_dir=tmp_path, llm_override=llm)
-    args = dict(relationship_id="r", recipient_id="b", sender_private_signals=["signal"])
-    assert (await engine.generate_advice(**args)).advice["applied_rule_ids"] == ["seed_1"]
-    for _ in range(2):
-        with pytest.raises(ValueError, match="INVALID_ADVICE"):
-            await engine.generate_advice(**args)
+    result = await engine.generate_advice(
+        relationship_id="r", recipient_id="b", sender_private_signals=[f"疲倦: {private}"],
+        private_note_texts=[private],
+    )
+    assert not result.advice["should_suggest"]
+    assert llm.calls == 1
 
 
 @pytest.mark.asyncio
-async def test_rejects_rule_with_internal_metadata_before_storage(tmp_path: Path) -> None:
-    llm = FakeAdviceLLM([{"section": "tone", "content": "秘密 11111111-2222-3333-4444-555555555555"}])
+@pytest.mark.parametrize("choice", [
+    {"should_suggest": "yes", "category": "offer_company"},
+    {"should_suggest": True, "category": "小林"},
+    {"should_suggest": True, "category": "give_space", "tone": "小林"},
+])
+async def test_unrecognized_decisions_never_become_copy_or_exception_details(tmp_path: Path, choice) -> None:
+    llm = FakeAdviceLLM([choice])
     engine = SelfEvolvingAdviceEngine(Settings(_env_file=None), playbook_dir=tmp_path, llm_override=llm)
-    commit = AsyncMock()
-    with pytest.raises(PermissionError, match="ADVICE_RULE_PRIVACY_BLOCKED"):
-        await engine.record_feedback(
-            relationship_id="r", recipient_id="b", vote="not_helpful", commit=commit,
+    with pytest.raises(ValueError, match="^INVALID_ADVICE$"):
+        await engine.generate_advice(
+            relationship_id="r", recipient_id="b", sender_private_signals=["疲倦: 今天很累"],
         )
-    commit.assert_not_awaited()

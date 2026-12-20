@@ -77,6 +77,9 @@ class _PreparedChat:
                 raise RuntimeError("MODEL_UNAVAILABLE: requested read failed")
             self.last_required = name
             params = {**params, "tool_choice": {"type": "function", "function": {"name": name}}}
+        elif not params.get("tools"):
+            # Some providers reject even an automatic tool_choice without tools.
+            params = {key: value for key, value in params.items() if key not in ("tools", "tool_choice")}
         return await self.fallback.call(create, plain_messages(params), is_stream=is_stream)
 
 

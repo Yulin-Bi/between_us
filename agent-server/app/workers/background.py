@@ -13,8 +13,8 @@ Strictly background-only (zero user-facing trigger buttons):
    - Claims due `review_jobs` -> runs `CrossDomainRecapEngine` (`openjiuwen.Workflow + TiktokenCounter`)
      -> validates with `PrivacyFirewallRail` -> commits via `finish_review_job`
 3. `advice`:
-   - Claims due `advice_jobs` -> runs `SelfEvolvingAdviceEngine` (`ACEMemory + PrivacyFirewallRail`)
-     -> publishes dynamic privacy-audited advice via `publish_evolved_relationship_advice`
+   - Selects allowed actions from locally abstracted signals. Publishes
+     local, recipient-scoped copy via `publish_evolved_relationship_advice`.
 4. `mango_care`:
    - Checks Mango companion-space users past cooldown (72h by default) -> evaluates recent mood/todo
      signals via `MangoCareEngine` -> delivers warm note or 1-tap relaxation invitation via
@@ -599,55 +599,27 @@ class BackgroundWorkerOrchestrator:
                 ]
                 if len(signals) != len(emotions) or not all(signals):
                     raise ValueError("INVALID_ADVICE_BATCH")
-                tone_hint = str(ctx.get("recipient_tone") or "gentle")
-                shared_memories: list[str] = []
-                feedback_parts: list[str] = []
-                if tone_hint == "brief":
-                    feedback_parts.append("接收方近期偏爱简短不打扰的表达")
-                try:
-                    adv_enrich = await self._supabase.rpc_as_admin(
-                        "advice_job_enrichment", params
-                    )
-                    if isinstance(adv_enrich, dict):
-                        recipient_id = str(UUID(adv_enrich["recipient_id"]))
-                        ace_playbook = adv_enrich["ace_playbook"]
-                        if not isinstance(ace_playbook, list):
-                            raise ValueError("Invalid advice playbook")
-                        shared_memories = [
-                            str(x).strip()
-                            for x in (adv_enrich.get("shared_memories") or [])
-                            if str(x).strip()
-                        ][:6]
-                        fb_reason_map = {
-                            "too_generic": "嫌太笼统",
-                            "not_relevant": "时机或节奏不太对",
-                            "offensive": "语气太说教",
-                        }
-                        for fb in (adv_enrich.get("recent_feedback") or [])[:4]:
-                            if not isinstance(fb, dict):
-                                continue
-                            vote_str = str(fb.get("feedback") or "")
-                            reason_str = fb_reason_map.get(str(fb.get("reason") or ""), "")
-                            if vote_str == "not_helpful":
-                                feedback_parts.append(f"近期曾标记无帮助({reason_str or '不太贴合'})")
-                            elif vote_str == "not_now":
-                                feedback_parts.append("近期曾标记暂时不需要打扰")
-                            elif vote_str == "helpful":
-                                feedback_parts.append("近期曾标记有帮助")
-                    else:
-                        raise ValueError("Invalid advice enrichment")
-                except Exception as exc:
-                    raise RuntimeError("Advice snapshot unavailable") from exc
+                # The snapshot still fences both the dispatch and publication.
+                # Shared records are only consulted locally for action exclusions.
+                enrichment = await self._supabase.rpc_as_admin("advice_job_enrichment", params)
+                if not isinstance(enrichment, dict) or not isinstance(enrichment.get("ace_playbook"), list):
+                    raise ValueError("INVALID_ADVICE_ENRICHMENT")
+                recipient_id = str(UUID(enrichment["recipient_id"]))
+                prefer_brief = ctx.get("recipient_tone") == "brief" or any(
+                    isinstance(fb, dict) and (fb.get("feedback") == "not_now" or fb.get("reason") == "offensive")
+                    for fb in (enrichment.get("recent_feedback") or [])[:4]
+                )
 
                 gen = await self._advice.generate_advice(
                     relationship_id=rel_id,
                     recipient_id=recipient_id,
-                    ace_playbook=ace_playbook,
+                    ace_playbook=enrichment["ace_playbook"],
                     sender_private_signals=signals,
                     private_note_texts=[str(e.get("content") or "") for e in emotions],
                     before_dispatch=partial(self._supabase.rpc_as_admin, "check_advice_dispatch", params),
-                    shared_memories=shared_memories,
-                    recent_feedback_summary="；".join(feedback_parts[:4]),
+                    shared_memories=(enrichment.get("shared_memories") or [])[:6],
+                    prefer_brief=prefer_brief,
+                    allowed_actions=ctx.get("allowed_actions"),
                 )
                 if gen.privacy_audit.get("passed") is not True:
                     raise PermissionError("ADVICE_PRIVACY_BLOCKED")
@@ -686,7 +658,7 @@ class BackgroundWorkerOrchestrator:
                 else:
                     stats["skipped"] += 1
             except Exception as exc:
-                logger.warning("advice job %s failed: %s", job_id[:8], exc)
+                logger.warning("advice job %s failed: %s", job_id[:8], type(exc).__name__)
                 try:
                     await self._supabase.rpc_as_admin("fail_advice_job", params)
                 except Exception:

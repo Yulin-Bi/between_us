@@ -135,6 +135,12 @@ it.each(["none", checkIn])(
       );
     }
     const args = await prepare();
+    const choices = await value<string[]>(
+      "select public.advice_job_context($1,$2)->'allowed_actions' v",
+      args,
+    );
+    expect(choices.includes(checkIn)).toBe(action !== checkIn);
+    expect(choices).toContain("give_space");
     expect(await publish(args, action)).toBe(false);
     await db.exec("reset role");
     expect(

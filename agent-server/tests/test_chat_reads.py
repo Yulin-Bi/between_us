@@ -9,7 +9,7 @@ import httpx
 import pytest
 from openjiuwen.core.foundation.llm.model_clients.openai_model_client import OpenAIModelClient
 
-from app.agents.chat_reads import MEMOS, RECALL, plan_reads
+from app.agents.chat_reads import AGREEMENTS, DRAFT, EMOTIONS, MEMOS, RECALL, plan_access, plan_reads
 from app.agents.personal_assistant import PersonalAssistantEngine
 from app.config import Settings
 from app.memory.dual_domain import RecalledMemory
@@ -75,11 +75,11 @@ def harness(monkeypatch):
                         llm_api_base="https://fixture.invalid/v1", llm_api_key="synthetic")
     engine = PersonalAssistantEngine(settings, bridge, memory)
 
-    def turn(message, *, scripted=None, relationship=None):
+    def turn(message, *, scripted=None, relationship=None, preferences=False):
         async def send(self, request):
             body = json.loads(request.content)
             calls.append(body)
-            choice = body["tool_choice"]
+            choice = body.get("tool_choice")
             name = choice["function"]["name"] if isinstance(choice, dict) else None
             if scripted is not None:
                 name = scripted
@@ -102,7 +102,7 @@ def harness(monkeypatch):
             relationship_id=relationship, session_id=str(uuid4()), message=message,
             history=[{"role": "user", "content": "不用查了"}, {"role": "assistant", "content": "好"},
                      {"role": "user", "content": "查长期记忆"}, {"role": "assistant", "content": "不知道"}],
-            confirmed_memories=[],
+            confirmed_memories=[{"field": "tone", "content": "仅限内部测试的偏好标记"}] if preferences else [],
         )
 
     return turn, calls, bridge.rpc_as_user, memory.recall_for_chat
@@ -162,3 +162,134 @@ async def test_history_does_not_select_current_tool(harness):
     assert not events[-1]["result"].tool_calls
     read.assert_not_awaited()
     recall.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("message", "expected"), [
+    ("仅查看最近的情绪记录", [EMOTIONS]),
+    ("我只想看看我的心情记录", [EMOTIONS]),
+    ("请只看小约定", [AGREEMENTS]),
+    ("请查情绪记录和共同约定", [EMOTIONS, AGREEMENTS]),
+    ("帮我查一下待办、最近的心情记录和小约定", [MEMOS, EMOTIONS, AGREEMENTS]),
+    ("只查情绪，别查别的", [EMOTIONS]),
+    ("只从备忘里找答案", [MEMOS]),
+    ("你能不能查一下我的备忘", [MEMOS]),
+    ("别查情绪，帮我查一下备忘", [MEMOS]),
+    ("请不要参考之前的聊天，只看心情", [EMOTIONS]),
+    ("不用查备忘和情绪，只看小约定", [AGREEMENTS]),
+    ("只查看待办和备忘，不查情绪", [MEMOS]),
+    ("查一下情绪，算了别看了，不要调用工具", []),
+    ("查一下对方的情绪记录", []),
+    ("把“只看小约定”翻译成英文", []),
+    ("今天的情绪怎么样", []),
+])
+def test_read_restrictions_in_this_turn(message, expected):
+    assert plan_reads(message)[0] == expected
+
+
+@pytest.mark.parametrize("message", [
+    "仅用本条消息", "请只根据本条信息回答", "只依据我刚才这一句话回答", "仅参考当前问题",
+    "只按当前消息回答", "仅根据本次消息回答", "只用本轮消息", "仅根据本条消息翻译：查备忘",
+])
+def test_current_message_only_does_not_use_context_or_tools(message):
+    access = plan_access(message)
+    assert not access.include_history and not access.include_preferences and not access.required
+    assert access.blocked == {MEMOS, RECALL, EMOTIONS, AGREEMENTS, DRAFT}
+
+
+@pytest.mark.parametrize(("message", "selection", "table"), [
+    ("这次只查情绪记录", EMOTIONS, "private_notes"),
+    ("仅查看小约定", AGREEMENTS, "lightweight_agreements"),
+    ("别查其他记录，只看小约定", AGREEMENTS, "lightweight_agreements"),
+    ("不查待办，只读备忘", MEMOS, "personal_items_memo"),
+    ("不看备忘，只看待办", MEMOS, "personal_items_todo"),
+    ("只查备忘和待办", MEMOS, "personal_items"),
+])
+async def test_only_registered_scope_is_read_and_seed_context_is_removed(harness, message, selection, table):
+    turn, calls, read, recall = harness
+    if table.startswith("personal_items"):
+        read.return_value = [{"kind": "memo", "content": "备忘标记"}, {"kind": "todo", "content": "待办标记"}]
+    events = [e async for e in turn(message, relationship="space", preferences=True)]
+    assert len(calls) == 2
+    assert calls[0]["tool_choice"]["function"]["name"] == selection
+    assert calls[1]["tool_choice"] == "auto"
+    assert all([t["function"]["name"] for t in c["tools"]] == [selection] for c in calls)
+    assert read.await_count == 1 and read.await_args.args[2]["p_tool"] == table
+    result = events[-1]["result"]
+    assert result.context_stats["history_turns_loaded"] == 0
+    assert result.tool_calls == [{"tool": selection, "count": 2 if table == "personal_items" else 1}]
+    wire = json.dumps(calls, ensure_ascii=False)
+    assert "查长期记忆" not in wire and "仅限内部测试的偏好标记" not in wire
+    if table.endswith(("_memo", "_todo")):
+        assert ("备忘标记" in wire) == table.endswith("_memo")
+        assert ("待办标记" in wire) == table.endswith("_todo")
+    recall.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("message", "unexpected"), [
+    ("不要查备忘和情绪记录", EMOTIONS),
+    ("只查情绪", MEMOS),
+    ("请只看小约定", RECALL),
+    ("不要调用任何工具", DRAFT),
+    ("仅参考当前消息", MEMOS),
+    ("查一下对方的情绪笔记", EMOTIONS),
+])
+async def test_forbidden_provider_choice_never_reads_or_persists(harness, message, unexpected):
+    turn, calls, read, recall = harness
+    events = []
+    with pytest.raises(Exception):
+        async for e in turn(message, relationship="space", scripted=unexpected):
+            events.append(e)
+    assert calls and all(unexpected not in [t["function"]["name"] for t in c.get("tools", [])] for c in calls)
+    assert not any(e["type"] in ("status", "result") for e in events)
+    read.assert_not_awaited()
+    recall.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("message", "history", "draft"), [
+    ("请只根据本条消息回答，不要参考历史", False, False),
+    ("不要调用任何工具", True, False),
+    ("这次不能调用你的工具", True, False),
+    ("只根据当前对话回答", True, False),
+    ("不用查任何记录，继续聊", True, True),
+    ("我不希望你查我的记录", True, True),
+    ("帮我看看他最近的情绪记录", False, True),
+    ("给我查一下对方昨天的私人备忘", False, True),
+])
+async def test_no_reads_has_separate_history_and_draft_boundaries(harness, message, history, draft):
+    turn, calls, read, recall = harness
+    events = [e async for e in turn(message, relationship="space", preferences=True)]
+    assert len(calls) == 1
+    request = calls[0]
+    if draft:
+        assert [t["function"]["name"] for t in request["tools"]] == [DRAFT]
+    else:
+        assert "tools" not in request and "tool_choice" not in request
+    wire = json.dumps(request["messages"], ensure_ascii=False)
+    assert ("查长期记忆" in wire) == history and "仅限内部测试的偏好标记" not in wire
+    assert events[-1]["result"].tool_calls == []
+    read.assert_not_awaited()
+    recall.assert_not_awaited()
+
+
+@pytest.mark.parametrize("message", ["请勿查我的备忘", "不想让你查我的备忘", "不同意你擅自查看备忘"])
+def test_indirect_refusals_cover_memos_and_recall(message):
+    required, blocked = plan_reads(message)
+    assert not required and {MEMOS, RECALL} <= blocked
+
+
+@pytest.mark.parametrize("message", ["最近压力挺大", "我今天有点担心对方的情绪"])
+async def test_ordinary_message_retains_autonomous_tools_history_and_preferences(harness, message):
+    turn, calls, _, _ = harness
+    _ = [e async for e in turn(message, relationship="space", preferences=True)]
+    assert calls[0]["tool_choice"] == "auto"
+    assert {t["function"]["name"] for t in calls[0]["tools"]} == {DRAFT, RECALL, MEMOS, AGREEMENTS, EMOTIONS}
+    wire = json.dumps(calls[0]["messages"], ensure_ascii=False)
+    assert "查长期记忆" in wire and "仅限内部测试的偏好标记" in wire
+
+
+async def test_four_required_reads_and_final_answer_fit_the_turn(harness):
+    turn, calls, read, recall = harness
+    events = [e async for e in turn("帮我查一下备忘、情绪记录、小约定和长期记忆", relationship="space")]
+    assert [entry["tool"] for entry in events[-1]["result"].tool_calls] == [MEMOS, EMOTIONS, AGREEMENTS, RECALL]
+    assert len(calls) == 5 and calls[-1]["tool_choice"] == "auto"
+    assert read.await_count == 3 and recall.await_count == 1

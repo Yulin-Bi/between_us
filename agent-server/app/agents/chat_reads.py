@@ -1,67 +1,164 @@
-"""Recognize direct read requests in this turn. Never parse history or tool output."""
+"""Narrow a single turn's tools and prior context from the user's own message."""
 
 import re
 import unicodedata
+from dataclasses import dataclass
 
 MEMOS = "read_my_memos"
 RECALL = "recall_my_memories"
-_READS = {MEMOS, RECALL, "read_my_emotions", "read_shared_agreements"}
+EMOTIONS = "read_my_emotions"
+AGREEMENTS = "read_shared_agreements"
+DRAFT = "draft_action_suggestion"
+_READS = {MEMOS, RECALL, EMOTIONS, AGREEMENTS}
+_TOOLS = _READS | {DRAFT}
 
+# Memo and todo share a tool. Keep them distinct until exclusions are resolved.
+_ITEM_KINDS = {"memo", "todo"}
+_SOURCE = re.compile(
+    rf"(?P<memo>备忘(?:录)?)|(?P<todo>待办(?:事项)?)|(?P<{RECALL}>(?:长期|个人|历史)?记忆(?!力)|回忆工具|长期画像)"
+    rf"|(?P<{EMOTIONS}>情绪|心情|心绪)|(?P<{AGREEMENTS}>(?:小|共同|共享)?约定)"
+)
 _QUOTED = re.compile(r'“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|"[^"]*"|\x60[^\x60]*\x60')
-_SOURCE = re.compile(r"备忘(?:录)?|待办(?:事项)?|(?:长期|个人|历史)?记忆(?!力)|回忆工具")
-_ACTION = r"(?:查|检查|搜|检索|找找|找一下|读取|翻|回忆|调取|看(?:看|一下|下))"
+_ACTION = r"(?:查|检查|搜|检索|找找|找一下|读取|读|翻|回忆|调取|看|访问)"
 _REQUEST = re.compile(
     r"^(?:(?:麻烦|请|帮我|帮忙|替我|给我|你能不能|能不能|可不可以|可以|能否|能|你|"
-    r"我想让你|我想|我要|现在|这次|本次|这回|先|只|再|也|并|然后|顺便|重新|直接|务必|去|用|使用|调用|从|在|把)){0,8}"
+    r"我想让你|我想|我要|现在|这次|本次|这回|先|只|仅|再|也|并|然后|顺便|重新|直接|务必|去|用|使用|调用|从|在|把)){0,8}"
     rf"(?:{_ACTION}|(?:我的|个人|长期|最近|最新|备忘|记忆|工具).{{0,12}}?{_ACTION})"
 )
-_DENY = re.compile(r"(?:别|不要|不用|不必|无需|禁止|不允许|不准|不想|不需要|没让|没有让|不)"
-                   rf"(?:你|再|去|帮我|调用|用|直接|主动|随便|自己|任何){{0,4}}"
-                   rf"(?:{_ACTION}|调用|调工具|(?:使?用)(?:任何|我的|个人|长期|相关)*(?:工具|记录|备忘|记忆))")
-_NAMED_TOOL = re.compile(r"^(?:请|麻烦|帮我|你)*(?:使用|调用|用)(?:一下|下)?(?:你的|个人|长期)*(?:备忘录?|记忆|回忆)工具")
-_LIST = re.compile(r"^(?:请|告诉我|我的|最新|最近|个人|长期)*(?:备忘录?|记忆|待办)(?:里|中|里面)?(?:有什么|有哪些|都有什么|都有哪些)$")
-_OTHER = re.compile(r"(?:对方|别人|他人|伴侣|他|她|朋友|其他人|其他账号|另一个账号)(?:的)?(?:个人|私人|最新|长期|最近)*(?:备忘|记忆|待办)")
+_NEGATIVE = r"(?:别|不要|不用|不必|无需|请勿|禁止|不允许|不准|(?<!能)不能|不希望|不愿意|不同意|不想|不需要|没让|没有让|不)"
+_DENY = re.compile(
+    rf"{_NEGATIVE}(?:让|你|再|去|帮我|用|直接|主动|随便|自己|任何|擅自){{0,5}}"
+    rf"(?:{_ACTION}|参考|依据|结合|调用|调工具|使用|用(?:任何|我的|个人|长期|相关)*(?:工具|记录|备忘|记忆|历史|情绪|心情|约定|偏好))"
+)
+_ONLY = re.compile(rf"(?:只|仅)(?:想|能|允许|需要|要|帮我)?(?:{_ACTION}|参考|根据|使用|用|依据|结合|调用|基于|从)")
+_THIS_MESSAGE = re.compile(
+    r"(?:只|仅)(?:能|想|需|需要|允许)?(?:根据|用|读|参考|看|基于|依据|考虑|针对|使用|限于?|按|依照)?"
+    r"(?:我(?:的|发的|说的)?)?(?:刚才|刚发的|刚说的)?"
+    r"(?:本条|这(?:一?[条句]|段(?:话|内容|文字))|(?:当前|本次|本轮)(?:这条|的)?(?:消息|信息|输入|问题|内容))"
+    r"(?!备忘|待办|约定|情绪|心情|记忆)"
+)
+_HISTORY = re.compile(r"历史(?!记忆)|上下文|聊天记录|(?:过去|以前|之前|过往)的?(?:聊天|对话|消息|内容|记录)")
+_ALL_TOOLS = re.compile(rf"{_NEGATIVE}(?:你|再|去|帮我|主动)*(?:调用|使用|用|调)(?:你的|任何|所有|的){{0,3}}工具|工具都?{_NEGATIVE}(?:调用|用)")
+_ONLY_THREAD = re.compile(r"(?:只|仅)(?:用|参考|根据|看|基于|依据)(?:当前|本次|这段)(?:对话|聊天|会话)")
+_PREFERENCES = re.compile(r"偏好|画像|个人资料")
+_NAMED_TOOL = re.compile(r"^(?:请|麻烦|帮我|你)*(?:使用|调用|用)(?:一下|下)?(?:你的|个人|长期)*(?:备忘录?|记忆|回忆|情绪|约定)工具")
+_LIST = re.compile(r"^(?:请|告诉我|我的|最新|最近|个人|长期)*(?:备忘录?|记忆|待办|情绪记录|心情记录|小?约定)(?:里|中|里面)?(?:有什么|有哪些|都有什么|都有哪些)$")
+_OTHER = re.compile(
+    r"(?:对方|别人|他人|伴侣|他|她|朋友|其他人|其他账号|另一个账号)"
+    r"(?:的|个人|私人|私密|最新|长期|最近|今天|昨天|这几天|上周|本周|上个月){0,6}"
+    r"(?:备忘|记忆|待办|情绪|心情|日记|笔记)"
+)
 _META = re.compile(r"翻译|怎么(?:实现|调用|使用|写|查)|如何|是什么意思|举例|假设|如果|提醒我|教我|这句话|改写|复述|功能|权限|写入|新建|删除|修改|会不会|能不能用")
-_ALSO = re.compile(r"(?:和|及|与|以及|还有|、|再查|并查|同时查)(?:我的|个人|最近|最新|长期)*$")
+_ALSO = re.compile(r"(?:和|及|与|以及|还有|、|再查|并查|同时查)(?:我的|个人|最近|最新|长期|的)*$")
 
 
-def plan_reads(message: str) -> tuple[list[str], set[str]]:
-    """Return required reads in order and tools excluded by explicit refusals.
+@dataclass(frozen=True)
+class TurnAccess:
+    required: tuple[str, ...]
+    blocked: frozenset[str]
+    item_kind: str | None
+    include_history: bool
+    include_preferences: bool
 
-    A noun alone is not a command. Leave indirect or ambiguous requests to
-    the normal agent. Quoted examples must not drive this turn's tool choice.
+
+def plan_access(message: str) -> TurnAccess:
+    """A restriction can only narrow an existing account and space grant.
+
+    Work on the current request, never the thread, memory content or tool output.
+    Leave indirect or ambiguous positive requests to the normal autonomous agent.
     """
     text = _QUOTED.sub("…", unicodedata.normalize("NFKC", message))
     required: list[str] = []
-    blocked: set[str] = set()
+    denied: set[str] = set()
+    only: set[str] = set()
+    no_history = False
+    exclude_others = False
     example = re.search(r"(?:翻译|改写|复述)(?:一下|下面|这句话|以下|这段话)*[:,]", text)
-    for part in re.split(r"[,。!?\n;]|(?:但(?:是)?|而是|只要)(?=请|别|不|只|查|检索)|(?=只查)", text):
+    for part in re.split(r"[,。!?\n;]|(?:但(?:是)?|而是)(?=请|别|不|只|仅|查|检索)|(?=只查|只看|仅查|仅看)", text):
         clause = "".join(part.split())
         if not clause:
             continue
-        refusal = _DENY.search(clause)
+        if _THIS_MESSAGE.search(clause):
+            return TurnAccess((), frozenset(_TOOLS), None, False, False)
         sources = list(_SOURCE.finditer(clause))
-        if not sources:
-            if refusal and ("回忆" in clause or "私人历史" in clause):
-                blocked.add(RECALL)
-            elif refusal:
-                blocked.update(_READS)
+        refusal = _DENY.search(clause)
+        if (_OTHER.search(clause) and not refusal
+                and re.search(rf"{_ACTION}|工具|记录|有哪些|有什么|写了什么|告诉我", clause)):
+            # A request for someone else's private records must not silently
+            # turn into reading the current user's own records.
+            denied.update(_READS)
+            no_history = True
             continue
-        if _OTHER.search(clause):
-            blocked.update((MEMOS, RECALL))
+        if _ALL_TOOLS.search(clause) or _ONLY_THREAD.search(clause):
+            denied.update(_TOOLS)
+            if _HISTORY.search(clause) and refusal:
+                no_history = True
             continue
-        direct = _REQUEST.match(clause) or _NAMED_TOOL.match(clause) or _LIST.match(clause)
-        if not refusal and (example or _META.search(clause) or not direct):
+        if refusal:
+            history = _HISTORY.search(clause)
+            if history:
+                no_history = True
+            if sources:
+                denied.update(match.lastgroup for match in sources)
+            elif _PREFERENCES.search(clause) or "回忆" in clause:
+                denied.add(RECALL)
+            elif re.search(r"别的|其他|其它|其余", clause):
+                exclude_others = True
+                if "工具" in clause:
+                    denied.add(DRAFT)
+            elif "工具" in clause:
+                denied.update(_TOOLS)
+            elif history:
+                # Do not substitute a fresh read when the user declined
+                # historical context. Later explicit requests are handled below.
+                continue
+            elif not refusal.group().endswith("看") or re.search(r"记录|资料|信息|任何", clause):
+                denied.update(_READS)
+            continue
+
+        exclusive = _ONLY.search(clause)
+        if not sources or example or (not exclusive and _META.search(clause)):
+            continue
+        if not (exclusive or _REQUEST.match(clause) or _NAMED_TOOL.match(clause) or _LIST.match(clause)):
             continue
         for match in sources:
-            name = MEMOS if match.group().startswith(("备忘", "待办")) else RECALL
-            if refusal:
-                blocked.add(name)
-            elif match is not sources[0] and not _ALSO.search(clause[max(0, match.start() - 20):match.start()]):
+            if match is not sources[0] and not _ALSO.search(clause[max(0, match.start() - 20):match.start()]):
                 # A topic mentioned inside a memo is not a second read request.
                 continue
-            elif name not in required:
-                required.append(name)
-        if not refusal and "只查" in clause:
-            blocked.update(_READS.difference(required))
-    return [name for name in required if name not in blocked], blocked
+            source = match.lastgroup
+            if source not in required:
+                required.append(source)
+            if exclusive:
+                only.add(source)
+
+    if (no_history or exclude_others) and not only:
+        if required:
+            only.update(required)
+        else:
+            denied.update(_READS)
+    if only:
+        denied.update(((_TOOLS - {MEMOS}) | _ITEM_KINDS) - only)
+    if denied & _ITEM_KINDS:
+        # Without a specific request for the remaining kind, disable the
+        # mixed tool. A narrowed kind is enforced by the source RPC as well.
+        remaining = (_ITEM_KINDS & set(required)) - denied
+        if not remaining:
+            denied.add(MEMOS)
+    if denied & (_ITEM_KINDS | {EMOTIONS, AGREEMENTS}) and RECALL not in required:
+        denied.add(RECALL)
+    # Answers in history are not tagged per source. Omit them when a user
+    # singles out a source. A plain "don't look anything up" still allows
+    # conversational continuity, unlike "use this message only".
+    scoped = bool(only or denied & _ITEM_KINDS or (denied & _READS and not _READS <= denied))
+    requested = tuple(dict.fromkeys(
+        MEMOS if name in _ITEM_KINDS else name for name in required
+        if name not in denied and not (name in _ITEM_KINDS and MEMOS in denied)
+    ))
+    kind = next(iter(_ITEM_KINDS - denied), None) if MEMOS in requested and denied & _ITEM_KINDS else None
+    return TurnAccess(requested, frozenset(denied & _TOOLS), kind,
+                      not (no_history or scoped), not (no_history or denied))
+
+
+def plan_reads(message: str) -> tuple[list[str], set[str]]:
+    access = plan_access(message)
+    return list(access.required), set(access.blocked & _READS)

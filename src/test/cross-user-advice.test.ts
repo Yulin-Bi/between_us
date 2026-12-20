@@ -195,10 +195,21 @@ it("keeps both questionnaires outside the cross-user suggestion prompt", async (
   const j = (await claim())!;
   const input = await context(j);
   expect(Object.keys(input).sort()).toEqual([
+    "allowed_actions",
     "emotions",
     "recipient_tone",
   ]);
+  expect(input.allowed_actions).toEqual([
+    "offer_company", "give_space", "light_activity", "gentle_check_in",
+  ]);
   expect(input.emotions).toHaveLength(3);
+  // The second event was backdated by one day. Recovery must be judged
+  // against the last observation, not the last event ID.
+  expect(input.emotions).toMatchObject([
+    { content: expect.stringContaining("虚构事件-1") },
+    { content: expect.stringContaining("虚构事件-0") },
+    { content: expect.stringContaining("虚构事件-2") },
+  ]);
   expect(JSON.stringify(input)).not.toMatch(/绝密接收方答案|虚构秘密目标|听我说完/);
   expect(await v(
     "select m.items v from private.advice_jobs s join private.memory_context_snapshots m on m.id=s.memory_snapshot where s.id=$1",

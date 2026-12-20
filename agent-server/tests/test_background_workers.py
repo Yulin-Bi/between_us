@@ -159,6 +159,7 @@ class FakeWorkerSupabase:
                 "emotions": [{"mood": "tired", "content": "加班有点累"}],
                 "confirmed_preferences": [{"field": "care", "content": "简短温暖"}],
                 "recipient_tone": "gentle",
+                "allowed_actions": ["offer_company"],
             }
         if fn_name == "advice_job_enrichment":
             return {
@@ -427,7 +428,8 @@ async def test_background_orchestrator_and_internal_admin_endpoint() -> None:
             assert "recipient_preferences" not in advice_calls[0]
             assert "简短温暖" not in str(advice_calls[0])
             assert advice_calls[0]["shared_memories"] == ["晚饭后喜欢散步二十分钟"]
-            assert "有帮助" in advice_calls[0]["recent_feedback_summary"]
+            assert advice_calls[0]["prefer_brief"] is False
+            assert advice_calls[0]["allowed_actions"] == ["offer_company"]
             pub_call = next(
                 p for fn, p in fake_sb.calls if fn == "publish_evolved_relationship_advice"
             )

@@ -424,6 +424,16 @@ describe("073 deletion, archive restore, and pgvector hygiene", () => {
     expect(await read()).toBeNull();
   });
 
+  it("159 applies quiet requests across the full authorized care window, including at send time", async () => {
+    await root();
+    await db.exec("begin");
+    try {
+      await db.exec(readFileSync("src/test/mango-care-quiet.sql", "utf8"));
+    } finally {
+      await db.exec("rollback");
+    }
+  });
+
   it("152 counts authorized new todos even without notes and rejects stale care tickets", async () => {
     const uid = await createUser();
     const rid = (await db.query<{ rid: string }>(

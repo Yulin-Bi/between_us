@@ -1,6 +1,10 @@
 # 知间 · 生产部署、域名与运维配置
 
-2026-12-20 核对香港正式环境。Web 指向 `.releases/0c3872658bae-r1`，数据库迁移到 158，Agent 镜像摘要前缀为 `aa0d69e8ee3a`。第二十五阶段更新长期记忆比较、协商提案、工作流日志和共享约定向量。网页、Android 和内置管理页未变。线上仍未带入仓库中尚未发布的建议队列改动。
+2026-12-20 核对香港正式环境。Web 指向 `.releases/0c3872658bae-r1`，数据库迁移到 161，Agent 镜像摘要前缀为 `2909a02373dc`。第二十六阶段更新私人助手查询、关系建议和主动关怀。网页、Android 和内置管理页未变。线上仍未带入仓库中尚未发布的建议队列改动。
+
+第二十六阶段的数据库备份、代码包和 158 → 161 → 158 → 161 隔离演练记录位于 `~/zhijian/releaseP26.D4y6Ur2Q/`。先在同一事务内依次应用 [159](../../supabase/migrations/202612200159_care_quiet.sql)、[160](../../supabase/migrations/202612200160_advice_action_context.sql)、[161](../../supabase/migrations/202612200161_chat_item_scope.sql)。核对三项 RPC 的权限、库结构和业务数据后切换 Agent。用临时账号检查限定来源、拒查、跨账号隔离与重放。免打扰和失效票据使用回滚事务验证。关系建议的任务认领与冷却演练只在隔离恢复库执行。禁止在正式库为验收调整全局窗口或认领其他用户的任务。
+
+如需从 161 回退到 158，先确认没有后续部署，校验本次目录的 `before.sha`、`rehearsed.sha`、`current-app.sha` 及运行镜像，等待在途请求和任务结束。按第 6.2 节切回 `previous.id` 对应镜像（摘要前缀 `aa0d69e8ee3a`），从 `previous.tar.gz` 恢复 `changes` 中的六个文件并核对 `old.sha`。再执行本次目录的 `reverse.sql` 恢复三个旧函数，核对 `initial.meta`、API 就绪状态和后台监听。回退会恢复旧版查询和模型输入范围，需重新评估隐私风险。重启会重置进程内统计并使既有个人密钥票据失效。
 
 第二十五阶段的数据库备份、代码包及 155 → 158 → 155 → 158 隔离演练记录位于 `~/zhijian/releaseP25.N7eP2vrW/`。在同一事务内依次应用 [156](../../supabase/migrations/202612200156_long_term_comparisons.sql)、[157](../../supabase/migrations/202612200157_agreement_vector_reuse.sql)、[158](../../supabase/migrations/202612200158_private_delete_work.sql)。核对权限后切换 Agent。用合成数据验证历史更正、提案正文和执行步骤。用双方临时账号切换同一约定的进度，检查旧记忆和旧向量失效、新状态可见、后台票据已处理、嵌入文档增量为零及撤权清理。无稳定标题标记的旧向量首次变更可能需要重新计算。
 

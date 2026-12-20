@@ -191,6 +191,44 @@ it("keeps the old transcript but excludes only untracked nonempty live reads fro
   expect(history.map((row) => row.content).sort()).toEqual(["empty", "other", "question"]);
 });
 
+it("narrows a leased item read before limiting and preserves canonical revocation edges", async () => {
+  await db.exec("reset role; begin");
+  try {
+    const id = await value<string>(
+      "insert into public.personal_items(owner_id,kind,content,created_at) values($1,'todo','older',now()-interval '7 days') returning id v",
+      [owner],
+    );
+    await db.query(
+      "insert into public.personal_items(owner_id,kind,content) select $1,'memo','unrelated '||i from generate_series(1,16) i",
+      [owner],
+    );
+    const req = await claim();
+    await as(peer);
+    await db.exec("savepoint foreign_reader");
+    await expect(read(req, "personal_items_todo")).rejects.toThrow("FORBIDDEN");
+    await db.exec("rollback to foreign_reader");
+    await as(owner);
+    expect(await read(req, "personal_items_todo")).toEqual([
+      expect.objectContaining({ content: "older", kind: "todo" }),
+    ]);
+    await db.exec("reset role");
+    expect(
+      await value(
+        "select s.tool_sources v from private.chat_requests r join private.chat_input_snapshots s on s.id=r.snapshot_id where r.request_id=$1",
+        [req.id],
+      ),
+    ).toEqual([expect.objectContaining({ table: "personal_items", id })]);
+    await as(owner);
+    const memos = await read(req, "personal_items_memo");
+    expect(memos).toHaveLength(12);
+    expect(memos.every((x) => x.content.startsWith("unrelated "))).toBe(true);
+    await db.query("delete from public.personal_items where id=$1", [id]);
+    await expect(finish(req)).rejects.toThrow("STALE_CONTEXT");
+  } finally {
+    await db.exec("rollback");
+  }
+});
+
 it("only the caller can read the live tool source and a subsequent edit rejects commit", async () => {
   await as(owner);
   const id = await value<string>(

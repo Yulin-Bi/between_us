@@ -1,20 +1,14 @@
-"""Self-Evolving Dynamic Relationship Advice Engine built on openJiuwen ContextEvolver (ACEMemory).
+"""Recipient-specific relationship advice with strict input and output boundaries.
 
-Replaces the legacy `supabase/functions/_shared/advice/` design (3-enum classifier -> 6 static
-hardcoded Chinese templates + dumb 3-strike downgrade) with:
-1. Context-aware, low-pressure, privacy-preserving dynamic advice generation via openJiuwen `Model`
-   + `JsonOutputParser` + `PrivacyFirewallRail` (zero raw private emotion disclosure to recipient!).
-2. Real **Self-Evolution Playbook** backed by `openjiuwen.extensions.context_evolver.ACEMemory` and
-   `JSONFileConnector`:
-   - Every recipient has a separate ACE playbook per relationship (`helpful / harmful / neutral` scores).
-   - User feedback (`helpful` / `not_helpful` / `not_now` + optional reason tags) directly updates
-     strategy scores AND distills new generalized ACE strategy rules (reflector + curator step)
-     so subsequent suggestions visibly adapt in tone, timing, and action style!
+A model may select an action based on coarse, locally derived signals. The
+recipient sees only local copy. Feedback updates personal ACEMemory weights
+and known preferences without sending old suggestions back to the provider.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -47,53 +41,137 @@ _DEFAULT_ACE_RULES: list[tuple[str, str]] = [
     ),
 ]
 
-_ADVICE_SYSTEM_PROMPT = """你是「知间（between us）」里的隐私守护型关系关怀助手。
-你的任务是根据触发方授权的情绪趋势、接收方近期反馈、关系共同记忆和本关系中仅属于接收方的「ACE 策略手册」，判断此刻是否适合给接收方发送低压力的关心建议。不得猜测、引用或转述任何一方的私人问卷或私密事件。
+_ADVICE_SYSTEM_PROMPT = """你是低压力关怀建议的动作选择器。输入只有本地提取的有限信号，不能推断具体事件或诊断。
+只可从 allowed_actions 选择一项，允许不建议。support 表示可能需要支持，company 表示希望有人陪伴，
+overload 时优先留出空间，单次弱信号或时机不合适时选 none。repeated 仅表示同批信号重复出现。
+尊重接收方的 brief 偏好。不要生成文案、理由、规则编号或其他字段。只返回 JSON：
+{"should_suggest":true,"category":"offer_company | give_space | light_activity | gentle_check_in | none","tone":"gentle | brief"}
+若不建议，返回 {"should_suggest":false,"category":"none"}。"""
 
-【绝对隐私红线与策略优先级】
-1. 严禁引用或泄露触发方私密情绪笔记里的任何原句（连续 8 字以上相似即违规）。
-2. 严禁出现「对方提到 / 对方抱怨 / TA 私下说 / 另一方觉得你」等归因句式。
-3. 严禁使用审问、说教或道德绑架语气。
-4. 策略优先级：若 `ace_playbook_rules` 中通过用户反馈新进化出的规则（特别是 `avoidance` / `action_strategy` / `timing`）与 `shared_memories` 存在冲突，必须严格遵守最新进化的 ACE 策略规则，不得继续推荐被用户否决的活动形式。
-
-【严格输出 JSON 格式】
-{
-  "should_suggest": true,
-  "category": "offer_company | give_space | light_activity | gentle_check_in | none",
-  "tone": "gentle | brief | playful",
-  "title": "不超过 20 字的温和建议标题（should_suggest 为 false 时可为空）",
-  "suggestion": "30~110 字给接收方的具体低压力行动建议（不泄露任何触发方原文）",
-  "why_now": "20~60 字的隐私脱敏理由说明（仅面向内部可观测性，同样不可含原文）",
-  "applied_rule_ids": ["实际参考的 ACE 策略规则 id 列表"]
+# The model has no free-form channel to a second user. All copy is first-party,
+# and never includes interpolated source text, model output or saved rules.
+_COPY = {
+    "offer_company": (
+        "留几分钟陪伴",
+        "可以问一句「想一起待一会儿吗？」聊什么由对方选，安静坐坐也很好。",
+        "问一句「想一起待会儿吗？」安静坐坐也很好。",
+    ),
+    "give_space": (
+        "留一点余地",
+        "可以把不着急的话题留到下次，先各自做点喜欢的事，等彼此都有空再聊。",
+        "把不急的话题留一留，等彼此有空再聊。",
+    ),
+    "light_activity": (
+        "一起松口气",
+        "可以提议各选一首喜欢的歌，一起听几分钟。今天没兴致就留到下次。",
+        "可以约着一起听首歌，不方便就改天。",
+    ),
+    "gentle_check_in": (
+        "一句轻轻的问候",
+        "可以发一句「刚刚想起你，愿你今天过得舒服些」。不用问原因，也不用催着回复。",
+        "发句「刚刚想起你，愿你今天顺心」，不用等回复。",
+    ),
 }
-只返回合法 JSON，不要输出额外说明文字。
-"""
 
-_REFLECTOR_SYSTEM_PROMPT = """你是「知间」自进化策略提炼器（ACE Reflector & Curator）。
-根据用户对一条历史关系建议给出的真实反馈（helpful / not_helpful / not_now 及原因），提炼出 **1 条通用、可复用、不含任何个人隐私细节** 的策略规则，用于改进后续给该接收方的建议风格或时机。
-
-【严格输出 JSON 格式】
-{
-  "section": "tone | timing | action_strategy | avoidance",
-  "content": "15~60 字的清晰、可执行策略规则（不含姓名、日期或私人事件原文）"
+# Materialize only the user's actual feedback tag. A negative vote alone
+# changes weights, but cannot justify a permanent rule about a private event.
+_FEEDBACK_RULES = {
+    "too_generic": ("action_strategy", "给出一个具体、容易做到的小行动，避免笼统建议。"),
+    "not_relevant": ("timing", "先看时机是否合适，给彼此留出改天再做的选择。"),
+    "offensive": ("tone", "保持简短和温和，不说教，不催促回复。"),
 }
-只返回合法 JSON。
-"""
+_QUIET = re.compile(
+    r"免打扰|勿扰|请保密|不要外传|(?:想|让我)(?:自己|一个人)?(?:静静|静一静|安静|独处|单独待)"
+    r"|想(?:自己|一个人)待一会"
+    r"|(?:不要|(?<!特)别(?!人)|不想|不愿|不希望|不用|不必|无需|不需要|不允许|请勿|禁止|暂停|停止|关闭|取消)"
+    r".{0,16}(?:打扰|联系|回应|安慰|关心|关怀|发卡|卡片|消息|建议|过问|问我|陪我|找我|提醒|推送|私信"
+    r"|知道|知晓|看到|看见|告诉|透露|提起|告知|转告|转达|分享|通知|外传|说出去|说给|说这件事)"
+)
+_RESUME_ADVICE = re.compile(
+    r"(?:我|现在|请|希望|可以|同意|允许){0,4}(?:恢复|重新允许|重新开启|继续)"
+    r"(?:给|向)对方(?:发|发送|推送)(?:关怀|关系)?建议[。！!]*"
+)
+_RECOVERED = re.compile(
+    r"好(?:多|些)了|没事了|已经好了|恢复了|缓过来|不(?:再|太)?(?:累|焦虑|紧张|担心|难过|生气)了?"
+    r"|没(?:有)?压力|心情(?:很好|不错|好转|平复)|问题解决了|已经解决"
+)
+_STRAIN = re.compile(r"好累|太累|有点累|很累|疲倦|疲惫|焦虑|失眠|睡不着|撑不住|压力大|压力好大|委屈|难过|崩溃|低落|担心|紧张")
+_NO_ACTIVITY = re.compile(r"(?:别|不想|不要|避免|不喜欢|拒绝).{0,8}(?:邀请|活动|听歌|音乐|出门|约我)")
 
 
-class DynamicAdvicePayload(BaseModel):
-    should_suggest: bool
+def _active_signals(signals: list[str], notes: list[str] | None) -> list[str]:
+    """A new mood does not override an earlier refusal in the authorized batch."""
+    # Only an explicit instruction in the full note can restart cross-user
+    # advice. A mood label, a question or resuming personal care cannot do so.
+    def quiet(text: str) -> bool:
+        compact = re.sub(r"[\W_]", "", normalize_for_leak_check(text))
+        return bool(_QUIET.search(compact))
+
+    if notes and len(notes) != len(signals):
+        # A partial audit list has no reliable chronology for a restart.
+        if any(quiet(note) for note in notes):
+            return []
+        notes = None
+    for i in reversed(range(len(signals))):
+        note = notes[i] if notes else ""
+        if quiet(signals[i]) or quiet(note):
+            return []
+        if _RESUME_ADVICE.fullmatch(re.sub(r"\s", "", note)):
+            return signals[i + 1:]
+    return signals
+
+
+def _need(signal: str) -> str | None:
+    """Classify locally. Even mood labels can be arbitrary user strings."""
+    if _RECOVERED.search(normalize_for_leak_check(signal)):
+        return None
+    if re.search(r"想(?:要|有)?(?:人|你|朋友)陪|希望有人陪", signal):
+        return "company"
+    if re.search(r"CPU烧了|生气|愤怒|烦躁|透支", signal):
+        return "overload"
+    if _STRAIN.search(signal) or re.search(r"哭泣|纠结|做错事", signal):
+        return "support"
+    return None
+
+
+class AdviceChoice(BaseModel):
+    should_suggest: bool = Field(strict=True)
     category: Literal["offer_company", "give_space", "light_activity", "gentle_check_in", "none"]
-    tone: Literal["gentle", "brief", "playful"] = "gentle"
-    title: str = Field(default="", max_length=40)
-    suggestion: str = Field(default="", max_length=240)
-    why_now: str = Field(default="", max_length=120)
-    applied_rule_ids: list[str] = Field(default_factory=list, max_length=6)
+    tone: Literal["gentle", "brief"] = "gentle"
 
 
-class DistilledRulePayload(BaseModel):
-    section: Literal["tone", "timing", "action_strategy", "avoidance"]
-    content: str = Field(..., min_length=8, max_length=100)
+def _policy(rule: ACEMemory) -> str | None:
+    # Older recipient-scoped rules are free text. Recognize supported
+    # preferences locally, never pass arbitrary rule IDs or wording upstream.
+    if rule.content == _DEFAULT_ACE_RULES[0][1]:
+        return "gentle"
+    if rule.section == "tone":
+        if re.search(r"简短|精简|一句话", rule.content):
+            return "brief"
+        if "温和" in rule.content:
+            return "gentle"
+    if rule.section == "timing" and re.search(r"时机|方便|改天", rule.content):
+        return "timing"
+    if rule.section == "action_strategy" and re.search(r"具体|小行动", rule.content):
+        return "concrete"
+    return None
+
+
+def _render(choice: AdviceChoice, rules: list[ACEMemory], prefer_brief: bool) -> dict[str, Any]:
+    title, gentle, brief = _COPY[choice.category]
+    policies = [(rule.id, _policy(rule)) for rule in rules]
+    use_brief = prefer_brief or choice.tone == "brief" or any(key == "brief" for _, key in policies)
+    body = brief if use_brief else gentle
+    if any(key == "timing" for _, key in policies):
+        body = "先看看现在是否方便。" + body
+    # Only locally applied policies can receive credit. The model cannot
+    # choose a rule to upvote or submit identifiers from a different space.
+    applied = {"timing", "concrete", "brief" if use_brief else "gentle"}
+    return {
+        "should_suggest": True, "category": choice.category, "tone": "brief" if use_brief else "gentle",
+        "title": title, "suggestion": body,
+        "applied_rule_ids": list(dict.fromkeys(rid for rid, key in policies if key in applied))[:6],
+    }
 
 
 @dataclass
@@ -217,7 +295,7 @@ class SelfEvolvingAdviceEngine:
         return self.get_playbook(relationship_id, recipient_id=recipient_id)
 
     async def _invoke_json(self, system_prompt: str, user_prompt: str, temperature: float = 0.4) -> dict[str, Any]:
-        llm = self._llm_override or build_llm(self._settings, temperature=temperature, max_tokens=1024)
+        llm = self._llm_override or build_llm(self._settings, temperature=temperature, max_tokens=128)
         resp = await llm.invoke(
             [SystemMessage(content=system_prompt), UserMessage(content=user_prompt)],
             response_format={"type": "json_object"},
@@ -238,108 +316,82 @@ class SelfEvolvingAdviceEngine:
         private_note_texts: list[str] | None = None,
         before_dispatch: Callable[[], Awaitable[bool]] | None = None,
         shared_memories: list[str] | None = None,
-        recent_feedback_summary: str = "",
+        allowed_actions: list[str] | None = None,
+        prefer_brief: bool = False,
     ) -> AdviceGenerationResult:
-        # The database leases precisely these events. Never acknowledge a
-        # larger page after silently trimming it in the model prompt.
-        if not 1 <= len(sender_private_signals) <= 10:
+        # The job carries the entire authorized batch in chronological order.
+        if (not 1 <= len(sender_private_signals) <= 10
+                or any(not isinstance(s, str) or not s.strip() for s in sender_private_signals)):
             raise ValueError("INVALID_ADVICE_BATCH")
         ws = self.workspace_id(relationship_id, recipient_id)
         active_rules = ACEPlaybookStore.rank_rules(self._rules(ws, ace_playbook), limit=8)
-        active_ids = {rule.id for rule in active_rules}
 
-        # Build privacy-conscious input: LLM sees signals to infer care need,
-        # but output MUST pass strict verbatim + attribution firewall against sender_private_signals.
-        payload_in = {
-            "sender_recent_context_for_abstraction_only": sender_private_signals,
-            "shared_memories": (shared_memories or [])[:6],
-            "recent_feedback_summary": recent_feedback_summary,
-            "ace_playbook_rules": [
-                {
-                    "id": r.id,
-                    "section": r.section,
-                    "content": r.content,
-                    "helpful": r.helpful,
-                    "harmful": r.harmful,
-                }
-                for r in active_rules
-            ],
-        }
-        user_msg = (
-            "请结合以下上下文和接收方在本关系中的 ACE 策略手册，决定是否发送关系关心建议：\n"
-            + json.dumps(payload_in, ensure_ascii=False, indent=2)
-        )
-
-        async def draft(prompt: str, temperature: float) -> dict[str, Any]:
-            if before_dispatch is not None and await before_dispatch() is not True:
-                raise PermissionError("STALE_CONTEXT")
-            parsed = await self._invoke_json(prompt, user_msg, temperature=temperature)
-            result = DynamicAdvicePayload.model_validate(parsed)
-            if not result.should_suggest or result.category == "none":
-                return DynamicAdvicePayload(should_suggest=False, category="none").model_dump()
-            if not result.title.strip() or not result.suggestion.strip():
-                raise ValueError("INVALID_ADVICE")
-            result.applied_rule_ids = list(dict.fromkeys(
-                rid for rid in result.applied_rule_ids if rid in active_ids
-            ))
-            return result.model_dump()
-
-        def audit_draft(result: dict[str, Any]):
-            blob = f"{result['title']}\n{result['suggestion']}\n{result['why_now']}"
-            audit = audit_private_disclosure(
-                blob, sender_private_signals, window_size=8, block_attribution=True,
+        def result(advice: dict[str, Any] | None = None) -> AdviceGenerationResult:
+            return AdviceGenerationResult(
+                advice=advice or {"should_suggest": False, "category": "none", "applied_rule_ids": []},
+                active_playbook=[r.model_dump(mode="json") for r in active_rules],
+                privacy_audit={"passed": True, "rewrote_for_privacy": False, "violations": []},
+                evolution_meta={
+                    "engine": "openjiuwen.ContextEvolver(ACEMemory)+local_copy",
+                    "workspace_id": ws,
+                    "active_rule_count": len(active_rules),
+                },
             )
-            # A mood prefix can make a short note look longer than the
-            # quote window. Also check its entire normalized text separately.
-            public = normalize_for_leak_check(blob)
-            if audit.passed and any(
-                4 <= len(note) < 8 and note in public
-                for note in map(normalize_for_leak_check, private_note_texts or sender_private_signals)
-            ):
-                audit.passed = False
-                audit.violations.append("VERBATIM_QUOTE_LEAK")
-            return audit
 
-        advice = await draft(_ADVICE_SYSTEM_PROMPT, 0.45)
+        if allowed_actions is not None and (
+            not isinstance(allowed_actions, list) or any(a not in _COPY for a in allowed_actions)
+        ):
+            raise ValueError("INVALID_ADVICE_ACTIONS")
+        allowed = [a for a in _COPY if allowed_actions is None or a in allowed_actions]
+        if any(_NO_ACTIVITY.search(text) for text in [
+            *(shared_memories or []), *(rule.content for rule in active_rules)
+        ]):
+            allowed = [a for a in allowed if a != "light_activity"]
+        active = _active_signals(sender_private_signals, private_note_texts)
+        need = _need(active[-1]) if active else None
+        if not allowed or not need:
+            return result()
 
-        rewrote = False
-        audit_passed = True
-        violations: list[str] = []
-        if advice["should_suggest"]:
-            audit = audit_draft(advice)
-            audit_passed = audit.passed
-            violations = audit.violations
-            if not audit.passed:
-                rewrote = True
-                retry_sys = (
-                    _ADVICE_SYSTEM_PROMPT
-                    + f"\n\n【隐私重审指令】上一版触发违规：{', '.join(audit.violations)}。"
-                    "请完全重写为面向接收方的中性、温暖、简短小建议，绝不出现触发方原文或「对方提到/抱怨」。"
-                )
-                advice = await draft(retry_sys, 0.25)
-                if advice["should_suggest"]:
-                    audit2 = audit_draft(advice)
-                    audit_passed = audit2.passed
-                    violations = audit2.violations
-                    if not audit_passed:
-                        raise PermissionError(f"ADVICE_PRIVACY_BLOCKED: {','.join(violations)}")
-                else:
-                    audit_passed, violations = True, []
-
-        return AdviceGenerationResult(
-            advice=advice,
-            active_playbook=[r.model_dump(mode="json") for r in active_rules],
-            privacy_audit={
-                "passed": audit_passed,
-                "rewrote_for_privacy": rewrote,
-                "violations": violations,
-            },
-            evolution_meta={
-                "engine": "openjiuwen.ContextEvolver(ACEMemory)+PrivacyFirewallRail",
-                "workspace_id": ws,
-                "active_rule_count": len(active_rules),
-            },
+        # The only variable strings here come from closed enums. No notes,
+        # user-chosen mood names, shared facts, rules, IDs or dates can reach
+        # the external provider. Feedback stays scoped to the recipient.
+        prefer_brief = prefer_brief or any(_policy(r) == "brief" for r in active_rules)
+        payload = {
+            "need": need,
+            "repeated": any(_need(s) == need for s in active[:-1]),
+            "allowed_actions": allowed,
+            "brief": bool(prefer_brief),
+        }
+        if before_dispatch is None:
+            if self._store is None:
+                raise PermissionError("MISSING_ADVICE_LEASE")
+        elif await before_dispatch() is not True:
+            raise PermissionError("STALE_CONTEXT")
+        parsed = await self._invoke_json(
+            _ADVICE_SYSTEM_PROMPT, json.dumps(payload, separators=(",", ":")), temperature=0.2,
         )
+        # Unknown fields are ignored, never persisted or logged. A withheld
+        # or cooled-down category must not become a different action.
+        try:
+            choice = AdviceChoice.model_validate(parsed)
+        except ValueError:
+            raise ValueError("INVALID_ADVICE") from None
+        if not choice.should_suggest or choice.category not in allowed:
+            return result()
+
+        advice = _render(choice, active_rules, prefer_brief)
+        # A local template can still accidentally match a short private note.
+        blob = f"{advice['title']}\n{advice['suggestion']}"
+        audit = audit_private_disclosure(
+            blob, sender_private_signals, window_size=8, block_attribution=True,
+        )
+        public = normalize_for_leak_check(blob)
+        if not audit.passed or any(
+            len(note) >= 4 and note in public
+            for note in map(normalize_for_leak_check, private_note_texts or sender_private_signals)
+        ):
+            return result()
+        return result(advice)
 
     async def record_feedback(
         self,
@@ -374,38 +426,17 @@ class SelfEvolvingAdviceEngine:
                 rule.updated_at = now
                 updated_ids.append(rule.id)
 
-        # 2) Distill a new generalized ACE strategy rule when feedback carries actionable signal
+        # Feedback is a small fixed vocabulary. Replaying an older suggestion
+        # or a legacy rule to a model could reintroduce private event details.
         distilled: ACEMemory | None = None
-        should_distill = bool(reason.strip()) or vote == "not_helpful"
-        if should_distill and (self._llm_override is not None or self._settings.llm_configured):
-            fb_prompt = json.dumps(
-                {
-                    "vote": vote,
-                    "reason": reason.strip() or ("用户认为该建议不太合适" if vote == "not_helpful" else ""),
-                    "suggestion_text": suggestion_text[:200],
-                    "existing_rules": [r.content for r in ACEPlaybookStore.rank_rules(rules, limit=6)],
-                },
-                ensure_ascii=False,
-                indent=2,
+        rule = _FEEDBACK_RULES.get(reason.strip()) if vote == "not_helpful" else None
+        if rule and not any(r.content.strip() == rule[1] for r in rules):
+            section, content = rule
+            distilled = ACEMemory(
+                workspace_id=ws, id=f"ace_{uuid.uuid4().hex[:8]}", section=section, content=content,
+                helpful=1, harmful=0, neutral=0, created_at=now, updated_at=now,
             )
-            parsed = await self._invoke_json(_REFLECTOR_SYSTEM_PROMPT, fb_prompt, temperature=0.2)
-            rule_data = DistilledRulePayload.model_validate(parsed)
-            if not audit_private_disclosure(rule_data.content, []).passed:
-                raise PermissionError("ADVICE_RULE_PRIVACY_BLOCKED")
-            # Deduplicate exact rule text.
-            if not any(r.content.strip() == rule_data.content.strip() for r in rules):
-                distilled = ACEMemory(
-                    workspace_id=ws,
-                    id=f"ace_{uuid.uuid4().hex[:8]}",
-                    section=rule_data.section,
-                    content=rule_data.content.strip(),
-                    helpful=2 if vote == "helpful" else 1,
-                    harmful=0,
-                    neutral=0,
-                    created_at=now,
-                    updated_at=now,
-                )
-                rules.append(distilled)
+            rules.append(distilled)
 
         # Cap playbook size cleanly by keeping top 20 rules
         if len(rules) > 20:
