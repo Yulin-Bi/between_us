@@ -829,6 +829,32 @@
   color: var(--secondary);
   margin-top: 20px;
 }
+.d1-pref-intro {
+  color: var(--secondary);
+  margin-bottom: 6px;
+}
+.d1-pref-intro > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.d1-pref-intro .text-action,
+.memory-onboarding .d1-pref-progress .text-action {
+  padding: 2px 0;
+  font-size: 13px;
+  min-height: 36px;
+  flex-shrink: 0;
+}
+.memory-onboarding .d1-pref-bars .d1-pref-bar {
+  height: 36px;
+  border-block: 16px solid transparent;
+  background-clip: content-box;
+}
+.memory-onboarding .d1-pref-bar::after {
+  content: none;
+}
+
 .memory-onboarding {
   max-width: min(540px, calc(100vw - 28px));
   max-height: 90dvh;

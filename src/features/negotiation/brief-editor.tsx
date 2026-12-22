@@ -7,14 +7,19 @@ import { invoke } from "../../lib/api";
 import { sessionGuard } from "../../lib/session-boundary";
 import { DraftSharing, type ShareKind } from "./brief-sharing";
 
-const alignmentResult = z.object({
-  draft: z.string().trim().min(1).max(2000),
-  question: z.string().trim().min(1).max(250).nullable(),
-  contextUsed: z.boolean().optional(),
-  contextHint: z.string().trim().nullish(),
-});
+const alignmentResult = z
+  .object({
+    draft: z.string().trim().max(2000),
+    needsPublicRequest: z.boolean().optional(),
+    question: z.string().trim().min(1).max(250).nullable(),
+    contextUsed: z.boolean().optional(),
+    referenceContext: z.boolean().optional(),
+    contextHint: z.string().trim().nullish(),
+  })
+  .refine((r) => (r.needsPublicRequest ? !!r.question && !r.draft : !!r.draft));
 
 export type DraftEdit = {
+  referenceContext?: boolean;
   text: string;
   confirmed?: string;
   share: ShareKind;
@@ -42,6 +47,7 @@ export function BriefEditor({
   negotiationId,
   version,
   revision,
+  referenceContext,
   text,
   confirmed,
   name,
@@ -66,10 +72,10 @@ export function BriefEditor({
   const original = text.trim();
   const canSubmit = !!brief && !!original && !disabled && !question;
   const kind = shareable && !conflict ? share : "private";
-  const change = (next: string, revised?: string) => {
+  const change = (next: string, revised?: string, allowed = referenceContext) => {
     setMessage("");
     if (revised === undefined) setHint("");
-    onEdit({ text: next, confirmed: revised, share: "private" });
+    onEdit({ text: next, confirmed: revised, share: "private", referenceContext: allowed });
   };
   const clearQuestion = () => {
     setQuestion(null);
@@ -98,16 +104,23 @@ export function BriefEditor({
           version,
           briefRevision: revision ?? null,
           brief: original,
+          referenceContext,
           ...(question ? { question, clarification: answer.trim() } : {}),
         },
         user,
       );
       if (!current() || attempt !== pending.current) return;
       const result = alignmentResult.parse(raw);
-      change(text, result.draft);
+      change(text, result.draft, result.referenceContext === false ? false : referenceContext);
       // Private prompts never enter draft state, revision requests or sharing.
-      setHint(result.contextUsed === false ? "" : (result.contextHint ?? ""));
-      setQuestion(question ? null : result.question);
+      setHint(
+        result.needsPublicRequest || result.contextUsed === false
+          ? ""
+          : (result.contextHint ?? ""),
+      );
+      setQuestion(
+        question && !result.needsPublicRequest ? null : result.question,
+      );
       setAnswer("");
     } catch {
       if (current() && attempt === pending.current)
@@ -213,23 +226,25 @@ export function BriefEditor({
               </div>
             </div>
           )}
-          <div
-            className={`d1-brief-composer is-confirmed${question ? " is-paused" : ""}`}
-          >
-            <div className="d1-brief-field-head">
-              <span className="d1-brief-field-dot" aria-hidden="true" />
-              <span>{question ? "暂拟的表达" : "我的确认稿"}</span>
+          {(!question || confirmed) && (
+            <div
+              className={`d1-brief-composer is-confirmed${question ? " is-paused" : ""}`}
+            >
+              <div className="d1-brief-field-head">
+                <span className="d1-brief-field-dot" aria-hidden="true" />
+                <span>{question ? "暂拟的表达" : "我的确认稿"}</span>
+              </div>
+              <textarea
+                aria-label="我的确认稿"
+                rows={question ? 2 : 4}
+                maxLength={2000}
+                value={confirmed}
+                disabled={busy || waiting}
+                readOnly={conflict || !!question}
+                onChange={(e) => change(text, e.target.value)}
+              />
             </div>
-            <textarea
-              aria-label="我的确认稿"
-              rows={question ? 2 : 4}
-              maxLength={2000}
-              value={confirmed}
-              disabled={busy || waiting}
-              readOnly={conflict || !!question}
-              onChange={(e) => change(text, e.target.value)}
-            />
-          </div>
+          )}
         </>
       )}
       {waiting && (
@@ -290,12 +305,17 @@ export function BriefEditor({
         </div>
       )}
       {!question && (
+        <p className="d1-brief-followup-q">
+          Mango 会参考本轮原稿和确认稿生成建议。对方只看到你主动分享的稿件。
+        </p>
+      )}
+      {!question && (
         <DraftSharing
           name={name}
           kind={kind}
           disabled={!canSubmit || !shareable}
           texts={{ confirmed: brief, original }}
-          choose={(next) => onEdit({ text, confirmed, share: next })}
+          choose={(next) => onEdit({ text, confirmed, share: next, referenceContext })}
         />
       )}
       <div className="d1-step-btn-row">
@@ -331,6 +351,8 @@ export function BriefEditor({
             void run("approve", {
               brief,
               originalBrief: original,
+              referenceOriginal: true,
+              referenceContext,
               consent: true,
               shareWithPeer: kind !== "private",
               shareOriginal: kind === "original",

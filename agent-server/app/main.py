@@ -28,11 +28,12 @@ from app.admin import AdminMonitorService
 from app.personal_keys import PersonalModel, TicketStore, binding, read_secret
 
 from app.agents.advice_engine import ACEMemory, FeedbackVote, SelfEvolvingAdviceEngine
-from app.agents.brief_alignment import align_brief, may_use_context
+from app.agents.brief_alignment import AlignmentOutputError, align_brief, may_use_context
 from app.agents.mango_care import MangoCareEngine
-from app.agents.neutral_mediator import NeutralMediatorEngine
+from app.agents.neutral_mediator import MediationConditionsError, NeutralMediatorEngine, negotiation_context_allowed
 from app.agents.chat_context import history_encoder
 from app.agents.chat_filters import wants_next_page
+from app.agents.chat_reads import plan_access
 from app.agents.chat_sources import public_traces
 from app.agents.personal_assistant import PersonalAssistantEngine, validate_chat_output
 from app.agents.recap_engine import CrossDomainRecapEngine
@@ -77,6 +78,7 @@ class AlignmentRequest(BaseModel):
     brief: str = Field(min_length=1, max_length=2000, repr=False)
     question: str = Field(default="", max_length=250, repr=False)
     clarification: str = Field(default="", max_length=600, repr=False)
+    referenceContext: bool = Field(default=True, strict=True)
 
     @model_validator(mode="after")
     def valid_turn(self):
@@ -101,6 +103,8 @@ class NegotiationRequest(BaseModel):
     briefRevision: UUID | None = None
     shareWithPeer: bool | None = None
     shareOriginal: bool | None = Field(default=None, strict=True)
+    referenceOriginal: bool | None = Field(default=None, strict=True)
+    referenceContext: bool | None = Field(default=None, strict=True)
     originalBrief: str | None = Field(default=None, min_length=1, max_length=2000, repr=False)
     expectedAttempts: int = Field(default=0, ge=0)
     revisionFeedback: str | None = Field(default=None, max_length=600)
@@ -146,6 +150,7 @@ def _normalize_invite_short_code(raw: str) -> str:
 class RelationshipCreateReq(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: Literal["create"]
+    requestId: UUID | None = None
     name: _TrimmedName
     type: Literal["couple", "friend", "roommate", "family", "partner", "custom"]
 
@@ -579,6 +584,10 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                     waiting.discard(pending)
                 if personal:
                     personal.check()
+                flags = plan_access(body.message.strip()).context_flags()
+                if wants_next_page(body.message.strip()):
+                    # The authorized thread tail is required to validate pagination.
+                    flags.update(profile=False, personal=False, shared=False)
                 async with asyncio.timeout(_AI_CLAIM_SECONDS):
                     claim = await rt.supabase.rpc_as_user(
                         token,
@@ -588,6 +597,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                             "p_relationship": rel_id,
                             "p_thread": str(body.threadId) if body.threadId else None,
                             "p_message": body.message.strip(),
+                            **({"p_context": flags} if not all(flags.values()) else {}),
                         },
                     )
                 lease_token = claim.get("token") if claim.get("claimed") else None
@@ -823,12 +833,18 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             finally:
                 aligning.discard(user.user_id)
 
-        if (body.action != "approve" and (body.shareOriginal is not None or body.originalBrief is not None)) or (
+        if (body.action != "approve" and any(value is not None for value in (
+            body.shareOriginal, body.originalBrief, body.referenceOriginal, body.referenceContext
+        ))) or (body.referenceOriginal and not (body.originalBrief and body.consent)) or (
             body.shareOriginal and not (body.shareWithPeer and body.originalBrief and body.originalBrief.strip())
         ):
             raise HTTPException(status_code=400, detail={"message": "请重新核对要分享的内容。"})
 
         payload = body.model_dump(mode="json", exclude_none=True)
+        if body.action == "approve":
+            payload["referenceContext"] = body.referenceContext is not False and may_use_context(
+                body.originalBrief or "", body.brief or "",
+            )
         if body.action != "generate":
             data = await rt.supabase.rpc_as_user(
                 token,
@@ -847,7 +863,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             return await _generate_proposal(rt, body, user.user_id)
 
     async def _align(rt: AppRuntime, body: AlignmentRequest, token: str) -> JSONResponse:
-        include = may_use_context(body.brief, body.clarification)
+        include = body.referenceContext and may_use_context(body.brief, body.clarification)
         params = {
             "p_negotiation_id": str(body.negotiationId), "p_version": body.version,
             "p_revision": str(body.briefRevision) if body.briefRevision else None, "p_context": include,
@@ -860,6 +876,10 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 question=body.question.strip(), clarification=body.clarification.strip(),
                 context=[{"kind": item["kind"], "text": item["text"]} for item in rows],
             )
+        except AlignmentOutputError:
+            raise HTTPException(status_code=422, detail={
+                "code": "ALIGNMENT_OUTPUT_INVALID", "message": "整理稿没有通过核对，原稿仍在，可自行调整或重试。",
+            }) from None
         except Exception:
             # Upstream exceptions may include a whole private prompt or a malformed response.
             raise HTTPException(
@@ -867,6 +887,8 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             ) from None
         if await rt.supabase.rpc_as_user(token, "negotiation_alignment_input", params) != snapshot:
             raise HTTPException(status_code=409, detail={"message": "想法或参考资料已变，请重新整理。"})
+        if not include:
+            result["referenceContext"] = False
         return JSONResponse(content=result, headers={"Cache-Control": "no-store"})
 
     async def _generate_proposal(rt: AppRuntime, body: NegotiationRequest, actor: str) -> JSONResponse:
@@ -880,7 +902,11 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         with anyio.CancelScope(shield=True):
             async with asyncio.timeout(_AI_CLAIM_SECONDS):
                 claim = await rt.supabase.rpc_as_admin(
-                    "start_negotiation_generation", {**params, "expected_attempts": body.expectedAttempts}
+                    "start_negotiation_generation", {
+                        **params,
+                        "expected_attempts": body.expectedAttempts,
+                        **({} if may_use_context(body.revisionFeedback or "", "") else {"reference_context": False}),
+                    },
                 )
         if not isinstance(claim, dict):
             raise HTTPException(status_code=502, detail="无法读取协商生成状态。")
@@ -891,6 +917,8 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         try:
             await anyio.lowlevel.checkpoint()
             facts = claim.get("shared_facts") or []
+            if not negotiation_context_allowed(claim.get("briefs"), body.revisionFeedback or ""):
+                facts = []
             if facts:
                 facts = await negotiation_facts(
                     rt.memory, rt.supabase, rt.settings, params, topic=claim.get("topic") or "",
@@ -928,11 +956,16 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 saved = {
                     **saved,
                     "_agentMeta": {
-                        "privacyAudit": mediation.privacy_audit,
+                        "privacyAudit": {"passed": mediation.privacy_audit["passed"]},
                         "workflow": mediation.workflow_meta,
                     },
                 }
             return JSONResponse(content=saved)
+        except MediationConditionsError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "MEDIATION_CONDITIONS_UNMET", "message": "建议未保留关键条件，双方的想法已保留，可重新生成。"},
+            ) from exc
         except PermissionError as exc:
             raise HTTPException(
                 status_code=422,

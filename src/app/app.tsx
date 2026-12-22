@@ -220,7 +220,7 @@ function Guard() {
   ) : user ? (
     <>
       <Outlet />
-      <MemberOnboarding />
+      {!/^\/join\/?$/i.test(location.pathname) && <MemberOnboarding />}
     </>
   ) : (
     <Navigate
@@ -240,9 +240,9 @@ export function App() {
             <Suspense fallback={<Loading variant="page" label="正在打开页面" />}>
               <Routes>
                 <Route element={<Layout />}>
-                  <Route path="/welcome" element={<Welcome />} />
-                  <Route path="/login" element={<Welcome />} />
-                  <Route path="/register" element={<Welcome />} />
+                  <Route path="/welcome" element={<Welcome key="welcome" />} />
+                  <Route path="/login" element={<Welcome key="login" />} />
+                  <Route path="/register" element={<Welcome key="register" />} />
                   <Route path="/reset" element={<PasswordReset />} />
                   <Route element={<Guard />}>
                     <Route path="/join" element={<Join />} />

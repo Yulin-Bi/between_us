@@ -1,3 +1,9 @@
+import {
+  authDestination,
+  rememberVerification,
+  pendingEmail,
+  forgetVerification,
+} from "./verification";
 import { useState, useRef, useEffect } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import { supabase, configError } from "../../lib/client";
@@ -38,39 +44,57 @@ function AuthArtScene() {
     </div>
   );
 }
+function useAuthCooldown(key: string) {
+  const [until, setUntil] = useState(() => {
+    try {
+      const value = Number(sessionStorage.getItem(key));
+      return value > Date.now() && value <= Date.now() + 60_000 ? value : 0;
+    } catch {
+      return 0;
+    }
+  });
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!until) return;
+    const timer = window.setInterval(() => {
+      const current = Date.now();
+      setNow(current);
+      if (current >= until) window.clearInterval(timer);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [until]);
+  return {
+    cooldown: Math.max(0, Math.ceil((until - now) / 1000)),
+    coolDown: () => {
+      const current = Date.now();
+      setNow(current);
+      setUntil(current + 60_000);
+      try {
+        sessionStorage.setItem(key, String(current + 60_000));
+      } catch {
+        // Keep the in-page timer when storage is disabled.
+      }
+    },
+  };
+}
+
 export function Welcome() {
   const location = useLocation();
   const signup = location.pathname === "/register";
   const cooldownKey = signup
     ? "auth-signup-retry-after"
     : "auth-login-retry-after";
-  const [email, setEmail] = useState("");
+  const entry = location.pathname + ":" + location.key;
+  const [email, setEmail] = useState(() => pendingEmail(entry));
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState("");
-  const [codeSent, setCodeSent] = useState(false);
+  const [codeSent, setCodeSent] = useState(Boolean(email));
   const submitting = useRef(false);
-  const [cooldown, setCooldown] = useState(0);
-  const coolDown = () => {
-    sessionStorage.setItem(cooldownKey, String(Date.now() + 60000));
-    setCooldown(60);
-  };
-  useEffect(() => {
-    const tick = () => {
-      const until = Number(sessionStorage.getItem(cooldownKey) ?? 0);
-      setCooldown(Math.max(0, Math.ceil((until - Date.now()) / 1000)));
-    };
-    tick();
-    const timer = window.setInterval(tick, 1000);
-    return () => window.clearInterval(timer);
-  }, [cooldownKey]);
+  const { cooldown, coolDown } = useAuthCooldown(cooldownKey);
   const navigate = useNavigate();
-  const returnTo =
-    typeof location.state?.returnTo === "string" &&
-    location.state.returnTo.startsWith("/join#")
-      ? location.state.returnTo
-      : "/spaces";
+  const returnTo = authDestination(location.state?.returnTo);
   return (
     <section
       className={"welcome form " + (signup ? "auth-register" : "auth-login")}
@@ -78,7 +102,12 @@ export function Welcome() {
       <AuthArtScene />
       <div className="auth-panel">
         {signup && (
-          <Link className="back" to="/login">
+          <Link
+            className="back"
+            to="/login"
+            state={{ returnTo }}
+            onClick={forgetVerification}
+          >
             <CaretLeft aria-hidden="true" size={16} /> 返回登录
           </Link>
         )}
@@ -116,12 +145,7 @@ export function Welcome() {
           className="form"
           onSubmit={async (e) => {
             e.preventDefault();
-            if (
-              submitting.current ||
-              (!signup &&
-                Number(sessionStorage.getItem(cooldownKey) ?? 0) > Date.now())
-            )
-              return;
+            if (submitting.current || (!signup && cooldown > 0)) return;
             if (!supabase) return;
             const client = supabase;
             submitting.current = true;
@@ -147,7 +171,10 @@ export function Welcome() {
                       ? "验证码不正确或已过期，请重新输入，或重新发送。"
                       : authErrorMessage(error, "signup"),
                   );
-                } else navigate(returnTo);
+                } else {
+                  forgetVerification();
+                  navigate(returnTo);
+                }
               } else {
                 const { error } = await client.auth.signInWithPassword({
                   email,
@@ -155,7 +182,10 @@ export function Welcome() {
                 });
                 if (authIsRateLimited(error)) coolDown();
                 if (error) setMessage(authErrorMessage(error, "login"));
-                else navigate(returnTo);
+                else {
+                  forgetVerification();
+                  navigate(returnTo);
+                }
               }
             } catch (error) {
               if (!signup && authIsRateLimited(error)) coolDown();
@@ -185,7 +215,9 @@ export function Welcome() {
               required
               minLength={8}
               autoComplete={signup ? "new-password" : "current-password"}
-              placeholder={signup ? "至少 8 位" : "输入密码"}
+              placeholder={
+                signup ? (codeSent ? "已设置密码" : "至少 8 位") : "输入密码"
+              }
               disabled={busy || (signup && codeSent)}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -216,7 +248,7 @@ export function Welcome() {
                       setMessage("请先填写有效的邮箱地址。");
                       return;
                     }
-                    if (password.length < 8) {
+                    if (!codeSent && password.length < 8) {
                       setMessage("请先设置至少 8 位的密码。");
                       return;
                     }
@@ -224,15 +256,17 @@ export function Welcome() {
                     setBusy(true);
                     setMessage("");
                     try {
-                      const { data, error } = await client.auth.signUp({
-                        email,
-                        password,
-                        options: {
-                          emailRedirectTo: Capacitor.isNativePlatform()
-                            ? nativeAuthRedirect
-                            : window.location.origin + "/login",
-                        },
-                      });
+                      const { data, error } = codeSent
+                        ? await client.auth.resend({ type: "signup", email })
+                        : await client.auth.signUp({
+                            email,
+                            password,
+                            options: {
+                              emailRedirectTo: Capacitor.isNativePlatform()
+                                ? nativeAuthRedirect
+                                : window.location.origin + "/login",
+                            },
+                          });
                       coolDown();
                       if (error) setMessage(authErrorMessage(error, "signup"));
                       else if (
@@ -244,6 +278,7 @@ export function Welcome() {
                           "该邮箱已注册，请直接返回登录；如忘记密码可点击重置密码。",
                         );
                       } else {
+                        rememberVerification(entry, email);
                         setCodeSent(true);
                         setMessage(
                           "验证码已发送，请查看邮箱（也看看垃圾邮件箱）。",
@@ -272,6 +307,7 @@ export function Welcome() {
               className="auth-text-action"
               disabled={busy}
               onClick={() => {
+                forgetVerification();
                 setCodeSent(false);
                 setCode("");
                 setPassword("");
@@ -281,8 +317,14 @@ export function Welcome() {
               修改邮箱或密码
             </button>
           )}
-          <Button disabled={busy || !!configError}>
-            {busy ? "请稍候…" : signup ? "立即注册" : "登录"}
+          <Button disabled={busy || !!configError || (!signup && cooldown > 0)}>
+            {busy
+              ? "请稍候…"
+              : signup
+                ? "立即注册"
+                : cooldown > 0
+                  ? `${cooldown}s 后重试`
+                  : "登录"}
           </Button>
         </form>
         <div className="auth-inline-actions">
@@ -292,7 +334,7 @@ export function Welcome() {
               className="auth-text-action"
               onClick={() => {
                 setMessage("");
-                navigate("/reset");
+                navigate("/reset", { state: { returnTo } });
               }}
             >
               忘记密码？
@@ -305,11 +347,12 @@ export function Welcome() {
             className="auth-text-action"
             onClick={() => {
               setMessage("");
+              forgetVerification();
               setCodeSent(false);
               setCode("");
               setPassword("");
               navigate(signup ? "/login" : "/register", {
-                state: location.state,
+                state: { returnTo },
               });
             }}
           >
@@ -326,27 +369,16 @@ export function Welcome() {
 }
 /** 找回密码：与注册页同一版式（邮箱 / 重设密码 / 验证码 + 发送），走 recovery 邮件 OTP。 */
 export function PasswordReset() {
-  const [email, setEmail] = useState("");
+  const location = useLocation();
+  const returnTo = authDestination(location.state?.returnTo);
+  const entry = location.pathname + ":" + location.key;
+  const [email, setEmail] = useState(() => pendingEmail(entry));
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
-  const [codeSent, setCodeSent] = useState(false);
+  const [codeSent, setCodeSent] = useState(Boolean(email));
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const [cooldown, setCooldown] = useState(0);
-  const cooldownKey = "auth-reset-retry-after";
-  const coolDown = () => {
-    sessionStorage.setItem(cooldownKey, String(Date.now() + 60000));
-    setCooldown(60);
-  };
-  useEffect(() => {
-    const tick = () => {
-      const until = Number(sessionStorage.getItem(cooldownKey) ?? 0);
-      setCooldown(Math.max(0, Math.ceil((until - Date.now()) / 1000)));
-    };
-    tick();
-    const timer = window.setInterval(tick, 1000);
-    return () => window.clearInterval(timer);
-  }, []);
+  const { cooldown, coolDown } = useAuthCooldown("auth-reset-retry-after");
   const navigate = useNavigate();
   const explain = (error: unknown) => {
     const e = error as {
@@ -363,7 +395,12 @@ export function PasswordReset() {
     <section className="welcome form auth-reset">
       <AuthArtScene />
       <div className="auth-panel">
-        <Link className="back" to="/login">
+        <Link
+          className="back"
+          to="/login"
+          state={{ returnTo }}
+          onClick={forgetVerification}
+        >
           <CaretLeft aria-hidden="true" size={16} /> 返回登录
         </Link>
         <small className="page-kicker">RESET YOUR PASSWORD</small>
@@ -406,7 +443,10 @@ export function PasswordReset() {
                 });
                 if (updateError)
                   setMessage(authErrorMessage(updateError, "profile"));
-                else navigate("/spaces");
+                else {
+                  forgetVerification();
+                  navigate(returnTo);
+                }
               }
             } catch (error) {
               setMessage(explain(error));
@@ -422,8 +462,17 @@ export function PasswordReset() {
               autoComplete="email"
               placeholder="hello@example.com"
               required
+              disabled={busy}
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                if (codeSent) {
+                  forgetVerification();
+                  setCodeSent(false);
+                  setCode("");
+                  setMessage("邮箱已更改，请重新发送验证码。");
+                }
+                setEmail(e.target.value);
+              }}
             />
           </label>
           <label>
@@ -477,6 +526,7 @@ export function PasswordReset() {
                     coolDown();
                     if (error) setMessage(explain(error));
                     else {
+                      rememberVerification(entry, email);
                       setCodeSent(true);
                       setMessage(
                         "验证码已发送，请查看邮箱（也看看垃圾邮件箱）。",
@@ -509,7 +559,8 @@ export function PasswordReset() {
             className="auth-text-action"
             onClick={() => {
               setMessage("");
-              navigate("/login");
+              forgetVerification();
+              navigate("/login", { state: { returnTo } });
             }}
           >
             返回登录

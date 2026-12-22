@@ -514,6 +514,7 @@ function NegotiationDetail({ id, user }: { id: string; user: string | null }) {
             revision,
             text: brief,
             confirmed: local?.confirmed,
+            referenceContext: local?.referenceContext,
             share: "private",
           }
         : null,
@@ -1011,6 +1012,7 @@ function NegotiationDetail({ id, user }: { id: string; user: string | null }) {
               revision={revision}
               text={brief}
               confirmed={local?.confirmed}
+              referenceContext={local?.referenceContext}
               name={peerName}
               share={draftShare}
               shareable={n.shareable}

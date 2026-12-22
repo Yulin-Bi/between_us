@@ -7,6 +7,7 @@ import { forOwner, sessionGuard } from "../../lib/session-boundary";
 import { requireClient, invoke, ownedRpc } from "../../lib/api";
 import { supabase } from "../../lib/client";
 import { spaceInput, type Space } from "../../lib/domain";
+import { spaceAttempts } from "./create-intent";
 import { useApp } from "../../app/provider";
 import { z } from "zod";
 /** 空间改名：任意成员可改，名称双方可见（btrim 后 1-40 字）。 */
@@ -81,6 +82,7 @@ const directorySchema = z.object({
 });
 export function useSpaces(withBadges = false) {
   const { user } = useApp();
+  const [attemptFor] = useState(spaceAttempts);
   const client = useQueryClient();
   const active = useRealtimeActive();
   const [poll] = useState(minutePoll);
@@ -181,7 +183,15 @@ export function useSpaces(withBadges = false) {
     create: async (input: Pick<Space, "name" | "type">) => {
       const parsed = spaceInput.safeParse(input);
       if (!parsed.success) throw Error("请输入 1 至 40 个字的空间名称。");
-      await invoke("relationships", { action: "create", ...parsed.data }, user);
+      if (!user) throw Error("尚未登录。");
+      const current = sessionGuard(user);
+      const attempt = await attemptFor(user, parsed.data.name, parsed.data.type);
+      if (!current()) throw Error("账号已切换，请重新操作。");
+      const result = await invoke<{ id: string }>(
+        "relationships", { action: "create", ...parsed.data, requestId: attempt.id }, user,
+      );
+      if (!result?.id) throw Error("尚未确认创建结果，请用相同名称和关系重试。");
+      attempt.acknowledge();
       await client.invalidateQueries({ queryKey: ["spaces", user] });
     },
   };

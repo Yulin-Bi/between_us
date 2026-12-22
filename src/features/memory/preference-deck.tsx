@@ -286,6 +286,29 @@ export function PreferenceDeck({
       }}
     >
       {data.paused && <p role="status">注销期间暂不可修改。</p>}
+      {onboarding && (
+        <div className="d1-pref-intro">
+          <small>每题自动保存，可在偏好设置中修改。</small>
+          <div>
+            {onSkip && (
+              <button
+                type="button"
+                className="text-action"
+                disabled={busy || data.paused}
+                data-preference-skip
+                onClick={() => void persist(step, false, draft.current, true)}
+              >
+                以后再说
+              </button>
+            )}
+            {onDismiss && (
+              <button type="button" className="text-action" data-preference-dismiss onClick={dismiss}>
+                仅本次关闭，不等待同步
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       <fieldset className="d1-pref-fieldset" disabled={busy || data.paused}>
         <div className="d1-pref-progress" role="group" aria-label="问卷进度">
           <div className="d1-pref-bars">
@@ -308,6 +331,11 @@ export function PreferenceDeck({
           <small className="d1-pref-step-count">
             {step + 1} / {total}
           </small>
+          {onboarding && step < last && (
+            <button type="button" className="text-action" onClick={() => goStep(step + 1)}>
+              下一题
+            </button>
+          )}
         </div>
 
         <div className="d1-pref-stage-wrap">
@@ -507,33 +535,17 @@ export function PreferenceDeck({
           ))}
         </div>
 
-        {(step === last || onboarding) && (
+        {step === last && (
           <div className="d1-pref-actions">
-            {step === last && (
-              <Button type="submit" className="d1-pref-done-btn">
+            <Button type="submit" className="d1-pref-done-btn">
                 <Icon name="check" size={16} />
                 完成并保存
-              </Button>
-            )}
-            {onSkip && (
-              <Button
-                type="button"
-                data-preference-skip
-                variant="ghost"
-                onClick={() => void persist(step, false, draft.current, true)}
-              >
-                以后再说
-              </Button>
-            )}
+            </Button>
           </div>
         )}
       </fieldset>
 
-      {onDismiss && (
-        <button type="button" className="text-action" data-preference-dismiss onClick={dismiss}>
-          仅本次关闭，不等待同步
-        </button>
-      )}
+
 
       {error && (
         <div className="memory-error" role="alert">

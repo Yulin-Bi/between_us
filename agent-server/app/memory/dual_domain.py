@@ -497,6 +497,7 @@ class DualDomainMemoryService:
         confirmed_memories: list[dict[str, Any]],
         top_k: int = 6,
         chat_lease: tuple[str, str] | None = None,
+        memory_scope: str | None = None,
     ) -> list[RecalledMemory]:
         """Rank current authorized memories, scoped to the user and optional relationship.
 
@@ -519,6 +520,8 @@ class DualDomainMemoryService:
             kind = str(row.get("kind") or row.get("memory_type") or row.get("source") or "inferred")
             field_name = str(row.get("field") or "")
             is_shared = "shared" in kind or field_name == "shared" or row.get("scope_type") == "shared"
+            if memory_scope is not None and memory_scope != ("shared" if is_shared else "personal"):
+                continue
             if row.get("relationship_id") and str(row["relationship_id"]) != relationship_id:
                 continue
             if is_shared and not relationship_id:

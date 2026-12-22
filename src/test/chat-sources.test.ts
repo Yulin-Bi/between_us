@@ -111,6 +111,15 @@ async function context(req: Lease) {
   );
 }
 
+it("keeps the selected thread but omits all previous text for a message-only turn",async()=>{
+  const first=await finish(await claim());
+  await as(owner);
+  const id=crypto.randomUUID();
+  const {token}=await value<Lease>("select public.begin_chat_request($1,$2,$3,'fixture','{}'::jsonb) v",[id,rid,first.threadId]);
+  expect(await context({id,token})).toMatchObject({history:[],confirmed_memories:[]});
+  expect((await finish({id,token})).threadId).toBe(first.threadId);
+});
+
 it("keeps more than five turns while retaining indirect revocation through compact edges", async () => {
   const first = await finish(await claim());
   let last = first;
@@ -134,6 +143,26 @@ it("keeps more than five turns while retaining indirect revocation through compa
   const { history } = await context(next);
   expect(history.map((m) => m.content)).toEqual(Array(12).fill("fixture"));
   await finish(next);
+});
+
+it("retains corrections within the existing digest budget and rechecks the thread",async()=>{
+  const req=await finish(await claim());
+  await db.exec("reset role");
+  const intro="原计划在西门集合。";
+  const last="更正，集合改为东门。";
+  const long=intro+"旧消息".repeat(150)+last;
+  for (const raw of [long,long+"尾注".repeat(200),long+"更正，集合改为东门。"]) {
+    const excerpt=await value<string>("select private.chat_history_excerpt($1) v",[raw]);
+    expect(excerpt.length).toBeLessThanOrEqual(320);
+    expect(excerpt).toContain("东门");
+  }
+  await db.query("insert into public.agent_messages(owner_id,relationship_id,thread_id,role,content,created_at) values($1,$2,$3,'user',$4,clock_timestamp()-interval '1 minute')",[owner,rid,req.threadId,long]);
+  await db.query("insert into public.agent_messages(owner_id,relationship_id,thread_id,role,content,created_at) select $1,$2,$3,'user',repeat('聊',1800),clock_timestamp()+n*interval '1 second' from generate_series(1,40)n",[owner,rid,req.threadId]);
+  const pending=await claim(req.threadId);
+  const view=await context(pending);
+  await finish(pending);
+  expect(view.history[0]?.earlier).toBe(true);
+  expect(view.history[0].content).toContain("东门");
 });
 
 it("rechecks earlier quotes and widens the window only for a review", async () => {

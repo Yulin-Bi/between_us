@@ -2,7 +2,7 @@
 
 import ast
 import json
-from datetime import date
+from datetime import date, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -33,9 +33,10 @@ def model_turn(monkeypatch):
         async def send(self, request):
             body = json.loads(request.content)
             requests.append(body)
-            choice = body.get("tool_choice")
-            if isinstance(choice, dict):
-                fn = {"name": choice["function"]["name"], "arguments": json.dumps(args)}
+            steps = args if isinstance(args, list) else [args]
+            if len(requests) <= len(steps):
+                assert body["tool_choice"] == "auto" and len(body["tools"]) == 1
+                fn = {"name": body["tools"][0]["function"]["name"], "arguments": json.dumps(steps[len(requests) - 1])}
                 delta = {"tool_calls": [{"index": 0, "id": "call_1", "type": "function", "function": fn}]}
             else:
                 delta = {"content": "已核对本轮查询范围"}
@@ -173,3 +174,38 @@ def test_long_pages_keep_each_position_and_search_snippet_within_turn_budget():
         assert len(page["items"]) == 15 and page["truncated"] and page["has_more"]
         assert all("旅游" + str(i) in row["content"] for i, row in enumerate(page["items"]))
     assert 0 < budget.used <= TOOL_TOKENS
+
+
+async def test_model_can_correct_a_comparison_without_reading_a_merged_range(model_turn, monkeypatch):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 22, 20, tzinfo=tz)
+
+    monkeypatch.setattr("app.agents.personal_assistant.datetime", Clock)
+    days = ["2026-12-21", "2026-12-22"]
+    result, calls, read = await model_turn(
+        "只查待办，分别统计今天和昨天创建的待办各有多少条？",
+        [dict(start_date=days[0], end_date=days[1])] + [dict(start_date=d, end_date=d) for d in days],
+        dict(mode="count", page=1, limit=8, has_more=False, rows=[], total=2),
+    )
+    assert len(calls) == 4
+    assert "本周是 2026-12-21 至 2026-12-27" in str(calls[0]["messages"])
+    corrective = ast.literal_eval(calls[1]["messages"][-1]["content"])
+    assert "error" in corrective and len(corrective["periods"]) == 2
+    filters = [a.args[2]["p_filters"] for a in read.await_args_list]
+    assert [(f["start_date"], f["end_date"]) for f in filters] == [(d, d) for d in days]
+    assert all(f["date_field"] == "created" for f in filters)
+    assert len(result.tool_calls) == 2
+
+
+def test_due_today_and_mood_counts_explain_the_actual_filter():
+    today = date(2026, 12, 22)
+    payload = dict(mode="count", page=1, limit=8, rows=[], total=1, has_more=False)
+    for tool, message, scope in [
+        (MEMOS, "今天到期未完成的待办有几条？", "今天到期且未完成"),
+        (EMOTIONS, "上周有几条疲倦的情绪记录？", "按情绪标签筛选"),
+    ]:
+        query = record_query(tool, message, today, 8, {}, None, None)
+        _, meta = record_page(tool, query, payload, today=today)
+        assert meta["scope"] == scope

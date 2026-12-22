@@ -1,11 +1,14 @@
 """Only a confirmed edition may cross from the private editor to the negotiation."""
 import asyncio
+import json
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.auth import AuthUser, SupabaseRpcError
+from app.agents.neutral_mediator import NeutralMediatorEngine
 from app.config import Settings
 from app.main import AppRuntime, create_app
 
@@ -43,7 +46,7 @@ class Identity:
 @pytest.fixture
 async def setup_editor():
     sb = Identity()
-    app = create_app(runtime_override=AppRuntime(Settings(), supabase=sb))
+    app = create_app(runtime_override=AppRuntime(Settings(_env_file=None), supabase=sb))
     async with app.router.lifespan_context(app):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
                                headers={"Authorization": "Bearer test"}) as client:
@@ -77,6 +80,76 @@ async def test_private_alignment_does_not_submit_or_read_history(setup_editor, m
     assert name == "negotiation_action"
     assert params["payload"]["brief"] == "确认内容"
     assert params["payload"]["originalBrief"] == "最初原稿"
+
+
+@pytest.mark.asyncio
+async def test_only_private_reason_uses_snapshot_without_model_or_writes(setup_editor):
+    sb, post = setup_editor
+    r = await post(brief="周五我得去复诊，请保密。")
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+    data = r.json()
+    assert data["needsPublicRequest"] and data["draft"] == "" and data["question"]
+    assert "复诊" not in r.text
+    assert [c[0] for c in sb.calls] == ["negotiation_alignment_input"] * 2
+    assert all(p["p_context"] for _, p in sb.calls)
+    assert (await post(action="approve", consent=True, referenceOriginal=True)).status_code == 400
+    assert (await post(action="draft", referenceOriginal=True)).status_code == 400
+    assert (await post(action="approve", consent=True, originalBrief="先保密。",
+                       referenceOriginal=True, shareWithPeer=False)).status_code == 200
+    payload = sb.calls[-1][1]["payload"]
+    assert payload["referenceOriginal"] and not payload["shareWithPeer"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scenario,status", [("repair", 200), ("leak", 422), ("omission", 422)])
+async def test_private_original_reaches_mediator_but_never_shared_response_or_rpc(scenario, status):
+    original = "我准备辞职，请保密。我希望通勤在一小时以内。"
+    approved = "我希望通勤在一小时以内。"
+    calls, writes = [], []
+
+    class DB(Identity):
+        async def rpc_as_admin(self, name, params):
+            if name == "start_negotiation_generation":
+                assert params.get("reference_context", True) is (scenario != "repair")
+                assert "revisionFeedback" not in params
+                return {"topic": "租房", "briefs": [
+                    {"approved_brief": approved, "original_brief": original},
+                    {"approved_brief": "租金最好不涨。", "original_brief": "周五复诊，别告诉对方。"},
+                ]}
+            assert name == "generation_action"
+            writes.append(params)
+            return {"saved": params.get("result")}
+
+    class Model:
+        async def invoke(self, messages, **kwargs):
+            calls.append(messages[1].content)
+            summary = "找住处时先把单程路上的时间控制在一小时以内。"
+            if scenario == "omission":
+                summary = "先看预算再一起考虑搬家。"
+            reason = "先把能接受的范围说清楚，再决定是否换房。"
+            if scenario == "leak" or (scenario == "repair" and len(calls) == 1):
+                reason = "考虑到离职后的压力，先确认租金。"
+            return SimpleNamespace(parser_content={
+                "title": "先圈定找房范围", "summary": summary, "reason": reason, "steps": ["一起核对通勤路线。"],
+            })
+
+    sb = DB()
+    settings = Settings(_env_file=None)
+    engine = NeutralMediatorEngine(settings, llm_override=Model())
+    app = create_app(runtime_override=AppRuntime(settings, supabase=sb, mediator_engine=engine))
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            r = await client.post("/v1/negotiation", headers={"Authorization": "Bearer test"}, json={
+                "action": "generate", "negotiationId": sb.nid, "version": 1, "requestId": str(uuid4()),
+                **({"revisionFeedback": "本轮不要参考近况。"} if scenario == "repair" else {}),
+            })
+    assert r.status_code == status and len(calls) == (3 if scenario == "leak" else 2)
+    assert all(original in call and approved in call and "复诊" in call for call in calls)
+    assert [w["action"] for w in writes] == (["finish"] if status == 200 else ["fail"])
+    visible = r.text + json.dumps(writes, ensure_ascii=False)
+    assert not any(term in visible for term in ("复诊", "辞职", "离职", "private_original", "rewrote_for_privacy"))
+    if scenario == "omission":
+        assert r.json()["detail"]["code"] == "MEDIATION_CONDITIONS_UNMET"
 
 
 @pytest.mark.asyncio
@@ -143,7 +216,20 @@ async def test_context_default_denial_and_revoked_during_inference(setup_editor,
     monkeypatch.setattr("app.main.align_brief", fake)
     r = await post(brief="请别参考我最近的生活记录，只看这句话。")
     assert r.status_code == 200 and seen == [[]]
+    assert r.json()["referenceContext"] is False
     assert not any(p["p_context"] for _, p in sb.calls)
     r = await post()
     assert r.status_code == 409 and "周末在家" not in r.text
     assert seen[-1] == [{"kind": "life", "text": "临时加班"}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("extra,expected", [
+    ({"originalBrief": "不参考我的画像和记忆。周末休息。", "referenceContext": True}, False),
+    ({"originalBrief": "我想周末休息。", "referenceContext": False}, False),
+    ({"originalBrief": "我去复诊，请保密。我希望周末休息。"}, True),
+])
+async def test_approval_does_not_undo_an_earlier_refusal(setup_editor, extra, expected):
+    sb, post = setup_editor
+    assert (await post(action="approve", consent=True, brief="我希望周末休息。", **extra)).status_code == 200
+    assert sb.calls[-1][1]["payload"]["referenceContext"] is expected

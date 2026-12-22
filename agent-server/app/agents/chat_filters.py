@@ -14,7 +14,7 @@ def wants_next_page(message: str) -> bool:
     """Accept only a standalone request to continue an authorized search."""
     text = re.sub(r"[\s，。？、！,.!?]+", "", message)
     return bool(re.fullmatch(
-        r"(?:请|麻烦|帮我|能不能|可以|再|继续|看看?|查查?|翻到|翻|显示|给我|列出){0,6}"
+        r"(?:请|麻烦|帮我|能不能|可以|再|继续|接着|接下来|看看?|查查?|翻到|翻|显示|给我|列出){0,6}"
         r"(?:下(?:一|1)?页|继续翻页|往前查查?|(?:查|看)更早的记录)"
         r"(?:还有吗|还有没有|吗|呢|吧|谢谢){0,2}", text,
     ))
@@ -128,10 +128,21 @@ def _dates(text: str, today: date) -> dict:
         raise ValueError("INVALID_SEARCH_DATE") from None
 
 
+def comparison_periods(message: str, today: date) -> set[tuple[str,str]]:
+    """Only admit complete periods the user actually named, never a guessed range."""
+    text = _NUMBERS.sub(_arabic, _QUOTED.sub("…", unicodedata.normalize("NFKC", message)))
+    stamps = list(_STAMP.finditer(text))
+    if len(stamps) < 2 or not re.search(r"分别|各有|各自|对比|比较",text):
+        return set()
+    if any(text[a.end():b.start()].strip() in {"至", "到", "~", "-", "—"} for a,b in zip(stamps, stamps[1:])):
+        return set()
+    return {(start.isoformat(), end.isoformat()) for start,end in (_period(m[0],today) for m in stamps)}
+
+
 def _status(text: str) -> str | None:
-    if re.search(r"逾期|过期|超期|超(?:过|出)了?截止|过了截止|到期未", text):
+    if re.search(r"逾期|过期|超期|超(?:过|出)了?截止|过了截止|已经?过了?期", text):
         return "overdue"
-    if re.search(r"未完成|没(?:有)?(?:做完|完成|办完)|待完成|未办|没做|没办|未做", text):
+    if re.search(r"未完成|没(?:有)?(?:做完|完成|办完)|待完成|未办|没做|没办|未做|(?:需要|应当|应该|必须|应|需)完成", text):
         return "open"
     if re.search(r"已完成|完成了|完成的|完成过|做完|办完|已办|完成(?:多少|几|数量|总数)", text):
         return "done"
@@ -145,8 +156,8 @@ def _keyword(text: str, quotes: list[str]) -> str | None:
         return quotes[0].strip() or None
     term = re.search(
         r"(?:关于|包含|含有|带有|提到|涉及|关键词|关键字)(?:为|是|叫|:)?"
-        r"([^,。?!;…]{1,64}?)(?:的(?:个人|小|共同|共享)?(?:备忘|待办|情绪|心情|约定|记录|第|总|数量|共)"
-        r"|有多少|有哪些|有几条|[,。?!;]|$)",
+        r"([^,。?!;…]{1,64}?)(?:的(?:个人|小|共同|共享)?(?:备忘|随记|待办|情绪|心情|约定|记录|第|总|数量|共)"
+        r"|的是哪几条|有多少|有哪些|有几条|[,。?!;]|$)",
         text,
     )
     return re.sub(r"(?:这)?(?:二|两|三|四)个?字$", "", term[1]).strip() if term else None
@@ -220,6 +231,8 @@ def infer_filters(message: str, tool: str, today: date) -> dict:
     result.update(_dates(text, today))
     if _DAYS.search(text):
         result["mode"] = "days"
+    elif re.search(r"哪几(?:条|项|个|笔)", text):
+        result["mode"] = "list"
     elif _COUNT.search(text) or ((separate_counts or count_group or "统计" in text)
                                  and not re.search(r"列表|列出|明细", text)):
         result["mode"] = "count"
@@ -242,7 +255,7 @@ def infer_filters(message: str, tool: str, today: date) -> dict:
         if tool == MEMOS and ("start_date" in result or "end_date" in result):
             if re.search(r"创建|新建|新增|添加|记录于", text):
                 result["date_field"] = "created"
-            elif re.search(r"截止(?!到)|到期|应完成|要做的?待办|要办的?待办|(?:今天|明天|后天)还?有(?:什么|哪些)待办", text):
+            elif re.search(r"截止(?!到)|到期|(?:应当|应该|必须|需要|需|应)完成|要做的?待办|要办的?待办|(?:今天|明天|后天)还?有(?:什么|哪些)待办", text):
                 result["date_field"] = "due"
                 if not status and re.search(r"还有|要做的?待办|要办的?待办", text):
                     result["status"] = "open"

@@ -61,11 +61,8 @@ def plain_messages(params: dict[str, Any]) -> dict[str, Any]:
 
 
 class _PreparedChat:
-    def __init__(self, fallback, pending_reads: list[str] | None = None, sequence: ToolSequence | None = None):
+    def __init__(self, fallback, sequence: ToolSequence | None = None):
         self.fallback = fallback
-        self.pending_reads = pending_reads
-        self.serial_reads = len(pending_reads or ()) > 1
-        self.last_required = None
         self.sequence = sequence
         self.rounds = 0
 
@@ -73,21 +70,12 @@ class _PreparedChat:
         return self.fallback.apply_cached(params)
 
     async def call(self, create, params, *, is_stream):
-        # Only a successful, scoped tool execution clears a required read.
-        # The adapter belongs to this turn, never to the pooled HTTP client.
+        # Let the model select and combine any tools registered for this turn.
+        if self.sequence and self.sequence.read_failed:
+            raise RuntimeError("MODEL_UNAVAILABLE: record access failed")
         self.rounds += 1
-        if self.pending_reads:
-            name = self.pending_reads[0]
-            if self.last_required == name and params["messages"][-1]["role"] == "tool":
-                raise RuntimeError("MODEL_UNAVAILABLE: requested read failed")
-            self.last_required = name
-            params = {**params, "tool_choice": {"type": "function", "function": {"name": name}}}
-            if self.serial_reads:
-                # A provider can emit both requested calls despite tool_choice.
-                # Expose just the current step until its result is available.
-                params["tools"] = [t for t in params["tools"] if t["function"]["name"] == name]
-        elif self.sequence and (self.sequence.stop or len(self.sequence.seen) >= MAX_ACTIONS
-                                or self.rounds > MAX_ACTIONS):
+        if self.sequence and (self.sequence.stop or len(self.sequence.seen) >= MAX_ACTIONS
+                              or self.rounds > MAX_ACTIONS):
             # Leave a complete generation for the answer after the last read.
             # The rail also rejects a tool returned by a noncompliant provider.
             self.sequence.answer_only = True
@@ -98,7 +86,7 @@ class _PreparedChat:
         return await self.fallback.call(create, plain_messages(params), is_stream=is_stream)
 
 
-def prepare_model(agent, personal=None, *, pending_reads: list[str] | None = None, sequence: ToolSequence | None = None):
+def prepare_model(agent, personal=None, *, sequence: ToolSequence | None = None):
     model = agent.get_llm()
     client = getattr(model, "_client", None)
     if personal is not None:
@@ -112,5 +100,5 @@ def prepare_model(agent, personal=None, *, pending_reads: list[str] | None = Non
             timeout=default_timeout if timeout is None else timeout
         )
     if isinstance(client, OpenAIModelClient) and hasattr(client, "_chat_request_fallback"):
-        client._chat_request_fallback = _PreparedChat(client._chat_request_fallback, pending_reads, sequence)
+        client._chat_request_fallback = _PreparedChat(client._chat_request_fallback, sequence)
         observe_model(model, "personal" if personal is not None else "platform")

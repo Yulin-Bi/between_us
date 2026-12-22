@@ -34,6 +34,7 @@ export function Spaces() {
   const [name, setName] = useState("");
   const [type, setType] = useState<Space["type"]>("friend");
   const [busy, setBusy] = useState(false);
+  const creating = useRef(false);
   const [failure, setFailure] = useState("");
   const [joinCode, setJoinCode] = useState("");
   const [joinBusy, setJoinBusy] = useState(false);
@@ -118,15 +119,22 @@ export function Spaces() {
           className="form"
           onSubmit={async (e) => {
             e.preventDefault();
+            if (creating.current) return;
+            const current = sessionGuard(user);
+            creating.current = true;
             setBusy(true);
+            setFailure("");
             try {
               await create({ name, type });
+              if (!current()) return;
               setName("");
               setFailure("");
               dialog.current?.close();
             } catch (e) {
-              setFailure(e instanceof Error ? e.message : "创建失败");
+              if (current()) setFailure(e instanceof Error && !(e instanceof TypeError)
+                ? e.message : "网络中断，创建结果还未确认。请用相同名称和关系重试，会先核对上次的结果。");
             } finally {
+              creating.current = false;
               setBusy(false);
             }
           }}
@@ -151,6 +159,7 @@ export function Spaces() {
               autoFocus
               required
               maxLength={40}
+              disabled={busy}
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="给这个空间起个名字"
@@ -159,6 +168,7 @@ export function Spaces() {
           <label>
             你们的关系
             <select
+              disabled={busy}
               value={type}
               onChange={(e) => setType(e.target.value as Space["type"])}
             >

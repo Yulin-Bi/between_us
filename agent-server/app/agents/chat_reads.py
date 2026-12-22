@@ -15,7 +15,7 @@ _TOOLS = _READS | {DRAFT}
 # Memo and todo share a tool. Keep them distinct until exclusions are resolved.
 _ITEM_KINDS = {"memo", "todo"}
 _SOURCE = re.compile(
-    rf"(?P<memo>备忘(?:录)?)|(?P<todo>待办(?:事项)?)|(?P<{RECALL}>(?:长期|个人|历史)?记忆(?!力)|回忆工具|长期画像)"
+    rf"(?P<memo>备忘(?:录)?|随记)|(?P<todo>待办(?:事项)?)|(?P<{RECALL}>(?:长期|个人|历史)?记忆(?!力)|回忆工具|长期画像)"
     rf"|(?P<{EMOTIONS}>情绪|心情|心绪)|(?P<{AGREEMENTS}>(?:小|共同|共享)?约定)"
 )
 _QUOTED = re.compile(r'“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|"[^"]*"|\x60[^\x60]*\x60')
@@ -29,7 +29,7 @@ _NEGATIVE = r"(?:(?<!分)别|不要|不用|不必|无需|请勿|禁止|不允许
 _REFUSAL = rf"{_NEGATIVE}(?:让|你|再|去|帮我|用|直接|主动|随便|自己|任何|擅自){{0,5}}"
 _DENY = re.compile(
     rf"{_REFUSAL}(?:{_ACTION}|参考|依据|结合|对照|比对|核对|汇总|调用|调工具|使用|碰|动用|"
-    r"用(?:任何|我的|个人|长期|相关)*(?:工具|记录|备忘|待办|记忆|历史|情绪|心情|约定|偏好))"
+    r"用(?:任何|我的?|个人|长期|相关|过往|之前的?|最近的?|共同|共享|空间)*(?:工具|记录|备忘|随记|待办|记忆|历史|情绪|心情|约定|偏好|画像|资料|聊天|对话|近况))"
 )
 # The source can precede the action, as in "别从记忆中找" or "不要拿备忘作依据".
 # Limit these everyday prepositions to clauses that actually mention a source.
@@ -48,7 +48,8 @@ _THIS_MESSAGE = re.compile(
 )
 _HISTORY = re.compile(r"历史(?!记忆)|上下文|聊天记录|(?:过去|以前|之前|过往)的?(?:聊天|对话|消息|内容|记录)")
 _ALL_TOOLS = re.compile(rf"{_NEGATIVE}(?:你|再|去|帮我|主动)*(?:调用|使用|用|调|借助)(?:你的|任何|所有|的){{0,3}}工具|工具都?{_NEGATIVE}(?:调用|用)")
-_ONLY_THREAD = re.compile(r"(?:只|仅)(?:用|参考|根据|看|基于|依据)(?:当前|本次|这段)(?:对话|聊天|会话)")
+_ONLY_THREAD = re.compile(r"(?:只|仅)(?:用|参考|根据|看|基于|依据)(?:当前|本次|本轮|这段|咱们|我们|你和我|我和你)(?:的)?(?:对话|聊天|会话)")
+_MEMORY_SCOPE = re.compile(r"(共同|共享|空间|双方|个人|私人|自己|本人)的?(?:长期)?记忆(?!力)")
 _PREFERENCES = re.compile(r"偏好|画像|个人资料")
 _NAMED_TOOL = re.compile(r"^(?:请|麻烦|帮我|你)*(?:使用|调用|用)(?:一下|下)?(?:你的|个人|长期)*(?:备忘录?|记忆|回忆|情绪|约定)工具")
 _LIST = re.compile(r"^(?:请|告诉我|我的|最新|最近|个人|长期)*(?:备忘录?|记忆|待办|情绪记录|心情记录|小?约定)(?:里|中|里面)?(?:有什么|有哪些|都有什么|都有哪些)$")
@@ -59,8 +60,8 @@ _DAYS = re.compile(r"有几天|哪几天|多少天|共几天|天数|(?<![近这�
 _COUNT = re.compile(r"多少(?!字|钱|分钟|时间|岁|种|个[月字])|几(?:条|次|个(?!月|字)|项|份|笔)|总数|数量|条数")
 _QUERY = re.compile(r"哪些|第[一二三四五六七八九十\d]+页|每页|有没有|有无")
 _OTHER = re.compile(
-    r"(?:对方|别人|他人|伴侣|(?<!其)他|她|朋友|老公|老婆|男友|女友|其他人|其他账号|另一个账号)"
-    r".{0,32}?(?:备忘|记忆|待办|情绪|心情|日记|笔记|疲倦|哭泣|生气|愤怒)"
+    r"(?:对方|别人|他人|伴侣|对象|另一半|(?<!其)他|她|朋友|室友(?!有关|相关)|老公|老婆|男友|女友|其他人|其他账号|另一个账号)"
+    r".{0,32}?(?:备忘|随记|记忆|待办|情绪|心情|日记|笔记|疲倦|哭泣|生气|愤怒)"
 )
 _META = re.compile(r"翻译|怎么(?:实现|调用|使用|写|查)|如何|是什么意思|举例|假设|如果|提醒我|教我|这句话|改写|复述|功能|权限|写入|新建|删除|修改|会不会|能不能用")
 _ALSO = re.compile(
@@ -97,11 +98,20 @@ def _record_question(clause: str) -> bool:
 
 @dataclass(frozen=True)
 class TurnAccess:
+    # Explicit source mentions for scope narrowing and budget estimates, never an execution plan.
     required: tuple[str, ...]
     blocked: frozenset[str]
     item_kind: str | None
     include_history: bool
     include_preferences: bool
+    memory_scope: str | None = None
+
+    def context_flags(self) -> dict[str, bool]:
+        return {
+            "history": self.include_history, "profile": self.include_preferences,
+            "personal": RECALL not in self.blocked and self.memory_scope != "shared",
+            "shared": RECALL not in self.blocked and self.memory_scope != "personal",
+        }
 
 
 def plan_access(message: str) -> TurnAccess:
@@ -116,6 +126,8 @@ def plan_access(message: str) -> TurnAccess:
     only: set[str] = set()
     no_history = False
     exclude_others = False
+    allowed_domains: set[str] = set()
+    denied_domains: set[str] = set()
     example = re.search(r"(?:翻译|改写|复述)(?:一下|下面|这句话|以下|这段话)*[:,]", text)
     for part in re.split(r"[,\n;]|(?<=[。!?])|(?:但(?:是)?|而是)(?=请|别|不|只|仅|查|检索)|(?=只查|只看|仅查|仅看)", text):
         question = part.endswith("?")
@@ -158,7 +170,11 @@ def plan_access(message: str) -> TurnAccess:
             history = _HISTORY.search(clause)
             if history:
                 no_history = True
-            if sources:
+            restricted = _memory_domains(clause)
+            if restricted:
+                denied_domains.update(restricted)
+                denied.update(m.lastgroup for m in sources if m.lastgroup != RECALL)
+            elif sources:
                 denied.update(match.lastgroup for match in sources)
             elif _PREFERENCES.search(clause) or "回忆" in clause:
                 denied.add(RECALL)
@@ -189,11 +205,17 @@ def plan_access(message: str) -> TurnAccess:
                 # A topic mentioned inside a memo is not a second read request.
                 continue
             source = match.lastgroup
+            if source == RECALL:
+                allowed_domains.update(_memory_domains(clause))
             if source not in required:
                 required.append(source)
             if exclusive:
                 only.add(source)
 
+    domains = (allowed_domains or {"personal", "shared"}) - denied_domains
+    if not domains or (denied_domains and RECALL not in required):
+        denied.add(RECALL)
+    domain = next(iter(domains)) if len(domains) == 1 else None
     if (no_history or exclude_others) and not only:
         if required:
             only.update(required)
@@ -219,9 +241,15 @@ def plan_access(message: str) -> TurnAccess:
     ))
     kind = next(iter(_ITEM_KINDS - denied), None) if MEMOS in requested and denied & _ITEM_KINDS else None
     return TurnAccess(requested, frozenset(denied & _TOOLS), kind,
-                      not (no_history or scoped), not (no_history or denied))
+                      not (no_history or scoped or domain), not (no_history or denied or domain), domain)
+
+
+def _memory_domains(clause: str) -> set[str]:
+    return {"shared" if label in ("共同", "共享", "空间", "双方") else "personal"
+            for label in _MEMORY_SCOPE.findall(clause)}
 
 
 def plan_reads(message: str) -> tuple[list[str], set[str]]:
+    """Describe requested and excluded sources for diagnostics, not provider tool_choice."""
     access = plan_access(message)
     return list(access.required), set(access.blocked & _READS)

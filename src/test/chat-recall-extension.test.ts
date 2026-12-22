@@ -108,6 +108,24 @@ const finish = (l: Lease, recalledMemories: Hint[]) =>
     [owner, l.request, l.token, { recalledMemories }],
   );
 
+it.each(["personal", "shared"])("keeps both the initial snapshot and later hints inside %s", async (scope) => {
+  const request = randomUUID();
+  await db.exec("reset role;set local role authenticated");
+  const token = await value<string>(
+    "select public.begin_chat_request($1,$2,null,'synthetic',$3::jsonb)->>'token' v",
+    [request,space,JSON.stringify({[scope]:true})],
+  );
+  await db.exec("reset role;set local role service_role");
+  const lease = {request,token};
+  const rows=await context(lease);
+  const [allowed,denied]=scope==="personal"?[personal,shared]:[shared,personal];
+  expect(rows).toHaveLength(32);
+  expect(rows.every(row=>allowed.some(h=>h.id===row.id))).toBe(true);
+  const extra=await extend([denied[65],allowed[65]],lease);
+  expect(extra.map(h=>h.id)).toEqual([allowed[65].id]);
+  await finish(lease,[allowed[65]]);
+});
+
 it("extends past both 32-row windows, in rank order and once per ID, with authoritative text", async () => {
   const l = await begin();
   const initial = await context(l);

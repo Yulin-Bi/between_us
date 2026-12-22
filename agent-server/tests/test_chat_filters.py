@@ -35,6 +35,7 @@ LAST_MONTH = {"start_date": "2025-12-01", "end_date": "2025-12-31"}
     ("只查备忘，列出最新15条", MEMOS, dict(kind="memo", limit=15, mode="list")),
     ("只查备忘中的“100%_ 旅行”，第二页，每页五条", MEMOS,
      dict(kind="memo", q="100%_ 旅行", page=2, limit=5, mode="list")),
+    ("只查我的备忘，提到房租的是哪几条？", MEMOS, dict(q="房租", mode="list", kind="memo")),
     ("查小约定里关于电影的记录", AGREEMENTS, dict(q="电影")),
     ("统计情绪记录中出现“下周”的条数", EMOTIONS, dict(q="下周", mode="count")),
     ("只查备忘，关键词是“上月列出她的情绪，第3页”", MEMOS,

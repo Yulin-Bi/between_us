@@ -76,6 +76,43 @@ async def test_repair_anchors_without_echoing_rejected_draft(source, wrong):
     assert wrong not in model.calls[1][0]
 
 
+async def test_confidential_followup_replaces_old_input_even_after_repeated_questions():
+    original = "我准备辞职，最近心里很乱。"
+    model = _Model({"draft": "我希望房租别涨。"})
+    first = await _run(model, original, question=_Q, clarification="前面说的事请保密。")
+    assert first["needsPublicRequest"] and first["question"] and first["draft"] == ""
+    assert not model.calls
+    result = await _run(model, original, question=first["question"], clarification="我希望房租别涨。",
+                        context=[{"kind": "mood", "text": "焦虑"}])
+    assert result["draft"] == "我希望房租别涨。" and result["question"] is None
+    assert model.calls[0][1]["brief"] == original and "private_hints" in model.calls[0][1]
+    assert "辞职" not in str(result)
+
+
+async def test_confidential_input_no_request_no_model_or_empty_approval():
+    model = _Model({"draft": "我想接受。"})
+    out = await _run(model, "周五我要去复诊，请保密。")
+    assert out["draft"] == "" and out["needsPublicRequest"] and out["question"]
+    assert not model.calls and "复诊" not in str(out)
+
+
+async def test_full_context_on_retry_but_no_private_detail_in_draft():
+    model = _Model({"draft": "离职后我希望房租别涨。"}, {"draft": "我希望房租别涨。"})
+    out = await _run(model, "我准备辞职。", question=_Q, clarification="前面说的事请保密。我希望房租别涨。")
+    assert out["draft"] == "我希望房租别涨。" and len(model.calls) == 2
+    assert all(p["brief"] == "我准备辞职。" and "保密" in p["clarification"] for _, p in model.calls)
+    assert "离职" not in str(model.calls)
+
+
+async def test_missing_public_condition_after_retry_keeps_only_verified_requests():
+    model = _Model({"draft": "我希望租金别涨。"})
+    requests = "我希望租金别涨。我希望通勤短一些。"
+    out = await _run(model, "工作有变，保密。" + requests)
+    assert out["draft"] == requests and len(model.calls) == 2
+    assert all(p["brief"] == "工作有变，保密。" + requests for _, p in model.calls)
+    assert "工作有变" not in str(out)
+
+
 async def test_preserve_range_and_sensitive_cause_not_needed():
     draft = "我希望周三 18:30–19:45 见面，预算80–120元。"
     model = _Model({"draft": "因为裁员我很担心。" + draft}, {"draft": draft})
@@ -117,8 +154,9 @@ async def test_only_general_cues_reach_model_never_private_notes():
 async def test_preserve_request_after_private_setup_and_remove_blame():
     text = "我其实在准备换工作，千万别让对方知道换工作的事。我希望改时间能提前说。"
     model = _Model({"draft": "我希望改时间能提前说。"})
-    await _run(model, text)
-    assert "换工作" not in str(model.calls)
+    result = await _run(model, text)
+    assert model.calls[0][1]["brief"] == text
+    assert "换工作" not in str(result) and "提前说" in result["draft"]
     model = _Model({"draft":"你天天就知道工作。"}, {"draft":"我每次都干等，真的受够了。"})
     r = await _run(model, "你天天就知道工作，每次都让我干等，我实在受够了！")
     assert len(model.calls) == 2 and r["question"] and "你天天" not in r["draft"]

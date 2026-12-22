@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from app.agents.chat_filters import infer_filters
+from app.agents.chat_filters import comparison_periods, infer_filters
 from app.agents.chat_reads import AGREEMENTS, EMOTIONS, MEMOS
 
 BEIJING = timezone(timedelta(hours=8))
@@ -27,10 +27,10 @@ _COMMON = {"q", "start_date", "end_date", "mode", "page"}
 
 MAX_ACTIONS = 4
 SEARCH_RULES = """
-查记录时按用户明确的范围筛选。q 只填原文字词，不把类别、状态或整个问题当成关键词。日期用北京时间 YYYY-MM-DD，start_date 和 end_date 含首尾，默认按创建日。
+查记录时按用户明确的范围筛选。q 只填原文字词，不把类别、状态或整个问题当成关键词。日期用北京时间 YYYY-MM-DD，start_date 和 end_date 含首尾，默认按创建日。对比多个时期时，分别传入每段的起止日期。
 问条数用 mode=count，问天数用 mode=days（北京日期去重）。直接报告 total 和统计口径，包含零值，不用本页条数估算。要明细用 mode=list，page 从 1 开始，limit 是每页条数。
 先看实际筛选和返回内容。若答案仍缺关键事实且有下一页，保留条件和每页条数，调用该工具的下一页。用户只要一页、限定条数、没有更多或已经找到答案时停下。截断的文字只能当作节选。
-空结果只代表所查范围未命中。报错或缺少信息时说明限制，必要时请用户澄清。"""
+空结果只代表所查范围未命中。筛选条件有误可修正后再查，仍缺依据就说明局限。"""
 
 
 @dataclass(frozen=True)
@@ -48,6 +48,7 @@ class ToolSequence:
         self.pages: dict[str, tuple[RecordQuery, bool]] = {}
         self.stop = False
         self.answer_only = False
+        self.read_failed = False
 
     def reserve(self, *key: Any) -> bool:
         if key in self.seen or len(self.seen) >= MAX_ACTIONS:
@@ -113,6 +114,20 @@ def record_query(
         if filters.get("date_field") == "created":
             filters.pop("date_field")
         hints = infer_filters(message, tool, today)
+        if not ({"start_date", "end_date"} & hints.keys()):
+            periods = comparison_periods(message, today)
+            if periods:
+                interval = filters.get("start_date"), filters.get("end_date")
+                if not all(isinstance(d, str) for d in interval) or interval not in periods:
+                    raise ValueError("INVALID_SEARCH_DATE")
+                hints.update(start_date=interval[0], end_date=interval[1])
+                if tool == MEMOS and hints.get("kind") == "todo":
+                    if any(word in message for word in ("创建", "新建", "添加", "新增")):
+                        hints["date_field"] = "created"
+                    elif any(word in message for word in ("到期", "截止", "需要完成")):
+                        hints["date_field"] = "due"
+                    elif hints.get("status") == "done":
+                        hints["date_field"] = "completed"
         limit = hints.pop("limit", limit)
         if hints:
             # Never add a guessed second date boundary, or filter the body
@@ -174,7 +189,9 @@ def _local(value: Any) -> Any:
     return value
 
 
-def record_page(tool: str, query: RecordQuery, payload: Any) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def record_page(
+    tool: str, query: RecordQuery, payload: Any, *, today: date | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     filters = query.filters
     mode = filters.get("mode", "list")
     meta: dict[str, Any] = {}
@@ -195,8 +212,13 @@ def record_page(tool: str, query: RecordQuery, payload: Any) -> tuple[list[dict[
             meta.update(total=total, unit="北京时间去重天数" if mode == "days" else "条")
         if filters.get("mood") == "distress":
             meta["scope"] = "仅统计疲倦、哭泣、纠结、生气、愤怒、CPU烧了、做错事七个情绪标签"
+        elif filters.get("mood"):
+            meta["scope"] = "按情绪标签筛选"
         if tool == AGREEMENTS and ("start_date" in filters or "end_date" in filters):
             meta["scope"] = "按创建日期筛选，完成代表目前双方已完成，未记录完成时间。回答时必须说明此范围。"
+        if filters.get("date_field") == "due" and filters.get("status") == "open":
+            same_day = today and filters.get("start_date") == filters.get("end_date") == today.isoformat()
+            meta["scope"] = "今天到期且未完成" if same_day else "未完成，按截止日期筛选（含首尾）"
         if filters.get("status") == "overdue":
             meta["scope"] = "未完成且截止日在北京今天之前的待办"
     else:
@@ -211,6 +233,9 @@ def record_page(tool: str, query: RecordQuery, payload: Any) -> tuple[list[dict[
         rows = [r for r in rows if r.get("kind") == kind]
         if filters:
             meta["filters"]["kind"] = kind
+    if rows and all(r.get("kind") == "todo" for r in rows):
+        done = sum(bool(r.get("completed_at")) for r in rows)
+        meta["page_counts"] = {"done": done, "open": len(rows) - done}
     # Never relay source IDs, revisions, continuation state or extra fields.
     return [
         {k: _local(r[k]) if k.endswith("_at") else r[k] for k in _FIELDS[tool] if k in r}

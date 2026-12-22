@@ -11,7 +11,9 @@ import pytest
 from openjiuwen.core.foundation.llm.model_clients.openai_model_client import OpenAIModelClient
 
 from app.agents.chat_reads import AGREEMENTS, DRAFT, EMOTIONS, MEMOS, RECALL, plan_access, plan_reads
-from app.agents.personal_assistant import PersonalAssistantEngine
+from app.agents.personal_assistant import (
+    PersonalAssistantEngine, PersonalChatResult, _split_chat_fragment, _TOOL_PROTOCOL, validate_chat_output,
+)
 from app.config import Settings
 from app.memory.dual_domain import DualDomainMemoryService, RecalledMemory
 
@@ -76,30 +78,29 @@ def harness(monkeypatch):
                         llm_api_base="https://fixture.invalid/v1", llm_api_key="synthetic")
     engine = PersonalAssistantEngine(settings, bridge, memory)
 
-    def turn(message, *, scripted=None, relationship=None, preferences=False, batch=(),
-             recall_query="第一次学车", ledger=None):
+    def turn(message, *, scripted=(), relationship=None, preferences=False,
+             recall_query="第一次学车", ledger=None, text="一段直接生成的答复" * 12):
+        start = len(calls)
+
         async def send(self, request):
             body = json.loads(request.content)
             calls.append(body)
-            choice = body.get("tool_choice")
-            name = choice["function"]["name"] if isinstance(choice, dict) else None
-            if scripted is not None:
-                name = scripted
-            if name:
-                args = {"query": recall_query} if name == RECALL else {}
-                delta = {"tool_calls": [{"index": 0, "id": f"call_{len(calls)}", "type": "function",
-                                         "function": {"name": name, "arguments": json.dumps(args)}}]}
-                if batch and len(calls) == 1:
-                    delta["tool_calls"] = [
-                        {"index": i, "id": f"batch_{i}", "type": "function",
-                         "function": {"name": tool, "arguments": "{}"}}
-                        for i, tool in enumerate(batch)
-                    ]
+            step = len(calls) - start - 1
+            names = scripted[step] if step < len(scripted) else ()
+            if isinstance(names, str):
+                names = [names]
+            if names:
+                delta = {"tool_calls": [
+                    {"index": i, "id": f"call_{step}_{i}", "type": "function",
+                     "function": {"name": name, "arguments": json.dumps(
+                         {"query": recall_query} if name == RECALL else {})}}
+                    for i, name in enumerate(names)
+                ]}
             else:
-                delta = {"content": "一段直接生成的答复" * 12}
+                delta = {"content": text}
             chunk = {"id": "test", "model": body["model"], "created": 100, "object": "chat.completion.chunk",
                      "choices": [{"index": 0, "delta": {"role": "assistant", **delta},
-                                  "finish_reason": "tool_calls" if name else "stop"}]}
+                                  "finish_reason": "tool_calls" if names else "stop"}]}
             return httpx.Response(200, headers={"content-type": "text/event-stream"},
                                   content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n")
 
@@ -130,7 +131,7 @@ async def test_ledger_updates_distinguish_conflicting_preferences_without_exposi
         if swapped:
             rows[0]["updated_at"], rows[2]["updated_at"] = rows[2]["updated_at"], rows[0]["updated_at"]
         events = [e async for e in turn("查一下长期记忆，我现在还喜欢喝咖啡吗？", relationship="space",
-                                       recall_query="喜欢喝咖啡", ledger=rows)]
+                                       recall_query="喜欢喝咖啡", ledger=rows, scripted=[RECALL])]
         wire = calls[-1]["messages"]
         memories = ast.literal_eval(wire[-1]["content"])["memories"]
         assert {m["content"]: m["updated_at"] for m in memories} == {
@@ -148,21 +149,18 @@ async def test_ledger_updates_distinguish_conflicting_preferences_without_exposi
 
 
 @pytest.mark.parametrize("relationship", [None, "space"])
-async def test_two_reads_require_real_results_then_restore_auto(harness, relationship):
+@pytest.mark.parametrize("order", [(MEMOS, RECALL), (RECALL, MEMOS)])
+async def test_model_chooses_order_without_hiding_tools(harness, relationship, order):
     turn, calls, read, recall = harness
-    events = [e async for e in turn("帮我查备忘和长期记忆", relationship=relationship)]
+    events = [e async for e in turn("帮我查备忘和长期记忆", relationship=relationship, scripted=order)]
     assert events[0]["type"] == "status"
     result = events[-1]["result"]
-    assert [r["tool"] for r in result.tool_calls] == [MEMOS, RECALL]
+    assert [r["tool"] for r in result.tool_calls] == list(order)
     assert result.recalled_memories[0]["id"] == "mine"
-    assert [c["tool_choice"] for c in calls] == [
-        {"type": "function", "function": {"name": MEMOS}},
-        {"type": "function", "function": {"name": RECALL}}, "auto",
-    ]
+    assert [c["tool_choice"] for c in calls] == ["auto"] * 3
     assert [c["messages"][-1]["role"] for c in calls] == ["user", "tool", "tool"]
-    offered = [[t["function"]["name"] for t in c["tools"]] for c in calls]
-    assert offered[:2] == [[MEMOS], [RECALL]]
-    assert set(offered[2]) == {MEMOS, RECALL, DRAFT} | ({EMOTIONS, AGREEMENTS} if relationship else set())
+    expected = {MEMOS, RECALL, DRAFT} | ({EMOTIONS, AGREEMENTS} if relationship else set())
+    assert all({t["function"]["name"] for t in c["tools"]} == expected for c in calls)
     read.assert_awaited_once_with("jwt", "chat_read_sources", {
         "p_request": "req", "p_token": "lease", "p_tool": "personal_items", "p_limit": 8,
     })
@@ -170,37 +168,46 @@ async def test_two_reads_require_real_results_then_restore_auto(harness, relatio
                                    confirmed_memories=[], top_k=10, chat_lease=("req", "lease"))
 
 
-@pytest.mark.parametrize("batch", [(MEMOS, RECALL), (RECALL, MEMOS), (MEMOS, MEMOS, EMOTIONS)])
-async def test_unsolicited_parallel_calls_are_dropped_before_dispatch_and_history(harness, batch):
+@pytest.mark.parametrize("batch", [(MEMOS, RECALL), (RECALL, MEMOS)])
+async def test_model_can_batch_independent_reads_and_keep_both_results(harness, batch):
     turn, calls, read, recall = harness
-    events = [e async for e in turn("只查备忘和长期记忆", batch=batch)]
-    assert [r["tool"] for r in events[-1]["result"].tool_calls] == [MEMOS, RECALL]
+    events = [e async for e in turn("只查备忘和长期记忆", scripted=[batch])]
+    assert sorted(r["tool"] for r in events[-1]["result"].tool_calls) == sorted(batch)
     read.assert_awaited_once()
     recall.assert_awaited_once()
     assert recall.await_args.kwargs["query"] == "第一次学车"
-    assert len(calls) == 3
-    selected = calls[1]["messages"][-2]["tool_calls"]
-    assert [t["function"]["name"] for t in selected] == [MEMOS]
-    assert calls[1]["messages"][-1]["tool_call_id"] == selected[0]["id"]
+    assert len(calls) == 2 and all(c['tool_choice'] == 'auto' for c in calls)
+    selected = calls[1]["messages"][-3]["tool_calls"]
+    assert [t["function"]["name"] for t in selected] == list(batch)
+    assert {m["tool_call_id"] for m in calls[1]["messages"][-2:]} == {t["id"] for t in selected}
+
+
+async def test_source_mention_is_not_a_mandatory_read(harness):
+    turn, calls, read, recall = harness
+    events = [e async for e in turn("帮我查一下备忘和长期记忆，先说说你打算怎么查。")]
+    assert len(calls) == 1 and calls[0]["tool_choice"] == "auto"
+    assert events[-1]["result"].tool_calls == []
+    read.assert_not_awaited()
+    recall.assert_not_awaited()
 
 
 async def test_empty_is_a_completed_read(harness):
     turn, calls, read, recall = harness
     read.return_value = []
-    events = [e async for e in turn("不查长期记忆，只查备忘")]
+    events = [e async for e in turn("不查长期记忆，只查备忘", scripted=[MEMOS])]
     assert events[-1]["result"].tool_calls == [{"tool": MEMOS, "count": 0}]
     assert len(calls) == 2 and calls[-1]["tool_choice"] == "auto"
     assert all(RECALL not in [t["function"]["name"] for t in c["tools"]] for c in calls)
     recall.assert_not_awaited()
 
 
-@pytest.mark.parametrize("case", ["ignored", "wrong", "denied", "expired"])
-async def test_cannot_deliver_missing_or_unauthorized_read(harness, case):
+@pytest.mark.parametrize("case", ["denied", "expired"])
+async def test_cannot_deliver_expired_or_unauthorized_read(harness, case):
     turn, calls, read, recall = harness
     message = "不查备忘" if case == "denied" else "帮我查备忘"
     if case == "expired":
         read.side_effect = RuntimeError("expired")
-    scripted = {"ignored": "", "wrong": RECALL, "denied": MEMOS}.get(case)
+    scripted = [MEMOS]
     events = []
     with pytest.raises(Exception):
         async for event in turn(message, scripted=scripted):
@@ -265,9 +272,9 @@ async def test_only_registered_scope_is_read_and_seed_context_is_removed(harness
     turn, calls, read, recall = harness
     if table.startswith("personal_items"):
         read.return_value = [{"kind": "memo", "content": "备忘标记"}, {"kind": "todo", "content": "待办标记"}]
-    events = [e async for e in turn(message, relationship="space", preferences=True)]
+    events = [e async for e in turn(message, relationship="space", preferences=True, scripted=[selection])]
     assert len(calls) == 2
-    assert calls[0]["tool_choice"]["function"]["name"] == selection
+    assert calls[0]["tool_choice"] == "auto"
     assert calls[1]["tool_choice"] == "auto"
     assert all([t["function"]["name"] for t in c["tools"]] == [selection] for c in calls)
     assert read.await_count == 1 and read.await_args.args[2]["p_tool"] == table
@@ -297,7 +304,7 @@ async def test_forbidden_provider_choice_never_reads_or_persists(harness, messag
     turn, calls, read, recall = harness
     events = []
     with pytest.raises(Exception):
-        async for e in turn(message, relationship="space", scripted=unexpected):
+        async for e in turn(message, relationship="space", scripted=[unexpected]):
             events.append(e)
     assert calls and all(unexpected not in [t["function"]["name"] for t in c.get("tools", [])] for c in calls)
     assert not any(e["type"] in ("status", "result") for e in events)
@@ -310,6 +317,8 @@ async def test_forbidden_provider_choice_never_reads_or_persists(harness, messag
     ("不要调用任何工具", True, False),
     ("这次不能调用你的工具", True, False),
     ("只根据当前对话回答", True, False),
+    ("只根据你和我的聊天回答，刚才说了什么？", True, False),
+    ("我的室友小川今天有哪些待办？", False, True),
     ("不用查任何记录，继续聊", True, True),
     ("我不希望你查我的记录", True, True),
     ("帮我看看他最近的情绪记录", False, True),
@@ -347,9 +356,79 @@ async def test_ordinary_message_retains_autonomous_tools_history_and_preferences
     assert "查长期记忆" in wire and "仅限内部测试的偏好标记" in wire
 
 
-async def test_four_required_reads_and_final_answer_fit_the_turn(harness):
+async def test_four_model_selected_reads_and_final_answer_fit_the_turn(harness):
     turn, calls, read, recall = harness
-    events = [e async for e in turn("帮我查一下备忘、情绪记录、小约定和长期记忆", relationship="space")]
+    events = [e async for e in turn("帮我查一下备忘、情绪记录、小约定和长期记忆", relationship="space",
+                                    scripted=[MEMOS, EMOTIONS, AGREEMENTS, RECALL])]
     assert [entry["tool"] for entry in events[-1]["result"].tool_calls] == [MEMOS, EMOTIONS, AGREEMENTS, RECALL]
     assert len(calls) == 5 and "tool_choice" not in calls[-1] and "tools" not in calls[-1]
     assert read.await_count == 3 and recall.await_count == 1
+
+
+@pytest.mark.parametrize("message,required,scope", [
+    ("先别用我的画像和过往聊天，看看我最近的待办。", (MEMOS,), None),
+    ("查查我对象的待办。", (), None),
+    ("我的另一半最近写了几条随记？", (), None),
+    ("只查个人长期记忆，周末搬家怎么安排？", (RECALL,), "personal"),
+    ("只查共同记忆，周末搬家怎么安排？", (RECALL,), "shared"),
+    ("不要看个人记忆，查共同记忆。", (RECALL,), "shared"),
+    ("别看随记，查一下我的待办。", (MEMOS,), None),
+])
+def test_turn_context_projection(message,required,scope):
+    policy = plan_access(message)
+    assert policy.required == required and policy.memory_scope == scope
+    flags = policy.context_flags()
+    assert not flags["history"] and not flags["profile"]
+    assert flags["shared"] == (scope == "shared") and flags["personal"] == (scope == "personal")
+    if "随记" in message and required:
+        assert policy.item_kind == "todo"
+
+
+def test_exclusive_thread_and_noninstruction():
+    flags = plan_access("请只看本轮聊天内容").context_flags()
+    assert flags == dict(history=True, profile=False, shared=False, personal=False)
+    assert all(plan_access("请把“别用我的画像和聊天”翻译成英语。").context_flags().values())
+
+
+async def test_roommate_as_topic_does_not_block_own_tasks(harness):
+    turn, calls, read, _ = harness
+    read.return_value = dict(mode="list", page=1, limit=8, has_more=False, rows=[dict(kind="todo", content="问室友")])
+    events = [e async for e in turn("查下我的待办里和室友有关的有哪些？", scripted=[MEMOS])]
+    assert calls[0]["tool_choice"] == "auto"
+    assert events[-1]["result"].tool_calls[0]["tool"] == MEMOS
+    read.assert_awaited_once()
+
+
+async def test_failed_memory_lease_does_not_reach_next_model_request(harness):
+    turn, calls, _, recall = harness
+    recall.side_effect = RuntimeError("expired access")
+    with pytest.raises(RuntimeError):
+        async for e in turn("想起什么了吗", scripted=[RECALL]):
+            assert e["type"] == "status"
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("marker", ["<｜｜DSML｜｜ calls>", "<|DSML|invoke>", "</||DSML||calls>"])
+async def test_tool_protocol_cannot_stream_or_persist_as_answer(harness, marker):
+    turn, _, _, _ = harness
+    text = marker + " read_my_memos"
+    for i in range(len(marker)):
+        head, tail = _split_chat_fragment(marker[:i])
+        if not _TOOL_PROTOCOL.search(marker[:i]):
+            assert head == "" and _TOOL_PROTOCOL.search(tail + marker[i:])
+    events = [e async for e in turn("分别统计今天和昨天的待办", text=text)]
+    assert not any(e["type"] == "delta" for e in events)
+    assert "没能完成" in events[-1]["result"].answer
+    with pytest.raises(RuntimeError):
+        validate_chat_output(PersonalChatResult(answer=text))
+
+
+async def test_multiple_requested_sources_may_need_a_different_tool_first(harness):
+    turn, calls, read, recall = harness
+    read.return_value = dict(mode="list", page=1, limit=8, has_more=False, rows=[])
+    events = [e async for e in turn("结合小约定和待办想想我这周怎么安排", relationship="space",
+                                    scripted=[RECALL, (AGREEMENTS, MEMOS)])]
+    names = [t["tool"] for t in events[-1]["result"].tool_calls]
+    assert names[0] == RECALL and set(names[1:]) == {MEMOS, AGREEMENTS}
+    assert all(r["tool_choice"] == "auto" for r in calls)
+    assert recall.await_count == 1 and read.await_count == 2

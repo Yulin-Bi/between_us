@@ -500,6 +500,21 @@ async def test_relationships_and_wish_cards_routes_replace_edge_functions() -> N
     req_id = str(uuid.uuid4())
     async with app.router.lifespan_context(app):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            create_body = {"action": "create", "type": "friend", "name": " Pair "}
+            for extra in ({}, {"requestId": req_id}, {"requestId": "bad"}):
+                before = len(fake_sb.user_rpcs)
+                created = await client.post(
+                    "/v1/relationships", headers={"Authorization": "Bearer fake-jwt"},
+                    json={**create_body, **extra},
+                )
+                if extra.get("requestId") == "bad":
+                    assert created.status_code == 422 and len(fake_sb.user_rpcs) == before
+                else:
+                    assert created.status_code == 200
+                    assert fake_sb.user_rpcs[-1][1]["payload"] == {
+                        **create_body, "name": "Pair", **extra,
+                    }
+
             # 1) invite generates 64-hex token and sends SHA-256 tokenHash to RPC
             inv = await client.post(
                 "/v1/relationships",

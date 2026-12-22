@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.agents.neutral_mediator import NeutralMediateComponent, NeutralMediatorEngine
+from app.agents.neutral_mediator import MediationConditionsError, NeutralMediateComponent, NeutralMediatorEngine
 from app.config import Settings
 
 
@@ -216,9 +216,9 @@ async def test_explicit_per_person_budget_is_kept_and_unsupported_retries_stop()
     result = await engine.generate_proposal(briefs=["每人餐费上限是120元"])
     assert result.proposal == per_person and llm.calls == 1
     llm = FakeMediatorLLM([per_person])
-    with pytest.raises(RuntimeError, match="MEDIATION_SCHEMA_INVALID"):
-        await NeutralMediateComponent(Settings(_env_file=None), llm_override=llm).invoke(
-            {"mediator_prompt_json": '{"topic":"晚餐预算120元以内"}'}, None, None)
+    engine = NeutralMediatorEngine(Settings(_env_file=None), llm_override=llm)
+    with pytest.raises(MediationConditionsError, match="MEDIATION_CONDITIONS_UNMET"):
+        await engine.generate_proposal(briefs=["晚餐预算120元以内"])
     assert llm.calls == 2
 
 
