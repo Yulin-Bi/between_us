@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { Button } from "../../components/ui/button";
+import { Icon } from "../../components/ui/icons";
+import { InlineSpinner } from "../../components/ui/loading";
 import { invoke } from "../../lib/api";
 import { sessionGuard } from "../../lib/session-boundary";
 import { DraftSharing, type ShareKind } from "./brief-sharing";
@@ -109,7 +111,7 @@ export function BriefEditor({
       setAnswer("");
     } catch {
       if (current() && attempt === pending.current)
-        setMessage("这次没能整理好。可以重试，也可以自己整理后提交。");
+        setMessage("这次没能整理好，可重试或自己整理后提交。");
     } finally {
       if (current() && attempt === pending.current) setWaiting(false);
     }
@@ -118,13 +120,19 @@ export function BriefEditor({
   return (
     <div className="form brief-editor">
       {reviewing && (
-        <details className="brief-reference">
-          <summary>对照我的原稿</summary>
-          <p className="brief-copy">{text}</p>
+        <details className="d1-brief-ref">
+          <summary>
+            <span className="d1-brief-ref-label">
+              <Icon name="scroll" size={14} />
+              <span>对照我的原稿</span>
+            </span>
+            <Icon name="next" size={13} className="d1-brief-chevron" />
+          </summary>
+          <p className="brief-copy d1-brief-ref-body">{text}</p>
         </details>
       )}
       {!reviewing ? (
-        <>
+        <div className="d1-brief-composer">
           <textarea
             aria-label="我的想法"
             rows={5}
@@ -135,42 +143,44 @@ export function BriefEditor({
             onChange={(e) => change(e.target.value)}
             placeholder="写下你最在意的部分或期望的安排……"
           />
-          <div className="brief-tools">
+          <div className="d1-brief-composer-bar">
             <button
               type="button"
-              className="brief-text-action"
+              className="d1-brief-ai-btn"
               disabled={disabled || !original}
               onClick={() => void align()}
             >
-              让 Mango 帮我整理
+              <Icon name="agent" size={14} weight="duotone" />
+              <span>让 Mango 帮我整理</span>
             </button>
             <button
               type="button"
-              className="brief-text-action"
+              className="d1-brief-ghost-btn"
               disabled={disabled || !original}
               onClick={() => change(text, text)}
             >
               自己整理
             </button>
           </div>
-          <p className="brief-caption">
-            让 Mango 整理时，私人 AI 会阅读原稿，并按授权参考你的画像和近 7
-            天的生活、情绪记录。直接提交则用原稿生成双方可见的建议。
-          </p>
-        </>
+        </div>
       ) : (
         <>
           {hint && (
-            <aside className="brief-question" aria-label="仅给我的提示">
-              <strong>只给你的小提示</strong>
+            <aside className="d1-brief-hint" aria-label="仅给我的提示">
+              <div className="d1-brief-hint-head">
+                <Icon name="agent" size={13} weight="duotone" />
+                <strong>只给你的小提示</strong>
+              </div>
               <p>{hint}</p>
-              <p className="brief-caption">这条提示不会随稿件提交。</p>
             </aside>
           )}
           {question && (
-            <div className="brief-question">
-              <strong>Mango 想确认一下</strong>
-              <p>{question}</p>
+            <div className="d1-brief-followup">
+              <div className="d1-brief-followup-head">
+                <Icon name="chat" size={14} weight="duotone" />
+                <strong>Mango 想确认一下</strong>
+              </div>
+              <p className="d1-brief-followup-q">{question}</p>
               <textarea
                 aria-label="补充我的想法"
                 rows={2}
@@ -178,20 +188,12 @@ export function BriefEditor({
                 value={answer}
                 disabled={disabled}
                 onChange={(e) => setAnswer(e.target.value)}
-                placeholder="只用于这次整理，不单独保存问答"
+                placeholder="补充一句你的想法……"
               />
-              <div className="brief-tools">
+              <div className="d1-brief-followup-actions">
                 <button
                   type="button"
-                  className="brief-text-action"
-                  disabled={disabled || !answer.trim()}
-                  onClick={() => void align()}
-                >
-                  根据补充再整理
-                </button>
-                <button
-                  type="button"
-                  className="brief-text-action"
+                  className="d1-brief-ghost-btn"
                   disabled={disabled}
                   onClick={() => {
                     clearQuestion();
@@ -200,11 +202,24 @@ export function BriefEditor({
                 >
                   跳过，自己改
                 </button>
+                <button
+                  type="button"
+                  className="d1-brief-ai-btn"
+                  disabled={disabled || !answer.trim()}
+                  onClick={() => void align()}
+                >
+                  根据补充再整理
+                </button>
               </div>
             </div>
           )}
-          <label className="brief-final">
-            {question ? "暂拟的表达" : "我的确认稿"}
+          <div
+            className={`d1-brief-composer is-confirmed${question ? " is-paused" : ""}`}
+          >
+            <div className="d1-brief-field-head">
+              <span className="d1-brief-field-dot" aria-hidden="true" />
+              <span>{question ? "暂拟的表达" : "我的确认稿"}</span>
+            </div>
             <textarea
               aria-label="我的确认稿"
               rows={question ? 2 : 4}
@@ -214,18 +229,18 @@ export function BriefEditor({
               readOnly={conflict || !!question}
               onChange={(e) => change(text, e.target.value)}
             />
-          </label>
-          <p className="brief-caption">
-            请核对你的意思和底线。确认稿会用于生成双方可见的建议，原稿和确认稿都可由你回看。
-          </p>
+          </div>
         </>
       )}
       {waiting && (
-        <div className="brief-tools">
-          <span role="status">Mango 正在整理…</span>
+        <div className="d1-brief-waiting">
+          <span className="d1-brief-waiting-status" role="status">
+            <InlineSpinner size="sm" />
+            <span>Mango 正在整理…</span>
+          </span>
           <button
             type="button"
-            className="brief-text-action"
+            className="d1-brief-ghost-btn"
             onClick={() => {
               pending.current++;
               setWaiting(false);
@@ -235,29 +250,44 @@ export function BriefEditor({
           </button>
         </div>
       )}
-      {message && <p role="alert">{message}</p>}
+      {message && (
+        <p className="d1-brief-alert" role="alert">
+          {message}
+        </p>
+      )}
       {conflict && (
-        <>
-          <p role="alert">
-            另一处更新了草稿。本机输入尚未保存，请选择要继续编辑的版本。
+        <div className="d1-brief-conflict">
+          <p className="d1-brief-conflict-title" role="alert">
+            另一处更新了草稿，请选择保留哪一份。
           </p>
-          <details className="brief-reference">
-            <summary>查看另一处草稿</summary>
-            <p className="brief-copy">{savedBrief}</p>
+          <details className="d1-brief-ref is-nested">
+            <summary>
+              <span className="d1-brief-ref-label">
+                <Icon name="scroll" size={14} />
+                <span>查看另一处草稿</span>
+              </span>
+              <Icon name="next" size={13} className="d1-brief-chevron" />
+            </summary>
+            <p className="brief-copy d1-brief-ref-body">{savedBrief}</p>
           </details>
-          <div className="d1-step-btn-row">
+          <div className="d1-step-btn-row is-compact">
             <Button
               type="button"
               variant="outline"
+              className="d1-step-outline-btn"
               onClick={() => resolveDraft(false)}
             >
               使用另一处草稿
             </Button>
-            <Button type="button" onClick={() => resolveDraft(true)}>
+            <Button
+              type="button"
+              className="d1-step-primary-btn"
+              onClick={() => resolveDraft(true)}
+            >
               保留本机输入
             </Button>
           </div>
-        </>
+        </div>
       )}
       {!question && (
         <DraftSharing

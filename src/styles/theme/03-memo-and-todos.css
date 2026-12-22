@@ -1132,3 +1132,364 @@
   opacity: 0.2;
 }
 
+/* ==========================================================================
+   Space Advice Cards, Learned Playbook & Feedback Drawer (d1 Day/Night)
+   ========================================================================== */
+.space-advice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.d1-advice-playbook {
+  border-radius: 18px;
+  background: var(--art-sage-grad);
+  border: 0.5px solid var(--d1-btn-border);
+  box-shadow: var(--art-elevated-shadow);
+  overflow: hidden;
+}
+
+.d1-advice-playbook-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 48px;
+  padding: 8px 14px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--art-sage-ink);
+}
+
+.d1-advice-playbook-head::-webkit-details-marker {
+  display: none;
+}
+
+.d1-advice-playbook-head::marker {
+  content: "";
+}
+
+.d1-advice-playbook-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.d1-advice-playbook-icon {
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 0.5px solid var(--art-hairline);
+  color: var(--art-sage-ink);
+  display: grid;
+  place-items: center;
+}
+
+.d1-playbook-chevron {
+  flex: 0 0 auto;
+  color: var(--art-sage-ink);
+  opacity: 0.72;
+  transition: transform 200ms var(--art-spring);
+}
+
+.d1-advice-playbook[open] > .d1-advice-playbook-head .d1-playbook-chevron {
+  transform: rotate(90deg);
+}
+
+.d1-advice-playbook-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px 12px;
+  border-top: 0.5px solid var(--art-hairline);
+}
+
+.d1-playbook-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.d1-playbook-space {
+  margin: 0 2px;
+  font-size: 11.5px;
+  font-weight: 620;
+  color: var(--art-sage-ink);
+  opacity: 0.82;
+}
+
+.d1-playbook-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.d1-playbook-rule {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 13px;
+  background: var(--surface);
+  border: 0.5px solid var(--art-hairline);
+}
+
+.d1-playbook-tag {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  margin-top: 1px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--d1-btn-bg-flat);
+  color: var(--d1-btn-ink);
+  border: 0.5px solid var(--d1-btn-border);
+  font-size: 11px;
+  font-weight: 640;
+  line-height: 1;
+}
+
+.d1-playbook-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.56;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* Space Advice Card polish */
+.space-advice-card {
+  padding: 16px 16px 10px;
+  border: 0.5px solid var(--art-hairline);
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow: var(--art-elevated-shadow);
+}
+
+.space-advice-card > header {
+  font-size: 12px;
+}
+
+.space-advice-card > header > span {
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.space-advice-card > header time {
+  font-size: 11.5px;
+  color: var(--secondary);
+  opacity: 0.8;
+  font-variant-numeric: tabular-nums;
+}
+
+.space-advice-card > h3 {
+  margin: 12px 0 8px;
+  font-size: 16.5px;
+  line-height: 1.44;
+  font-weight: 680;
+  color: var(--text);
+}
+
+.space-advice-card > .space-advice-content {
+  font-size: 14.5px;
+  line-height: 1.76;
+  color: var(--text);
+}
+
+/* Advice Feedback disclosure inside Space Advice Card */
+.space-advice-card .advice-feedback {
+  margin-top: 14px;
+  border-top: 0.5px solid var(--art-hairline);
+}
+
+.space-advice-card .advice-feedback > summary {
+  min-height: 40px;
+  padding: 4px 0;
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--secondary);
+}
+
+.d1-feedback-summary-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.d1-feedback-summary-label.is-saved {
+  color: var(--accent);
+  font-weight: 620;
+}
+
+.space-advice-card .advice-feedback > summary svg {
+  transition: none;
+}
+
+.space-advice-card .advice-feedback[open] > summary svg {
+  transform: none;
+}
+
+.space-advice-card .advice-feedback > summary .d1-feedback-chevron {
+  color: var(--secondary);
+  opacity: 0.72;
+  transition: transform 200ms var(--art-spring);
+}
+
+.space-advice-card .advice-feedback[open] > summary .d1-feedback-chevron {
+  transform: rotate(90deg);
+}
+
+.space-advice-card .advice-feedback-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  margin: 2px 0 6px;
+  padding: 12px;
+  border-radius: 15px;
+  background: var(--surface-subtle);
+  border: 0.5px solid var(--art-hairline);
+}
+
+.space-advice-card .advice-feedback-choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.space-advice-card .advice-feedback-choices button {
+  min-height: 36px;
+  height: 36px;
+  padding: 0 6px;
+  border: 0.5px solid var(--art-hairline);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--secondary);
+  font-size: 12.5px;
+  font-weight: 560;
+  transition:
+    background 150ms ease,
+    color 150ms ease,
+    border-color 150ms ease,
+    transform 100ms ease-out;
+}
+
+.space-advice-card .advice-feedback-choices button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.space-advice-card .advice-feedback-choices button[aria-pressed="true"] {
+  background: var(--d1-btn-bg-flat);
+  color: var(--d1-btn-ink);
+  border-color: var(--d1-btn-border);
+  font-weight: 650;
+  box-shadow: 0 1px 3px rgba(36, 78, 58, 0.06);
+}
+
+.space-advice-card .advice-feedback-reasons {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.space-advice-card .advice-feedback-reasons > span {
+  font-size: 12px;
+  font-weight: 580;
+  color: var(--secondary);
+}
+
+.space-advice-card .advice-feedback-reasons > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.space-advice-card .advice-feedback-reasons button {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 12px;
+  border: 0.5px solid var(--art-hairline);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--secondary);
+  font-size: 12px;
+  font-weight: 550;
+  transition:
+    background 150ms ease,
+    color 150ms ease,
+    border-color 150ms ease,
+    transform 100ms ease-out;
+}
+
+.space-advice-card .advice-feedback-reasons button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.space-advice-card .advice-feedback-reasons button[aria-pressed="true"] {
+  background: var(--d1-btn-bg-flat);
+  color: var(--d1-btn-ink);
+  border-color: var(--d1-btn-border);
+  font-weight: 640;
+}
+
+.space-advice-card .advice-feedback-reasons button.is-sensitive[aria-pressed="true"] {
+  background: var(--art-rose-grad);
+  color: var(--art-rose-ink);
+  border-color: rgba(194, 75, 58, 0.22);
+}
+
+.space-advice-card .advice-feedback-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.space-advice-card .advice-feedback .advice-feedback-note {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--secondary);
+}
+
+.space-advice-card .advice-feedback-footer .button.d1-feedback-save-btn {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 15px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 640;
+  border: 0.5px solid var(--d1-btn-border);
+  background: var(--d1-btn-bg-flat);
+  color: var(--d1-btn-ink);
+  box-shadow: 0 1px 3px rgba(36, 78, 58, 0.06);
+}
+
+.space-advice-card .advice-feedback-footer .button.d1-feedback-save-btn:disabled {
+  background: var(--surface);
+  color: var(--secondary);
+  border-color: var(--art-hairline);
+  box-shadow: none;
+  opacity: 0.6;
+}
+
+.d1-feedback-error {
+  margin: 0;
+  padding: 8px 11px;
+  border-radius: 12px;
+  background: var(--art-rose-grad);
+  color: var(--art-rose-ink);
+  font-size: 12px;
+  line-height: 1.5;
+}
+

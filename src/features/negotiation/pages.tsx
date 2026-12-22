@@ -761,7 +761,8 @@ function NegotiationDetail({ id, user }: { id: string; user: string | null }) {
     (offset * dim * factor) / (dim + factor * Math.abs(offset));
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest("button, a, textarea, input")) return;
+    if ((e.target as HTMLElement).closest("button, a, textarea, input, summary"))
+      return;
     dragRef.current = {
       x: e.clientX,
       y: e.clientY,
@@ -861,8 +862,8 @@ function NegotiationDetail({ id, user }: { id: string; user: string | null }) {
             content: latestBrief,
             footnote:
               sharedKind !== "private"
-                ? `${peerName}可查看当前版本的${sharedKind === "original" ? "原稿" : "确认稿"}。`
-                : "当前没有向对方分享稿件。",
+                ? `当前分享给${peerName}：${sharedKind === "original" ? "原稿" : "确认稿"}`
+                : "当前仅自己可见",
           }
         : readerKey === "proposal" && p
           ? {
@@ -1089,10 +1090,12 @@ function NegotiationDetail({ id, user }: { id: string; user: string | null }) {
                 !iRequestedRevision)) && (
               <button
                 type="button"
-                className="brief-text-action"
+                className="d1-brief-history-trigger"
                 onClick={() => setReader("mine")}
               >
-                回看我的想法记录（{history.length} 版）
+                <Icon name="clock" size={14} />
+                <span>回看我的想法记录（{history.length} 版）</span>
+                <Icon name="next" size={13} />
               </button>
             )}
         </>
@@ -1279,12 +1282,18 @@ function NegotiationDetail({ id, user }: { id: string; user: string | null }) {
       <h1 className="d1-neg-title">{n.topic}</h1>
       {error && <p role="alert">{error}</p>}
       {approved && conflict && (
-        <details>
-          <summary>另一处已提交想法，查看本机未保存的输入</summary>
-          <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-            {brief}
-          </p>
-          {local?.confirmed && <p className="brief-copy">{local.confirmed}</p>}
+        <details className="d1-brief-ref" style={{ marginBottom: 12 }}>
+          <summary>
+            <span className="d1-brief-ref-label">
+              <Icon name="scroll" size={14} />
+              <span>另一处已提交想法，查看本机未保存的输入</span>
+            </span>
+            <Icon name="next" size={13} className="d1-brief-chevron" />
+          </summary>
+          <p className="brief-copy d1-brief-ref-body">{brief}</p>
+          {local?.confirmed && (
+            <p className="brief-copy d1-brief-ref-body">{local.confirmed}</p>
+          )}
         </details>
       )}
 

@@ -56,30 +56,29 @@ export function AdvicePlaybookSummary({
   const totalRules = groups.reduce((acc, g) => acc + g.rules.length, 0);
   if (!totalRules) return null;
   return (
-    <details className="advice-feedback" style={{ marginBottom: 12 }}>
-      <summary>
-        <span>
-          <Icon name="agent" size={16} /> Mango 根据你的反馈学到了 {totalRules}{" "}
-          条相处偏好
+    <details className="d1-advice-playbook">
+      <summary className="d1-advice-playbook-head">
+        <span className="d1-advice-playbook-title">
+          <span className="d1-advice-playbook-icon" aria-hidden="true">
+            <Icon name="agent" size={14} weight="duotone" />
+          </span>
+          <span>Mango 已记住 {totalRules} 条相处偏好</span>
         </span>
-        <Icon name="next" size={16} />
+        <Icon name="next" size={14} className="d1-playbook-chevron" />
       </summary>
-      <div className="advice-feedback-editor">
+      <div className="d1-advice-playbook-body">
         {groups.map((group) => (
-          <div key={group.relationshipId} style={{ marginBottom: 8 }}>
+          <div key={group.relationshipId} className="d1-playbook-group">
             {groups.length > 1 && (
-              <p
-                className="advice-feedback-note"
-                style={{ fontWeight: 600, marginBottom: 4 }}
-              >
-                {spaceName(group.relationshipId)}
-              </p>
+              <p className="d1-playbook-space">{spaceName(group.relationshipId)}</p>
             )}
-            <ul style={{ margin: 0, paddingLeft: 18, lineHeight: 1.6 }}>
+            <ul className="d1-playbook-list">
               {group.rules.slice(0, 6).map((rule: AcePlaybookRule) => (
-                <li key={rule.id} style={{ fontSize: 13 }}>
-                  <strong>[{sectionLabels[rule.section] ?? "偏好"}]</strong>{" "}
-                  {rule.content}
+                <li key={rule.id} className="d1-playbook-rule">
+                  <span className="d1-playbook-tag">
+                    {sectionLabels[rule.section] ?? "偏好"}
+                  </span>
+                  <span className="d1-playbook-text">{rule.content}</span>
                 </li>
               ))}
             </ul>
@@ -117,10 +116,11 @@ export function AdviceFeedback({
   return (
     <details className="advice-feedback" ref={details}>
       <summary>
-        <span>
-          {saved ? "反馈已保存 · 修改" : "这条建议有帮助吗？"}
+        <span className={`d1-feedback-summary-label${saved ? " is-saved" : ""}`}>
+          {saved && <Icon name="check" size={13} weight="bold" />}
+          <span>{saved ? "反馈已保存 · 修改" : "这条建议有帮助吗？"}</span>
         </span>
-        <Icon name="next" size={16} />
+        <Icon name="next" size={14} className="d1-feedback-chevron" />
       </summary>
       {query.isError ? (
         <p role="alert">
@@ -221,7 +221,7 @@ function FeedbackEditor({
           aria-label="补充原因"
         >
           <span>
-            想补充原因吗 <small>可选</small>
+            补充原因 <small>可选</small>
           </span>
           <div>
             {(
@@ -234,6 +234,7 @@ function FeedbackEditor({
               <button
                 key={value}
                 type="button"
+                className={value === "offensive" ? "is-sensitive" : undefined}
                 disabled={disabled || busy}
                 aria-pressed={reason === value}
                 onClick={() => setReason(reason === value ? "" : value)}
@@ -247,15 +248,14 @@ function FeedbackEditor({
       <div className="advice-feedback-footer">
         <p className="advice-feedback-note">
           {reason === "offensive"
-            ? "暂停此类建议 14 天，给你留些空间。"
+            ? "将暂停此类建议 14 天"
             : feedback === "not_now"
-              ? "暂停 7 天，不会改变建议的语气。"
-              : saved
-                ? "可以随时修改，已开始的暂停会继续生效。"
-                : "只用于调整给你的建议，修改后按最新反馈计算。"}
+              ? "将暂停此类建议 7 天"
+              : ""}
         </p>
         <Button
           variant="outline"
+          className="d1-feedback-save-btn"
           disabled={disabled || !feedback}
           loading={busy}
           onClick={() => void submit()}
@@ -263,7 +263,11 @@ function FeedbackEditor({
           保存反馈
         </Button>
       </div>
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p className="d1-feedback-error" role="alert">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

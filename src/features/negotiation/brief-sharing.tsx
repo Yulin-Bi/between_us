@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Button } from "../../components/ui/button";
+import { Icon } from "../../components/ui/icons";
 import type { ContributionVersion } from "./schema";
 
 export type ShareKind = "private" | "confirmed" | "original";
@@ -12,13 +13,11 @@ export function isDistinct({ confirmed, original }: Texts) {
 
 function SharePreview({
   texts,
-  name,
   kind,
   onChoose,
   disabled,
 }: {
   texts: Texts;
-  name: string;
   kind: VisibleKind;
   onChoose: (kind: VisibleKind) => void;
   disabled: boolean;
@@ -41,8 +40,7 @@ function SharePreview({
           ))}
         </div>
       )}
-      <p className="brief-caption">{name}将看到以下内容</p>
-      <div className="brief-copy" tabIndex={0}>
+      <div className="brief-copy d1-brief-preview-quote" tabIndex={0}>
         {kind === "original" && distinct ? texts.original : texts.confirmed}
       </div>
     </div>
@@ -54,26 +52,31 @@ function VisibilitySwitch({
   active,
   disabled,
   onToggle,
+  extra,
 }: {
   label: string;
   active: boolean;
   disabled: boolean;
   onToggle: () => void;
+  extra?: ReactNode;
 }) {
   return (
     <div className="d1-brief-share-bar">
-      <span>{label}</span>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={active}
-        aria-label={label}
-        className={`d1-ios-switch is-sm${active ? " is-on" : ""}`}
-        disabled={disabled}
-        onClick={onToggle}
-      >
-        <span className="d1-ios-switch-thumb" />
-      </button>
+      <span className="d1-brief-share-label">{label}</span>
+      <div className="d1-brief-share-controls">
+        {extra}
+        <button
+          type="button"
+          role="switch"
+          aria-checked={active}
+          aria-label={label}
+          className={`d1-ios-switch is-sm${active ? " is-on" : ""}`}
+          disabled={disabled}
+          onClick={onToggle}
+        >
+          <span className="d1-ios-switch-thumb" />
+        </button>
+      </div>
     </div>
   );
 }
@@ -95,7 +98,7 @@ export function DraftSharing({
   choose: (kind: ShareKind) => void;
 }) {
   return (
-    <>
+    <div className="d1-brief-share-card">
       <VisibilitySwitch
         active={kind !== "private"}
         disabled={disabled}
@@ -104,14 +107,13 @@ export function DraftSharing({
       />
       {kind !== "private" && (
         <SharePreview
-          name={name}
           kind={kind}
           texts={texts}
           disabled={disabled}
           onChoose={choose}
         />
       )}
-    </>
+    </div>
   );
 }
 
@@ -140,6 +142,20 @@ export function SubmittedSharing({
               : `${name}可查看${kind === "original" ? "原稿" : "确认稿"}`
             : `允许${name}查看这段话`
         }
+        extra={
+          distinct && kind !== "private" && !preview ? (
+            <button
+              className="d1-brief-switch-chip"
+              disabled={disabled}
+              type="button"
+              onClick={() =>
+                setPreview(kind === "original" ? "confirmed" : "original")
+              }
+            >
+              更换分享版本
+            </button>
+          ) : null
+        }
         onToggle={() => {
           if (kind === "private") setPreview(preview ? null : "confirmed");
           else {
@@ -148,31 +164,19 @@ export function SubmittedSharing({
           }
         }}
       />
-      {distinct && kind !== "private" && !preview && (
-        <button
-          className="brief-text-action"
-          disabled={disabled}
-          type="button"
-          onClick={() =>
-            setPreview(kind === "original" ? "confirmed" : "original")
-          }
-        >
-          更换分享版本
-        </button>
-      )}
       {preview && (
         <div className="brief-change">
           <SharePreview
-            name={name}
             kind={preview}
             texts={texts}
             disabled={disabled}
             onChoose={setPreview}
           />
-          <div className="d1-step-btn-row">
+          <div className="d1-step-btn-row is-compact">
             <Button
               type="button"
               variant="outline"
+              className="d1-step-outline-btn"
               disabled={disabled}
               onClick={() => setPreview(null)}
             >
@@ -180,6 +184,7 @@ export function SubmittedSharing({
             </Button>
             <Button
               type="button"
+              className="d1-step-primary-btn"
               disabled={disabled || preview === kind}
               onClick={() => {
                 setPreview(null);
@@ -208,22 +213,35 @@ export function BriefHistory({
           original: original_brief,
         });
         return (
-          <details key={version} open={index === 0}>
-            <summary>第 {version} 版</summary>
-            {distinct && (
-              <>
-                <h3>原稿</h3>
-                <p className="brief-copy">{original_brief}</p>
-              </>
-            )}
-            <h3>
-              {original_brief
-                ? distinct
-                  ? "确认稿"
-                  : "原稿与确认稿相同"
-                : "当时保存的想法"}
-            </h3>
-            <p className="brief-copy">{brief}</p>
+          <details key={version} open={index === 0} className="d1-history-card">
+            <summary className="d1-history-summary">
+              <span className="d1-history-ver">第 {version} 版</span>
+              <span className="d1-history-summary-right">
+                {distinct && <span className="d1-history-meta">含原稿</span>}
+                <Icon name="next" size={14} className="d1-brief-chevron" />
+              </span>
+            </summary>
+            <div className="d1-history-body">
+              {distinct ? (
+                <>
+                  <div className="d1-history-edition is-confirmed">
+                    <span className="d1-history-pill is-confirmed">确认稿</span>
+                    <p className="brief-copy">{brief}</p>
+                  </div>
+                  <div className="d1-history-edition">
+                    <span className="d1-history-pill">原稿</span>
+                    <p className="brief-copy">{original_brief}</p>
+                  </div>
+                </>
+              ) : (
+                <div className="d1-history-edition">
+                  {!original_brief && (
+                    <span className="d1-history-pill">当时保存的想法</span>
+                  )}
+                  <p className="brief-copy">{brief}</p>
+                </div>
+              )}
+            </div>
           </details>
         );
       })}

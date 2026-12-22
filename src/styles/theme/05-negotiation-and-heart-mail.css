@@ -78,12 +78,652 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 7px 13px 9px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 9px 13px 10px;
   border-top: 0.5px solid var(--art-hairline);
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 540;
   color: var(--secondary);
+}
+
+.d1-brief-share-label {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.d1-brief-share-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+/* ---- Negotiation Step 2: Private Alignment Composer, Sharing & Dual History ---- */
+.d1-neg-detail .brief-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  margin: 0;
+}
+
+.d1-brief-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px 10px;
+  border-radius: 18px;
+  background: var(--surface-subtle);
+  border: 0.5px solid var(--art-hairline);
+  box-shadow: inset 0 1px 2px rgba(24, 42, 32, 0.025);
+  transition:
+    border-color 160ms ease,
+    box-shadow 180ms ease,
+    background 160ms ease;
+}
+
+.d1-brief-composer:focus-within {
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--d1-check-fill) 55%, var(--art-hairline));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--d1-check-fill) 16%, transparent);
+}
+
+:root[data-theme="dark"] .d1-brief-composer:focus-within {
+  border-color: rgba(138, 192, 234, 0.5);
+  box-shadow: 0 0 0 3px rgba(124, 178, 222, 0.16);
+}
+
+.d1-brief-composer.is-confirmed {
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--d1-check-fill) 32%, var(--art-hairline));
+}
+
+.d1-brief-composer.is-paused {
+  opacity: 0.72;
+}
+
+.d1-brief-composer textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 92px;
+  padding: 0;
+  margin: 0;
+  border: 0 !important;
+  border-radius: 0;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.66;
+  resize: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.d1-brief-composer.is-paused textarea {
+  min-height: 52px;
+}
+
+.d1-brief-composer textarea:focus {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+.d1-brief-composer textarea::placeholder {
+  color: var(--placeholder);
+}
+
+.d1-brief-composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 9px;
+  border-top: 0.5px solid var(--art-hairline);
+}
+
+.d1-brief-field-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--accent);
+}
+
+.d1-brief-field-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--d1-check-fill);
+  flex: 0 0 auto;
+}
+
+.negotiation-page button.d1-brief-ai-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 0.5px solid var(--d1-btn-border);
+  background: var(--d1-btn-bg-flat);
+  color: var(--d1-btn-ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 640;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 1px 3px rgba(36, 78, 58, 0.06);
+  transition:
+    background 150ms ease,
+    opacity 150ms ease,
+    transform 110ms ease-out;
+}
+
+.negotiation-page button.d1-brief-ai-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.negotiation-page button.d1-brief-ai-btn:disabled {
+  opacity: 0.45;
+  box-shadow: none;
+  cursor: default;
+}
+
+.negotiation-page button.d1-brief-ghost-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 0.5px solid var(--art-hairline);
+  background: var(--surface);
+  color: var(--secondary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 580;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background 150ms ease,
+    color 150ms ease,
+    opacity 150ms ease,
+    transform 110ms ease-out;
+}
+
+.negotiation-page button.d1-brief-ghost-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.negotiation-page button.d1-brief-ghost-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.negotiation-page button.d1-brief-switch-chip {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 0.5px solid var(--d1-btn-border);
+  background: var(--d1-btn-bg-flat);
+  color: var(--d1-btn-ink);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 620;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity 140ms ease, transform 110ms ease-out;
+}
+
+.negotiation-page button.d1-brief-switch-chip:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.negotiation-page button.d1-brief-switch-chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Custom chevron disclosure for original brief reference & conflict draft */
+.d1-brief-ref {
+  border-radius: 15px;
+  background: var(--surface-subtle);
+  border: 0.5px solid var(--art-hairline);
+  overflow: hidden;
+}
+
+.d1-brief-ref.is-nested {
+  background: var(--surface);
+}
+
+.d1-brief-ref > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 13px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.d1-brief-ref > summary::-webkit-details-marker {
+  display: none;
+}
+
+.d1-brief-ref-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.d1-brief-ref-label svg {
+  color: var(--accent);
+  flex: 0 0 auto;
+}
+
+.d1-brief-chevron {
+  color: var(--secondary);
+  opacity: 0.72;
+  flex: 0 0 auto;
+  transition: transform 200ms var(--art-spring);
+}
+
+details[open] > summary .d1-brief-chevron {
+  transform: rotate(90deg);
+}
+
+.d1-brief-ref-body {
+  padding: 10px 13px 12px;
+  border-top: 0.5px solid var(--art-hairline);
+  font-size: 13.5px;
+  line-height: 1.68;
+  color: var(--secondary);
+  max-height: 26dvh;
+  overflow-y: auto;
+}
+
+/* Private-only gentle hint card (oat paper tint) */
+.d1-brief-hint {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 11px 14px;
+  border-radius: 16px;
+  background: var(--art-oat-grad);
+  border: 0.5px solid var(--art-hairline);
+}
+
+.d1-brief-hint-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 660;
+  color: var(--art-oat-ink);
+}
+
+.d1-brief-hint p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.62;
+  color: var(--text);
+}
+
+/* Mango one-shot follow-up card (botanical sage / mist-blue tint) */
+.d1-brief-followup {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 13px 14px;
+  border-radius: 18px;
+  background: var(--art-sage-grad);
+  border: 0.5px solid var(--d1-btn-border);
+}
+
+.d1-brief-followup-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 660;
+  color: var(--art-sage-ink);
+}
+
+.d1-brief-followup-q {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 560;
+  line-height: 1.6;
+  color: var(--text);
+}
+
+.d1-brief-followup textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 58px;
+  padding: 9px 11px;
+  margin: 0;
+  border-radius: 13px;
+  border: 0.5px solid var(--art-hairline);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.55;
+  resize: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.d1-brief-followup textarea:focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--d1-check-fill) 58%, var(--art-hairline));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--d1-check-fill) 16%, transparent);
+}
+
+.d1-brief-followup-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Waiting pill strip */
+.d1-brief-waiting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: var(--surface-subtle);
+  border: 0.5px solid var(--art-hairline);
+}
+
+.d1-brief-waiting-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 560;
+  color: var(--accent);
+}
+
+.d1-brief-alert {
+  margin: 0;
+  padding: 10px 13px;
+  border-radius: 14px;
+  background: var(--art-rose-grad);
+  border: 0.5px solid var(--art-hairline);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--art-rose-ink);
+}
+
+.d1-brief-conflict {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px 13px;
+  border-radius: 16px;
+  background: var(--art-rose-grad);
+  border: 0.5px solid var(--art-hairline);
+}
+
+.d1-brief-conflict-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--art-rose-ink);
+}
+
+/* Unified share card (used in DraftSharing) */
+.d1-brief-share-card {
+  border-radius: 16px;
+  background: var(--surface-subtle);
+  border: 0.5px solid var(--art-hairline);
+  overflow: hidden;
+}
+
+.d1-brief-share-card > .d1-brief-share-bar {
+  border-top: 0;
+}
+
+.brief-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 10px 13px 12px;
+  border-top: 0.5px solid var(--art-hairline);
+}
+
+.brief-change {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 0 12px;
+}
+
+.brief-change > .d1-step-btn-row {
+  padding: 0 13px;
+}
+
+.brief-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 0.5px solid var(--art-hairline);
+}
+
+.brief-options button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  height: 32px;
+  min-height: 32px;
+  border-radius: 9px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 560;
+  color: var(--secondary);
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+
+.brief-options button[aria-pressed="true"] {
+  background: var(--d1-btn-bg-flat);
+  color: var(--d1-btn-ink);
+  font-weight: 650;
+  box-shadow:
+    inset 0 0 0 0.5px var(--d1-btn-border),
+    0 1px 3px rgba(36, 78, 58, 0.06);
+}
+
+.brief-options button:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+
+.d1-brief-preview-quote {
+  position: relative;
+  padding: 10px 12px 10px 15px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 0.5px solid var(--art-hairline);
+  font-size: 13.5px;
+  line-height: 1.66;
+  max-height: 26dvh;
+  overflow-y: auto;
+}
+
+.d1-brief-preview-quote::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 10px;
+  bottom: 10px;
+  width: 2.5px;
+  border-radius: 999px;
+  background: var(--d1-check-fill);
+  opacity: 0.72;
+}
+
+.brief-editor .d1-step-btn-row,
+.brief-change .d1-step-btn-row {
+  grid-template-columns: 1fr 1.2fr;
+}
+
+.d1-step-btn-row.is-compact .button {
+  height: 38px;
+  min-height: 38px;
+  font-size: 13.5px;
+}
+
+/* History entry pill below Step 2 stack */
+.negotiation-page button.d1-brief-history-trigger {
+  appearance: none;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 0.5px solid var(--art-hairline);
+  background: var(--surface-subtle);
+  color: var(--secondary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 580;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease, transform 110ms ease-out;
+}
+
+.negotiation-page button.d1-brief-history-trigger:active {
+  transform: scale(0.97);
+}
+
+.negotiation-page button.d1-brief-history-trigger svg:first-child {
+  color: var(--accent);
+}
+
+/* Dual-edition history inside SheetModal reader */
+.brief-history {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.d1-history-card {
+  border-radius: 16px;
+  background: var(--surface-subtle);
+  border: 0.5px solid var(--art-hairline);
+  overflow: hidden;
+}
+
+.d1-history-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 14px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.d1-history-summary::-webkit-details-marker {
+  display: none;
+}
+
+.d1-history-ver {
+  font-size: 13.5px;
+  font-weight: 660;
+  color: var(--text);
+}
+
+.d1-history-summary-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.d1-history-meta {
+  font-size: 11.5px;
+  font-weight: 560;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 0.5px solid var(--art-hairline);
+  color: var(--secondary);
+}
+
+.d1-history-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px 14px;
+  border-top: 0.5px solid var(--art-hairline);
+}
+
+.d1-history-edition {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: var(--surface);
+  border: 0.5px solid var(--art-hairline);
+}
+
+.d1-history-edition.is-confirmed {
+  border-color: color-mix(in srgb, var(--d1-check-fill) 32%, var(--art-hairline));
+}
+
+.d1-history-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  color: var(--secondary);
+  font-size: 11.5px;
+  font-weight: 620;
+}
+
+.d1-history-pill.is-confirmed {
+  background: var(--d1-btn-bg-flat);
+  color: var(--d1-btn-ink);
+  border: 0.5px solid var(--d1-btn-border);
 }
 
 .d1-brief-share-bar button.d1-ios-switch.is-sm {

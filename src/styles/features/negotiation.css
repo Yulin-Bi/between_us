@@ -364,139 +364,16 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.d1-neg-detail .brief-editor,
-.brief-question,
-.brief-preview,
-.brief-change,
-.brief-final {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 9px;
-}
 .d1-neg-detail .brief-editor :is(textarea, button, summary) {
   scroll-margin-bottom: calc(102px + env(safe-area-inset-bottom));
 }
-.d1-neg-detail .brief-editor textarea {
-  width: 100%;
-  min-height: 0;
-  min-width: 0;
-  font-size: 16px;
-  user-select: text;
-  -webkit-user-select: text;
-}
-.brief-reference,
-.brief-question,
-.brief-preview {
-  border-radius: 15px;
-  padding: 10px 13px;
-  background: var(--surface-subtle);
-  font-size: 14px;
-  line-height: 1.6;
-}
-.brief-reference {
-  padding-block: 0;
-}
-.brief-reference[open] {
-  padding-bottom: 10px;
-}
-.brief-reference summary,
-.brief-history summary {
-  cursor: pointer;
-  color: var(--accent);
-  font-size: 14px;
-  font-weight: 600;
-}
-.brief-history details + details {
-  border-top: 1px solid var(--line);
-  margin-top: 18px;
-  padding-top: 16px;
-}
-.brief-history h3,
-.brief-final,
-.brief-question strong {
-  color: var(--accent);
-  font-size: 13px;
-  font-weight: 620;
-}
-.brief-history h3 {
-  margin: 16px 0 6px;
-}
-.brief-question p,
-.brief-copy,
-.brief-caption {
-  margin: 0;
-  line-height: 1.65;
-}
 .brief-copy {
-  font-size: 15px;
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.72;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
   -webkit-user-select: text;
   color: var(--text);
-}
-.brief-preview .brief-copy,
-.brief-reference .brief-copy {
-  max-height: 30dvh;
-  overflow-y: auto;
-}
-.brief-reference .brief-copy {
-  margin-top: 8px;
-}
-.brief-change {
-  padding: 0 10px 12px;
-}
-.brief-change .brief-preview {
-  background: var(--surface);
-}
-.brief-tools {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  column-gap: 8px;
-}
-.brief-caption,
-.brief-tools span {
-  color: var(--secondary);
-  font-size: 12.5px;
-}
-.negotiation-page .brief-text-action,
-.brief-options button {
-  appearance: none;
-  border: 0;
-  background: none;
-  min-height: 38px;
-  font-size: 13px;
-  font-weight: 620;
-  cursor: pointer;
-  color: var(--accent);
-  padding: 5px 4px;
-}
-.negotiation-page .brief-text-action:disabled,
-.brief-options button:disabled {
-  opacity: 0.56;
-  cursor: default;
-}
-.d1-brief-block .brief-text-action {
-  margin: 0 10px 6px;
-}
-.brief-options {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 3px;
-}
-.brief-options button[aria-pressed="true"] {
-  background: var(--control-sage);
-  border-radius: 11px;
-}
-.brief-editor .d1-step-btn-row .button,
-.brief-change .d1-step-btn-row .button {
-  min-width: 0;
-  height: auto;
-  padding: 8px 6px;
-  font-size: 14px;
-  white-space: normal;
 }
