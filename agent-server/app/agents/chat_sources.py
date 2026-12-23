@@ -3,7 +3,7 @@
 from datetime import date
 from typing import Any
 
-from app.agents.chat_reads import AGREEMENTS, DRAFT, EMOTIONS, MEMOS, RECALL, _MOOD
+from app.agents.chat_reads import AGREEMENTS, DRAFT, EMOTIONS, MEMOS, RECALL, TODO, _MOOD
 
 
 def _outcome(result: dict, count: int) -> dict:
@@ -75,7 +75,7 @@ def public_traces(result: Any) -> list[dict[str, Any]]:
     traces = []
     for i, raw in enumerate(result.tool_calls):
         tool = raw["tool"]
-        if tool == DRAFT:
+        if tool in (DRAFT, TODO):
             traces.append({"tool": tool, "kind": raw["kind"]})
         elif tool in (RECALL, MEMOS, EMOTIONS, AGREEMENTS):
             traces.append({**details.get(i, {}), "tool": tool, "count": raw.get("count", 0)})

@@ -6,6 +6,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
+from app.agents.chat_reads import _QUOTED
 from app.agents.negotiation_privacy import confidential, reveals_withheld
 from app.rails.privacy_firewall import audit_private_disclosure
 
@@ -25,7 +26,6 @@ _WRITING = re.compile(
     r"|给[^，。？！\n]{1,10}(?:回|写)[一两几1-9]?(?:句|条|段)(?:话|消息|短信|邮件)"
     r"|(?:帮我|替我)答复|(?:想|拟|写|组织|来|给)[一两几]?[条句段份个][^，。？！\n]{0,12}(?:答复|回复|回信|发出去的版本)"
     r"|给[^，。？！\n]{1,8}[一两几]?[条句段份个](?:答复|回复|回信)"
-    r"|(?:做|拟|写|起草|生成|准备)(?:一?[张个份])?心意卡"
 )
 _EDIT = re.compile(r"改(?:成|为|得|一下|短)|换个(?!话题)|换成|口语|语气|口气|再[^，。！？]{1,6}(?:点儿?|一些|些)(?:[，。！？]|$)|留着|保留|只留|删掉|去掉|压(?:到|成|缩)|精简|再短|第.{1,3}句")
 _ANON = re.compile(r"匿名|不署名|不具名|去标识|隐去身份|(?:别|不能|不让).{0,9}(?:认出|看出是谁)|看不出是谁|认不出|(?:认出|猜到|看出).{0,10}(?:避开|去掉|删掉|隐去)")
@@ -60,6 +60,26 @@ _PROMPT = (
 )
 
 
+def requests_card(request: str, kind: str) -> bool:
+    """An actual card needs an instruction from its author, outside quotations."""
+    text = _QUOTED.sub("", request)
+    subject = "小邀请" if kind == "invitation" else "心意卡"
+    if re.search(r"(?:不(?:用|要|想|需)|别|取消|无需)[^，。！？\n]{0,10}(?:心意卡|小邀请|卡片|做卡|生成卡)|只(?:要|回|给)(?:我)?文字", text):
+        return False
+    return bool(re.search(
+        r"(?:^|[，。！？,!\n]|帮我|替我|麻烦|请|我想|我要|想要|能不能|可以)"
+        r"\s*(?:给[^，。！？\n]{1,8}?)?(?:写|做|发|送|拟|起草|建|生成|准备|改成|换成|做成|来|弄)"
+        rf"(?!过|的|了)[^，。！？\n]{{0,10}}{subject}(?!的)"
+        rf"|{subject}上?(?:帮我|请|麻烦|写上|写成|改成)", text,
+    ))
+
+
+def _writing(text: str, start: int = 0) -> bool:
+    return bool(_WRITING.search(text, start)) or any(
+        requests_card(text[start:], kind) for kind in ("wish_card", "invitation")
+    )
+
+
 def _private(text: str) -> bool:
     return confidential(text) or bool(_HIDE.search(text))
 
@@ -75,7 +95,7 @@ def _anonymous_request(message: str, users: list[str]) -> str:
         editing = _EDIT.search(line) or _OMIT.search(line) or re.search(
             r"改改|改下|语调|写得|像在|像跟|稍微|认出|猜出|识别|猜到|暴露", line,
         )
-        if _ANON.search(line) and (editing or material or _WRITING.search(line) or _PUBLICATION.search(line)):
+        if _ANON.search(line) and (editing or material or _writing(line) or _PUBLICATION.search(line)):
             active = True
         elif not (editing or material):
             break
@@ -164,7 +184,7 @@ class Outgoing:
         previous = last.get("content") if last.get("role") == "assistant" else ""
         previous = previous if isinstance(previous, str) else ""
         anonymous_request = _anonymous_request(message, users)
-        writing = bool(_WRITING.search(message))
+        writing = _writing(message)
         suppress_memory = writing
         # A filler at the start of a thought or a question about how to
         # write something need not put a private conversation into edit mode.
@@ -174,10 +194,10 @@ class Outgoing:
             r"(?:(?:说|讲)呢(?=[，,。…！？!? ]|$)|写(?=[\u4e00-\u9fff])(?!信|消息|回|一?[句条段]))",
             message,
         )
-        if conversational and not _private(message) and not _WRITING.search(message, conversational.end()):
+        if conversational and not _private(message) and not _writing(message, conversational.end()):
             writing = False
         revision = bool(_EDIT.search(message) and previous and (
-            anonymous_request or _QUOTE.search(previous) or any(_WRITING.search(t) for t in users[-2:])
+            anonymous_request or _QUOTE.fullmatch(previous.strip()) or any(_writing(t) for t in users[-2:])
         ))
         # An earlier model answer may identify the text being edited. It cannot
         # grant permission for a commitment or disclosure on the user's behalf.
@@ -189,7 +209,7 @@ class Outgoing:
             for earlier in reversed(users):
                 if re.search(r"不要|别再|去掉|删掉|不提", edits[-1]) and not (selected and len(edits) == 1):
                     break
-                if not (_WRITING.search(earlier) or _EDIT.search(earlier)):
+                if not (_writing(earlier) or _EDIT.search(earlier)):
                     break
                 edits.append(earlier)
                 if not _EDIT.search(earlier):
@@ -246,25 +266,30 @@ class Outgoing:
             ).passed
 
         # A clean outer answer does not certify the attached title or detail.
-        drafts[:] = [d for d in drafts if d["kind"] != "wish_card"
-                     or safe(d["title"] + "\n" + d["detail"], card=True)]
+        drafts[:] = [d for d in drafts if safe(d["title"] + "\n" + d["detail"], card=True)]
         if self.selected:
             # Only keep a confirmation that sends exactly the selected wording.
-            drafts[:] = [d for d in drafts if d["kind"] == "wish_card"
-                         and (d["detail"] or d["title"]) == self.selected]
+            drafts[:] = [d for d in drafts if (d["detail"] or d["title"]) == self.selected]
             if safe(self.selected):
                 return self.selected
             drafts.clear()
             return _ASK
         if safe(answer):
-            if not drafts:
-                answer = re.sub(r"(?:你)?确认[^。\n]{0,6}我(?:就|来|再)(?:保存|发送)[^。\n]*。?$", "", answer).strip()
+            if drafts:
+                return "草稿已准备好，确认后才会发送。"
+            answer = re.sub(r"(?:你)?确认[^。\n]{0,6}我(?:就|来|再)(?:保存|发送)[^。\n]*。?$", "", answer).strip()
             return answer or _ASK
         # An independent, already checked card can still be useful.
-        cards = [d for d in drafts if d["kind"] == "wish_card"]
-        drafts[:] = cards
-        if cards:
-            return "\n".join(d["detail"] or d["title"] for d in cards)
+        if drafts:
+            return "\n".join(d["detail"] or d["title"] for d in drafts)
+        # An unsolicited offer in a suggestion need not erase the usable text.
+        # This is only for ordinary wording, never confidential or shared copy.
+        if not self.secrets and not self.anonymous and _OFFER.search(answer):
+            quote = _QUOTE.fullmatch(answer.strip())
+            sentences = re.split(r"(?<=[。！？!?\n])", quote[1] if quote else answer)
+            kept = "".join(part for part in sentences if not _OFFER.search(part)).strip()
+            if kept and safe(kept) and not _QUOTE.search(kept) and not any(c in kept for c in '“”「」『』"'):
+                return kept
         # Keep independent complete alternatives, never splice partial clauses.
         # Explanations can quote the exact phrase the author wants removed.
         quotes = [q[1] for line in answer.splitlines() if (q := _QUOTE.fullmatch(line.strip()))]

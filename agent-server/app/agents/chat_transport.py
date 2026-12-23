@@ -3,6 +3,7 @@
 from typing import Any
 
 from openjiuwen.core.context_engine import TiktokenCounter
+from openjiuwen.core.foundation.tool import LocalFunction
 from openjiuwen.core.foundation.llm import AssistantMessage, UserMessage
 from openjiuwen.core.foundation.llm.model_clients.openai_model_client import OpenAIModelClient
 
@@ -10,6 +11,21 @@ from app.agents.chat_context import build_window
 from app.agents.chat_fact_review import FactReview, REVIEW_OUTPUT_LIMIT
 from app.agents.chat_search import MAX_ACTIONS, ToolSequence
 from app.llm_usage import observe_model
+
+
+class WriteTool(LocalFunction):
+    """Check JSON types before SDK validation can turn true into reference 1."""
+
+    def __init__(self, original: LocalFunction):
+        super().__init__(original.card, original.func)
+
+    async def invoke(self, inputs, **kwargs):
+        if not isinstance(inputs, dict) or type(inputs.get("ref", 0)) is not int:
+            return {"accepted": False, "hint": "ref 应为本轮查到的整数编号。"}
+        if (type(inputs.get("whole", False)) is not bool
+                or (self.name == "update_memory" and type(inputs.get("partial")) is not bool)):
+            return {"accepted": False, "hint": "whole 和 partial 只能填 true 或 false，整条替换须明确 partial=false。"}
+        return await super().invoke(inputs, **kwargs)
 
 
 class TurnCounter(TiktokenCounter):

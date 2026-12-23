@@ -9,13 +9,14 @@ RECALL = "recall_my_memories"
 EMOTIONS = "read_my_emotions"
 AGREEMENTS = "read_shared_agreements"
 DRAFT = "draft_action_suggestion"
+TODO = "manage_todo"
 _READS = {MEMOS, RECALL, EMOTIONS, AGREEMENTS}
-_TOOLS = _READS | {DRAFT}
+_TOOLS = _READS | {DRAFT, TODO}
 
 # Memo and todo share a tool. Keep them distinct until exclusions are resolved.
 _ITEM_KINDS = {"memo", "todo"}
 _SOURCE = re.compile(
-    rf"(?P<memo>备忘(?:录)?|随记)|(?P<todo>待办(?:事项)?)|(?P<{RECALL}>(?:长期|个人|历史)?记忆(?!力)|回忆工具|长期画像)"
+    rf"(?P<memo>备忘(?:录)?|随记|笔记)|(?P<todo>待办(?:事项)?)|(?P<{RECALL}>(?:长期|个人|历史)?记忆(?!力)|回忆工具|长期画像)"
     rf"|(?P<{EMOTIONS}>情绪|心情|心绪)|(?P<{AGREEMENTS}>(?:小|共同|共享)?约定)"
 )
 _QUOTED = re.compile(r'“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|"[^"]*"|\x60[^\x60]*\x60')
@@ -31,7 +32,7 @@ _PRIVATE_CHAT = r"(?:私聊|私信|私人(?:聊天|对话|消息))"
 _CHAT_DENY = re.compile(rf"{_REFUSAL}(?:用|引用|提取|调阅|借用|调出)")
 _DENY = re.compile(
     rf"{_REFUSAL}(?:{_ACTION}|参考|依据|结合|对照|比对|核对|汇总|调用|调工具|使用|碰|动用|"
-    r"用(?:任何|我的?|个人|长期|相关|过往|之前的?|最近的?|共同|共享|空间)*(?:工具|记录|备忘|随记|待办|记忆|历史|情绪|心情|约定|偏好|画像|资料|聊天|对话|近况))"
+    r"用(?:任何|我的?|个人|长期|相关|过往|之前的?|最近的?|共同|共享|空间)*(?:工具|记录|备忘|随记|笔记|待办|记忆|历史|情绪|心情|约定|偏好|画像|资料|聊天|对话|近况))"
 )
 # The source can precede the action, as in "别从记忆中找" or "不要拿备忘作依据".
 # Limit these everyday prepositions to clauses that actually mention a source.
@@ -180,6 +181,7 @@ class TurnAccess:
     memory_scope: str | None = None
     # A private chat quote can be recalled via personal memory even with no thread.
     include_chat_memory: bool = True
+    todo_operation: str | None = None
 
     def context_flags(self) -> dict[str, bool]:
         return {
@@ -187,6 +189,44 @@ class TurnAccess:
             "personal": RECALL not in self.blocked and self.memory_scope != "shared",
             "shared": RECALL not in self.blocked and self.memory_scope != "personal",
         }
+
+
+# Only the user's current, unquoted instruction can authorize a direct write.
+# The model chooses whether to act and supplies the item and date, never the grant.
+_DIRECT = r"(?:^|[,。!?;\n])(?:请|麻烦你?|能不能|可以|帮我|替我|给我|直接|再|顺便)*"
+_CREATE = re.compile(
+    _DIRECT + r"(?:(?:新?建|创建|加|添加|新增|写|记)(?:一?[个条项份]|到|进|为|成)?待办"
+    r"|把[^,。!?;\n]+(?:加|放|记|写)(?:到|进|为|成)待办|(?:帮我|替我|给我)记(?:一下|下)(?!来?我))"
+)
+_CHANGE = re.compile(
+    _DIRECT + r"(?P<target>(?:把|将|待办)[^,。!?;\n]+?)?(?:修改|改成|改到|改为|改期|挪到|推迟到|提前到|移到)"
+)
+_CANCEL = re.compile(rf"{_REFUSAL}(?:做)?(?:修改|记|改|加|建|保存|存|动|写|创建|添加|新增|挪|放)|取消操作")
+_SCHEDULE = re.compile(r"今天|明天|后天|(?:周|星期)[一二三四五六日天]|\d{1,2}[月日号点时:]|上午|下午|晚上|下班")
+
+
+def _todo_operation(text: str) -> str | None:
+    text = re.sub(r"[ \t]", "", text)
+    if (_CANCEL.search(text) or _EXPLAIN.search(text)
+            or re.search(r"翻译|改写|复述|假设|如果|举例|怎么|如何|是什么|在哪|功能|会不会|吗[?。]?$", text)):
+        return None
+    if create := _CREATE.search(text):
+        # An unspecific "remember this" can be a preference, not a task.
+        return "create" if "待办" in create[0] or _SCHEDULE.search(text) else None
+    if edit := _CHANGE.search(text):
+        if "待办" in edit[0] or text[edit.end():].startswith("待办"):
+            return "update"
+        if edit["target"]:
+            # Bare rescheduling needs a new time and no other named destination.
+            if (not re.search(r"邀请|心意卡|约定|日程|会议|提醒|闹钟|备忘|笔记", edit["target"])
+                    and _SCHEDULE.match(text, edit.end())):
+                return "update"
+            return None
+        # Only a replacement value can refer back to a previous receipt.
+        # A verb like 修改 followed by another object isn't a continuation.
+        if not edit[0].endswith("修改") and not text[edit.end():].startswith(("小邀请", "心意卡")):
+            return "followup"
+    return None
 
 
 def plan_access(message: str) -> TurnAccess:
@@ -267,7 +307,7 @@ def plan_access(message: str) -> TurnAccess:
             elif re.search(r"别的|其他|其它|其余", clause):
                 exclude_others = True
                 if "工具" in clause:
-                    denied.add(DRAFT)
+                    denied.update({DRAFT, TODO})
             elif "工具" in clause:
                 denied.update(_TOOLS)
             elif history:
@@ -312,6 +352,9 @@ def plan_access(message: str) -> TurnAccess:
             denied.update(_READS)
     if only:
         denied.update(((_TOOLS - {MEMOS}) | _ITEM_KINDS) - only)
+    operation = None if TODO in denied else _todo_operation(text)
+    if operation == "update" and "待办" in text and "memo" in denied and "todo" not in required:
+        required.append("todo")
     if denied & _ITEM_KINDS:
         # Without a specific request for the remaining kind, disable the
         # mixed tool. A narrowed kind is enforced by the source RPC as well.
@@ -329,9 +372,11 @@ def plan_access(message: str) -> TurnAccess:
         if name not in denied and not (name in _ITEM_KINDS and MEMOS in denied)
     ))
     kind = next(iter(_ITEM_KINDS - denied), None) if MEMOS in requested and denied & _ITEM_KINDS else None
+    if operation != "create" and (MEMOS in denied or kind == "memo"):
+        operation = None
     return TurnAccess(requested, frozenset(denied & _TOOLS), kind,
                       not (no_history or scoped or domain), not (no_history or denied or domain), domain,
-                      not no_history and RECALL not in denied and domain != "shared")
+                      not no_history and RECALL not in denied and domain != "shared", operation)
 
 
 def _memory_domains(clause: str) -> set[str]:

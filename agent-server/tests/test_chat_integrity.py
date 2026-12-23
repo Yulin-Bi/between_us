@@ -38,7 +38,7 @@ def setup_chat(stream, *, history=None, reject=False, context_mode="stream"):
         calls.append((name, params))
         if name == "chat_request_context":
             return {"history": history or [], "confirmed_memories": [], "mode": context_mode}
-        if name == "finish_chat_request":
+        if name in ("finish_chat_request", "finish_chat_todo"):
             if reject:
                 raise SupabaseRpcError("STALE_CONTEXT", "stale", 409)
             return {"status": "completed", "threadId": "thread", "answer": params["p_answer"],
@@ -84,6 +84,26 @@ async def test_failed_turn_resets_provisional_text_without_saving(failure):
     assert [f["type"] for f in frames] == ["mode", "delta", "reset", "error"]
     assert marker not in repr(frames)
     assert [name for name, _ in calls] == ["chat_request_context", "fail_chat_request"]
+
+
+@pytest.mark.parametrize("stale", [False, True])
+async def test_todo_receipt_and_source_are_published_only_after_commit(stale):
+    action = {"op": "update", "content": "周末取货", "due": "2027-01-09",
+              "target": {"text": "旧的内容", "created": "2026-12-20T17:00:00+08:00", "due": None}}
+
+    async def stream(**kwargs):
+        yield {"type": "status", "text": "正在保存待办…"}
+        yield {"type": "result", "result": assistant.PersonalChatResult(
+            answer="已更新待办", todo_action=action, tool_calls=[{"tool": "manage_todo", "kind": "todo"}],
+        )}
+
+    app, body, calls = setup_chat(stream, reject=stale)
+    frames = await post(app, body)
+    assert calls[1][0] == "finish_chat_todo" and calls[1][1]["p_todo"] == action
+    assert "旧的内容" not in repr(frames) + repr(calls[1][1]["p_metadata"])
+    assert frames[-1]["type"] == ("error" if stale else "done")
+    assert ("已更新待办" in repr(frames)) is not stale
+    assert ("manage_todo" in repr(frames)) is not stale
 
 
 async def test_guard_fallback_resets_before_emitting_saved_answer():
@@ -366,6 +386,10 @@ async def test_draft_card_routes_only_complete_source_pairs_to_atomic_resolution
         assert (await send(sourceMessageId=source, draftIndex=0)).status_code == 200
         bridge.rpc_as_user.assert_awaited_once_with("fixture", "resolve_agent_draft", {
             "p_message": source, "p_index": 0, "p_action": "wish_card", "p_card": card,
+        })
+        assert (await send(sourceMessageId=source, draftIndex=0, kind="invitation")).status_code == 200
+        bridge.rpc_as_user.assert_awaited_with("fixture", "resolve_agent_draft", {
+            "p_message": source, "p_index": 0, "p_action": "invitation", "p_card": {**card, "kind": "invitation"},
         })
         assert (await send()).status_code == 200
         bridge.rpc_as_user.assert_awaited_with("fixture", "wish_card_action", {

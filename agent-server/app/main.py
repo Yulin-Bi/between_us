@@ -751,10 +751,12 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                     raise RuntimeError("Chat memory authorization changed")
                 save_metadata = {**(save_metadata or {}), "memoryAction": result.memory_action}
             save_started = monotonic()
-            saved = await rt.supabase.rpc_as_admin(
-                "finish_chat_request",
-                {**lease, "p_message": body.message.strip(), "p_answer": result.answer, "p_metadata": save_metadata},
-            )
+            args = {**lease, "p_message": body.message.strip(), "p_answer": result.answer, "p_metadata": save_metadata}
+            rpc = "finish_chat_request"
+            if getattr(result, "todo_action", None):
+                rpc = "finish_chat_todo"
+                args["p_todo"] = result.todo_action
+            saved = await rt.supabase.rpc_as_admin(rpc, args)
             if not isinstance(saved, dict) or saved.get("status") != "completed":
                 raise RuntimeError("Chat result is unavailable")
             timing.save_ms = timing.elapsed_ms(save_started)
@@ -1040,7 +1042,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 {
                     "p_message": payload.pop("sourceMessageId"),
                     "p_index": payload.pop("draftIndex"),
-                    "p_action": "wish_card",
+                    "p_action": "invitation" if body.kind == "invitation" else "wish_card",
                     "p_card": payload,
                 },
             )

@@ -4,8 +4,8 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from app.agents.chat_filters import comparison_periods, infer_filters
-from app.agents.chat_reads import AGREEMENTS, EMOTIONS, MEMOS, RECALL
+from app.agents.chat_filters import _status, comparison_periods, infer_filters
+from app.agents.chat_reads import AGREEMENTS, EMOTIONS, MEMOS, RECALL, _SOURCE
 
 BEIJING = timezone(timedelta(hours=8))
 SOURCES = {
@@ -27,18 +27,15 @@ _COMMON = {"q", "start_date", "end_date", "mode", "page"}
 
 MAX_ACTIONS = 4
 FOLLOW_UP_RULES = (
-    "追问省略了条件时，沿用获准前文中仍适用的条件，只替换用户更正的部分。只改日期时保留所问状态和日期口径。"
-    "指代有歧义时分开说明或问清，换话题就放下前题。要求保留原话时逐字摘取指定版本。"
-    "对话历史不包含上轮查询的原始结果。新线索可能改变之前的判断，"
-    "缺少依据时可在本轮允许的范围内重新核对，别凭转述猜细节。"
+    "续聊沿用仍有效的条件，只替换更正的部分，换题时放下旧条件。指代不清就问。"
+    "上轮用户原话也是依据，助手推测不算确认。历史不含上轮查询原始结果，必要时可重新核对。"
 )
-SEARCH_RULES = """
-只在用户给定的范围内查。q 是连续字面匹配。可用名称中稳定的短词。若用户没指定字面条件，动作、类别、属性容易漏掉同一对象的其他记录。
-回顾最近几件事时可留空 q 看一小页。用户没限定时段，别把自选日期当成全部。空结果只代表该条件未命中。确认整类为空且没限定格式时可给起步建议。
-日期按北京时间 YYYY-MM-DD，start_date 和 end_date 含首尾，默认创建日。对比多个时期时分别传入各段起止日。区分当日到期和此前已逾期，推算未来状态要说明仍未完成的前提。
-条数用 mode=count，去重天数用 mode=days。按口径报告 total，含零值。page_counts 的 total、done、open 仅是本页待办总数、已完成、未完成数。
-明细用 mode=list，按创建时间从新到旧。page 从 1 开始，limit 是每页条数，尽量按用户要的数量取。只展示所需条数，不提前列下一条。日期和内容逐条对应，截断处标明节选。
-查找更早的内容时，以已展示的记录为界核对，避免跳过或重复。确需下一页且还有结果时，沿用原条件和每页条数。达到用户所限条数、只要一页或已找到答案时就停。"""
+SEARCH_RULES = (
+    "q 按连续文字匹配，宜用对象短名。浏览近期记录可留空。日期按北京时间 YYYY-MM-DD，起止日均含，默认创建日。"
+    "对比多个时期分别查询。mode=count 查条数，days 查去重天数，以 total 为准。"
+    "list 按创建时间倒序，page 从 1 开始，limit 为每页条数，page_counts 仅统计本页。"
+    "按需展示，节选注明截断。还有结果且确需翻页时保持原条件和每页条数。"
+)
 
 
 @dataclass(frozen=True)
@@ -213,13 +210,16 @@ def record_query(
                         hints["date_field"] = "completed"
         limit = hints.pop("limit", limit)
         if hints:
-            # Never add a guessed second date boundary, or filter the body
-            # again by the label/status being counted.
-            preserve_literal = (
-                not {"mood", "status"} & hints.keys() and hints.get("mode", "list") == "list"
-                and isinstance(filters.get("q"), str) and filters["q"] in message
-            )
-            filters = {"q": filters["q"]} if preserve_literal else {}
+            # Preserve separate objects and record kinds in a multi-part
+            # query. Never count a label/status as text in the body.
+            literal = filters.get("q")
+            kind = filters.get("kind")
+            filters = {}
+            if tool == MEMOS and kind:
+                filters["kind"] = kind
+            if (isinstance(literal, str) and literal in message and "mood" not in hints
+                    and not _SOURCE.fullmatch(literal) and not ("status" in hints and _status(literal))):
+                filters["q"] = literal
         filters.update(hints)
 
     if type(limit) is not int or filters.keys() - (_COMMON | _FILTERS[tool]):

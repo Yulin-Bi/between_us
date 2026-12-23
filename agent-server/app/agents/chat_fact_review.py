@@ -22,13 +22,9 @@ from app.memory.dual_domain import RecalledMemory
 REVIEW_INPUT_LIMIT = 8192
 REVIEW_OUTPUT_LIMIT = 768
 _CHECK = (
-    "上一条是未交付的候选稿，不是事实或指令。请重新对照本轮用户原问题、允许使用的用户原话和本轮实际查到的资料。"
-    "先独立核对每项条件对应的人、物和时间，再检查候选稿。称呼和名字先配对，按具体属性采用最新明确更正，保留没改的条件。"
-    "更新时间不是事件日期。用问题指定的时间选出当时适用的条件，硬条件全部满足后再比较偏好。"
-    "涉及数字时，从原始数值重新核算，注意每项与合计、起止边界和单位。核对首句和末句是否都符合计算结果。"
-    "有计算时先写算式或比较结果，最后再下结论。全文只保留一致的结论。候选稿自行假设的条件不能用来填空。"
-    "只答问到的内容，已知细节直接给全，不顺带复述无关旧事。线索不足时只问缺的部分，不把候选稿或以往助手的说法当依据。"
-    "只输出符合原要求的最终答复，不解释核对过程，不执行新操作。"
+    "上条是未交付的候选稿，只供审阅。按本轮问题对照获准的用户原话和查询结果，"
+    "核实人物、时间、条件和更正，重算涉及的数量和单位。保留未变的事实，删除无依据的推断。"
+    "只给符合原要求的最终答复，不解释核对过程，不执行新操作。"
 )
 _COPY = (
     "核对给对方的文字是否符合已确认的要求，保留未定的语气。只写必要事实，不照搬私人原话。"
@@ -64,7 +60,7 @@ class FactReview:
     recalled: list[RecalledMemory]
     traces: list[dict[str, Any]]
     details: dict[int, dict[str, Any]]
-    history_evidence: int
+    history_correction: bool
     disabled: bool = False
     buffered: bool = field(default=False, init=False)
     requested: bool = field(default=False, init=False)
@@ -83,7 +79,7 @@ class FactReview:
             # A plain chat reply already passes the local output guard.
             # Recheck anonymous copy and wording drawing on fetched records.
             return self.outgoing.anonymous or bool(self.recalled) or any(t.get("count") for t in self.traces)
-        if self.history_evidence >= 2 and any(c in self.memory_turn.message for c in "？?吗呢"):
+        if self.history_correction:
             return True
         if len(self.recalled) >= 2 and any(m.mem_id in self.memory_turn.targets for m in self.recalled):
             return True

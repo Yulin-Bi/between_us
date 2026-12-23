@@ -342,7 +342,7 @@ it("deleted notes invalidate answers and exclude their text from the next histor
 it("persists drafts with the turn, atomically resolves each action once and tracks agreement revisions", async () => {
   const req = await claim();
   const metadata = {
-    draftActions: ["todo", "wish_card", "todo"].map((kind) => ({
+    draftActions: ["todo", "invitation", "todo"].map((kind) => ({
       kind,
       title: "fixture title",
       detail: "fixture detail",
@@ -378,15 +378,18 @@ it("persists drafts with the turn, atomically resolves each action once and trac
     requestId: crypto.randomUUID(),
   };
   await expect(
-    resolve(1, "wish_card", {
+    resolve(1, "invitation", {
       ...payload,
       relationshipId: crypto.randomUUID(),
     }),
   ).rejects.toThrow("INVALID_INPUT");
-  const card = await resolve(1, "wish_card", payload);
+  await expect(resolve(1, "wish_card", payload)).rejects.toThrow("INVALID_INPUT");
+  await expect(resolve(1, "invitation", { ...payload, kind: "message" })).rejects.toThrow("INVALID_INPUT");
+  await expect(resolve(1, "invitation", { ...payload, confirm: false })).rejects.toThrow("INVALID_INPUT");
+  const card = await resolve(1, "invitation", payload);
   expect(
     (
-      await resolve(1, "wish_card", {
+      await resolve(1, "invitation", {
         ...payload,
         requestId: crypto.randomUUID(),
       })
@@ -410,6 +413,61 @@ it("persists drafts with the turn, atomically resolves each action once and trac
     { cardId: card.id, done: true },
   ]);
   await expect(finish(readReq)).rejects.toThrow("STALE_CONTEXT");
+});
+
+it("commits a private todo with the chat, edits only a read version and replays once", async () => {
+  const mutate = async (req: Lease, change: { op: string; content: string; due: string; target?: object }, answer?: string) => {
+    await db.exec("reset role; set role service_role");
+    const verb = change.op === "create" ? "已添加" : "已更新";
+    return value<Saved>(
+      "select public.finish_chat_todo($1,$2,$3,'fixture',$4,$5,$6) v",
+      [owner, req.id, req.token, answer ?? `${verb}待办「${change.content}」，截止日期为 ${change.due}。`,
+        { draftActions: [], toolCalls: [{ tool: "manage_todo", kind: "todo" }] }, change],
+    );
+  };
+  const body = "送鞋去修";
+  const change = { op: "create", content: body, due: "2027-01-10" };
+  const start = await claim();
+  await expect(value("select public.finish_chat_todo($1,$2,$3,'fixture','receipt',null,$4) v",
+    [owner, start.id, start.token, change])).rejects.toThrow(/permission denied/);
+  await value("select public.chat_search_sources($1,$2,'personal_items',$3,10) v",
+    [start.id, start.token, { kind: "todo", mode: "count" }]);
+  await expect(mutate(start, change, "非回执内容")).rejects.toThrow("INVALID_INPUT");
+  const saved = await mutate(start, change);
+  expect(await mutate(start, change)).toEqual(saved);
+  const valid = async (message: Saved) => {
+    await db.exec("reset role");
+    return value("select private.context_artifact_valid('agent_message',$1) v", [message.assistantMessageId]);
+  };
+  expect(await valid(saved)).toBe(true);
+  await as(peer);
+  expect(await value("select count(*)::int v from public.personal_items where content=$1", [body])).toBe(0);
+  const edit = await claim(saved.threadId);
+  const items = (await read(edit, "personal_items_todo")).filter((x) => x.content === body);
+  expect(items).toHaveLength(1);
+  const row = items[0] as { content: string; created_at: string; due_at: string };
+  const target = { text: body, created: row.created_at.replace(/\.\d+/, ""), due: row.due_at };
+  const update = { op: "update", target, content: "送鞋到门口修理店", due: "2027-01-12" };
+  const unseen = await claim();
+  await expect(mutate(unseen, update)).rejects.toThrow("STALE_CONTEXT");
+  const revised = await mutate(edit, update);
+  expect(await mutate(edit, update)).toEqual(revised);
+  expect(await valid(saved)).toBe(false);
+  expect(await valid(revised)).toBe(true);
+  await as(owner);
+  expect(await value("select due_at::text v from public.personal_items where content=$1", [update.content]))
+    .toBe(update.due);
+  expect(await value("select count(*)::int v from public.personal_items where content=$1", [body])).toBe(0);
+  const conflict = await claim();
+  await read(conflict, "personal_items_todo");
+  await db.query("update public.personal_items set content='自己在页面改过' where content=$1", [update.content]);
+  await expect(mutate(conflict, { ...update, target: { ...target, text: update.content, due: update.due } }))
+    .rejects.toThrow("STALE_CONTEXT");
+  await db.exec("reset role");
+  expect(await valid(revised)).toBe(false);
+  expect(await value("select status v from private.chat_requests where request_id=$1", [conflict.id])).toBe("running");
+  expect(await value("select count(*)::int v from public.agent_messages where metadata ? 'todoAction'")).toBe(0);
+  await db.query("delete from public.personal_items where owner_id=$1 and content='自己在页面改过'", [owner]);
 });
 
 it("rejects revoked leases before tool reads and denies old independent metadata writes", async () => {

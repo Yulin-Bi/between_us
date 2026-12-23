@@ -6,7 +6,7 @@ import unicodedata
 from datetime import date, timedelta
 
 from app.agents.chat_reads import (
-    AGREEMENTS, EMOTIONS, MEMOS, _COUNT, _DAYS, _MOOD, _QUOTED, _REQUEST, _SOURCE, _read_refusal, plan_access,
+    AGREEMENTS, EMOTIONS, MEMOS, _CHANGE, _COUNT, _DAYS, _MOOD, _QUERY, _QUOTED, _REQUEST, _SOURCE, _read_refusal, plan_access,
 )
 
 
@@ -193,7 +193,8 @@ def _keyword(text: str, quotes: list[str]) -> str | None:
 
 def infer_filters(message: str, tool: str, today: date) -> dict:
     """Return only unambiguous constraints. All dates include both endpoints in Beijing time."""
-    if tool not in (MEMOS, EMOTIONS, AGREEMENTS) or tool in plan_access(message).blocked:
+    access = plan_access(message)
+    if tool not in (MEMOS, EMOTIONS, AGREEMENTS) or tool in access.blocked:
         return {}
     quoted = []
 
@@ -204,6 +205,15 @@ def infer_filters(message: str, tool: str, today: date) -> dict:
     # Literal keywords cannot instruct the assistant or introduce a date or a different tool.
     text = unicodedata.normalize("NFKC", _QUOTED.sub(protect, message.replace("\x00", ""))).replace("...", "…")
     text = re.sub(r"\s", "", text.replace("\n", ","))
+    # A replacement deadline or title describes the new value, not a filter
+    # on the old item. Keep any date or literal that identifies the original.
+    editing = tool == MEMOS and access.todo_operation == "update"
+    if editing and (change := _CHANGE.search(text)):
+        text = text[:change.end()]
+    elif tool == MEMOS and access.todo_operation == "create":
+        # The new task's deadline isn't a time range for an independent read.
+        text = ",".join(part for part in re.split(r"[,。!?;]", text)
+                        if _REQUEST.match(part) or _QUERY.search(part) or _COUNT.search(part) or _DAYS.search(part))
     # Shared count requests must survive splitting independent date ranges.
     separate_counts = re.search(r"(?:分别|各)(?:统计|有多少|有几|多少条|几条|多少个|几个|的数量)", text)
     count_group = re.match(r"(?:麻烦|请|帮我|只|仅|再|先)*统计[^,。!?\n;]+$", text.rstrip("。!?"))
@@ -278,13 +288,13 @@ def infer_filters(message: str, tool: str, today: date) -> dict:
         elif not labels and re.search(r"(?:心情|情绪)(?:不太好|不好|很差|低落)|负面情绪", text):
             result["mood"] = "distress"
     if tool == AGREEMENTS or (tool == MEMOS and kinds == {"todo"}):
-        status = _status(text)
+        status = _status(text) or ("open" if editing else None)
         if status:
             result["status"] = status
         if tool == MEMOS and ("start_date" in result or "end_date" in result):
             if re.search(r"创建|新建|新增|添加|记录于", text):
                 result["date_field"] = "created"
-            elif re.search(r"截止(?!到)|到期|(?:应当|应该|必须|需要|需|应)完成|要做的?待办|要办的?待办|(?:今天|明天|后天)还?有(?:什么|哪些)待办", text):
+            elif editing or re.search(r"截止(?!到)|到期|(?:应当|应该|必须|需要|需|应)完成|要做的?待办|要办的?待办|(?:今天|明天|后天)还?有(?:什么|哪些)待办", text):
                 result["date_field"] = "due"
                 if not status and re.search(r"还有|要做的?待办|要办的?待办", text):
                     result["status"] = "open"

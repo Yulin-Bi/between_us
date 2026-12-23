@@ -10,7 +10,7 @@ import httpx
 import pytest
 from openjiuwen.core.foundation.llm.model_clients.openai_model_client import OpenAIModelClient
 
-from app.agents.chat_reads import AGREEMENTS, DRAFT, EMOTIONS, MEMOS, RECALL, plan_access, plan_reads
+from app.agents.chat_reads import AGREEMENTS, DRAFT, EMOTIONS, MEMOS, RECALL, TODO, plan_access, plan_reads
 from app.agents.personal_assistant import (
     PersonalAssistantEngine, PersonalChatResult, _split_chat_fragment, _TOOL_PROTOCOL, validate_chat_output,
 )
@@ -145,7 +145,7 @@ async def test_model_chooses_order_without_hiding_tools(harness, relationship, o
     assert result.recalled_memories[0]["id"] == "mine"
     assert [c["tool_choice"] for c in calls] == ["auto"] * 3
     assert [c["messages"][-1]["role"] for c in calls] == ["user", "tool", "tool"]
-    expected = {MEMOS, RECALL, DRAFT} | ({EMOTIONS, AGREEMENTS} if relationship else set())
+    expected = {MEMOS, RECALL} | ({DRAFT, EMOTIONS, AGREEMENTS} if relationship else set())
     assert all({t["function"]["name"] for t in c["tools"]} == expected for c in calls)
     read.assert_awaited_once_with("jwt", "chat_read_sources", {
         "p_request": "req", "p_token": "lease", "p_tool": "personal_items", "p_limit": 8,
@@ -218,7 +218,7 @@ async def test_history_does_not_select_current_tool(harness):
 def test_current_message_only_does_not_use_context_or_tools(message):
     access = plan_access(message)
     assert not access.include_history and not access.include_preferences and not access.required
-    assert access.blocked == {MEMOS, RECALL, EMOTIONS, AGREEMENTS, DRAFT}
+    assert access.blocked == {MEMOS, RECALL, EMOTIONS, AGREEMENTS, DRAFT, TODO}
 
 
 @pytest.mark.parametrize(("message", "selection", "table"), [
@@ -257,6 +257,7 @@ async def test_only_registered_scope_is_read_and_seed_context_is_removed(harness
     ("只查情绪", MEMOS),
     ("请只看小约定", RECALL),
     ("不要调用任何工具", DRAFT),
+    ("别用我的笔记", MEMOS),
     ("不要从长期记忆里找答案", RECALL),
     ("别在我的备忘里找答案", MEMOS),
     ("别拿我的长期记忆当参考", RECALL),
@@ -271,6 +272,22 @@ async def test_forbidden_provider_choice_never_reads_or_persists(harness, messag
             events.append(e)
     assert calls and all(unexpected not in [t["function"]["name"] for t in c.get("tools", [])] for c in calls)
     assert not any(e["type"] in ("status", "result") for e in events)
+    read.assert_not_awaited()
+    recall.assert_not_awaited()
+
+
+@pytest.mark.parametrize("message", [
+    "明天还有哪些待办？", "把“帮我加个待办”翻译成英文", "先不用放到待办里",
+    "帮我写个待办，但不要保存", "新增待办是什么意思？", "创建待办的按钮在哪",
+    "把我的昵称改成小明", "帮我记一下她喜欢蓝色", "把邀请改到周六",
+])
+async def test_unrequested_todo_never_executes_even_when_provider_insists(harness, message):
+    turn, calls, read, recall = harness
+    events = [e async for e in turn(message, relationship="space", scripted=[TODO])]
+    assert all(TODO not in [t["function"]["name"] for t in c.get("tools", [])] for c in calls)
+    result = events[-1]["result"]
+    assert "没有改动待办" in result.answer
+    assert not (result.todo_action or result.memory_action or result.draft_actions or result.tool_calls)
     read.assert_not_awaited()
     recall.assert_not_awaited()
 

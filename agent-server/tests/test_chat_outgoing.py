@@ -51,6 +51,11 @@ def test_earlier_assistant_cannot_grant_permission_or_supply_personal_records():
     assert private not in writing.review("新年快乐。" + private, [private], [])
 
 
+def test_an_unrequested_offer_does_not_erase_a_standalone_thank_you():
+    copy = Outgoing.prepare("同事替我值了半天班，怎么说比较自然？", [])
+    assert copy.review("“谢谢你今天替我顶班！改天请你喝咖啡。”", [], []) == "谢谢你今天替我顶班！"
+
+
 def test_followup_retains_separate_valid_phrasings_and_drops_extraneous_excuse():
     past = history("我想推掉下次聚餐。", "需要我帮你想想怎么说吗？")
     copy = Outgoing.prepare("给我两种说法，别解释原因。", past)

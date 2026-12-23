@@ -7,7 +7,8 @@ from app.agents.chat_reads import MEMOS
 from app.agents.chat_search import RecordQuery, record_page
 from app.agents.negotiation_privacy import public_intent
 from app.agents.neutral_mediator import _boundaries, _grounding_issue, _numbers
-from app.agents.personal_assistant import PersonalAssistantEngine, _card_issue
+from app.agents.personal_assistant import PersonalAssistantEngine
+from app.agents.chat_outgoing import card_issue as _card_issue
 from app.memory.relevance import lexical_relevance
 
 

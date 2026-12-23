@@ -106,6 +106,8 @@ async def test_rejected_draft_never_reenters_model_or_saved_metadata(replay, kin
     ("她给我发了张心意卡，怎么回合适？", "wish_card", False),
     ("帮我写一句话谢谢邻居。", "todo", False),
     ("帮我弄张心意卡，感谢她照顾我的猫。", "wish_card", True),
+    ("帮我发个小邀请，周日打羽毛球。", "invitation", True),
+    ("她发的小邀请，我要怎么拒绝呢？", "invitation", False),
     ("帮我做张心意卡。算了，只要文字。", "wish_card", False),
 ])
 async def test_card_request_is_distinct_from_asking_for_words(replay, message, kind, allowed):
@@ -152,18 +154,18 @@ async def test_safe_partial_identifiers_are_flushed_exactly_once(replay, text):
     assert "".join(item["text"] for item in events if item["type"] == "delta") == text == result.answer
 
 
-async def test_valid_answer_keeps_stream_and_private_todo(replay):
+async def test_shared_invitation_is_buffered_until_checked_and_confirmable(replay):
     run, replies = replay
     events = []
-    todo = {"kind": "todo", "title": "确认下周的体检预约"}
+    invite = {"kind": "invitation", "title": "去公园散步"}
     result = await run(
-        {"result_type": "answer", "output": "给你记好了"},
-        drafts=[todo], notes=[{"content": todo["title"]}],
-        deltas=["给你", "记好了"], events=events,
+        {"result_type": "answer", "output": "邀请写好了"},
+        message="帮我发个小邀请，去公园散步。", drafts=[invite],
+        deltas=["邀请", "写好了"], events=events,
     )
-    assert [item["text"] for item in events if item["type"] == "delta"] == ["给你", "记好了"]
+    assert not any(item["type"] == "delta" for item in events)
     assert replies[0]["draft_created"] is True
-    assert result.answer == "给你记好了"
+    assert result.draft_actions == [{**invite, "detail": "", "requires_confirmation": True}]
     chat.validate_chat_output(result)
     result.draft_actions[0]["title"] = UUID
     with pytest.raises(RuntimeError, match="MODEL_UNAVAILABLE"):

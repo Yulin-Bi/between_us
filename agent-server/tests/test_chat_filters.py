@@ -5,11 +5,25 @@ from datetime import date
 import pytest
 
 from app.agents.chat_filters import infer_filters, wants_next_page
-from app.agents.chat_reads import AGREEMENTS, DRAFT, EMOTIONS, MEMOS, RECALL, plan_access
+from app.agents.chat_reads import AGREEMENTS, DRAFT, EMOTIONS, MEMOS, RECALL, TODO, plan_access
 
 
 TODAY = date(2026, 1, 1)  # Thursday in Beijing
 LAST_MONTH = {"start_date": "2025-12-01", "end_date": "2025-12-31"}
+
+
+def test_rescheduling_uses_original_deadline_unless_user_specifies_creation_date():
+    for scope, field in [("", "due"), ("创建", "created")]:
+        assert infer_filters(f"把明天{scope}的待办改到后天", MEMOS, TODAY) == {
+            "start_date": "2026-01-02", "end_date": "2026-01-02",
+            "date_field": field, "status": "open", "kind": "todo",
+        }
+
+
+def test_new_task_deadline_does_not_restrict_a_separate_count():
+    assert infer_filters("记个待办，明天去修车，另外看看我还有多少条待办", MEMOS, TODAY) == {
+        "kind": "todo", "mode": "count",
+    }
 
 
 @pytest.mark.parametrize(("question", "tool", "expected"), [
@@ -44,7 +58,7 @@ LAST_MONTH = {"start_date": "2025-12-01", "end_date": "2025-12-31"}
 def test_explicit_constraints(question, tool, expected):
     assert plan_access(question).required == (tool,)
     assert infer_filters(question, tool, TODAY) == expected
-    for other in {MEMOS, EMOTIONS, AGREEMENTS, RECALL, DRAFT} - {tool}:
+    for other in {MEMOS, EMOTIONS, AGREEMENTS, RECALL, DRAFT, TODO} - {tool}:
         assert infer_filters(question, other, TODAY) == {}
 
 
@@ -106,7 +120,7 @@ def test_other_subject_or_no_read_conditions_cannot_substitute_personal_records(
 def test_statistics_respect_the_scope_and_refusals():
     access = plan_access("只统计本月待办")
     assert access.item_kind == "todo" and access.required == (MEMOS,)
-    assert access.blocked == {EMOTIONS, AGREEMENTS, RECALL, DRAFT}
+    assert access.blocked == {EMOTIONS, AGREEMENTS, RECALL, DRAFT, TODO}
     access = plan_access("别统计我的心情记录，只列出我的待办")
     assert access.item_kind == "todo" and access.required == (MEMOS,)
     assert EMOTIONS in access.blocked

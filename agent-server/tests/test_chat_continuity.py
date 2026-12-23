@@ -65,23 +65,43 @@ def follow_up(monkeypatch):
     return run, read
 
 
-@pytest.mark.parametrize("revise", [True, False])
-async def test_only_a_new_action_can_be_confirmed_after_a_correction(follow_up, revise):
+async def test_todo_clarification_and_unrelated_edits_keep_the_models_reply(follow_up):
+    run, _ = follow_up
+    history = [{"role": "assistant", "content": "已添加待办「寄快递」。"}]
+    reply = "你想修改哪一项？"
+    for message in ("帮我修改待办", "把这句话改成英文", "修改心意卡"):
+        result, calls = await run(history, message, reply)
+        assert result.answer == reply and not result.todo_action
+        tools = [t["function"]["name"] for t in calls[0]["tools"]]
+        assert ("manage_todo" in tools) == ("待办" in message)
+
+
+async def test_create_then_reschedule_uses_the_actual_open_item(follow_up):
     run, read = follow_up
-    first = "帮我记一下周三给物业留钥匙。"
-    old = dict(kind="todo", title="给物业留钥匙", detail="周三")
-    prior, _ = await run([], first, "先拟好了，周三给物业留钥匙。等你确认。", action=(DRAFT, old))
-    assert prior.draft_actions == [{**old, "requires_confirmation": True}]
+    first = "周三送电脑去维修，帮我写个待办"
+    prior, _ = await run([], first, "好的。", action=("manage_todo", {
+        "operation": "create", "content": "送电脑去维修", "due_date": "2026-12-23",
+    }))
+    assert not prior.draft_actions and "已添加待办" in prior.answer
+    assert prior.todo_action == {"op": "create", "content": "送电脑去维修", "due": "2026-12-23"}
     history = [{"role": "user", "content": first}, {"role": "assistant", "content": prior.answer}]
-    new = dict(kind="todo", title="给物业留钥匙", detail="下周一")
-    result, calls = await run(
-        history, "改到下周一吧。" if revise else "算了，先不用记了。",
-        "改到下周一，等你确认。" if revise else "好，先放一放。",
-        action=(DRAFT, new) if revise else None,
-    )
-    assert result.draft_actions == ([{**new, "requires_confirmation": True}] if revise else [])
-    assert len(calls) == (2 if revise else 1)
-    read.assert_not_awaited()
+    read.return_value = [{"kind": "todo", "created_at": "2026-12-20T11:00:00+08:00",
+                          "due_at": "2026-12-23", "content": "送电脑去维修", "completed_at": None}]
+    result, calls = await run(history, "等一下，改成周五吧。", "已改好",
+        action=(MEMOS, {}), retry=("manage_todo", {"operation": "update", "ref": 1,
+                                                   "due_date": "2026-12-25"}))
+    assert "todo_ref" in str(calls[1]["messages"][-1])
+    assert result.todo_action["target"]["text"] == "送电脑去维修"
+    assert "2026-12-25" in result.answer and result.todo_action["content"] == "送电脑去维修"
+    assert not result.draft_actions and not result.memory_action
+
+
+@pytest.mark.parametrize("operation, ref", [("update", 5), ("create", 0)])
+async def test_unavailable_target_cannot_turn_into_a_new_todo(follow_up, operation, ref):
+    run, _ = follow_up
+    result, _ = await run([], "把待办“取车”改到周五", "已改好",
+        action=("manage_todo", {"operation": operation, "ref": ref, "content": "取车", "due_date": "2026-12-25"}))
+    assert not result.todo_action and not result.draft_actions and "已改好" not in result.answer
 
 
 async def test_older_details_can_be_checked_again_without_replaying_raw_results(follow_up):
@@ -147,7 +167,7 @@ async def test_recent_origin_is_available_even_without_a_read(follow_up):
     history = [{"role": "user", "content": first}, {"role": "assistant", "content": "太好了。"}]
     result, wire = await run(history, "我之前提过耳机吗？", "你提到过。")
     system = "".join(m["content"] for m in wire[0]["messages"] if m["role"] == "system")
-    assert "时间线核对" in system and first not in system
+    assert first not in system and wire[0]["messages"].count(history[0]) == 1
     assert not result.memory_action
     assert "remember" not in {t["function"]["name"] for t in wire[0]["tools"]}
     read.assert_not_awaited()
@@ -189,6 +209,7 @@ async def test_routine_cue_does_not_require_a_tool(follow_up, grant):
 @pytest.mark.parametrize(("answer", "same"), [
     ("好的，我已经帮你记下了。", False),
     ("书房用暖光，记住了！", False),
+    ("你喜欢暖光，这个我记下了。", False),
     ("你之前说过“我记住了”，对吧？", True),
     ("她说“放心，已经记住了。”", True),
     ("上次提到过这件事。", True),
@@ -198,7 +219,7 @@ async def test_do_not_confirm_a_write_without_a_proposal(follow_up, answer, same
     result, _ = await run([], "书房我喜欢暖光。", answer, grant=1)
     assert (result.answer == answer) == same
     if not same:
-        assert "没有写入长期记忆" in result.answer
+        assert result.answer.strip() and "记住了" not in result.answer and "记下了" not in result.answer
 
 @pytest.mark.parametrize("original,accepted", [
     ("我每年都带妈妈去海边。她喜欢住安静的客栈。", True),

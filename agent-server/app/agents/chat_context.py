@@ -196,13 +196,17 @@ def build_window(history: list[dict[str, Any]], query: str, expanded: bool = Fal
     return ChatWindow(messages, used, tokens, count)
 
 
+def has_correction(evidence: list[dict[str, str]]) -> bool:
+    return any(_CORRECTION.search(row["content"]) for row in evidence[1:])
+
+
 def recent_user_evidence(window: ChatWindow, message: str) -> list[dict[str, str]]:
     """Resurface a small, role-preserving part of the already authorized window.
 
     Never relabel a summary, a model reply, or a quoted earlier turn as a
     user assertion. Keep the later user turns too, in case of corrections.
     """
-    terms = _terms(message[:600])
+    terms = _terms(message[:600]) - _COMMON_PAIRS
     if not terms:
         return []
     recent = []

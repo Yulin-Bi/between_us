@@ -5,7 +5,7 @@ from datetime import date
 import pytest
 
 from app.agents.chat_filters import infer_filters
-from app.agents.chat_reads import AGREEMENTS, DRAFT, EMOTIONS, MEMOS, RECALL, plan_access
+from app.agents.chat_reads import AGREEMENTS, DRAFT, EMOTIONS, MEMOS, RECALL, TODO, plan_access
 
 
 TODAY = date(2026, 12, 20)
@@ -53,8 +53,8 @@ def test_do_not_substitute_own_records_for_a_third_party(text):
 @pytest.mark.parametrize(("text", "blocked"), [
     ("你不可以看我的私人备忘。", {MEMOS, RECALL}),
     ("别碰我的情绪记录。", {EMOTIONS, RECALL}),
-    ("不准借助工具，查一下备忘。", READS | {DRAFT}),
-    ("只凭我现在说的内容回答。", READS | {DRAFT}),
+    ("不准借助工具，查一下备忘。", READS | {DRAFT, TODO}),
+    ("只凭我现在说的内容回答。", READS | {DRAFT, TODO}),
 ])
 def test_restrictions_do_not_reopen_tools(text, blocked):
     access = plan_access(text)
@@ -101,10 +101,10 @@ def test_conversation_without_a_lookup_refusal_keeps_context(text):
 def test_combination_preserves_omissions_and_item_kind():
     access = plan_access("只看我的待办和我们的小约定")
     assert access.required == (MEMOS, AGREEMENTS) and access.item_kind == "todo"
-    assert access.blocked == {EMOTIONS, RECALL, DRAFT}
+    assert access.blocked == {EMOTIONS, RECALL, DRAFT, TODO}
     access = plan_access("别查待办也不要查情绪，只看小约定和我的备忘")
     assert access.required == (AGREEMENTS, MEMOS) and access.item_kind == "memo"
-    assert access.blocked == {EMOTIONS, RECALL, DRAFT}
+    assert access.blocked == {EMOTIONS, RECALL, DRAFT, TODO}
 
 
 def test_quoted_terms_and_date_ranges_are_owned_by_their_source():

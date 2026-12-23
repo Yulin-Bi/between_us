@@ -133,6 +133,12 @@ async def test_current_thread_correction_keeps_user_and_assistant_roles(chat):
     chat.recall.assert_not_awaited()
 
 
+async def test_ordinary_followup_does_not_request_another_answer(chat):
+    past = history("今天有点累。", "嗯。", "刚忙完。", "歇会儿吧。")
+    result = await chat.run("今天想早点回家，你觉得怎么样？", ["累了就早点休息吧。"], history=past)
+    assert len(chat.requests) == 1 and not result.tool_calls
+
+
 async def test_dated_moods_review_uses_only_the_existing_results(chat):
     chat.read.return_value = dict(
         rows=[dict(content="排练顺利", mood="开心", created_at="2026-05-02T07:40:00Z"),

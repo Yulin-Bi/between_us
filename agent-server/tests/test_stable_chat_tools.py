@@ -81,11 +81,11 @@ async def test_concurrent_turns_share_only_the_model_facing_schema(monkeypatch, 
     expected = ["recall_my_memories", "read_my_memos"]
     if relationship:
         expected.extend(["read_my_emotions", "read_shared_agreements"])
-    expected.append("draft_action_suggestion")
+    if relationship:
+        expected.append("draft_action_suggestion")
     prompt, info = snapshots["a"]
     assert [item["name"] for item in info] == expected
-    assert "`recall_my_memories`" in prompt[0]["content"]
-    assert "`draft_action_suggestion`" in prompt[0]["content"]
+    assert "自主决定" in prompt[0]["content"]
     assert sorted(calls) == [(owner, "chat_read_sources", f"req-{owner}", f"lease-{owner}")
                              for owner in ("a", "b")]
     ids = [tid for group in cards.values() for tid in group.values()]
