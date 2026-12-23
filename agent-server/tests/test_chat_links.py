@@ -119,3 +119,16 @@ def test_incidental_forgetfulness_cannot_authorize_deletion():
     turn = MemoryTurn.prepare(msg, 1, plan_access(msg), "u", "r", [], disabled=False)
     assert "forget_memory" not in turn.available
     assert turn.propose("remember", msg)["accepted"]
+
+
+def test_join_on_two_independent_literals_is_bounded_and_read_only():
+    a = entry(content="表弟叫小宁，表妹叫小仪。")
+    b = entry("b", "后来小仪去了成都，小宁留在长沙。")
+    c = entry("c", "小宁的行程尚未定。")
+    d = entry("d", "我曾在成都和长沙上学。")
+    hidden = entry("e", "小仪和小宁的事别告诉他。")
+    rows = [a, b, c, d, hidden]
+    direct, lead = linked_chat_hits([hit(a)], rows, "表弟", "表弟去了哪", writing=False, neighbours=False)
+    assert direct.mem_id == "a" and lead.mem_id == "b" and lead.evidence_limit and not lead.can_draft
+    assert len(linked_chat_hits([hit(a)], rows, "表弟", "表弟去了哪", writing=True, neighbours=False)) == 1
+    assert not linked_chat_hits([], rows, "表弟", "表弟去了哪", writing=False, neighbours=False)

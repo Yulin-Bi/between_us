@@ -12,7 +12,7 @@ import re
 from dataclasses import replace
 from datetime import timedelta
 
-from app.agents.chat_context import chat_topic_terms
+from app.agents.chat_context import _COMMON_PAIRS, _terms, chat_topic_terms
 from app.agents.chat_outgoing import _private
 from app.memory.dual_domain import RecalledMemory, _ledger_time
 from app.memory.relevance import needs_subject, recall_aliases
@@ -106,6 +106,42 @@ def _neighbours(
     return leads
 
 
+_RELATIONAL_NOISE = _COMMON_PAIRS | _GENERIC | frozenset(
+    "帮忙 刚才 说的 帮我 知道 跟我 觉得 还有 时候 以前 可以 没有 怎么 这个 那个 还是 用的 直接 暂时 一样 都是 一下".split()
+)
+
+
+def _related(rows: list[dict], direct: set[str], seen: set[str]) -> list[RecalledMemory]:
+    """One hop from a direct subject via two distinct literals, never recursive."""
+    def separate(text: str, left: str, right: str) -> bool:
+        a, b = text.find(left), text.find(right)
+        return min(a, b) >= 0 and (a + len(left) <= b or b + len(right) <= a)
+
+    anchors = [(row["content"].lower(), _terms(row["content"]) - _RELATIONAL_NOISE)
+               for row in rows if row["id"] in direct]
+    if not anchors:
+        return []
+    candidates = []
+    for row in rows:
+        if row["id"] in seen or _private(row["content"]):
+            continue
+        words = _terms(row["content"])
+        for source, anchor in anchors:
+            overlap = words & anchor
+            # Two overlapping pairs of a single three-character string are
+            # only one clue. Do not link on a single name or a shared prefix.
+            if len(overlap) < 2 or not any(
+                separate(source, a, b) and separate(row["content"].lower(), a, b)
+                for a in overlap for b in overlap if a != b
+            ):
+                continue
+            candidates.append((len(overlap), row))
+            break
+    candidates.sort(key=lambda pair: pair[0], reverse=True)
+    return [_lead(row, .28, "与直接命中项有多个共同词。核对是否谈同一组对象，按日期逐项比对更正，未变的属性沿用原说法。仅供核对。")
+            for _, row in candidates[:2]]
+
+
 def linked_chat_hits(
     hits: list[RecalledMemory], rows: list[dict], query: str, message: str,
     *, writing: bool, neighbours: bool,
@@ -145,8 +181,14 @@ def linked_chat_hits(
         seen = extra_ids | {m.mem_id for m in hits if m.score >= .25}
         corrected.extend(_neighbours(rows, direct, seen))
         ranked = [m for m in ranked if m.score >= .25 or m.mem_id not in seen]
+    elif not writing and direct:
+        seen = extra_ids | {m.mem_id for m in hits if m.score >= .25 and not m.evidence_limit}
+        related = _related(rows, direct, seen)
+        linked = {m.mem_id for m in related}
+        ranked = [m for m in ranked if m.mem_id not in linked]
+        corrected.extend(related)
     if not corrected:
         return ranked
     head = [m for m in ranked if m.score >= .25 and not m.evidence_limit]
     tail = [m for m in ranked if m.score < .25 or m.evidence_limit]
-    return head + corrected[:3] + tail
+    return head[:2] + corrected[:3] + head[2:] + tail

@@ -400,6 +400,11 @@ class PersonalAssistantEngine:
                         "用户希望沿用以前做法，且没给全具体条件时，先考虑核实，避免直接给占位模板。只转述必要的客观条件，"
                         "可以直接用用户所说的物品名称作首个查询词。不给收件人补写私人经过、动机或其他背景。"
                     )
+            if outgoing.active and excerpts:
+                preferences += (
+                    "\n用户让你代拟并沿用曾经的习惯、称呼或安排时，先想想是否需要核实相关信息。"
+                    "有依据才写入对方需要的条件，不把分析和私下动机写进成稿。"
+                )
         if not deepseek_flash and preferences:
             system_prompt += "\n\n" + preferences
         budget = ToolBudget(limit=TOOL_TOKENS if expanded_history else PAGED_TOOL_TOKENS)
@@ -604,10 +609,10 @@ class PersonalAssistantEngine:
                 )
             elif any(row.get("domain") == "personal_chat" for row in result["memories"]):
                 result["hint"] = (
-                    "核实对象和用途后，直接给一句可说出口的话。先说物品名，另起短句说要满足的条件，规格用数字与简明单位。"
+                    "核实对象和用途后，直接给一句可说出口的话。先说结论，再说要满足的条件，规格用数字与简明单位。已知条件直接写进正文，别留空或要求用户再说一次。"
                     "不照搬私聊原句，不写来源、私人背景或额外的承诺。"
                     if outgoing.active else
-                    "用已核实的条件做选择，包括用户希望避免的做法。多条记录按对象和属性合并，只在适用期间采用临时安排。"
+                    "采用核实过的条件并落实到最终答案。遇到称呼和姓名不同，先核对对应关系。避免把旧值当成未更正的事实。多条记录按对象和属性合并，只在适用期间采用临时安排。"
                     "优先采纳用户本轮的补充。线索不够时可以再查原词或澄清。"
                 )
             elif not relevant and needs_subject(recall_topic(term)):
@@ -763,8 +768,13 @@ class PersonalAssistantEngine:
         async def remember(quote: str = "", whole: bool = False) -> dict[str, Any]:
             return await propose("remember", message if whole is True and not quote else quote)
 
-        @tool(name="update_memory", description="将 ref 指向的旧记录整条替换成 quote，或用 whole=true 保留本轮整段陈述。只用于同一事实的纠错或长期改变。补充不同属性应另记，临时例外不改常态。ref 取自回忆结果。若更正省略对象名，subject 选旧原话中指代对象的简短名词，连续原文 2–20 字，不含旧值。")
-        async def update_memory(ref: int, quote: str = "", subject: str = "", whole: bool = False) -> dict[str, Any]:
+        @tool(name="update_memory", description="将 ref 指向的旧记录整条替换成 quote，或用 whole=true 保留本轮整段陈述。只用于同一事实的纠错或长期改变。补充不同属性应另记，临时例外不改常态。ref 取自回忆结果。subject 请填旧原话中识别对象的核心名词，连续原文 2–20 字，不含数量词和旧值。无法识别可填空串。partial 表示仅替换了旧项中的一部分，另存变化，不整条移除。")
+        async def update_memory(ref: int, subject: str, partial: bool, quote: str = "",
+                                whole: bool = False) -> dict[str, Any]:
+            if partial is True:
+                if type(ref) is not int or ref not in memory_turn.visible:
+                    return {"accepted": False, "hint": "请先核实原记录。"}
+                return await propose("remember", message if whole is True and not quote else quote)
             return await propose("update_memory", message if whole is True and not quote else quote, ref, subject)
 
         @tool(name="forget_memory", description="用户明确要求忘记时，停止使用指定记忆。ref 只取自本轮回忆中对应的一条。")
