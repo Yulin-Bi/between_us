@@ -38,6 +38,14 @@ _INDIRECT_DENY = re.compile(
     # Bare 不在 can describe the speaker's location (我不在家时有哪些待办).
     r"|(?<!不)在(?!意|乎)|在(?=.{0,32}[里中内]))"
 )
+# "翻下随记就好" limits the source even if the model omits the kind.
+# Require the suffix right after the source, not a requested result format.
+_SOURCE_ONLY_END = re.compile(r"^(?:记录|里的记录)?就(?:行|好|可以|够)(?:了|啦|吧)?$")
+_PEER_WRITING = re.compile(
+    r"^(?:你知道|帮我看看|查一下|看看|想知道)?(?:他|她|对方|伴侣|另一半|室友|男友|女友)"
+    r"(?:是不是|有没(?:有)?|是否|到底有没有)(?:也|曾经|之前|私下|自己|在这里){0,3}"
+    r"(?:写过|记过|写下|记录过|跟你说过)"
+)
 _ONLY = re.compile(rf"(?:只|仅)(?:想|能|允许|需要|要|帮我)?(?:{_ACTION}|参考|根据|使用|用|依据|结合|调用|基于|从)")
 _THIS_MESSAGE = re.compile(
     r"(?:只|仅)(?:能|想|需|需要|允许)?(?:根据|用|读|参考|看|基于|依据|考虑|针对|使用|限于?|按|依照|凭)?"
@@ -150,6 +158,13 @@ def plan_access(message: str) -> TurnAccess:
         )
         refusal = _DENY.search(clause)
         other_mood = implicit and sources and re.search(r"对方|别人|(?<!其)他|她|朋友|伴侣", clause)
+        if (_PEER_WRITING.match(clause) and not example
+                and not re.search(r"共同约定|共同记忆|心意卡|留言|写过信|写过诗", clause)):
+            # A yes/no question can disclose the existence of a private record.
+            # Do not search the asker's own sources to answer it.
+            denied.update(_READS)
+            no_history = True
+            continue
         if ((_OTHER.search(clause) or other_mood) and not refusal
                 and (counting or _QUERY.search(clause) or question or
                      re.search(rf"{_ACTION}|工具|记录|什么|知道|记得|内容|怎么样|如何|告诉我", clause))):
@@ -192,7 +207,10 @@ def plan_access(message: str) -> TurnAccess:
                 denied.update(_READS)
             continue
 
-        exclusive = _ONLY.search(clause)
+        exclusive = _ONLY.search(clause) or (
+            sources and _REQUEST.match(clause) and _SOURCE_ONLY_END.fullmatch(clause[sources[-1].end():])
+            and not _META.search(clause)
+        )
         if not sources or example or (not exclusive and (_META.search(clause) or _EXPLAIN.search(clause))):
             continue
         if counting and not question and _STATEMENT.search(clause) and not _REQUEST.match(clause):

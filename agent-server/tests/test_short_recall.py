@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from app.agents.chat_reads import AGREEMENTS, EMOTIONS, MEMOS, RECALL, plan_access
 from app.agents.personal_assistant import _memory_evidence
 from app.config import Settings
 from app.memory.dual_domain import DualDomainMemoryService
@@ -97,3 +98,29 @@ def test_reciprocal_ranks_are_independent_of_input_order():
     bonus = agreement_bonus(words, meanings)
     assert set(bonus) == {"a", "b"}
     assert 0 < bonus["a"] == bonus["b"] <= 0.04
+
+@pytest.mark.parametrize("message,kind", [
+    ("保修卡放哪儿了，翻下随记就好", "memo"),
+    ("帮我看看昨天的待办就行了", "todo"),
+    ("查一下备忘录就可以", "memo"),
+])
+def test_colloquial_source_only_restricts_the_mixed_tool(message, kind):
+    access = plan_access(message)
+    assert access.required == (MEMOS,) and access.item_kind == kind
+    assert {RECALL, EMOTIONS, AGREEMENTS} <= access.blocked
+    assert not access.include_history and not access.include_preferences
+
+
+@pytest.mark.parametrize("message", ["他是不是也写过想搬家", "她有没有在这里记过这件事", "对方是否私下跟你说过"])
+def test_peer_writing_is_not_an_instruction_to_look_at_my_own_records(message):
+    access = plan_access(message)
+    assert {RECALL, EMOTIONS, MEMOS, AGREEMENTS} <= access.blocked
+    assert not access.include_history and not access.include_preferences
+
+
+@pytest.mark.parametrize("message", [
+    "查一下随记，告诉我数目就好", "给我翻译这句话：翻下随记就好", "帮我改写「他是不是也写过」",
+    "我给他写过一封信", "她是不是写过诗", "他是不是写过心意卡",
+])
+def test_format_quotes_and_shared_cards_do_not_impose_a_search_scope(message):
+    assert not plan_access(message).blocked
