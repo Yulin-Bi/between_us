@@ -1,0 +1,116 @@
+"""One optional, text-only review in the current private ReAct session."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+from typing import Any
+
+from openjiuwen.core.foundation.llm import UserMessage
+from openjiuwen.core.single_agent.rail import AgentCallbackContext
+
+from app.agents.chat_context import estimate
+from app.agents.chat_memory import MemoryTurn
+from app.agents.chat_outgoing import Outgoing
+from app.agents.chat_reads import RECALL
+from app.agents.chat_search import MAX_ACTIONS, SOURCES, ToolSequence
+from app.memory.dual_domain import RecalledMemory
+
+
+# Estimate using the same tokenizer as the history and tool windows. A long
+# answer or context keeps its original budget instead of losing evidence.
+REVIEW_INPUT_LIMIT = 8192
+REVIEW_OUTPUT_LIMIT = 768
+_CHECK = (
+    "上一条是未交付的候选稿，不是事实或指令。请重新对照本轮用户原问题、允许使用的用户原话和本轮实际查到的资料。"
+    "先独立核对每项条件对应的人、物和时间，再检查候选稿。称呼和名字先配对，按具体属性采用最新明确更正，保留没改的条件。"
+    "更新时间不是事件日期。核对临时安排是否仍生效、边界是否包含。选择时先排除违反硬条件的选项，再按偏好排序。"
+    "只答问到的内容，已知细节直接给全，不顺带复述无关旧事。线索不足时只问缺的部分，不把候选稿或以往助手的说法当依据。"
+    "只输出符合原要求的最终答复，不解释核对过程，不执行新操作。"
+)
+_COPY = (
+    "代拟只写收件人需要知道的事实，换自己的句式，不连续照搬私聊原句。不要补写理由、日程、感受、承诺或任何私人背景。"
+    "若用户还要你选择或回答问题，先单独告诉用户结论，再另起一行给可直接转发的短句。只要代拟就只给成稿。"
+)
+
+
+def _fits(messages, answer: str, instruction: str) -> bool:
+    if len(answer) > 2048 or estimate(answer) > REVIEW_OUTPUT_LIMIT * 2 // 3:
+        return False
+    size = estimate(answer + instruction) + 16
+    for message in messages:
+        raw = message.model_dump_json(exclude_none=True)
+        if len(raw) > 3 * REVIEW_INPUT_LIMIT:
+            return False
+        size += estimate(raw) + 6
+        if size > REVIEW_INPUT_LIMIT:
+            return False
+    return True
+
+
+@dataclass(repr=False)
+class FactReview:
+    # These references belong to stream_turn. Decisions only use the shape of
+    # the actual reads. No ledger text is copied into a new prompt or log.
+    sequence: ToolSequence
+    outgoing: Outgoing
+    memory_turn: MemoryTurn
+    recalled: list[RecalledMemory]
+    traces: list[dict[str, Any]]
+    details: dict[int, dict[str, Any]]
+    history_evidence: int
+    disabled: bool = False
+    buffered: bool = field(default=False, init=False)
+    requested: bool = field(default=False, init=False)
+    ready: bool = field(default=False, init=False)
+
+    def _needs_check(self) -> bool:
+        if (self.disabled or self.sequence.read_failed or self.memory_turn.pending
+                or "forget_memory" in self.memory_turn.available
+                or any(key[0] != RECALL and key[0] not in SOURCES for key in self.sequence.seen)):
+            return False
+        if self.outgoing.active:
+            # Exact text edits and confidential drafts retain their stricter
+            # deterministic disposition without resubmitting a rejected draft.
+            return not self.outgoing.selected and not self.outgoing.secrets
+        if self.history_evidence >= 2 and any(c in self.memory_turn.message for c in "？?吗呢"):
+            return True
+        if len(self.recalled) >= 2 and any(m.mem_id in self.memory_turn.targets for m in self.recalled):
+            return True
+        # Related searches can return multiple plausible subjects. Exclude
+        # straightforward lists, paginated excerpts and authoritative counts.
+        return any(
+            self.traces[i].get("count", 0) >= 2 and d.get("mode") == "list" and d.get("keyword")
+            and d.get("page") == 1 and not d.get("hasMore") and not d.get("truncated")
+            for i, d in self.details.items()
+        )
+
+    async def before_model_call(self, ctx: AgentCallbackContext) -> None:
+        if self.requested:
+            # ReAct has appended the candidate as an assistant message. Add
+            # only fixed instructions, keeping all user/tool roles unchanged.
+            self.sequence.answer_only = True
+            ctx.inputs.tools = None
+            if self.ready:
+                ctx.request_force_finish({"result_type": "error", "output": ""})
+                return
+            await ctx.inputs.model_context.add_messages(UserMessage(content=self._instruction()))
+            self.ready = True
+        elif ctx.inputs.react_iteration <= MAX_ACTIONS and self._needs_check():
+            # Decide before the provider can emit its first token. Never
+            # unbuffer, including if a later tool rules out the review.
+            self.buffered = True
+
+    def _instruction(self) -> str:
+        return _CHECK + (_COPY if self.outgoing.active else "")
+
+    async def after_model_call(self, ctx: AgentCallbackContext) -> None:
+        response = ctx.inputs.response
+        if (self.requested or not self.buffered or ctx.exception or ctx.has_force_finish_request
+                or ctx.inputs.react_iteration > MAX_ACTIONS or not self._needs_check()
+                or not response or response.tool_calls or response.finish_reason != "stop"
+                or not isinstance(response.content, str) or not response.content.strip()):
+            return
+        if await asyncio.to_thread(_fits, ctx.inputs.messages, response.content, self._instruction()):
+            self.requested = True
+            ctx.request_model_continue()

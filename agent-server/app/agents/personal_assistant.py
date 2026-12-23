@@ -23,11 +23,12 @@ from openjiuwen.core.single_agent import (
 from openjiuwen.core.single_agent.rail import AgentCallbackContext
 
 from app.agents.chat_filters import comparison_periods, infer_filters, requested_list_size
+from app.agents.chat_fact_review import FactReview
 from app.agents.chat_outgoing import Outgoing, card_issue as _card_issue
 from app.agents.chat_context import PAGED_TOOL_TOKENS, TOOL_TOKENS, ToolBudget, chat_topic_terms, recent_user_evidence
-from app.agents.chat_links import linked_chat_hits, preference_cues
+from app.agents.chat_links import followup_terms, linked_chat_hits, order_chat_quotes, preference_cues
 from app.agents.chat_validity import timing_leads, validity_hint
-from app.agents.chat_memory import MEMORY_POLICY, NO_WRITES, MemoryTurn, eligible_chat_row, reconcile_confirmation
+from app.agents.chat_memory import MEMORY_POLICY, NO_WRITES, MemoryTurn, MemoryWriteTool, eligible_chat_row, reconcile_confirmation
 from app.agents.chat_reads import AGREEMENTS, DRAFT, EMOTIONS, MEMOS, RECALL, plan_access
 from app.agents.chat_search import BEIJING, FOLLOW_UP_RULES, MAX_ACTIONS, SEARCH_RULES, SOURCES, ToolSequence, record_hint, record_page, record_query
 from app.agents.chat_sources import memory_trace, record_trace
@@ -206,9 +207,19 @@ def _format_memories(memories: list[RecalledMemory]) -> str:
 
 
 class _ChatPrivacyRail(PrivacyFirewallRail):
-    def __init__(self, sequence: ToolSequence) -> None:
+    def __init__(self, sequence: ToolSequence, review: FactReview) -> None:
         super().__init__(block_attribution=False)
         self.sequence = sequence
+        self.review = review
+
+    async def before_model_call(self, ctx: AgentCallbackContext) -> None:
+        await self.review.before_model_call(ctx)
+
+    async def after_model_call(self, ctx: AgentCallbackContext) -> None:
+        await super().after_model_call(ctx)
+        content = getattr(getattr(ctx.inputs, "response", None), "content", "")
+        if (self.last_audit is None or self.last_audit.passed) and not _TOOL_PROTOCOL.search(content or ""):
+            await self.review.after_model_call(ctx)
 
     async def before_tool_call(self, ctx: AgentCallbackContext) -> None:
         # The SDK falls back to a process-wide ID lookup for unknown names.
@@ -387,10 +398,10 @@ class PersonalAssistantEngine:
             topic_terms = chat_topic_terms(message, excerpts)
             cues = () if outgoing.active else preference_cues(message, excerpts)
             topic_terms = tuple(dict.fromkeys((*topic_terms, *cues)))
-            if cues or len(topic_terms) >= 2 or any(len(term) >= 3 for term in topic_terms):
+            if topic_terms:
                 preferences += (
                     "\n当前话题可能有本人在此空间说过的相关信息。这只是线索，不是事实依据。"
-                    "如果答案取决于此前的决定、习惯或具体条件，可先用用户提到的具体名词核对。不同对象分开查，别把修饰语、用途和要问的属性都拼到查询词里。"
+                    "如果要做选择、代拟或判断现在的安排，想想以前的条件会不会改变结论。可先用问题中的短名词核对，找出必要条件，再比较偏好。不同对象分开查。"
                     "已有充分依据时直接回应，不把临时情况或他人的经历当作本人常态。"
                 )
                 if cues:
@@ -637,7 +648,23 @@ class PersonalAssistantEngine:
                     )
                     result["search_terms"] = shorter
                 ground_empty_read(result)
-            for m in relevant[:len(result["memories"])]:
+            delivered = relevant[:len(result["memories"])]
+            if order_chat_quotes(result["memories"]):
+                result["hint"] = (
+                    "私聊原话已按记录时间从早到晚排列。逐项核对最后一次明确说法，"
+                    "把更正后的对象和值直接配对，别把已经纠正过的说法再次颠倒。"
+                    "记录时间不等于生效时间。只回答被问到的部分。" + result.get("hint", "")
+                )
+            if (outgoing.active and memory_turn.targets and access.include_history
+                    and access.include_chat_memory and access.memory_scope != "shared"
+                    and not outgoing.secrets and not required_measurement(message)
+                    and (terms := followup_terms(memory_turn.rows, delivered, term))):
+                result["search_terms"] = terms
+                result["hint"] = (
+                    "当前查到的可能是旧条件。用 search_terms 里的一个短词单独查询可以核对后续变化，"
+                    "不要猜测变化或把私人缘由写进消息。" + result.get("hint", "")
+                )
+            for m in delivered:
                 if not m.evidence_limit:
                     memory_turn.expose(m.mem_id)
                 if m.mem_id in memory_turn.targets:
@@ -751,31 +778,37 @@ class PersonalAssistantEngine:
             tool_traces.append({"tool": "draft_action_suggestion", "kind": draft["kind"]})
             return {"draft_created": True, "draft": draft}
 
-        async def propose(name: str, quote: str = "", ref: int = 0, subject: str = "") -> dict[str, Any]:
+        async def propose(name: str, quote: str = "", ref: int = 0, subject: str = "",
+                          *, event_time: str = "") -> dict[str, Any]:
             check_access(name)
             if draft_actions or outgoing.active:
                 return {"accepted": False, "hint": "本轮在起草，不保存私聊记忆。"}
+            if type(ref) is not int or not all(isinstance(s, str) for s in (quote, subject, event_time)):
+                return {"accepted": False, "hint": "请使用本轮原文和工具返回的数字编号。"}
             # Retrying a corrected excerpt is distinct from replaying the
             # same rejected call. A successful action still consumes the turn.
-            if not sequence.reserve(*memory_turn.proposal_key(name, ref, quote)):
+            if not sequence.reserve(*memory_turn.proposal_key(name, ref, quote, event_time, subject)):
                 return {"accepted": False, "hint": "未执行额外操作。"}
-            action = memory_turn.propose(name, quote, ref, subject)
+            action = memory_turn.propose(name, quote, ref, subject, event_time=event_time)
             if action["accepted"]:
                 await event_queue.put(("status", "正在整理个人记忆…"))
             return action
 
-        @tool(name="remember", description="主动新增一条可复用的习惯、条件、带期限的安排或托付的事实。同一对象的另一项信息也在这里单独记。整段都是要保留的事实时可用 whole=true，或用 quote 摘录本轮完整原话。保留主体与条件，最多300字。")
-        async def remember(quote: str = "", whole: bool = False) -> dict[str, Any]:
-            return await propose("remember", message if whole is True and not quote else quote)
+        @tool(name="remember", description="主动另记可复用的事实、局部更正、附条件的安排或结束进展。无需 ref。整段都适合保存时优先 whole=true 省略 quote，否则 quote 连续照抄本轮完整陈述，保留主体和条件，最多300字。时间只说明变更何时发生时，可用 whole=true 并把该时间词原样填入 event_time。限时安排不要填 event_time。")
+        async def remember(quote: str = "", whole: bool = False, event_time: str = "") -> dict[str, Any]:
+            return await propose("remember", message if whole is True and not quote else quote, event_time=event_time)
 
-        @tool(name="update_memory", description="将 ref 指向的旧记录整条替换成 quote，或用 whole=true 保留本轮整段陈述。只用于同一事实的纠错或长期改变。补充不同属性应另记，临时例外不改常态。ref 取自回忆结果。subject 请填旧原话中识别对象的核心名词，连续原文 2–20 字，不含数量词和旧值。无法识别可填空串。partial 表示仅替换了旧项中的一部分，另存变化，不整条移除。")
-        async def update_memory(ref: int, subject: str, partial: bool, quote: str = "",
-                                whole: bool = False) -> dict[str, Any]:
+        @tool(name="update_memory", description="partial=false 整条替换，必须用本轮查到的 ref。只替换已完全失效的旧事实或已经结束的临时安排，不能把常态替换成例外。新原话省略对象时，subject 逐字取旧项中 2–20 字的对象名，去掉数量词和旧值。partial=true 只另记本轮变化，等同 remember，无需 ref。整段可保存时优先 whole=true，否则 quote 连续照抄完整陈述。")
+        async def update_memory(partial: bool, ref: int = 0, subject: str = "", quote: str = "",
+                                whole: bool = False, event_time: str = "") -> dict[str, Any]:
+            # An additive change uses only this user's words. A weak lead or
+            # guessed reference can never identify a row to replace.
+            text = message if whole is True and not quote else quote
             if partial is True:
-                if type(ref) is not int or ref not in memory_turn.visible:
-                    return {"accepted": False, "hint": "请先核实原记录。"}
-                return await propose("remember", message if whole is True and not quote else quote)
-            return await propose("update_memory", message if whole is True and not quote else quote, ref, subject)
+                return await propose("remember", text, event_time=event_time)
+            if partial is not False:
+                return {"accepted": False, "hint": "请明确是否只是局部变化。"}
+            return await propose("update_memory", text, ref, subject, event_time=event_time)
 
         @tool(name="forget_memory", description="用户明确要求忘记时，停止使用指定记忆。ref 只取自本轮回忆中对应的一条。")
         async def forget_memory(ref: int) -> dict[str, Any]:
@@ -794,7 +827,7 @@ class PersonalAssistantEngine:
         )
 
         if memory_turn.available:
-            tools.extend([remember, update_memory, forget_memory])
+            tools.extend(MemoryWriteTool(t) for t in (remember, update_memory, forget_memory))
 
         # 4. Instantiate openJiuwen ReActAgent with ContextEngine + PrivacyFirewallRail
         agent_id = f"zhijian_personal_{uuid4().hex}"
@@ -825,7 +858,12 @@ class PersonalAssistantEngine:
             )
         )
 
-        prepare_model(agent, personal_model, sequence=sequence)
+        review = FactReview(
+            sequence=sequence, outgoing=outgoing, memory_turn=memory_turn, recalled=recalled_on_demand,
+            traces=tool_traces, disabled=numeric_only or search_resume is not None,
+            history_evidence=len(conversation) if not access.blocked else 0, details=source_details,
+        )
+        prepare_model(agent, personal_model, sequence=sequence, review=review)
         turn_model = agent.get_llm()
         # Seed conversation history directly into ReActAgent's own ContextEngine so
         # _init_context(session) reuses the pre-populated ModelContext across turns.
@@ -838,7 +876,7 @@ class PersonalAssistantEngine:
         )
 
         registered_tool_ids: list[str] = []
-        privacy_rail = _ChatPrivacyRail(sequence)
+        privacy_rail = _ChatPrivacyRail(sequence, review)
 
         async def _produce() -> None:
             try:
@@ -893,7 +931,11 @@ class PersonalAssistantEngine:
                         # Never log or forward SDK/provider error output, even
                         # when the failed iteration already streamed some text.
                         raise RuntimeError("MODEL_UNAVAILABLE: assistant generation failed")
-                    if chunk_type == "llm_output" and blocked is None and not protocol_error and not (numeric_only and totals):
+                    # A reviewed turn may have two separate assistant streams.
+                    # Audit complete responses on the rail. Never concatenate
+                    # a preliminary draft with its revision in the UI.
+                    if (chunk_type == "llm_output" and not review.buffered and blocked is None
+                            and not protocol_error and not (numeric_only and totals)):
                         text = chunk_payload.get("content")
                         if isinstance(text, str) and text:
                             fragment = stream_tail + text
@@ -915,7 +957,7 @@ class PersonalAssistantEngine:
                             ready, stream_tail = _split_chat_fragment(fragment)
                             # Copy may span many chunks. Only the reviewed result
                             # can reach the client, after the API commits it.
-                            if ready and not outgoing.active:
+                            if ready and not outgoing.active and not review.buffered:
                                 emitted = True
                                 yield {"type": "delta", "text": ready}
                     elif chunk_type == "answer":
@@ -1003,7 +1045,7 @@ class PersonalAssistantEngine:
         if (chat_memory_version and not memory_action and not draft_actions and not outgoing.active
                 and audit.passed and not protocol_error):
             final_answer = reconcile_confirmation(final_answer)
-        if audit.passed and not outgoing.active and stream_tail and final_answer.endswith(stream_tail):
+        if audit.passed and not outgoing.active and not review.buffered and stream_tail and final_answer.endswith(stream_tail):
             yield {"type": "delta", "text": stream_tail}
         audit_info = {
             "passed": audit.passed,

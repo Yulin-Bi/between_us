@@ -142,6 +142,41 @@ def _related(rows: list[dict], direct: set[str], seen: set[str]) -> list[Recalle
             for _, row in candidates[:2]]
 
 
+def followup_terms(rows: dict[str, dict], delivered: list[RecalledMemory], query: str) -> list[str]:
+    """Suggest words already in an authorized hit, never the later private excerpt."""
+    primary, _ = recall_aliases(query)
+    if not _usable(primary) or len({(r.get("owner_id"), r.get("relationship_id")) for r in rows.values()}) != 1:
+        return []
+    seen = {m.mem_id for m in delivered}
+    for m in delivered:
+        if (m.mem_id not in rows or m.evidence_limit or primary not in m.content
+                or _private(m.content) or m.score < .25):
+            continue
+        start = _ledger_time(rows[m.mem_id].get("updated_at"))
+        if start is None:
+            continue
+        candidates = [r for key, r in rows.items() if key == m.mem_id or (
+            key not in seen and (_ledger_time(r.get("updated_at")) or start) > start
+        )]
+        for other in _related(candidates, {m.mem_id}, seen):
+            shared = (_terms(m.content) & _terms(other.content)) - _RELATIONAL_NOISE
+            phrases = [w for w in shared if w in m.content and w not in primary and _usable(w)]
+            if phrases:
+                return sorted(phrases, key=lambda w: (m.content.index(w), w))[:3]
+    return []
+
+
+def order_chat_quotes(items: list[dict]) -> bool:
+    """After ranking and budgeting, order dated private quotes in their original slots."""
+    positions = [i for i, row in enumerate(items) if row.get("domain") == "personal_chat"]
+    if len(positions) < 2 or not all(items[i].get("updated_at") for i in positions):
+        return False
+    ordered = sorted((items[i] for i in positions), key=lambda r: r["updated_at"])
+    for i, row in zip(positions, ordered):
+        items[i] = row
+    return True
+
+
 def linked_chat_hits(
     hits: list[RecalledMemory], rows: list[dict], query: str, message: str,
     *, writing: bool, neighbours: bool,
@@ -161,6 +196,12 @@ def linked_chat_hits(
             if primary in content and _usable(primary):
                 direct.add(key)
             continue
+        # An explicit alternative present in both the question and the quote
+        # can anchor an ordinary timeline read. It still carries no edit ref
+        # and cannot expand a draft or a destructive lookup.
+        if (result and result.score >= .25 and result.alias_only and not writing and not neighbours
+                and any(t in content and t in message and _usable(t) for t in aliases)):
+            direct.add(key)
         lookup = item.get("subject_key")
         if lookup and item.get("owner_id") and not writing and any(
             _fingerprint(item["owner_id"], item["relationship_id"], t) == lookup for t in terms
@@ -182,7 +223,7 @@ def linked_chat_hits(
         corrected.extend(_neighbours(rows, direct, seen))
         ranked = [m for m in ranked if m.score >= .25 or m.mem_id not in seen]
     elif not writing and direct:
-        seen = extra_ids | {m.mem_id for m in hits if m.score >= .25 and not m.evidence_limit}
+        seen = direct | extra_ids | {m.mem_id for m in hits if m.score >= .25 and not m.evidence_limit}
         related = _related(rows, direct, seen)
         linked = {m.mem_id for m in related}
         ranked = [m for m in ranked if m.mem_id not in linked]

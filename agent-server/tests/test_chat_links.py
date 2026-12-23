@@ -4,7 +4,10 @@ from dataclasses import replace
 
 import pytest
 
-from app.agents.chat_links import _fingerprint, linked_chat_hits, preference_cues, protected_by_request, subject_for_update
+from app.agents.chat_links import (
+    _fingerprint, followup_terms, linked_chat_hits, order_chat_quotes, preference_cues, protected_by_request,
+    subject_for_update,
+)
 from app.agents.chat_memory import MemoryTurn
 from app.agents.chat_reads import plan_access
 from app.memory.dual_domain import RecalledMemory
@@ -97,6 +100,46 @@ def test_cues_never_supply_terms_absent_from_the_request():
     assert preference_cues("选个我喜欢的方式", rows) == ("喜欢",)
     assert not preference_cues("她喜欢什么", rows)
     assert not preference_cues("我的偏好是什么", rows)
+
+
+def test_outgoing_followup_never_returns_extra_content_or_uses_weak_or_private_evidence():
+    a = entry(content="合唱团排练日我负责领钥匙和点名。")
+    b = entry("b", "钥匙改由他人领，我只点名。", updated_at="2025-04-02T00:00:00Z")
+    def check(item, delivered=None):
+        return followup_terms({"a": a, "b": item}, delivered or [hit(a)], "合唱团")
+
+    assert check(b) == ["钥匙", "点名"]
+    assert not check(b, [hit(a, evidence_limit="线索")])
+    assert not check(b, [hit(a), hit(b)])
+    assert not check(dict(b, content="我只管点名。"))
+    assert not check(dict(b, content=b["content"] + "别告诉同事。"))
+    assert not check(dict(b, updated_at="2025-03-20T00:00:00Z"))
+    assert not check(dict(b, owner_id="v"))
+    assert not check(dict(b, relationship_id="q"))
+
+
+def test_chronology_preserves_source_slots_and_edit_references():
+    new = dict(domain="personal_chat", updated_at="2026-09-02 12:00", evidence_limit="仅供核对")
+    old = dict(domain="personal_chat", updated_at="2026-08-30 12:00", ref=3)
+    shared = dict(domain="shared_fact", updated_at="2026-09-03 12:00")
+    items = [new, shared, old]
+    assert order_chat_quotes(items)
+    assert items == [old, shared, new] and items[0]["ref"] == 3 and "ref" not in items[2]
+    partial = [new, dict(domain="personal_chat", ref=7)]
+    assert not order_chat_quotes(partial) and partial[0] is new
+
+
+def test_alias_timeline_requires_user_word_and_cannot_expand_a_draft():
+    a = entry(content="我在校队管领队证和储物箱。")
+    b = entry("b", "领队证交给队长了，我只管储物箱。")
+    first = hit(a, alias_only=True, evidence_limit="核对对象")
+    def read(message, writing=False):
+        return linked_chat_hits([first], [a, b], "运动队|校队", message, writing=writing, neighbours=False)
+    items = read("校队的分工呢？")
+    assert {x.mem_id for x in items} == {"a", "b"}
+    assert all(x.evidence_limit and not x.can_draft for x in items)
+    assert read("我需要做什么？") == [first]
+    assert read("校队的分工呢？", writing=True) == [first]
     assert not preference_cues("我最喜欢什么", [])
 
 

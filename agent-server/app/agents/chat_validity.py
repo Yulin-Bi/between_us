@@ -43,6 +43,7 @@ def _plain(text: str) -> str:
 _DISCOVERY = re.compile(r"(?:今天|这周|本周)(?:刚|才|终于|刚才|刚刚)*(?:核实|确认|发现|查明|知道|得知|弄清|核对|搞清|想起)")
 _UNTIL = re.compile(r"(?:截至|截止到?|直到|到|至)(?P<date>(?:\d{4}年)?\d{1,2}月\d{1,2}[日号])(?P<exclusive>之前|以前|前)?")
 
+
 def _short(text: str) -> bool:
     text = _DISCOVERY.sub("", text)
     return any(_SHORT.search(part) and not re.search(r"从今|今后|以后|长期|不再|开始", part)
@@ -59,7 +60,28 @@ def _calendar(text: str) -> bool:
     )))
 
 
-def validate_timing(message: str, quote: str, op: str) -> str:
+def _possible_event_time(text: str) -> str:
+    """A single current period can date an event. It proves no lasting change."""
+    if (_calendar(text) or _CONDITION.search(text) or _ONCE.search(text)
+            or _TEMP.search(text) or _UNDECIDED.search(text)):
+        return ""
+    matches = list(_SHORT.finditer(text))
+    if len(matches) != 1:
+        return ""
+    when = matches[0]
+    if not when[0].startswith(("今天", "今晚", "这", "本")):
+        return ""
+    if re.search(r"[只仅限到至]\s*$", text[:when.start()]):
+        return ""
+    dates = list(_STAMP.finditer(text))
+    if when[0] == "今晚" and not dates:
+        return when[0]
+    if len(dates) == 1 and dates[0].start() == when.start():
+        return dates[0][0]
+    return ""
+
+
+def validate_timing(message: str, quote: str, op: str, *, event_time: str = "") -> str:
     """An exception may coexist with the usual arrangement, never overwrite it."""
     if op == "forget":
         return ""
@@ -73,6 +95,13 @@ def validate_timing(message: str, quote: str, op: str) -> str:
         if _calendar(rest) or _CONDITION.search(rest) or _RESTORE.search(after):
             return _SNIP
     text = _plain(quote)
+    # The model may identify a reporting time on a complete, additive quote.
+    # Never strip that date, override a limit or pass the interpretation to SQL.
+    if event_time:
+        if (op != "remember" or message.strip() != quote or not isinstance(event_time, str)
+                or event_time not in quote or _possible_event_time(text) != event_time):
+            return "event_time 仅用于另记完整原话中的单个发生时点，不能替换旧项或省略期限。"
+        return ""
     recurring = _RECURRENCE.search(text) and _ROUTINE.search(text)
     bounded = _calendar(text) or _CONDITION.search(text)
     if _TEMP.search(text) and not recurring and not bounded and not (
@@ -81,6 +110,9 @@ def validate_timing(message: str, quote: str, op: str) -> str:
         return _BRIEF
     if _short(text) and not _UNTIL.search(text):
         if not _ASK.search(message) and (not bounded or re.search(r"这\d+天|今明2天", text)):
+            if when := _possible_event_time(_plain(message)):
+                return (f"若「{when}」仅说明已定变化发生的时间，可用 remember(whole=true, event_time='{when}') "
+                        "另记整段。若只在这段时间适用或尚未定下，不要这样保存。")
             return _BRIEF
         bounded = True
     if bounded and op in {"update", "update_memory"}:
@@ -151,11 +183,14 @@ def validity_hint(content: str, updated_at: datetime | None, today: date) -> str
         return ""
     conditional = _CONDITION.search(text)
     if _RESTORE.search(text) and not timed and not conditional:
-        return "提到恢复或取消。先确认主体和对象，再按原话区分已结束的变动与常态。"
+        return "提到恢复或取消。核对对象和生效时间，生效后按常态，尚未生效不能提前切换。"
     if not (timed or conditional or _short(text) or _TEMP.search(text) or _ONCE.search(text)):
         return ""
     # Only resolve relative periods from this excerpt's own timestamp.
     stamp = _ledger_time(updated_at)
+    # Re-evaluate verbatim evidence on every read. The model's tool argument
+    # is never evidence of a continuing state or permission to extend a plan.
+    when = _possible_event_time(text)
     if stamp is not None and (timed or not conditional):
         try:
             start, end = _bounds(text, stamp.astimezone(BEIJING).date())
@@ -163,13 +198,19 @@ def validity_hint(content: str, updated_at: datetime | None, today: date) -> str
             start, end = None, None
         if end:
             period = (f"{start} 至 " if start else "截至 ") + end.isoformat()
+            if when:
+                timing = "这段时间已过。" if today > end else ""
+                return (f"「{when}」指 {period}。{timing}区分发生时间和适用期限。"
+                        "限时安排到期失效。若是已发生的变更，核对后续状态，不能仅凭日期判断失效或长期适用。")
             if today > end:
                 return f"{period}。已过期，仅供核对历史，不能当作现在的安排。"
             if start and today < start:
                 return f"{period}。尚未开始，不能提前替换常态。"
             return f"{period}。按用户所问日期及条件判断，期满后仍按常态。"
     if conditional:
-        return "附条件安排。核对主体及本轮原话，条件仍成立时优先考虑该安排，结束后恢复原常态。状况不明先确认。"
+        return "附条件安排。核对同一对象的后续原话和本轮进展。条件结束后恢复常态，已说明结束就不必再问。状况不明先确认。"
+    if when:
+        return "区分发生时间和适用期限。仅限该时段的安排到期失效，期限不明确时不能推断现在仍适用。"
     return "仅限原话中的时段。期限不明确，不能推断现在仍然适用。"
 
 

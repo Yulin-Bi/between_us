@@ -7,6 +7,7 @@ from openjiuwen.core.foundation.llm import AssistantMessage, UserMessage
 from openjiuwen.core.foundation.llm.model_clients.openai_model_client import OpenAIModelClient
 
 from app.agents.chat_context import build_window
+from app.agents.chat_fact_review import FactReview, REVIEW_OUTPUT_LIMIT
 from app.agents.chat_search import MAX_ACTIONS, ToolSequence
 from app.llm_usage import observe_model
 
@@ -61,9 +62,10 @@ def plain_messages(params: dict[str, Any]) -> dict[str, Any]:
 
 
 class _PreparedChat:
-    def __init__(self, fallback, sequence: ToolSequence | None = None):
+    def __init__(self, fallback, sequence: ToolSequence | None = None, review: FactReview | None = None):
         self.fallback = fallback
         self.sequence = sequence
+        self.review = review
         self.rounds = 0
 
     def apply_cached(self, params):
@@ -74,6 +76,15 @@ class _PreparedChat:
         if self.sequence and self.sequence.read_failed:
             raise RuntimeError("MODEL_UNAVAILABLE: record access failed")
         self.rounds += 1
+        if self.review and self.review.requested:
+            if not self.review.ready or self.rounds > MAX_ACTIONS + 1:
+                raise RuntimeError("MODEL_UNAVAILABLE: invalid review state")
+            # Keep the current turn's client, authentication and usage observer.
+            # No provider fallback attempts or tools on the single review call.
+            params = {k: v for k, v in params.items() if k not in ("tools", "tool_choice")}
+            key = "max_completion_tokens" if "max_completion_tokens" in params else "max_tokens"
+            params[key] = min(params.get(key) or REVIEW_OUTPUT_LIMIT, REVIEW_OUTPUT_LIMIT)
+            return await create(**plain_messages(params))
         if self.sequence and (self.sequence.stop or len(self.sequence.seen) >= MAX_ACTIONS
                               or self.rounds > MAX_ACTIONS):
             # Leave a complete generation for the answer after the last read.
@@ -86,7 +97,7 @@ class _PreparedChat:
         return await self.fallback.call(create, plain_messages(params), is_stream=is_stream)
 
 
-def prepare_model(agent, personal=None, *, sequence: ToolSequence | None = None):
+def prepare_model(agent, personal=None, *, sequence: ToolSequence | None = None, review: FactReview | None = None):
     model = agent.get_llm()
     client = getattr(model, "_client", None)
     if personal is not None:
@@ -100,5 +111,7 @@ def prepare_model(agent, personal=None, *, sequence: ToolSequence | None = None)
             timeout=default_timeout if timeout is None else timeout
         )
     if isinstance(client, OpenAIModelClient) and hasattr(client, "_chat_request_fallback"):
-        client._chat_request_fallback = _PreparedChat(client._chat_request_fallback, sequence)
+        client._chat_request_fallback = _PreparedChat(client._chat_request_fallback, sequence, review)
         observe_model(model, "personal" if personal is not None else "platform")
+    elif review:
+        review.disabled = True

@@ -74,6 +74,16 @@ def test_private_conversation_is_not_outgoing(message):
     assert not Outgoing.prepare(message, []).active
 
 
+@pytest.mark.parametrize("message", [
+    "对方问我这件事，我怎么说比较好？", "替我回一句，时间改到下周。",
+    "给负责人回句话，就说收到。", "怎么回短信合适？",
+])
+def test_short_reply_is_addressed_to_someone_else(message):
+    copy = Outgoing.prepare(message, [])
+    assert copy.active
+    assert not copy.can_consult_chat("我还没告诉家人，先别告诉他们。")
+
+
 @pytest.mark.parametrize("message", ["这句怎么回？", "我想发几句问候。", "怎么跟室友说？", "替我回复他。"])
 def test_message_writing_remains_guarded(message):
     assert Outgoing.prepare(message, []).active
