@@ -1,0 +1,100 @@
+"""Regression checks on authorized lookups and corrections, without mandatory model tools."""
+
+from dataclasses import replace
+
+import pytest
+
+from app.agents.chat_links import _fingerprint, linked_chat_hits, preference_cues, protected_by_request, subject_for_update
+from app.agents.chat_memory import MemoryTurn
+from app.agents.chat_reads import plan_access
+from app.memory.dual_domain import RecalledMemory
+
+
+def entry(uid="a", content="我的雨衣是深蓝色", **fields):
+    return dict({
+        "owner_id": "u", "relationship_id": "r", "id": uid, "version": 3,
+        "scope_type": "personal", "field": "chat", "content": content,
+        "updated_at": "2025-03-27T07:55:05Z", "origin_thread": "thread",
+    }, **fields)
+
+
+def hit(row, **fields):
+    return RecalledMemory(mem_id=row["id"], content=row["content"], domain="personal_inferred", score=.4, **fields)
+
+
+def test_topic_is_verified_but_never_added_to_the_new_quote():
+    updated = "改成淡紫色了。"
+    row = entry()
+    turn = MemoryTurn.prepare(updated, 4, plan_access(updated), "u", "r", [row], disabled=False)
+    assert not turn.propose("update_memory", updated, 1, "雨衣")["accepted"]
+    turn.expose("a")
+    assert turn.propose("update_memory", updated, 1, "雨衣")["accepted"]
+    assert turn.pending == dict(op="update", target="a", grantVersion=4, version=3, quote=updated, subject="雨衣")
+    assert subject_for_update("雨衣", row, "雨衣换了") == ""
+    assert subject_for_update("外套", row, updated) == ""
+    assert subject_for_update("雨衣", entry(origin_thread=None), updated) == ""
+    assert subject_for_update(row["content"], row, updated) == ""
+
+
+def test_correction_link_is_scoped_read_only_and_metadata_stays_internal():
+    saved = entry(content="改成淡紫色了。", subject_key=_fingerprint("u", "r", "雨衣"))
+    turn = MemoryTurn.prepare("雨衣什么颜色", 4, plan_access("雨衣什么颜色"), "u", "r", [saved], disabled=False)
+
+    def find(row, writing=False):
+        return linked_chat_hits([], [row], "雨衣", turn.message, writing=writing, neighbours=False)
+
+    assert not find({**saved, "owner_id": "other"})
+    assert not find({**saved, "relationship_id": "elsewhere"})
+    assert not find(saved, True)
+    item, = find(saved)
+    assert item.evidence_limit and item.content == saved["content"]
+    info = turn.describe("a", {"evidence_limit": item.evidence_limit}, validity="仅本周")
+    assert not info.keys() & {"ref", "subject_key", "origin_thread"} and info["validity"] == "仅本周"
+    assert not item.to_dict().keys() & {"subject_key", "origin_thread", "can_draft", "alias_only"}
+
+
+def test_neighbour_is_a_lead_and_cannot_displace_the_direct_target():
+    a, b = entry(), entry("b", "口袋有两层")
+    def query(other, enabled=True):
+        return linked_chat_hits([hit(a), replace(hit(other), score=0)], [a, other], "雨衣", "忘掉雨衣细节",
+                                writing=False, neighbours=enabled)
+    x, y = query(b)
+    assert x.mem_id == "a" and y.mem_id == "b" and y.evidence_limit
+    assert query(b, False)[1].score == 0
+    for field in (dict(origin_thread="other"), dict(updated_at="2025-03-27T06:55:04Z"),
+                  dict(owner_id="other"), dict(relationship_id="other"), dict(content="别告诉他我穿什么")):
+        assert query({**b, **field})[1].score == 0
+
+
+@pytest.mark.parametrize("keep", ["颜色不要动", "保留颜色", "颜色留着"])
+def test_asks_to_keep_a_separate_attribute(keep):
+    msg = "把材质忘掉，" + keep
+    t = MemoryTurn.prepare(msg, 1, plan_access(msg), "u", "r", [
+        entry("a", "颜色是灰色"), entry("b", "材质是纯棉"),
+    ], disabled=False)
+    for key in ("a", "b"):
+        t.expose(key)
+    assert not t.propose("forget_memory", ref=1)["accepted"]
+    assert t.propose("forget_memory", ref=2)["accepted"]
+    assert t.pending["target"] == "b"
+    assert not protected_by_request("忘掉材质，其他的不用动", "材质是纯棉")
+
+
+def test_unverified_alias_is_not_a_draft_source():
+    a = entry(content="越野跑用的背包容量很小")
+    def check(question, query, **flags):
+        item, = linked_chat_hits([hit(a, evidence_limit="核实", **flags)], [a], query, question,
+                                 writing=True, neighbours=False)
+        return item
+    assert not check("借背包", "旅行包|背包", alias_only=True).can_draft
+    assert not check("帮我借越野跑的背包", "旅行包|背包|越野跑").can_draft
+    item = check("帮我借越野跑的背包", "旅行包|背包|越野跑", alias_only=True)
+    assert item.can_draft and item.evidence_limit
+
+
+def test_cues_never_supply_terms_absent_from_the_request():
+    rows = ["我喜欢晨跑时自己听音乐。"]
+    assert preference_cues("选个我喜欢的方式", rows) == ("喜欢",)
+    assert not preference_cues("她喜欢什么", rows)
+    assert not preference_cues("我的偏好是什么", rows)
+    assert not preference_cues("我最喜欢什么", [])

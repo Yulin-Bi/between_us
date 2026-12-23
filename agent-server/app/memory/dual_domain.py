@@ -99,6 +99,8 @@ class RecalledMemory:
     # Only used inside authorized model context. Deliberately omitted from to_dict().
     updated_at: datetime | None = None
     evidence_limit: str | None = None
+    alias_only: bool = False
+    can_draft: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -715,6 +717,7 @@ class DualDomainMemoryService:
                     if measurement:
                         unverified_subjects.add(item.mem_id)
                     if not item.evidence_limit:
+                        item.alias_only = not measurement
                         item.evidence_limit = (
                             "仅命中其他表述，未核实是同一对象，不可直接套用数值。"
                             if measurement else "仅命中其他表述，只作线索，需核实对象和事实。"

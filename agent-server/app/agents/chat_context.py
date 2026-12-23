@@ -65,11 +65,6 @@ def chat_topic_terms(message: str, excerpts: list[str]) -> tuple[str, ...]:
     # Only literal text from this turn, no fragments unique to an old conversation.
     lowered = message[:600].lower()
     return tuple(sorted(matches, key=lambda word: (-len(word), lowered.find(word)))[:4])
-    for text in excerpts:
-        common = terms & _terms(text[:300])
-        if len(common) >= 2 or any(len(word) >= 3 for word in common):
-            return True
-    return False
 
 
 def _last_edit(text: str) -> int:

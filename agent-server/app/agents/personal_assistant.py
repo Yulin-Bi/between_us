@@ -25,6 +25,8 @@ from openjiuwen.core.single_agent.rail import AgentCallbackContext
 from app.agents.chat_filters import comparison_periods, infer_filters, requested_list_size
 from app.agents.chat_outgoing import Outgoing, card_issue as _card_issue
 from app.agents.chat_context import PAGED_TOOL_TOKENS, TOOL_TOKENS, ToolBudget, chat_topic_terms, recent_user_evidence
+from app.agents.chat_links import linked_chat_hits, preference_cues
+from app.agents.chat_validity import timing_leads, validity_hint
 from app.agents.chat_memory import MEMORY_POLICY, NO_WRITES, MemoryTurn, eligible_chat_row, reconcile_confirmation
 from app.agents.chat_reads import AGREEMENTS, DRAFT, EMOTIONS, MEMOS, RECALL, plan_access
 from app.agents.chat_search import BEIJING, FOLLOW_UP_RULES, MAX_ACTIONS, SEARCH_RULES, SOURCES, ToolSequence, record_hint, record_page, record_query
@@ -383,16 +385,20 @@ class PersonalAssistantEngine:
                 and outgoing.can_consult_chat(text)
             ]
             topic_terms = chat_topic_terms(message, excerpts)
-            if len(topic_terms) >= 2 or any(len(term) >= 3 for term in topic_terms):
+            cues = () if outgoing.active else preference_cues(message, excerpts)
+            topic_terms = tuple(dict.fromkeys((*topic_terms, *cues)))
+            if cues or len(topic_terms) >= 2 or any(len(term) >= 3 for term in topic_terms):
                 preferences += (
                     "\n当前话题可能有本人在此空间说过的相关信息。这只是线索，不是事实依据。"
                     "如果答案取决于此前的决定、习惯或具体条件，可先用用户提到的具体名词核对。不同对象分开查，别把修饰语、用途和要问的属性都拼到查询词里。"
                     "已有充分依据时直接回应，不把临时情况或他人的经历当作本人常态。"
                 )
+                if cues:
+                    preferences += "询问本人偏好时，偏好常藏在当时的口语里，必要时可用表达喜好的动词本身查询，核对适用场景。"
                 if outgoing.active:
                     preferences += (
                         "代拟时，用户要求沿用的客观条件也可核对。只转述完成本次请求必要的部分，"
-                        "保留单位，数值可用阿拉伯数字。不给收件人补写私人经过、动机或其他背景。"
+                        "可以直接用用户所说的物品名称作首个查询词。不给收件人补写私人经过、动机或其他背景。"
                     )
         if not deepseek_flash and preferences:
             system_prompt += "\n\n" + preferences
@@ -529,13 +535,33 @@ class PersonalAssistantEngine:
                 row for row in confirmed_memories + extra
                 if row.get("field") != "chat" or outgoing.can_consult_chat(str(row.get("content") or ""))
             ]
-            return await memory_svc.recall_for_chat(
+            hits = await memory_svc.recall_for_chat(
                 query=term, user_id=user_id, relationship_id=relationship_id,
                 confirmed_memories=candidates, top_k=10, chat_lease=(request_id, lease_token),
                 **({"memory_scope": access.memory_scope} if access.memory_scope else {}),
                 **({"chat_question": message} if memory_turn.targets else {}),
                 **({"evidence_question": message} if required_measurement(message) else {}),
             )
+
+            if (not memory_turn.targets or not access.include_history or not access.include_chat_memory
+                    or access.memory_scope == "shared" or needs_subject(recall_topic(term))
+                    or required_measurement(message) or required_measurement(term)):
+                return hits
+            rows = [
+                r for r in candidates if r.get("id") in memory_turn.targets and r.get("content")
+                and eligible_chat_row(r, user_id, relationship_id)
+            ]
+            forgetting = "forget_memory" in memory_turn.available
+            hits = linked_chat_hits(hits, rows, term, message, writing=outgoing.active, neighbours=forgetting)
+            if outgoing.active or forgetting:
+                return hits
+            strong = [m for m in hits if m.score >= .25 and not m.evidence_limit]
+            weak = [m for m in hits if m.score >= .25 and m.evidence_limit]
+            return strong + timing_leads(message, rows, strong + weak, today) + weak
+
+        def describe(m: RecalledMemory) -> dict:
+            hint = validity_hint(m.content, m.updated_at, today) if m.mem_id in memory_turn.targets else ""
+            return memory_turn.describe(m.mem_id, _memory_evidence(m), validity=hint)
 
         @tool(
             name=recall_tool_name,
@@ -562,19 +588,27 @@ class PersonalAssistantEngine:
                 for m in hits
                 if m.domain != "personal_preference" and m.score >= 0.25
                 and (m.mem_id not in memory_turn.targets or (
-                    outgoing.can_consult_chat(m.content) and not (outgoing.active and m.evidence_limit)
+                    outgoing.can_consult_chat(m.content) and not (outgoing.active and m.evidence_limit and not m.can_draft)
                 ))
                 and (not access.memory_scope or
                      (m.domain in ("shared_fact", "shared_ltm")) == (access.memory_scope == "shared"))
             ][:safe_k]
             async with budget_lock:
                 result = budget.take("memories", [
-                    memory_turn.describe(m.mem_id, _memory_evidence(m)) for m in relevant
+                    describe(m) for m in relevant
                 ])
             if "forget_memory" in memory_turn.available:
                 result["hint"] = (
                     "不同细节可能分开保存。只忘掉已确认包含指定内容的那项。"
-                    "只有线索时可用原话中的具体词再核对，无法定位就说明未操作，用户也可在个人画像中查看和遗忘。"
+                    "相邻原话没有可用的 ref。可选其中独特的原词作为首词单独再查，取得那一条的 ref。无法定位就说明未操作。"
+                )
+            elif any(row.get("domain") == "personal_chat" for row in result["memories"]):
+                result["hint"] = (
+                    "核实对象和用途后，直接给一句可说出口的话。先说物品名，另起短句说要满足的条件，规格用数字与简明单位。"
+                    "不照搬私聊原句，不写来源、私人背景或额外的承诺。"
+                    if outgoing.active else
+                    "用已核实的条件和偏好回答当前问题，包括用户希望避免的做法。区分对象、时间和适用条件，"
+                    "优先采纳用户本轮的补充。线索不够时可以再查原词或澄清。"
                 )
             elif not relevant and needs_subject(recall_topic(term)):
                 result["hint"] = "缺少查询对象。可根据允许的上下文补全主题，无法确定时请用户澄清。"
@@ -588,10 +622,12 @@ class PersonalAssistantEngine:
             if not relevant:
                 # A query can include too many modifiers. Suggest a shorter
                 # term from the user's question only after an authorized read.
-                shorter = [word for word in topic_terms if word not in term.casefold().split("|")]
+                # An alias hit can require a fresh primary lookup, especially
+                # for a draft. A candidate word is never a source or an edit ref.
+                shorter = [word for word in topic_terms if word != term.casefold()]
                 if shorter:
                     result["hint"] = (
-                        "这次没查到不代表用户没说过。若需要，可用本轮问题里的短词分别核对。"
+                        "这次没查到不代表用户没说过。如果要沿用旧条件，可把本轮问题里指代物品或偏好的短词放在最前面单独查，尤其是之前仅作为别名的词。"
                         "候选词只供查询，不代表记忆内容。" + result.get("hint", "")
                     )
                     result["search_terms"] = shorter
@@ -710,7 +746,7 @@ class PersonalAssistantEngine:
             tool_traces.append({"tool": "draft_action_suggestion", "kind": draft["kind"]})
             return {"draft_created": True, "draft": draft}
 
-        async def propose(name: str, quote: str = "", ref: int = 0) -> dict[str, Any]:
+        async def propose(name: str, quote: str = "", ref: int = 0, subject: str = "") -> dict[str, Any]:
             check_access(name)
             if draft_actions or outgoing.active:
                 return {"accepted": False, "hint": "本轮在起草，不保存私聊记忆。"}
@@ -718,18 +754,18 @@ class PersonalAssistantEngine:
             # same rejected call. A successful action still consumes the turn.
             if not sequence.reserve(*memory_turn.proposal_key(name, ref, quote)):
                 return {"accepted": False, "hint": "未执行额外操作。"}
-            action = memory_turn.propose(name, quote, ref)
+            action = memory_turn.propose(name, quote, ref, subject)
             if action["accepted"]:
                 await event_queue.put(("status", "正在整理个人记忆…"))
             return action
 
-        @tool(name="remember", description="主动新增一条可长期复用的习惯、条件或托付的事实。同一对象的另一项信息也在这里单独记。quote 为本轮完整原话，保留主体与条件，最多300字。")
+        @tool(name="remember", description="主动新增一条可复用的习惯、条件、带期限的安排或托付的事实。同一对象的另一项信息也在这里单独记。quote 为本轮完整原话，保留主体与条件，最多300字。")
         async def remember(quote: str) -> dict[str, Any]:
             return await propose("remember", quote)
 
-        @tool(name="update_memory", description="将 ref 指向的旧原话整条替换成 quote。只用于同一事实的纠错或长期改变。补充不同属性应另记，临时例外不改。ref 取自回忆结果。")
-        async def update_memory(ref: int, quote: str) -> dict[str, Any]:
-            return await propose("update_memory", quote, ref)
+        @tool(name="update_memory", description="将 ref 指向的旧原话整条替换成 quote。只用于同一事实的纠错或长期改变。补充不同属性应另记，临时例外不改常态。ref 取自回忆结果。若更正省略对象名，subject 选旧原话中指代对象的简短名词，连续原文 2–20 字，不含旧值。")
+        async def update_memory(ref: int, quote: str, subject: str = "") -> dict[str, Any]:
+            return await propose("update_memory", quote, ref, subject)
 
         @tool(name="forget_memory", description="用户明确要求忘记时，停止使用指定记忆。ref 只取自本轮回忆中对应的一条。")
         async def forget_memory(ref: int) -> dict[str, Any]:
