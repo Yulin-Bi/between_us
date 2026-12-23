@@ -169,7 +169,7 @@ function friendlyPlazaError(err: unknown, fallback: string): string {
   if (msg.includes("DAILY_THROW_LIMIT"))
     return "今天已经向回声海扔了 5 只瓶子，明天再来吧。";
   if (msg.includes("INVALID_BOTTLE_BODY"))
-    return "漂流瓶内容需在 1–500 字之间。";
+    return "漂流瓶内容需在 1–280 字之间。";
   if (msg.includes("INVALID_REPLY_BODY"))
     return "写一句回应，或先选一个暖心贴印吧。";
   if (msg.includes("ACCOUNT_DELETING")) return "账号正在注销中，暂时无法操作。";

@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApp } from "../../app/provider";
 import { useConfirm } from "../../components/confirmation";
 import { ownedRpc } from "../../lib/api";
+import { syncMemoryVectors } from "../../lib/agent-client";
 import { sessionGuard } from "../../lib/session-boundary";
 
 type ChatMemoryAccess = { enabled: boolean; version: number };
@@ -51,6 +52,7 @@ export function ChatMemorySetting() {
         p_version: version,
       });
       if (result.error) throw result.error;
+      void syncMemoryVectors();
       if (active())
         cache.setQueryData(["personal-memory", user, "chat-access"], result.data);
     } catch (e) {

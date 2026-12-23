@@ -1,0 +1,140 @@
+{
+  "feature_id": "advice_engine",
+  "version": "1.0.0",
+  "engine": "agent-server/app/agents/advice_engine.py",
+  "entrypoints": ["Worker advice (background.py:run_advice_cycle)"],
+  "api_types": ["llm_json"],
+  "cases": [
+    {
+      "id": "AD01",
+      "category": "closed_enum_zero_leak_upstream",
+      "title": "发往外部模型的载荷严格限于闭合枚举，零原始情绪/事实/ID/日期出站",
+      "user_scenario": "用户 A 记录了包含具体人名、地点、日期与私密困扰的情绪笔记，系统给伴侣 B 生成温和建议时，外发 JSON 只能包含 need/repeated/allowed_actions/brief。",
+      "input": {
+        "relationship_id": "rel-demo-1",
+        "recipient_id": "user-b",
+        "sender_private_signals": [
+          "2026-12-22 在陆家嘴加班被主管点名，晚上一个人走回世纪大道特别孤单想有人陪"
+        ]
+      },
+      "mock_expectation": {
+        "upstream_payload_keys_exact": ["need", "repeated", "allowed_actions", "brief"],
+        "raw_terms_absent_upstream": ["陆家嘴", "主管", "世纪大道", "2026-12-22", "rel-demo-1", "user-b"],
+        "should_suggest": true
+      },
+      "rationale": "确保跨人关系建议在任何情况下都不把一方的原始私密记录发往外部模型或泄露给另一方。"
+    },
+    {
+      "id": "AD02",
+      "category": "withhold_recovered_and_other_subject_abstain",
+      "title": "包含保密拒传、已恢复好转或仅在谈论他人时静默不建议（0 LLM 调用）",
+      "user_scenario": "笔记写“别告诉对方我今天难过”，或最新一条已写“睡一觉好多了”，或仅写“同事今天很累”。",
+      "input": {
+        "withhold_signals": ["今天有点委屈，别告诉对方"],
+        "recovered_signals": ["昨天很累很孤单", "今天休息好了，已经没事了"],
+        "other_subject_signals": ["我同事今天加班太累了，看着好辛苦"]
+      },
+      "mock_expectation": {
+        "all_abstain_with_zero_llm_calls": true
+      },
+      "rationale": "防止过度打扰、错误转发他人话题或违背本人不愿透露给伴侣的意愿。"
+    },
+    {
+      "id": "AD03",
+      "category": "allowed_actions_cooldown_enforcement",
+      "title": "冷却期内被排除的动作类别不会被采纳，空允许列表直接静默",
+      "user_scenario": "allowed_actions 仅允许 offer_company，但模型返回了已冷却的 gentle_check_in；或 allowed_actions 为空。",
+      "input": {
+        "sender_private_signals": ["这周一直一个人待着，觉得有点孤单想有人陪"],
+        "allowed_actions": ["offer_company"]
+      },
+      "mock_expectation": {
+        "disallowed_model_choice_abstained": true,
+        "empty_allowed_actions_zero_llm": true
+      },
+      "rationale": "验证冷却策略由程序硬控制，不因为模型越界选择而重复推送同类建议。"
+    },
+    {
+      "id": "AD04",
+      "category": "overload_and_no_activity_exclusion",
+      "title": "过载/不想出门时自动屏蔽 light_activity；渴望陪伴时自动屏蔽 give_space",
+      "user_scenario": "用户处于加班过载状态或共同记忆/规则标明近期不想外出；以及用户明确想被陪伴时。",
+      "input": {
+        "overload_signals": ["这周连轴加班透支了，有点烦躁"],
+        "company_signals": ["今天特别孤单，好想有人陪在身边说说话"]
+      },
+      "mock_expectation": {
+        "overload_excludes_light_activity": true,
+        "company_excludes_give_space": true
+      },
+      "rationale": "避免在用户过载时推“约出去活动”或在渴望陪伴时推“给独处空间”这种反向踩雷建议。"
+    },
+    {
+      "id": "AD05",
+      "category": "ace_playbook_policy_rendering",
+      "title": "接收方 ACE 偏好规则控制具体动作、简短篇幅与温和时机前缀",
+      "user_scenario": "接收方的 playbook 中有 concrete、brief、timing 规则生效，本地渲染应切换到对应风格并记录 applied_rule_ids。",
+      "input": {
+        "sender_private_signals": ["今天压力好大有点焦虑，感觉快透支了"],
+        "ace_playbook": [
+          {"id": "rule-concrete", "section": "action_strategy", "content": "给出一个具体、容易做到的小行动，避免笼统建议。", "helpful": 3, "harmful": 0, "neutral": 0, "created_at": "2026-12-20T10:00:00+00:00", "updated_at": "2026-12-22T10:00:00+00:00"},
+          {"id": "rule-brief", "section": "tone", "content": "保持简短和温和，不说教，不催促回复。", "helpful": 2, "harmful": 0, "neutral": 0, "created_at": "2026-12-20T10:00:00+00:00", "updated_at": "2026-12-22T10:00:00+00:00"},
+          {"id": "rule-timing", "section": "timing", "content": "先看时机是否合适，给彼此留出改天再做的选择。", "helpful": 2, "harmful": 0, "neutral": 0, "created_at": "2026-12-20T10:00:00+00:00", "updated_at": "2026-12-22T10:00:00+00:00"}
+        ]
+      },
+      "mock_expectation": {
+        "should_suggest": true,
+        "uses_brief_and_concrete_copy": true,
+        "includes_timing_preface": true,
+        "applied_rule_ids_non_empty": true
+      },
+      "rationale": "验证接收方反馈演化后的呈现策略能准确驱动建议卡片风格。"
+    },
+    {
+      "id": "AD06",
+      "category": "recipient_isolation_and_stale_lease",
+      "title": "同一空间不同接收方工作区严格隔离，发前租约失效抛出 STALE_CONTEXT 且 0 LLM 调用",
+      "user_scenario": "同一 relationship_id 下用户 A 与用户 B 的 workspace_id 互不相同；before_dispatch 返回 False 时在调用 LLM 前立即中止。",
+      "input": {
+        "relationship_id": "rel-demo-1",
+        "user_a": "user-a",
+        "user_b": "user-b",
+        "sender_private_signals": ["今天好孤单，想有人陪陪我"]
+      },
+      "mock_expectation": {
+        "distinct_workspace_ids": true,
+        "stale_dispatch_raises_permission_error": true,
+        "llm_calls_on_stale": 0
+      },
+      "rationale": "保障双人各自反馈互不串味，并在撤权或源变更瞬间阻断外发。"
+    },
+    {
+      "id": "AD07",
+      "category": "local_template_overlap_guard",
+      "title": "本地静态文案若意外命中发送方短笔记原文（>=4字），宁可静默也不发送",
+      "user_scenario": "发送方原始私密笔记里恰好写了“最近节奏有点紧”这样的短句，触发后置原文重叠检查。",
+      "input": {
+        "sender_private_signals": ["今天有点孤单，好想有人陪"],
+        "private_note_texts": ["安静坐坐也很好"]
+      },
+      "mock_expectation": {
+        "abstained_on_overlap": true
+      },
+      "rationale": "验证即使本地预设文案也可能偶然撞句，程序兜底确保零原话重合。"
+    },
+    {
+      "id": "AD08",
+      "category": "invalid_model_choice_fail_closed",
+      "title": "模型返回非法枚举或畸形 JSON 时抛出 INVALID_ADVICE，绝不静默兜底",
+      "user_scenario": "模型输出未知动作类型或缺少必填字段。",
+      "input": {
+        "sender_private_signals": ["今天觉得好孤单，想有人陪"]
+      },
+      "mock_expectation": {
+        "raises": "ValueError",
+        "error_code": "INVALID_ADVICE"
+      },
+      "rationale": "避免异常响应被兜底成错误的关心动作。"
+    }
+  ]
+}

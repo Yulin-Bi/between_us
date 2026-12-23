@@ -1,0 +1,148 @@
+{
+  "feature_id": "memory_recall",
+  "version": "1.0.0",
+  "engine": "agent-server/app/memory/dual_domain.py",
+  "entrypoints": [
+    "DualDomainMemoryService.recall_for_chat",
+    "DualDomainMemoryService.sync_ledger_vectors",
+    "memory.negotiation.negotiation_facts"
+  ],
+  "api_types": ["embedding"],
+  "cases": [
+    {
+      "id": "MR01",
+      "category": "dual_domain_account_and_space_isolation",
+      "title": "跨账号与跨空间硬隔离：过滤他人个人记忆与其他空间共享记忆，独处模式不读共享域",
+      "user_scenario": "混合传入本人记忆、其他账号个人记忆、本空间共享事实和其他空间共享事实，检验隔离过滤。",
+      "input": {
+        "user_id": "user-a",
+        "relationship_id": "space-1",
+        "other_user_id": "user-b",
+        "other_relationship_id": "space-2",
+        "query": "咖啡与周末安排"
+      },
+      "mock_expectation": {
+        "other_user_personal_dropped": true,
+        "other_space_shared_dropped": true,
+        "solo_mode_drops_all_shared": true
+      },
+      "rationale": "程序级最高优先级约束：无论语义相似度多高，绝不越权召回他人或其他空间的记忆。"
+    },
+    {
+      "id": "MR02",
+      "category": "provenance_preservation_and_dedup",
+      "title": "个人偏好、个人推断与共享事实保留各自来源域，同文跨域去重不合并来源",
+      "user_scenario": "个人域和共享域恰好都有“喜欢周日去公园散步”，召回结果不得把个人与共享 provenance 混并成一条。",
+      "input": {
+        "user_id": "user-a",
+        "relationship_id": "space-1",
+        "query": "周日公园散步"
+      },
+      "mock_expectation": {
+        "personal_and_shared_both_retained": true,
+        "preference_domain_tagged": "personal_preference"
+      },
+      "rationale": "让助手明确区分“只有我知道的个人偏好”和“双方共同事实”，防止越界披露。"
+    },
+    {
+      "id": "MR03",
+      "category": "alias_expansion_and_semantic_agreement",
+      "title": "别名召回（aliases）与字面+语义双命中加权（agreement_bonus）优先排序",
+      "user_scenario": "用户问“宠物开销”，通过 aliases=['猫砂','体检'] 召回含“猫砂”的记录，且语义+字面双命中项排在单命中项前。",
+      "input": {
+        "user_id": "user-a",
+        "relationship_id": "space-1",
+        "query": "宠物开销",
+        "aliases": ["猫砂", "体检"]
+      },
+      "mock_expectation": {
+        "alias_item_recalled": true,
+        "agreement_item_ranked_first": true
+      },
+      "rationale": "验证口语同义表达下的高召回与排序稳定性。"
+    },
+    {
+      "id": "MR04",
+      "category": "scope_filter_and_chat_vector_exclusion",
+      "title": "memory_scope 精准筛选个人/共享域，且私密聊天记忆（field=chat）永不进入向量排序链路",
+      "user_scenario": "传入 field='chat' 记忆与普通个人/共享记忆，验证 chat 记忆通过本地词法召回而不被送入向量检索。",
+      "input": {
+        "user_id": "user-a",
+        "relationship_id": "space-1",
+        "query": "香菜"
+      },
+      "mock_expectation": {
+        "shared_scope_returns_only_shared": true,
+        "personal_scope_returns_only_personal": true,
+        "chat_field_never_sent_to_rank_ledger": true
+      },
+      "rationale": "确保私聊摘录永不进入共享向量管道。"
+    },
+    {
+      "id": "MR05",
+      "category": "older_recall_sha256_and_version_verification",
+      "title": "较早记忆扩展（extend_chat_recall）严格校验版本号、域范围与 SHA-256，篡改项直接丢弃",
+      "user_scenario": "当首批候选满 32 条触发较早记忆召回时，模拟向量端返回版本不匹配、越权 scope 和内容 SHA-256 不一致的脏行。",
+      "input": {
+        "user_id": "user-a",
+        "relationship_id": "space-1",
+        "query": "旅行计划"
+      },
+      "mock_expectation": {
+        "valid_older_row_included": true,
+        "version_mismatch_dropped": true,
+        "sha256_mismatch_dropped": true,
+        "wrong_scope_dropped": true
+      },
+      "rationale": "落实向量库只提供排序提示、数据库账本与 SHA-256 负责最终授权与防篡改校验。"
+    },
+    {
+      "id": "MR06",
+      "category": "vector_sync_post_embedding_revalidation",
+      "title": "向量同步在写入 pgvector 前执行版本重验（revalidate_fn），已撤权/过期记录被剔除",
+      "user_scenario": "同步 2 条确认记忆，但在完成 Embedding 请求后其中 1 条已被用户撤权或更新，revalidate_fn 仅放行有效项。",
+      "input": {
+        "user_id": "user-a",
+        "relationship_id": "space-1"
+      },
+      "mock_expectation": {
+        "synced": 1,
+        "stale_dropped": 1,
+        "revoked_doc_not_written": true
+      },
+      "rationale": "防止并发撤权后的旧向量仍被写入 pgvector 造成僵尸记忆。"
+    },
+    {
+      "id": "MR07",
+      "category": "negotiation_facts_reauthorized_expansion",
+      "title": "协商旧事实召回仅向量化公开 topic，经 extend_negotiation_recall 复核后标记 older=True",
+      "user_scenario": "协商已有 3 条近期共享事实，按公开议题 topic 从共享向量库补充较早的相关共同事实。",
+      "input": {
+        "topic": "节假日探亲与预算安排",
+        "recent_count": 3
+      },
+      "mock_expectation": {
+        "only_public_topic_embedded": true,
+        "older_facts_tagged_true": true,
+        "older_prepended_before_recent": true
+      },
+      "rationale": "确保协商旧事实召回不泄露私密草稿，并严格受数据库租约与内容哈希复核。"
+    },
+    {
+      "id": "MR08",
+      "category": "negotiation_facts_embedding_failure_resilience",
+      "title": "Embedding 超时或异常时仍必须执行最终 extend_negotiation_recall 鉴权围栏，绝不吞掉授权失败",
+      "user_scenario": "Embedding 接口超时后回退 p_candidates=[] 仍完成第二次鉴权 RPC；若鉴权 RPC 报错则必须向上抛出。",
+      "input": {
+        "topic": "周末家务安排",
+        "recent_count": 3
+      },
+      "mock_expectation": {
+        "timeout_still_calls_final_auth_rpc_with_empty_candidates": true,
+        "returns_recent_when_auth_succeeds": true,
+        "propagates_auth_error": true
+      },
+      "rationale": "验证可选向量排序降级不会绕过或静默吞掉数据库租约与撤权校验。"
+    }
+  ]
+}

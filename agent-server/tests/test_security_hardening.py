@@ -193,7 +193,8 @@ def test_advice_and_recall_enforce_relationship_membership_and_scoped_sync():
             ("/v1/memory/recall", {"relationshipId": rid, "query": "测试检索"}),
         ]:
             resp = client.post(ep, headers={"Authorization": "Bearer jwt"}, json=body)
-            assert resp.status_code == 403, f"{ep} should reject non-member"
+            assert resp.status_code == 404, f"{ep} should be retired"
+        assert client.get(f"/v1/advice/playbook/{rid}", headers={"Authorization": "Bearer jwt"}).status_code == 404
 
         # Lifespan initializes lexical-only without an embedder. Verify this
         # branch skips database reads, then simulate an active vector index.
@@ -341,111 +342,6 @@ async def test_vector_sync_scopes_fingerprints_and_drops_revoked_memories_after_
     assert f"ledger:{mem_keep}" in stored_ids
     assert f"ledger:{mem_revoked}" not in stored_ids
     assert "ledger:other-mem" in stored_ids
-
-
-@pytest.mark.parametrize("failure_at", ["model", "store"])
-def test_advice_feedback_retries_failed_leases_and_deduplicates_success(failure_at):
-    settings = Settings(
-        _env_file=None,
-        enable_background_workers=False,
-        memory_vector_backend="memory",
-        supabase_url="https://example.supabase.co",
-        supabase_publishable_key="anon",
-        supabase_service_role_key="svc",
-    )
-    rt = AppRuntime(settings)
-    uid = str(uuid4())
-    rid = str(uuid4())
-    adv_id = str(uuid4())
-
-    rt.supabase.verify_jwt = AsyncMock(
-        return_value=AuthUser(user_id=uid, access_token="fake-jwt", email="u@test.com")
-    )
-    state = "pending"
-    first_failure = True
-    lease = str(uuid4())
-
-    async def fake_feedback(**kwargs):
-        nonlocal first_failure
-        assert kwargs["recipient_id"] == uid
-        assert kwargs["ace_playbook"] == [{"id": "r1"}]
-        if failure_at == "model" and first_failure:
-            first_failure = False
-            raise RuntimeError("temporary model failure")
-        await kwargs["commit"]([])
-        return {"ok": True, "vote": "helpful", "updated_rules": 1}
-
-    rt.advice_engine.record_feedback = AsyncMock(side_effect=fake_feedback)  # type: ignore[method-assign]
-
-    async def fake_rpc_user(_token: str, fn: str, params: dict):
-        nonlocal state
-        if fn == "verify_relationship_membership":
-            return True
-        if fn == "claim_advice_feedback_evolution":
-            if state == "pending":
-                state = "running"
-                return {
-                    "claimed": True,
-                    "duplicate": False,
-                    "token": lease,
-                    "vote": "helpful",
-                    "ace_playbook": [{"id": "r1"}],
-                    "reason": "",
-                    "applied_rule_ids": ["r1"],
-                    "suggestion_text": "DB权威建议正文",
-                }
-            return {
-                "claimed": False,
-                "duplicate": state == "completed",
-                "vote": "helpful",
-                "reason": "",
-                "applied_rule_ids": ["r1"],
-                "suggestion_text": "DB权威建议正文",
-            }
-        return None
-
-    rt.supabase.rpc_as_user = AsyncMock(side_effect=fake_rpc_user)
-
-    async def fake_rpc_admin(fn, params):
-        nonlocal state, first_failure
-        assert params["p_token"] == lease
-        if fn == "finish_advice_feedback_evolution":
-            if failure_at == "store" and first_failure:
-                first_failure = False
-                raise RuntimeError("temporary database write failure")
-            state = "completed"
-        elif fn == "release_advice_feedback_evolution":
-            state = "pending"
-
-    rt.supabase.rpc_as_admin = AsyncMock(side_effect=fake_rpc_admin)
-    with TestClient(create_app(runtime_override=rt), raise_server_exceptions=False) as client:
-        # Missing adviceId rejected with 400
-        bad = client.post(
-            "/v1/advice/feedback",
-            headers={"Authorization": "Bearer jwt"},
-            json={"relationshipId": rid, "vote": "helpful"},
-        )
-        assert bad.status_code == 400
-
-        payload = {"relationshipId": rid, "adviceId": adv_id, "vote": "not_helpful", "suggestionText": "本地正文"}
-        headers = {"Authorization": "Bearer jwt"}
-        assert client.post("/v1/advice/feedback", headers=headers, json=payload).status_code == 500
-        assert state == "pending"
-        assert client.post("/v1/advice/feedback", headers=headers, json=payload).status_code == 200
-        assert state == "completed"
-        assert rt.advice_engine.record_feedback.await_count == 2
-        assert rt.advice_engine.record_feedback.call_args.kwargs["vote"] == "helpful"
-        assert rt.advice_engine.record_feedback.call_args.kwargs["suggestion_text"] == "DB权威建议正文"
-
-        # Retry deduplicated -> record_feedback NOT called again
-        r2 = client.post(
-            "/v1/advice/feedback",
-            headers={"Authorization": "Bearer jwt"},
-            json={"relationshipId": rid, "adviceId": adv_id, "vote": "helpful"},
-        )
-        assert r2.status_code == 200
-        assert r2.json()["deduplicated"] is True
-        assert rt.advice_engine.record_feedback.await_count == 2
 
 
 @pytest.mark.asyncio

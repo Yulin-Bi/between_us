@@ -190,7 +190,7 @@ it("only this owner's confirmed questionnaire entries enter chat; request replay
     { care: "PEER SECRET" },
   ]);
   const request = await begin();
-  expect(request.claim.mode).toBe("buffered");
+  expect(request.claim.mode).toBe("stream");
   const ctx = await context(request);
   expect(ctx.confirmed_memories).toHaveLength(5);
   expect(JSON.stringify(ctx)).not.toContain("PEER SECRET");

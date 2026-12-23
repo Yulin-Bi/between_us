@@ -29,9 +29,12 @@ export function useSpaceSummary(id: string) {
     staleTime: 60_000,
     refetchInterval: poll,
     queryFn: async () => {
-      const { data, error } = await requireClient().rpc("get_space_summary", {
-        p_relationship: id,
-      });
+      const db = requireClient();
+      const { data, error } = await forOwner(
+        db,
+        user,
+        db.rpc("get_space_summary", { p_relationship: id }),
+      );
       if (error || !data) throw Error("空间概览暂时不可用");
       return spaceSummarySchema.parse(data);
     },

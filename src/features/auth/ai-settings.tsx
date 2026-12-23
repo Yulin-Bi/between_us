@@ -16,6 +16,7 @@ import { Button } from "../../components/ui/button";
 import { Icon } from "../../components/ui/icons";
 import { SourceAnalysisSettings } from "../memory/source-settings";
 import { SharedMemorySetting } from "../memory/shared-setting";
+import { SuppressedSources } from "../memory/suppressed-sources";
 
 /** 关系建议：点击打开空间选择弹窗（默认开启）。 */
 function AdviceSettingsSection() {
@@ -191,6 +192,7 @@ export function GlobalPermissions() {
   return (
     <>
       <SourceAnalysisSettings />
+      <SuppressedSources />
 
       <div className="section-heading">
         <h2>自动回顾</h2>

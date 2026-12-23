@@ -198,29 +198,19 @@ export async function fetchAdvicePlaybook(
   relationshipId: string,
 ): Promise<AcePlaybookRule[]> {
   try {
-    const { data, error } = await requireClient().rpc("get_my_ace_playbook", {
+    const db = requireClient();
+    const session = (await db.auth.getSession()).data.session;
+    if (!session) return [];
+    const { data, error } = await db.rpc("get_my_ace_playbook", {
       p_relationship: relationshipId,
     });
     if (!error && Array.isArray(data)) {
       return data as AcePlaybookRule[];
     }
   } catch {
-    /* fallback to agent-server HTTP endpoint below */
-  }
-  const url = agentServerUrl(`/v1/advice/playbook/${relationshipId}`);
-  if (!url) return [];
-  const session = (await requireClient().auth.getSession()).data.session;
-  if (!session) return [];
-  try {
-    const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${session.access_token}` },
-    });
-    if (!res.ok) return [];
-    const body = (await res.json()) as { rules?: AcePlaybookRule[] };
-    return Array.isArray(body?.rules) ? body.rules : [];
-  } catch {
     return [];
   }
+  return [];
 }
 
 /** Fire-and-forget pgvector sync right after user confirms/forgets a memory in 「个人画像」. */

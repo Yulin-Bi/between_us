@@ -126,6 +126,7 @@ def test_memory_commit_instructions_do_not_reach_sse(revoked):
 
     async def stream(**kwargs):
         assert kwargs["chat_memory_version"] == 7
+        yield {"type": "status", "text": "正在整理个人记忆…"}
         yield {"type": "delta", "text": "已保存"}
         yield {"type": "result", "result": SimpleNamespace(
             answer="已保存", recalled_memories=[], tool_calls=[], draft_actions=[], privacy_audit={},

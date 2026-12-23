@@ -1810,11 +1810,11 @@
       $("secret-input").focus();
     }
 
-    async function apiFetch(url, opts = {}) {
+    async function apiFetch(url, opts = {}, timeoutMs = 15_000) {
       const secret = getSecret();
       if (!secret) throw new Error("NO_SECRET");
       const headers = { "X-Admin-Secret": secret, ...opts.headers };
-      const res = await fetch(url, { ...opts, headers, cache: "no-store", signal: AbortSignal.timeout(15_000) });
+      const res = await fetch(url, { ...opts, headers, cache: "no-store", signal: AbortSignal.timeout(timeoutMs) });
       if (secret !== getSecret()) throw new Error("NO_SECRET");
       if (res.status === 401 || res.status === 403) {
         lock("管理员口令无效，请重新输入。");
@@ -2741,7 +2741,7 @@
         const data = await apiFetch("/v1/admin/workers/run", {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ tasks, dryRun, force: false }),
-        });
+        }, dryRun ? 30_000 : 180_000);
         renderWorkerResult(data, tasks, dryRun);
       } catch (error) {
         if (!["NO_SECRET", "UNAUTHORIZED"].includes(error.message)) {

@@ -56,7 +56,7 @@ async def run_batch(reply, *, stale=False, revoke=False):
         MemoryConsolidationService(settings, llm_override=model), None, None, None,
     )
     stats = await orch.run_memory_cycle(part="cross_source")
-    assert model.calls == (0 if stale else 1)
+    assert model.calls == (0 if stale else 2 if db.deferred else 1)
     return db, stats
 
 

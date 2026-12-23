@@ -211,6 +211,7 @@ export function BriefEditor({
                   onClick={() => {
                     clearQuestion();
                     setMessage("");
+                    if (!confirmed.trim() && text.trim()) change(text, text);
                   }}
                 >
                   跳过，自己改

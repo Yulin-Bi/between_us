@@ -32,6 +32,8 @@ import logging
 import re
 from typing import Any
 
+from app.auth import SupabaseRpcError
+
 BEIJING_TZ = timezone(timedelta(hours=8))
 _WS_RE = re.compile(r"\s+")
 _QUEUE_LANES = ("extract", "vectors")
@@ -555,11 +557,20 @@ class BackgroundWorkerOrchestrator:
                 )
                 stats["done"] += 1
             except Exception as exc:
-                logger.warning("recap job %s failed: %s", job_id[:8], type(exc).__name__)
+                err_text = str(exc)
+                if isinstance(exc, PermissionError) or "RECAP_OUTPUT_BLOCKED" in err_text:
+                    fail_code = "RECAP_OUTPUT_BLOCKED"
+                elif "RECAP_SCHEMA_INVALID" in err_text:
+                    fail_code = "RECAP_SCHEMA_INVALID"
+                elif isinstance(exc, SupabaseRpcError) and exc.code:
+                    fail_code = exc.code
+                else:
+                    fail_code = "MODEL_UNAVAILABLE"
+                logger.warning("recap job %s failed: %s (%s)", job_id[:8], type(exc).__name__, fail_code)
                 try:
                     await self._supabase.rpc_as_admin(
                         "fail_review_job",
-                        {"jid": job_id, "token": token, "code": "MODEL_UNAVAILABLE"},
+                        {"jid": job_id, "token": token, "code": fail_code},
                     )
                 except Exception:
                     pass
@@ -573,6 +584,12 @@ class BackgroundWorkerOrchestrator:
         }
         if dry_run:
             stats["dry_run"] = True
+            try:
+                due = await self._supabase.rpc_as_admin("worker_due", {})
+                if isinstance(due, dict):
+                    stats["pending_jobs"] = 1 if due.get("advice") else 0
+            except Exception:
+                pass
             return stats
         if not self._settings.llm_configured:
             return stats
@@ -787,18 +804,33 @@ class BackgroundWorkerOrchestrator:
         selected = tasks or ["memory", "recap", "advice", "mango_care"]
         async with self._lock:
             results: dict[str, Any] = {}
-            if "memory" in selected:
-                results["memory"] = await self.run_memory_cycle(
-                    force_consolidate=force, dry_run=dry_run
-                )
-            if "recap" in selected:
-                results["recap"] = await self.run_recap_cycle(dry_run=dry_run)
-            if "advice" in selected:
-                results["advice"] = await self.run_advice_cycle(dry_run=dry_run)
-            if "mango_care" in selected:
-                results["mango_care"] = await self.run_mango_care_cycle(
-                    dry_run=dry_run, force=force
-                )
+            if dry_run:
+                if "memory" in selected:
+                    results["memory"] = await self.run_memory_cycle(
+                        force_consolidate=force, dry_run=True
+                    )
+                if "recap" in selected:
+                    results["recap"] = await self.run_recap_cycle(dry_run=True)
+                if "advice" in selected:
+                    results["advice"] = await self.run_advice_cycle(dry_run=True)
+                if "mango_care" in selected:
+                    results["mango_care"] = await self.run_mango_care_cycle(
+                        dry_run=True, force=force
+                    )
+                return results
+            async with self._model_slots:
+                if "memory" in selected:
+                    results["memory"] = await self.run_memory_cycle(
+                        force_consolidate=force, dry_run=False
+                    )
+                if "recap" in selected:
+                    results["recap"] = await self.run_recap_cycle(dry_run=False)
+                if "advice" in selected:
+                    results["advice"] = await self.run_advice_cycle(dry_run=False)
+                if "mango_care" in selected:
+                    results["mango_care"] = await self.run_mango_care_cycle(
+                        dry_run=False, force=force
+                    )
             return results
 
     async def _mark_review_runtime_ready(self) -> bool:

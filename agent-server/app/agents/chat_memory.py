@@ -103,7 +103,12 @@ class MemoryTurn:
         if disabled or not access.include_history:
             return turn
         text = _plain(message)
-        if _REFUSE.search(re.sub(r"\s+", " ", text)) or _SECRET.search(text):
+        if _SECRET.search(text):
+            return turn
+        if _REFUSE.search(re.sub(r"\s+", " ", text)):
+            # Refusing to save new info must not block explicitly forgetting an existing memory.
+            if turn.targets:
+                turn.available = frozenset({"forget_memory"})
             return turn
         turn.available = frozenset({"remember", "update_memory", "forget_memory"})
         return turn

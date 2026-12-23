@@ -61,5 +61,5 @@ async def test_authorized_signals_reach_model_after_resume_without_chat_or_todo_
     prompt = invoke.await_args.args[0][1].content
     data = json.loads(prompt.split("\n", 1)[1])
     assert data["recent_emotions"][0] == {"content": "今天工作有点累。", "mood": "疲倦", "time": "12-20 17:20"}
-    assert data["open_todo_count"] == 8
+    assert data["open_todo_count"] == 10
     assert not any(token in prompt for token in ("私人聊天", "任务原文"))

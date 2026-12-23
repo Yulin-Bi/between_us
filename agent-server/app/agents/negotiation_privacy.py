@@ -18,9 +18,10 @@ _PRIVATE = re.compile(
 _FORWARD = re.compile(r"^(?:请|帮我)?(?:下面|下边|接下来|以下|后面|下一句|只(?:和|跟|对)你说)")
 _ALL = re.compile(r"(?:全都|全部|所有|都要|都请|全篇|整段).{0,6}(?:保密|别说|别告诉|不要告诉)")
 _DISCUSS = re.compile(
-    r"^(?:但(?:是)?|不过|其实)?(?:我(?:们)?)?(?:也|只是|只|还是|更|其实|只要)?"
-    r"(?:想|希望|需要|在意|要求|能不能|可不可以|请|只谈|不同意|不接受|不愿意|不想|不希望)"
-    r"|^(?:房租|租金|通勤|预算|总价|费用|时间)(?:上限|下限|最[多少]|不能|不超过|控制在)"
+    r"^(?:但(?:是)?|不过|其实)?(?:(?:这|下|本|明|今|周|星期|礼拜|关于|这次|这趟|最近)[^，,。！？]{0,8})?"
+    r"(?:我(?:们)?)?(?:也|只是|只|还是|更|其实|只要|先|尽量|倾向|打算|计划|准备|建议|最多|至少)?"
+    r"(?:想|希望|需要|在意|要求|倾向|打算|计划|建议|能不能|可不可以|请|只谈|不同意|不接受|不愿意|不想|不希望|最多|至少|控制)"
+    r"|^(?:房租|租金|通勤|预算|总价|费用|时间|行程|安排)(?:上限|下限|最[多少]|不能|不超过|控制在|先|改|调)"
 )
 _CAUSE = re.compile(r"[,，](?:因为|原因是|其实是|毕竟|主要是|我之所以|由于)")
 # Used on private-only material, including originals superseded by an edit.
@@ -62,12 +63,16 @@ def _requests(lines: list[str], *, explicit_answer: bool = False) -> str:
 
 
 def _local_secret(sentence: str) -> bool:
-    """A concrete private fact and the restriction are in the same sentence."""
+    """A concrete private fact or self-contained reason and the restriction are in the same sentence."""
     marker = _PRIVATE.search(sentence)
-    if not marker or re.search(r"前面|之前|上述|刚才|上面|这些|以上|那件事|这件事|这段|一起|都|整段", sentence):
+    if not marker or re.search(r"前面|之前|上述|刚才|上面|这些|以上|那件事|这件事|这段|刚写|一起|都|整段|全部|全都|所有", sentence):
         return False
     subject = sentence[:marker.start()]
-    return not _DISCUSS.match(subject) and any(p.search(subject) for p in _DETAILS)
+    tail = sentence[marker.end():].lstrip("，,：:。")
+    if not _DISCUSS.match(subject) and any(p.search(subject) for p in _DETAILS):
+        return True
+    # Self-contained confidential explanation after the privacy marker (e.g. "不要告诉对方是因为我刚体检查出胃炎").
+    return len(tail) >= 4 and not _DISCUSS.match(subject)
 
 
 # A named restriction can follow a concrete plan in the same sentence.
@@ -120,11 +125,26 @@ def public_intent(text: str) -> str:
                 kept.clear()
                 plan = ""
             elif not _local_secret(marker):
-                plan = _plan_before_secret(kept, marker)
-                kept.clear()
+                # Support comma-separated "public request, don't tell peer <self-contained secret>"
+                comma_parts = [p.strip() for p in re.split(r"[,，]+", line) if p.strip()]
+                if (
+                    len(comma_parts) >= 2
+                    and not confidential(comma_parts[0])
+                    and _local_secret(_compact(comma_parts[-1]).rstrip("。!?;"))
+                ):
+                    pub_prefix = "，".join(p for p in comma_parts if not confidential(p))
+                    if pub_prefix:
+                        kept.append(pub_prefix + "。")
+                else:
+                    plan = _plan_before_secret(kept, marker)
+                    kept.clear()
             else:
                 plan = _plan_before_secret([], marker)
-                kept = [s for s in kept if not re.search(r"[,，:：]|秘密|私下|不公开|原因|其实", s)]
+                kept = [
+                    s for s in kept
+                    if not re.search(r"秘密|私下|不公开|原因", s)
+                    and not any(p.search(s) for p in _DETAILS)
+                ]
             forward = _FORWARD.match(marker) or (not index and re.fullmatch(
                 r"(?:这件事|这段话?)?(?:请|帮我)?(?:保密|别告诉|不要告诉)(?:" + _PEER + r")?", marker
             ))

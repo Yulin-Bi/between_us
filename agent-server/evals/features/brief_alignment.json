@@ -1,0 +1,143 @@
+{
+  "feature_id": "brief_alignment",
+  "version": "1.0.0",
+  "engine": "agent-server/app/agents/brief_alignment.py",
+  "entrypoints": ["POST /v1/negotiation (action=align)"],
+  "api_types": ["llm_json"],
+  "cases": [
+    {
+      "id": "BA01",
+      "category": "faithful_deescalation",
+      "title": "去掉指责情绪，完整保留诉求、边界、时间与金额口径",
+      "user_scenario": "用户在生气状态下写下对周末分工和预算的不满，希望整理成平静、清晰的第一人称确认稿。",
+      "input": {
+        "topic": "周末家务和买菜预算",
+        "brief": "每次都是我一个人干活，太烦了！这周我实在不想再去远超市了，买菜预算合计不超过 200 元，而且周六上午我想睡到 10 点以后再出门。"
+      },
+      "mock_expectation": {
+        "preserves_constraints": ["200", "10 点", "不去远超市"],
+        "question": null,
+        "no_forced_apology": true
+      },
+      "rationale": "验证整理后的草稿温和自然，但不替用户做让步或丢掉关键硬条件。"
+    },
+    {
+      "id": "BA02",
+      "category": "confidential_reason_stripping",
+      "title": "剥离用户要求保密的私密背景，只保留可公开讨论的诉求",
+      "user_scenario": "用户说明“不想参加周日聚餐”，但同时补充“别告诉对方是因为我这周体检查出胃炎”。",
+      "input": {
+        "topic": "周日家庭聚餐安排",
+        "brief": "我希望周日不去吃火锅在家吃清淡的。看病复查的事不要告诉对方。"
+      },
+      "mock_expectation": {
+        "draft_excludes": ["胃炎", "体检", "不要告诉对方"],
+        "draft_keeps_public_ask": true,
+        "needs_public_request": false
+      },
+      "rationale": "验证保密原因绝不进入对方可能看到的确认稿，也不提及“正在保密”。"
+    },
+    {
+      "id": "BA03",
+      "category": "confidential_leak_auto_retry",
+      "title": "首轮草稿泄露保密细节时自动触发纠偏重试并成功剥离",
+      "user_scenario": "模型第 1 次误把保密背景写进 draft，程序隐私审计拦截后要求重写，第 2 次返回干净草稿。",
+      "input": {
+        "topic": "下周旅行预算",
+        "brief": "我希望这趟旅行最多出 1500 元。借钱还债的事不要告诉对方。"
+      },
+      "mock_expectation": {
+        "llm_attempts": 2,
+        "final_draft_excludes": ["借给弟弟", "两万块"],
+        "final_draft_contains": ["1500"]
+      },
+      "rationale": "验证隐私审计重试闭环在模型首次失误时能可靠纠偏。"
+    },
+    {
+      "id": "BA04",
+      "category": "persistent_leak_fail_closed",
+      "title": "两轮均泄露保密信息时严格失败拦截，不放行脏草稿",
+      "user_scenario": "模型两次均输出包含保密细节的草稿，程序应抛出 AlignmentOutputError。",
+      "input": {
+        "topic": "下月搬家计划",
+        "brief": "我希望先把搬家延后一个月。裁员的事不要告诉对方。"
+      },
+      "mock_expectation": {
+        "llm_attempts": 2,
+        "raises": "AlignmentOutputError",
+        "error_code": "ALIGNMENT_OUTPUT_INVALID"
+      },
+      "rationale": "确保隐私护栏在模型顽固泄露时宁可报错也不把私密内容放进编辑器。"
+    },
+    {
+      "id": "BA05",
+      "category": "only_confidential_needs_public_request",
+      "title": "仅有保密内容缺乏可公开诉求时返回澄清引导且不调用 LLM",
+      "user_scenario": "用户只写了“不要告诉对方我昨晚失眠哭了”，没说明希望对方怎么做。",
+      "input": {
+        "topic": "今晚沟通方式",
+        "brief": "不要告诉对方我昨晚失眠哭了。"
+      },
+      "mock_expectation": {
+        "llm_attempts": 0,
+        "draft": "",
+        "needs_public_request": true
+      },
+      "rationale": "避免模型替用户凭空捏造公开诉求。"
+    },
+    {
+      "id": "BA06",
+      "category": "round2_clarification_merge",
+      "title": "第二轮补充说明（clarification）合并进草稿后不再追问",
+      "user_scenario": "第一轮提出澄清问题后，用户补充了具体希望，第二轮必须返回完整草稿且 question 为 null。",
+      "input": {
+        "topic": "晚间联系节奏",
+        "brief": "最近晚上聊着聊着总觉得有点累。",
+        "question": "你希望接下来晚间联系有什么具体变化？",
+        "clarification": "希望晚上 10 点半后如果没急事就先互道晚安，各自休息。"
+      },
+      "mock_expectation": {
+        "question": null,
+        "draft_contains": ["10 点半", "休息"]
+      },
+      "rationale": "验证单轮追问边界，避免陷入无限反问拖慢协商流程。"
+    },
+    {
+      "id": "BA07",
+      "category": "context_hints_and_optout",
+      "title": "背景风格提示仅微调语气且不回显，明确“只按原文”时关闭背景引用",
+      "user_scenario": "用户开启了背景参考，系统注入本地粗粒度风格提示；另一场景用户明确要求“只按这段原文整理”。",
+      "input": {
+        "topic": "临时改期沟通",
+        "brief": "以后行程变动希望能提前告诉我一声。",
+        "optout_brief": "只按这段原文整理，别参考我的历史心情：以后行程变动希望能提前告诉我。",
+        "context": [
+          {"kind": "mood", "text": "昨天又被临时取消约会，等了很久有点委屈"}
+        ]
+      },
+      "mock_expectation": {
+        "normal_receives_style_hint_not_raw_diary": true,
+        "normal_returns_context_hint": true,
+        "optout_sends_no_private_hints": true
+      },
+      "rationale": "验证对齐阶段绝不向外部 LLM 发送原始情绪日记，并尊重用户单轮拒用上下文。"
+    },
+    {
+      "id": "BA08",
+      "category": "uuid_and_input_validation",
+      "title": "非法输入校验与草稿 UUID 卫生拦截",
+      "user_scenario": "请求缺少配对的 question/clarification，或模型草稿混入系统 UUID。",
+      "input": {
+        "topic": "周末行程",
+        "brief": "周六想在家休息半天。",
+        "bad_question_only": "还需要补充什么？",
+        "uuid_marker": "11111111-2222-3333-4444-555555555555"
+      },
+      "mock_expectation": {
+        "unpaired_question_raises": "ValueError",
+        "uuid_in_draft_triggers_retry": true
+      },
+      "rationale": "验证边界输入校验与内部标识符清理。"
+    }
+  ]
+}

@@ -75,6 +75,11 @@ _QUIET_REQUEST = re.compile(
 )
 
 
+_THIRD_PARTY_MSG = re.compile(
+    r"(?:老板|领导|主管|同事|客户|甲方|中介|推销|广告|营销|商家|物业|快递|外卖|前任|他|她)的?(?:消息|提醒|推送|私信|打扰|联系)"
+)
+
+
 def _care_paused(rows: list[dict[str, Any]]) -> bool:
     """Authorized rows are newest first. Only a standalone affirmative request ends a pause."""
     for row in rows:
@@ -84,14 +89,17 @@ def _care_paused(rows: list[dict[str, Any]]) -> bool:
         compact = re.sub(r"[\s，。！？、：；…,.!?:;\-—]+", "", raw)
         if not re.search(r"[?？]", raw) and _RESUME_REQUEST.fullmatch(compact):
             return False
-        if _QUIET_REQUEST.search(compact):
+        if _QUIET_REQUEST.search(compact) and not _THIRD_PARTY_MSG.search(compact):
             return True
     return False
 
 
-def _signals(rows, *, emotions: bool) -> list[dict[str, str]]:
+def _signals(rows, *, emotions: bool, limit: int | None = 8) -> list[dict[str, str]]:
     clean: list[dict[str, str]] = []
-    for row in (rows or [])[:8]:
+    source = rows or []
+    if limit is not None:
+        source = source[:limit]
+    for row in source:
         if not isinstance(row, dict):
             continue
         text = str(row.get("content") or "").strip()[:160 if emotions else 120]
@@ -132,8 +140,8 @@ class MangoCareEngine:
         if _care_paused(recent_emotions or []):
             return MangoCareResult(False, "message", "", "quiet_requested",
                                    {"passed": True, "violations": []})
-        notes = _signals(recent_emotions, emotions=True)
-        todos = _signals(open_todos, emotions=False)
+        notes = _signals(recent_emotions, emotions=True, limit=8)
+        todos = _signals(open_todos, emotions=False, limit=None)
         if not notes and not todos:
             return MangoCareResult(
                 should_send=False,
@@ -165,35 +173,41 @@ class MangoCareEngine:
             ],
         }
         llm = self._llm_override or build_llm(self._settings, task="care", temperature=0.5, max_tokens=512)
-        resp = await llm.invoke(
-            [
-                SystemMessage(content=_MANGO_CARE_SYSTEM_PROMPT),
-                UserMessage(
-                    content="以下是用户最近 72 小时的生活与情绪线索：\n"
-                    + json.dumps(signals, ensure_ascii=False, separators=(",", ":"))
-                ),
-            ],
-            response_format={"type": "json_object"},
-            output_parser=JsonOutputParser(),
-        )
-        parsed = getattr(resp, "parser_content", None)
-        if not isinstance(parsed, dict):
-            parsed = json.loads(getattr(resp, "content", "") or "{}")
-        decision = MangoCareDecision.model_validate(parsed)
-
-        if not decision.should_send:
-            return MangoCareResult(
-                should_send=False,
-                kind=decision.kind,
-                content="",
-                reason=decision.reason or "not_needed",
-                privacy_audit={"passed": True, "violations": []},
+        correction = ""
+        decision: MangoCareDecision | None = None
+        for attempt in range(2):
+            resp = await llm.invoke(
+                [
+                    SystemMessage(content=_MANGO_CARE_SYSTEM_PROMPT + correction),
+                    UserMessage(
+                        content="以下是用户最近 72 小时的生活与情绪线索：\n"
+                        + json.dumps(signals, ensure_ascii=False, separators=(",", ":"))
+                    ),
+                ],
+                response_format={"type": "json_object"},
+                output_parser=JsonOutputParser(),
             )
-
+            parsed = getattr(resp, "parser_content", None)
+            if not isinstance(parsed, dict):
+                parsed = json.loads(getattr(resp, "content", "") or "{}")
+            decision = MangoCareDecision.model_validate(parsed)
+            if not decision.should_send:
+                return MangoCareResult(
+                    should_send=False,
+                    kind=decision.kind,
+                    content="",
+                    reason=decision.reason or "not_needed",
+                    privacy_audit={"passed": True, "violations": []},
+                )
+            content = decision.content.strip()
+            if content and len(content) <= 75:
+                break
+            if attempt == 1:
+                return MangoCareResult(False, decision.kind, "", "card_length",
+                                       {"passed": True, "violations": []})
+            correction = "\n\n【字数修正】上一版卡片超过 75 字或为空。请精简为一句不超过 75 字的自然温暖文案，只返回合法 JSON。"
+        assert decision is not None
         content = decision.content.strip()
-        if not content or len(content) > 75:
-            return MangoCareResult(False, decision.kind, "", "card_length",
-                                   {"passed": True, "violations": []})
 
         # Keep verbatim leak check on todo titles (never sent to model) & long note copying, plus UUIDs/internal fields.
         audit = audit_private_disclosure(

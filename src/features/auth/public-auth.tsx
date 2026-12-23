@@ -389,7 +389,7 @@ export function PasswordReset() {
       return "发送过于频繁，请稍候再试；连续点击不会加快发送。";
     if (e?.status === 0 || /network|fetch|timeout/i.test(e?.message ?? ""))
       return "网络连接失败，请稍后重试。";
-    return authErrorMessage(error, "signup");
+    return authErrorMessage(error, "reset");
   };
   return (
     <section className="welcome form auth-reset">
@@ -417,6 +417,10 @@ export function PasswordReset() {
             if (!supabase) return;
             if (!codeSent) {
               setMessage("请先点击「发送验证码」，收到邮件后再重置。");
+              return;
+            }
+            if (password.length < 6) {
+              setMessage("新密码至少需要 6 位字符，请补充后再提交。");
               return;
             }
             const client = supabase;

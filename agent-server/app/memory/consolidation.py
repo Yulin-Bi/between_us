@@ -152,31 +152,42 @@ class MemoryConsolidationService:
             ],
         }
         llm = self._llm_override or build_llm(self._settings, task="memory", temperature=0.2, max_tokens=1400)
-        response = await llm.invoke(
-            [
-                SystemMessage(content=_EXTRACTOR_SYSTEM_PROMPT),
-                UserMessage(content=json.dumps(payload, ensure_ascii=False, separators=(",", ":"))),
-            ],
-            response_format={"type": "json_object"},
-            output_parser=JsonOutputParser(),
-        )
-        try:
-            parsed = getattr(response, "parser_content", None)
-            if parsed is None:
-                parsed = json.loads(response.content)
-            extraction = _Extraction.model_validate(parsed)
-            accepted = []
-            seen = {_text_key(row["content"]) for row in old.values()}
-            for item in extraction.candidates:
-                candidate = _candidate(item, sources, old)
-                key = _text_key(item.content)
-                if candidate is not None and key and key not in seen:
-                    accepted.append(candidate)
-                    seen.add(key)
-        except (AttributeError, KeyError, TypeError, ValueError):
-            # One malformed row invalidates the whole batch. The worker will
-            # defer all its tickets without logging model output or raw data.
-            raise ValueError("INVALID_MEMORY_EXTRACTION") from None
+        correction = ""
+        extraction: _Extraction | None = None
+        accepted: list[dict[str, Any]] = []
+        for attempt in range(2):
+            response = await llm.invoke(
+                [
+                    SystemMessage(content=_EXTRACTOR_SYSTEM_PROMPT + correction),
+                    UserMessage(content=json.dumps(payload, ensure_ascii=False, separators=(",", ":"))),
+                ],
+                response_format={"type": "json_object"},
+                output_parser=JsonOutputParser(),
+            )
+            try:
+                parsed = getattr(response, "parser_content", None)
+                if parsed is None:
+                    parsed = json.loads(response.content)
+                extraction = _Extraction.model_validate(parsed)
+                accepted = []
+                seen = {_text_key(row["content"]) for row in old.values()}
+                for item in extraction.candidates:
+                    candidate = _candidate(item, sources, old)
+                    key = _text_key(item.content)
+                    if candidate is not None and key and key not in seen:
+                        accepted.append(candidate)
+                        seen.add(key)
+                break
+            except (AttributeError, KeyError, TypeError, ValueError):
+                if attempt == 1:
+                    # One malformed row invalidates the whole batch. The worker will
+                    # defer all its tickets without logging model output or raw data.
+                    raise ValueError("INVALID_MEMORY_EXTRACTION") from None
+                correction = (
+                    "\n\n【格式与引文修正】上一版未通过校验。请确保 evidence.quote 为对应 sources 正文中逐字复制的连续片段，"
+                    "同一来源不重复引用，new 时 related 为 null，redundant/conflicting 时 related 为 existing_memories 中存在的编号，且不包含 UUID。"
+                )
+        assert extraction is not None
         return ConsolidationResult(
             accepted_candidates=accepted,
             meta={

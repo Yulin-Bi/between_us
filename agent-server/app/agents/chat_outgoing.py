@@ -39,7 +39,14 @@ def _confidential_fragments(text: str) -> list[str]:
             priv_clauses: list[str] = []
             for idx, clause in enumerate(clauses):
                 if _private(clause):
-                    if idx > 0 and not _CARD_REQUEST.search(clauses[idx - 1]):
+                    # Only pull the preceding clause into secrets when this clause is a short
+                    # back-reference ("这件事保密" / "别告诉对方") rather than a self-contained reason.
+                    compact_clause = re.sub(r"[\s，。！？!?]+", "", clause)
+                    back_ref = (
+                        len(compact_clause) <= 12
+                        or bool(re.search(r"这件事|那件事|前面|刚才|上面|这个|那个", compact_clause))
+                    )
+                    if idx > 0 and back_ref and not _CARD_REQUEST.search(clauses[idx - 1]):
                         priv_clauses.append(clauses[idx - 1])
                     priv_clauses.append(clause)
             snippet = "，".join(dict.fromkeys(priv_clauses)) or sentence
@@ -104,7 +111,7 @@ class OutgoingGuard:
         if not audit.passed:
             if "VERBATIM_QUOTE_LEAK" in audit.violations:
                 return "草稿包含用户明确要求保密的片段，请删去保密内容后重试。"
-            if "PRIVATE_SOURCE_ATTRIBUTION" in audit.violations:
+            if "PRIVATE_ATTRIBUTION_LEAK" in audit.violations:
                 return "草稿不应归因或提及私密来源，请用自然直接的表达。"
             return "草稿包含无效字符或内部标识。"
         if self.secrets:

@@ -27,10 +27,10 @@ from starlette.types import Receive
 from app.admin import AdminMonitorService
 from app.personal_keys import PersonalModel, TicketStore, binding, read_secret
 
-from app.agents.advice_engine import ACEMemory, FeedbackVote, SelfEvolvingAdviceEngine
+from app.agents.advice_engine import SelfEvolvingAdviceEngine
 from app.agents.brief_alignment import AlignmentOutputError, align_brief, may_use_context
 from app.agents.mango_care import MangoCareEngine
-from app.agents.neutral_mediator import MediationConditionsError, NeutralMediatorEngine, negotiation_context_allowed
+from app.agents.neutral_mediator import NeutralMediatorEngine, negotiation_context_allowed
 from app.agents.chat_context import history_encoder
 from app.agents.chat_filters import wants_next_page
 from app.agents.chat_reads import plan_access
@@ -108,22 +108,6 @@ class NegotiationRequest(BaseModel):
     originalBrief: str | None = Field(default=None, min_length=1, max_length=2000, repr=False)
     expectedAttempts: int = Field(default=0, ge=0)
     revisionFeedback: str | None = Field(default=None, max_length=600)
-
-
-class MemoryRecallRequest(BaseModel):
-    query: str = Field(..., min_length=1, max_length=1000)
-    relationshipId: UUID
-    confirmedMemories: list[dict[str, Any]] = Field(default_factory=list)
-    topK: int = Field(default=6, ge=1, le=20)
-
-
-class AdviceFeedbackRequest(BaseModel):
-    relationshipId: UUID
-    adviceId: UUID | None = None
-    vote: FeedbackVote
-    appliedRuleIds: list[str] = Field(default_factory=list)
-    suggestionText: str = ""
-    reason: str = ""
 
 
 class WorkerRunRequest(BaseModel):
@@ -421,7 +405,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
     settings = runtime_override.settings if runtime_override else get_settings()
     tickets = TicketStore()
     waiting: set[tuple[str, str]] = set()
-    aligning: set[str] = set()
+    aligning: set[tuple[str, str]] = set()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -497,7 +481,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             "engines": {
                 "personal_assistant": "openjiuwen.ReActAgent+ContextEngine",
                 "neutral_mediator": "openjiuwen.Workflow(neutral-privacy-mediator)",
-                "longitudinal_recap": "openjiuwen.Workflow+TiktokenCounter+Dreaming",
+                "longitudinal_recap": "openjiuwen.Workflow+TiktokenCounter",
                 "self_evolving_advice": "openjiuwen.ContextEvolver(ACEMemory)+PrivacyFirewallRail",
                 "memory_consolidation": "openjiuwen.Model+structuredComparison+pgvectorSync",
                 "mango_proactive_care": "openjiuwen.Model+PrivacyFirewallRail",
@@ -642,10 +626,12 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             history = ctx.get("history") or []
             confirmed_memories = ctx.get("confirmed_memories") or []
             buffered = mode == "buffered"
-            # An earlier answer may itself depend on a revocable source.
             chat_grant = ctx.get("chat_memory_version")
             can_write_memory = type(chat_grant) is int and chat_grant > 0
-            if not buffered and (ctx.get("mode") == "buffered" or history or confirmed_memories or can_write_memory):
+            # Live-stream ordinary conversational turns (even with thread history or dormant
+            # memories); any live tool call emits a `status` frame and switches to `buffered`
+            # before tool data or memory writes can commit, while mid-turn STALE_CONTEXT emits `reset`.
+            if not buffered and ctx.get("mode") == "buffered":
                 buffered = True
                 yield _sse_frame({"type": "mode", "mode": "buffered"})
 
@@ -801,9 +787,20 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 timing.outcome = "completed"
             except Exception as exc:
                 timing.outcome = "failed"
-                code = exc.code if isinstance(exc, SupabaseRpcError) else "MODEL_UNAVAILABLE"
+                if isinstance(exc, TimeoutError):
+                    code = "AI_TIMEOUT"
+                elif isinstance(exc, SupabaseRpcError):
+                    code = exc.code
+                elif isinstance(exc, HTTPException) and exc.status_code == 409:
+                    code = "KEY_EXPIRED"
+                else:
+                    code = "MODEL_UNAVAILABLE"
                 if personal and code == "MODEL_UNAVAILABLE":
-                    code = "PERSONAL_MODEL_UNAVAILABLE"
+                    try:
+                        personal.check()
+                        code = "PERSONAL_MODEL_UNAVAILABLE"
+                    except HTTPException:
+                        code = "KEY_EXPIRED"
                 logger.warning("Chat request failed (%s)", code)
                 await release(code)
                 if streamed_any:
@@ -832,14 +829,15 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         user = await rt.supabase.verify_jwt(token, fresh=body.action in ("generate", "align"))
 
         if isinstance(body, AlignmentRequest):
-            if user.user_id in aligning:
-                raise HTTPException(status_code=409, detail={"message": "正在整理，请稍等。"})
-            aligning.add(user.user_id)
+            align_key = (user.user_id, str(body.negotiationId))
+            if align_key in aligning:
+                raise HTTPException(status_code=409, detail={"code": "ALIGN_IN_PROGRESS", "message": "正在整理，请稍等。"})
+            aligning.add(align_key)
             try:
                 async with _json_ai(request):
                     return await _align(rt, body, token)
             finally:
-                aligning.discard(user.user_id)
+                aligning.discard(align_key)
 
         if (body.action != "approve" and any(value is not None for value in (
             body.shareOriginal, body.originalBrief, body.referenceOriginal, body.referenceContext
@@ -969,11 +967,6 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                     },
                 }
             return JSONResponse(content=saved)
-        except MediationConditionsError as exc:
-            raise HTTPException(
-                status_code=422,
-                detail={"code": "MEDIATION_CONDITIONS_UNMET", "message": "建议未保留关键条件，双方的想法已保留，可重新生成。"},
-            ) from exc
         except PermissionError as exc:
             raise HTTPException(
                 status_code=422,
@@ -1050,45 +1043,6 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         )
         return JSONResponse(content=data)
 
-    async def _require_relationship_member(
-        rt: AppRuntime, token: str, relationship_id: UUID
-    ) -> None:
-        if not rt.settings.supabase_configured:
-            return
-        is_member = await rt.supabase.rpc_as_user(
-            token,
-            "verify_relationship_membership",
-            {"p_relationship": str(relationship_id)},
-        )
-        if is_member is not True:
-            raise HTTPException(
-                status_code=403,
-                detail={"code": "FORBIDDEN", "message": "你不是该关系空间的活跃成员。"},
-            )
-
-    @app.post("/v1/memory/recall")
-    async def memory_recall(body: MemoryRecallRequest, request: Request) -> dict[str, Any]:
-        rt: AppRuntime = request.app.state.runtime
-        token = extract_bearer_token(request)
-        user = await rt.supabase.verify_jwt(token)
-        await _require_relationship_member(rt, token, body.relationshipId)
-        # The same projection as live chat excludes other relationship scopes.
-        confirmed = await rt.supabase.rpc_as_admin(
-            "chat_recall_ledger",
-            {"p_owner": user.user_id, "p_relationship": str(body.relationshipId)},
-        )
-        items = await rt.memory.recall_for_chat(
-            query=body.query,
-            user_id=user.user_id,
-            relationship_id=str(body.relationshipId),
-            confirmed_memories=confirmed,
-            top_k=body.topK,
-        )
-        return {
-            "vectorBackend": rt.memory.vector_backend,
-            "items": [m.to_dict() for m in items if m.domain == "personal_preference" or m.score >= 0.25],
-        }
-
     @app.post("/v1/memory/sync")
     async def memory_sync(request: Request) -> dict[str, Any]:
         """Per-user incremental vector sync right after UI confirm/archive/forget actions."""
@@ -1098,103 +1052,8 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         sync_res = await rt.worker_orchestrator.sync_changes(user.user_id)
         return {"ok": True, "vectorBackend": rt.memory.vector_backend, **sync_res}
 
-    @app.post("/v1/advice/feedback")
-    async def advice_feedback(body: AdviceFeedbackRequest, request: Request) -> dict[str, Any]:
-        rt: AppRuntime = request.app.state.runtime
-        token = extract_bearer_token(request)
-        user = await rt.supabase.verify_jwt(token)
-        await _require_relationship_member(rt, token, body.relationshipId)
-        if rt.settings.supabase_configured and body.adviceId is None:
-            raise HTTPException(
-                status_code=400,
-                detail={"code": "ADVICE_ID_REQUIRED", "message": "缺少对应的建议编号"},
-            )
-        # Legacy clients may still sync after submitting their vote. This
-        # authenticated path only reconciles stored state and never calls a model.
-        try:
-            async with _watch_disconnect(request.receive), asyncio.timeout(_AI_JSON_BUDGET_SECONDS):
-                return await _record_feedback(rt, body, token, user.user_id)
-        except TimeoutError as exc:
-            raise HTTPException(status_code=504, detail="反馈同步超时，请刷新后重试。") from exc
-
-    async def _record_feedback(
-        rt: AppRuntime, body: AdviceFeedbackRequest, token: str, user_id: str,
-    ) -> dict[str, Any]:
-        relationship_id = str(body.relationshipId)
-        if not rt.settings.supabase_configured:
-            return await rt.advice_engine.record_feedback(
-                relationship_id=relationship_id,
-                recipient_id=user_id,
-                vote=body.vote,
-                applied_rule_ids=body.appliedRuleIds,
-                suggestion_text=body.suggestionText,
-                reason=body.reason,
-            )
-        advice_id = str(body.adviceId)
-        with anyio.CancelScope(shield=True):
-            async with asyncio.timeout(_AI_CLAIM_SECONDS):
-                claim = await rt.supabase.rpc_as_user(
-                    token,
-                    "claim_advice_feedback_evolution",
-                    {"p_advice": advice_id, "p_relationship": relationship_id},
-                )
-        if not isinstance(claim, dict):
-            raise HTTPException(status_code=502, detail="无法读取建议反馈状态。")
-        if claim.get("duplicate") is True:
-            return {"ok": True, "deduplicated": True, "vote": claim["vote"], "distilled_rule": None}
-        if claim.get("claimed") is not True:
-            raise HTTPException(
-                status_code=409,
-                detail={"code": "FEEDBACK_IN_PROGRESS", "message": "建议反馈正在处理中，请稍后重试。"},
-            )
-
-        lease = {"p_advice": advice_id, "p_user": user_id, "p_token": claim["token"]}
-
-        async def commit(rules: list[ACEMemory]) -> None:
-            await rt.supabase.rpc_as_admin(
-                "finish_advice_feedback_evolution",
-                {**lease, "p_rules": [rule.model_dump(mode="json") for rule in rules]},
-            )
-
-        try:
-            await anyio.lowlevel.checkpoint()
-            if not isinstance(claim.get("ace_playbook"), list):
-                raise RuntimeError("Invalid feedback snapshot")
-            return await rt.advice_engine.record_feedback(
-                relationship_id=relationship_id,
-                recipient_id=user_id,
-                ace_playbook=claim["ace_playbook"],
-                vote=claim["vote"],
-                applied_rule_ids=claim["applied_rule_ids"],
-                suggestion_text=claim["suggestion_text"],
-                reason=claim["reason"],
-                commit=commit,
-            )
-        except (Exception, asyncio.CancelledError):
-            await _release_ai_lease(rt, "release_advice_feedback_evolution", lease)
-            raise
-
-    @app.get("/v1/advice/playbook/{relationship_id}")
-    async def advice_playbook(relationship_id: UUID, request: Request) -> dict[str, Any]:
-        rt: AppRuntime = request.app.state.runtime
-        token = extract_bearer_token(request)
-        user = await rt.supabase.verify_jwt(token)
-        # The user-scoped RPC derives the recipient from the authenticated session.
-        if rt.settings.supabase_configured:
-            member_rules = await rt.supabase.rpc_as_user(
-                token, "get_my_ace_playbook", {"p_relationship": str(relationship_id)}
-            )
-            return {
-                "relationshipId": str(relationship_id),
-                "rules": member_rules if isinstance(member_rules, list) else [],
-            }
-        return {
-            "relationshipId": str(relationship_id),
-            "rules": await rt.advice_engine.get_playbook_async(str(relationship_id), recipient_id=user.user_id),
-        }
-
     @app.post("/v1/internal/workers/run")
-    async def internal_workers_run(body: WorkerRunRequest, request: Request) -> dict[str, Any]:
+    async def internal_workers_run(body: WorkerRunRequest, request: Request) -> JSONResponse:
         """Machine-only endpoint for cron/ops execution of openJiuwen background workers."""
         rt: AppRuntime = request.app.state.runtime
         expected = rt.settings.effective_worker_secret
@@ -1214,13 +1073,16 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             dry_run=body.dryRun,
             force=body.force,
         )
-        return {
-            "ok": True,
-            "tasks": list(body.tasks),
-            "dryRun": body.dryRun,
-            "force": body.force,
-            "results": summary,
-        }
+        return JSONResponse(
+            content={
+                "ok": True,
+                "tasks": list(body.tasks),
+                "dryRun": body.dryRun,
+                "force": body.force,
+                "results": summary,
+            },
+            headers={"Cache-Control": "no-store"},
+        )
 
     def _verify_admin_secret(request: Request, rt: AppRuntime) -> None:
         expected = rt.settings.effective_admin_secret

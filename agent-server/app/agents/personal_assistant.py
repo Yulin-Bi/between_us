@@ -583,21 +583,21 @@ class PersonalAssistantEngine:
 
         @tool(
             name=DRAFT_UPDATE_TODO,
-            description="起草一条待本人确认后才生效的修改已有未完成待办草案；须先调用 read_my_memos 取得 todo_ref。",
+            description="起草一条待本人确认后才生效的修改已有未完成待办草案；须先调用 read_my_memos 取得 todo_ref。仅改截止日期时可省略 content 以保留原正文。",
             input_params=parameters({
                 "ref": integer("本轮 read_my_memos 返回的未完成待办 todo_ref"),
-                "content": string("修改后的待办内容", minLength=1, maxLength=MAX_TODO_LEN),
+                "content": string("可选：修改后的待办内容；不传则保留原待办正文", minLength=1, maxLength=MAX_TODO_LEN),
                 "due_date": string("修改后的截止日期 YYYY-MM-DD；不传则保持原截止日", pattern=DATE_PATTERN),
                 "clear_due_date": {
                     "type": "boolean",
                     "description": "为 true 时清除原有截止日期（不可与 due_date 同时传入）",
                     "default": False,
                 },
-            }, "ref", "content"),
+            }, "ref"),
         )
         async def draft_update_todo(
             ref: int,
-            content: str,
+            content: str | None = None,
             due_date: str | None = None,
             clear_due_date: bool = False,
         ) -> dict[str, Any]:

@@ -86,7 +86,7 @@ begin
  if pg_temp.chat_input(q)->>'chat_memory_version' is not null then raise exception 'overrode turn scope'; end if;
  perform pg_temp.chat_reject(q,'remember',msg,v);
  q:=pg_temp.chat_start(u.owner_id,u.rid,msg);
- if q->>'mode'<>'buffered' or (pg_temp.chat_input(q)->>'chat_memory_version')::bigint is distinct from v then
+ if q->>'mode'<>'stream' or (pg_temp.chat_input(q)->>'chat_memory_version')::bigint is distinct from v then
    raise exception 'missing consent version'; end if;
  perform pg_temp.chat_reject(q,'remember','虚构的另一条记忆',v);
  perform pg_temp.chat_reject(q,'remember',msg,v+1);

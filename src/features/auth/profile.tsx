@@ -150,14 +150,23 @@ export function ProfileEditor() {
         onSubmit={async (e) => {
           e.preventDefault();
           if (saving.current || disabled) return;
+          const trimmedName = editable.nickname.trim();
+          const unchangedLegacyName =
+            trimmedName === profile.nickname &&
+            Array.from(trimmedName).length >= 1 &&
+            Array.from(trimmedName).length <= 24;
           const parsed = schema.safeParse(editable);
-          if (!parsed.success) {
+          const avatarCheck = schema.shape.avatar.safeParse(editable.avatar);
+          if (!parsed.success && !(unchangedLegacyName && avatarCheck.success)) {
             setMessage(`昵称需为 1–${NICKNAME_MAX} 个字，请检查后保存。`);
             return;
           }
+          const next = parsed.success
+            ? parsed.data
+            : { nickname: trimmedName, avatar: avatarCheck.data! };
           if (
-            isPastLimitedAvatar(parsed.data.avatar) &&
-            !unlockedAvatars.includes(parsed.data.avatar)
+            isPastLimitedAvatar(next.avatar) &&
+            !unlockedAvatars.includes(next.avatar)
           ) {
             setMessage("该往期限定头像仅对已获赠用户开放，请选择其他头像。");
             return;
@@ -165,7 +174,6 @@ export function ProfileEditor() {
           saving.current = true;
           setBusy(true);
           setMessage("");
-          const next = parsed.data;
           try {
             const client = requireClient();
             const { current, token } = await ownerSession(client, user);
@@ -281,7 +289,17 @@ export function ProfileEditor() {
               role="tablist"
               aria-label="头像风格分类"
             >
-              {avatarCategories.map((cat) => {
+              {avatarCategories
+                .filter(
+                  (cat) =>
+                    !cat.limited ||
+                    cat.indices.some(
+                      (idx) =>
+                        unlockedAvatars.includes(idx) ||
+                        editable.avatar === idx,
+                    ),
+                )
+                .map((cat) => {
                 const isActive = cat.id === activeCategory.id;
                 const hasSelected = cat.indices.includes(editable.avatar);
                 return (

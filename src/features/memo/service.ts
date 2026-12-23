@@ -111,31 +111,6 @@ export type PersonalItemsOptions = {
   enabled?: boolean;
 };
 
-export function useCompletedTodoCount(selectedDate?: string) {
-  const { user } = useApp();
-  return useQuery({
-    queryKey: ["personal-items-done-count", user, selectedDate ?? ""],
-    enabled: !!user,
-    queryFn: async () => {
-      let req = requireClient()
-        .from("personal_items")
-        .select("id", { count: "exact", head: true })
-        .eq("owner_id", user!)
-        .eq("kind", "todo")
-        .not("completed_at", "is", null);
-      if (selectedDate) {
-        const { start, end } = beijingDayRangeUtc(selectedDate);
-        req = req.or(
-          `and(created_at.gte.${start},created_at.lt.${end}),due_at.eq.${selectedDate}`,
-        );
-      }
-      const { count, error } = await req;
-      if (error) return 0;
-      return count ?? 0;
-    },
-  });
-}
-
 export function usePersonalActiveDays(
   kind: "memo" | "todo",
   month: string,

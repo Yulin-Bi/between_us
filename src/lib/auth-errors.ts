@@ -1,7 +1,9 @@
-export function authErrorMessage(error: unknown, action: "signup" | "login" | "profile") {
+export function authErrorMessage(error: unknown, action: "signup" | "login" | "profile" | "reset") {
   const e = error as { code?: string; status?: number; message?: string } | null;
   if (e?.code === "over_email_send_rate_limit" || /email rate limit/i.test(e?.message ?? ""))
-    return "注册邮件发送额度已用完，请等待额度恢复后再试；连续点击不会加快发送。";
+    return action === "reset"
+      ? "重置邮件发送额度已用完，请等待额度恢复后再试；连续点击不会加快发送。"
+      : "注册邮件发送额度已用完，请等待额度恢复后再试；连续点击不会加快发送。";
   if (e?.status === 429 || e?.code === "over_request_rate_limit")
     return "请求过于频繁，请稍后再试，避免连续点击。";
   if (e?.code === "user_already_exists" || e?.status === 422 && action === "signup" || /already been registered|already exists/i.test(e?.message ?? ""))
@@ -17,7 +19,11 @@ export function authErrorMessage(error: unknown, action: "signup" | "login" | "p
   if (/AVATAR_LOCKED/i.test(e?.message ?? "") && action === "profile")
     return "该往期限定头像仅对已获赠用户开放，请选择其他头像。";
   if (e?.code === "invalid_credentials") return "邮箱或密码不正确，请检查后重试。";
-  return action === "profile" ? "资料未能保存，修改内容已保留，请稍后重试。" : "请求未成功，请检查邮箱、密码及邮箱确认状态后重试。";
+  return action === "profile"
+    ? "资料未能保存，修改内容已保留，请稍后重试。"
+    : action === "reset"
+      ? "密码未能重置，请检查验证码与新密码后重试。"
+      : "请求未成功，请检查邮箱、密码及邮箱确认状态后重试。";
 }
 
 export function authIsRateLimited(error: unknown) {

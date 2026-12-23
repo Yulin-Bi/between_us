@@ -8,7 +8,6 @@ from app.agents.personal_assistant import PersonalAssistantEngine, PersonalChatR
 from app.agents.recap_engine import (
     CrossDomainRecapEngine,
     RecapResult,
-    create_recap_dreaming_orchestrator,
 )
 
 __all__ = [
@@ -21,5 +20,4 @@ __all__ = [
     "PersonalChatResult",
     "RecapResult",
     "SelfEvolvingAdviceEngine",
-    "create_recap_dreaming_orchestrator",
 ]

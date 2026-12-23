@@ -110,8 +110,11 @@ export function Spaces() {
         ref={dialog}
         className="native-sheet d1-cal-sheet"
         aria-labelledby="new-space-title"
+        onCancel={(e) => {
+          if (busy) e.preventDefault();
+        }}
         onClick={(e) => {
-          if (e.target === dialog.current) dialog.current.close();
+          if (!busy && e.target === dialog.current) dialog.current.close();
         }}
       >
         <div className="d1-grabber" />
@@ -188,8 +191,11 @@ export function Spaces() {
         ref={joinDialog}
         className="native-sheet d1-cal-sheet"
         aria-labelledby="join-code-title"
+        onCancel={(e) => {
+          if (joinBusy) e.preventDefault();
+        }}
         onClick={(e) => {
-          if (e.target === joinDialog.current) joinDialog.current.close();
+          if (!joinBusy && e.target === joinDialog.current) joinDialog.current.close();
         }}
       >
         <div className="d1-grabber" />
@@ -340,7 +346,9 @@ export function SpaceHome() {
             >
               <CrayonCloudStarScene variant="oat" ambient="sea" />
               <span className="d1-art-door-copy">
-                <strong className="d1-art-door-title">一起决定</strong>
+                <strong className="d1-art-door-title">
+                  {isCompanion ? "小约定" : "一起决定"}
+                </strong>
               </span>
               <span
                 className={`d1-art-door-badge${alertCount > 0 ? " is-alert" : ""}`}

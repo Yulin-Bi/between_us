@@ -12,6 +12,7 @@
 | 系统架构与数据流 | [项目架构](architecture/README.md) | 前端、openJiuwen 智能体引擎、自建 Supabase、隐私边界与后台调度粒度 |
 | 大模型 API 与向量记忆审计 | [API 与向量记忆深度审计](architecture/API_AND_VECTOR_MEMORY_AUDIT.md) | 全链路大模型/向量调用粒度、提示词与上下文审查，以及分阶段整改追踪清单 |
 | 大模型自主决策与护栏治理 | [自主决策与过度防御审计](architecture/LLM_AUTONOMY_AND_GUARDRAIL_AUDIT.md) · [核心卖点评测集 V2](evaluations/PRODUCT_CORE_EVAL_V2.md) | 程序与模型职责边界、六阶段治理方案、精选 325 题评测集与模拟模型验收 |
+| 全项目四维审计与旧兼容清理 | [全项目四维审计与清理报告](architecture/FULL_PROJECT_AUDIT_AND_LEGACY_CLEANUP.md) · [分功能评测集索引](../agent-server/evals/features/manifest.json) | 覆盖前后端、AI 引擎、后台任务与 178 份迁移的功能设计、API 评测集、过度防御与旧兼容清理路线 |
 | 生产部署与运维手册 | [部署、域名与运维配置](operations/DEPLOYMENT_AND_OPS.md) | 域名直连、Caddy、邮件、备份恢复、发版顺序与验收 |
 | Android APK 打包 | [Android APK 指南](operations/ANDROID_APK.md) | Capacitor 8 打包、深链配置、Windows 构建注意事项与安装方法 |
 | 智能体后端说明 | [agent-server README](../agent-server/README.md) | Python / openJiuwen 后端模块、本地启动与 Docker 部署 |

@@ -716,3 +716,177 @@ describe("073 deletion, archive restore, and pgvector hygiene", () => {
     expect(readyRow.rows[0].ready).toBe(true);
   });
 });
+
+describe("179 streaming mode, shared pattern archive, and dead function cleanup", () => {
+  it("drops the 9 orphaned private.* legacy helper functions", async () => {
+    await root();
+    const { rows } = await db.query<{ proname: string }>(
+      `select p.proname
+         from pg_proc p
+         join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'private'
+          and p.proname = any($1::text[])`,
+      [[
+        "advice_job_context_before_p4",
+        "advice_template_baseline",
+        "chat_request_context_p2",
+        "get_personal_memory_before_learning",
+        "get_personal_memory_p2",
+        "list_memory_consents_before_p4",
+        "memory_unit_valid_pre_p3",
+        "publish_relationship_advice_before_p4",
+        "publish_relationship_advice_p0a",
+      ]],
+    );
+    expect(rows).toEqual([]);
+  });
+
+  it("allows archiving a shared pattern with 0ms vector pruning while still rejecting forget and shared_fact", async () => {
+    const owner = await createUser();
+    const peer = await createUser();
+    await asUser(owner);
+    const space = (
+      await db.query<{ res: { id: string } }>(
+        `select public.relationship_action('create', '{"name":"shared-pattern-space","type":"partner"}'::jsonb) as res`,
+      )
+    ).rows[0].res.id;
+    await root();
+    await db.query(
+      "insert into public.relationship_members(relationship_id, user_id) values($1, $2)",
+      [space, peer],
+    );
+    await asUser(owner);
+    await changeMemory(db, space, { enabled: true });
+    await asUser(peer);
+    await changeMemory(db, space, { enabled: true });
+
+    await root();
+    const cardId = crypto.randomUUID();
+    await db.query(
+      `insert into public.relationship_wish_cards(id, relationship_id, sender_id, recipient_id, public_content)
+       values($1, $2, $3, $4, '周末散步约定')`,
+      [cardId, space, owner, peer],
+    );
+    const sharedAuth = (
+      await db.query<{ a: string }>(
+        "select private.memory_source_authorization('relationship_wish_cards', $1)::text as a",
+        [cardId],
+      )
+    ).rows[0].a;
+    const rev = (
+      await db.query<{ r: number }>(
+        "select revision as r from private.source_revisions where source_table='relationship_wish_cards' and source_id=$1",
+        [cardId],
+      )
+    ).rows[0].r;
+
+    const patternId = crypto.randomUUID();
+    const factId = crypto.randomUUID();
+    await db.query(
+      `insert into private.memory_units(id, scope_type, relationship_id, memory_type, content, confirmation_state, lifecycle_state, version, factual_basis, authorization_snapshot)
+       values
+         ($1, 'shared', $3, 'pattern', '周末经常一起散步放松', 'confirmed', 'active', 2, $4::jsonb, $5::jsonb),
+         ($2, 'shared', $3, 'shared_fact', '周末散步约定', 'confirmed', 'active', 1, $4::jsonb, $5::jsonb)`,
+      [
+        patternId,
+        factId,
+        space,
+        JSON.stringify([{ source_table: "relationship_wish_cards", source_id: cardId, quote: "周末散步约定" }]),
+        sharedAuth,
+      ],
+    );
+    await db.query(
+      `insert into private.memory_sources(memory_id, source_table, source_id, source_version)
+       values ($1, 'relationship_wish_cards', $3, $4), ($2, 'relationship_wish_cards', $3, $4)`,
+      [patternId, factId, cardId, rev],
+    );
+    await db.query(
+      `insert into private.openjiuwen_memory_vectors(collection_name, doc_id, scope_id, user_id, content)
+       values ('zhijian_semantic_memories', $1, $2, '', '周末经常一起散步放松')`,
+      [`ledger:${patternId}`, `shared:${space}`],
+    );
+
+    await asUser(peer);
+    // forget on pattern is still forbidden
+    await expect(
+      db.query("select public.manage_shared_memory($1, $2, 'forget', 2)", [space, patternId]),
+    ).rejects.toThrow("INVALID_ACTION");
+    // archive and forget on shared_fact are still forbidden
+    for (const action of ["archive", "forget"]) {
+      await expect(
+        db.query("select public.manage_shared_memory($1, $2, $3, 1)", [space, factId, action]),
+      ).rejects.toThrow("INVALID_ACTION");
+    }
+    // stale version on pattern throws STALE_CONTEXT
+    await expect(
+      db.query("select public.manage_shared_memory($1, $2, 'archive', 1)", [space, patternId]),
+    ).rejects.toThrow("STALE_CONTEXT");
+
+    // valid archive succeeds cleanly
+    await db.query("select public.manage_shared_memory($1, $2, 'archive', 2)", [space, patternId]);
+    const state = (
+      await db.query<{ s: { items: { id: string }[] } }>(
+        "select public.shared_memory_state($1) as s",
+        [space],
+      )
+    ).rows[0].s;
+    expect(state.items.some((item) => item.id === patternId)).toBe(false);
+
+    await root();
+    const { rows: [checks] } = await db.query<{
+      lifecycle: string;
+      vectors: number;
+      suppressions: number;
+      card_exists: boolean;
+    }>(
+      `select
+         (select lifecycle_state from private.memory_units where id = $1) as lifecycle,
+         (select count(*)::int from private.openjiuwen_memory_vectors where doc_id = $2) as vectors,
+         (select count(*)::int from private.memory_suppressions where source_id = $3) as suppressions,
+         exists(select 1 from public.relationship_wish_cards where id = $3) as card_exists`,
+      [patternId, `ledger:${patternId}`, cardId],
+    );
+    expect(checks).toEqual({
+      lifecycle: "archived",
+      vectors: 0,
+      suppressions: 0,
+      card_exists: true,
+    });
+  });
+
+  it("starts ordinary memory-backed chat requests in stream mode while enforcing STALE_CONTEXT on revocation", async () => {
+    const uid = await createUser();
+    const space = (
+      await db.query<{ res: { id: string } }>(
+        `select public.relationship_action('create', '{"name":"stream-space","type":"friend"}'::jsonb) as res`,
+      )
+    ).rows[0].res.id;
+    await db.query("select public.set_chat_memory_access($1, true, 0)", [uid]);
+    await db.query("select public.set_personal_preference_analysis(true)");
+    await db.query("select public.save_personal_preference_answers($1, 0, true)", [
+      { care: "喜欢慢慢沟通" },
+    ]);
+
+    const reqId = crypto.randomUUID();
+    const claim = (
+      await db.query<{ c: { mode: string; token: string; claimed: boolean } }>(
+        "select public.begin_chat_request($1, $2, null, '最近怎么样') as c",
+        [reqId, space],
+      )
+    ).rows[0].c;
+    expect(claim.claimed).toBe(true);
+    expect(claim.mode).toBe("stream");
+
+    // Revoke preference memory mid-turn -> finish_chat_request still rejects atomically
+    await db.query("select public.set_personal_preference_analysis(false)");
+    await root();
+    await db.exec("set role service_role");
+    await expect(
+      db.query(
+        "select public.finish_chat_request($1, $2, $3, '最近怎么样', '好的')",
+        [uid, reqId, claim.token],
+      ),
+    ).rejects.toThrow("STALE_CONTEXT");
+    await root();
+  });
+});

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { agreementSchema, useAgreementToggle } from "./agreement";
 import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
+import { forOwner } from "../../lib/session-boundary";
 import { useAgendaClock } from "../negotiation/agenda";
 import { useSpaces } from "../spaces/service";
 import { BrandIllustration } from "../../components/brand/assets";
@@ -40,16 +41,18 @@ export function useSpaceAgreements(
     refetchOnReconnect: false,
     initialPageParam: undefined as Cursor | undefined,
     queryFn: async ({ pageParam }) => {
-      const { data, error: rpcError } = await requireClient().rpc(
-        "list_relationship_agreements",
-        {
+      const db = requireClient();
+      const { data, error: rpcError } = await forOwner(
+        db,
+        user,
+        db.rpc("list_relationship_agreements", {
           p_relationship: relationshipId,
           p_filter: filter,
           p_before_at: pageParam?.created_at,
           p_before_origin: pageParam?.origin,
           p_before_id: pageParam?.id,
           p_limit: PAGE_SIZE + 1,
-        },
+        }),
       );
       if (rpcError) throw Error("约定读取失败，请重试。");
       const { items, counts, clock } = pageSchema.parse(data);

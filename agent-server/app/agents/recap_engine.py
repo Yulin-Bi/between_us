@@ -18,13 +18,12 @@ import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Annotated, Any, Awaitable, Callable
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from openjiuwen.core.context_engine import ModelContext, TiktokenCounter
 from openjiuwen.core.foundation.llm import JsonOutputParser, SystemMessage, UserMessage
-from openjiuwen.core.memory.dreaming.orchestrator import DreamingOrchestrator
 from openjiuwen.core.session.node import Session as NodeSession
 from openjiuwen.core.workflow import (
     End,
@@ -277,18 +276,32 @@ class SynthesizeRecapComponent(WorkflowComponent):
                 evidence.get("scope"), "combinedReview"
             ), temperature=0.45, max_tokens=1600,
         )
-        resp = await llm.invoke(
-            [
-                SystemMessage(content=_RECAP_SYSTEM_PROMPT),
-                UserMessage(content=f"请结合以下跨维度与跨周期记录生成复盘来信：\n{prompt_json}"),
-            ],
-            response_format={"type": "json_object"},
-            output_parser=JsonOutputParser(),
-        )
-        parsed = getattr(resp, "parser_content", None)
-        if not isinstance(parsed, dict):
-            parsed = json.loads(getattr(resp, "content", "") or "{}")
-        letter = RecapLetter.model_validate(parsed).model_dump()
+        letter: dict[str, Any] | None = None
+        correction = ""
+        for attempt in range(2):
+            resp = await llm.invoke(
+                [
+                    SystemMessage(content=_RECAP_SYSTEM_PROMPT + correction),
+                    UserMessage(content=f"请结合以下跨维度与跨周期记录生成复盘来信：\n{prompt_json}"),
+                ],
+                response_format={"type": "json_object"},
+                output_parser=JsonOutputParser(),
+            )
+            try:
+                parsed = getattr(resp, "parser_content", None)
+                if not isinstance(parsed, dict):
+                    parsed = json.loads(getattr(resp, "content", "") or "{}")
+                letter = RecapLetter.model_validate(parsed).model_dump()
+                break
+            except (ValidationError, ValueError, TypeError) as exc:
+                if attempt == 1:
+                    raise RuntimeError(f"RECAP_SCHEMA_INVALID: {exc}") from exc
+                correction = (
+                    "\n\n【格式修正】上一版未满足字数或 JSON 结构要求。"
+                    "请严格保证 title 2~24 字、summary 20~260 字、advice 8~120 字、"
+                    "cross_domain_connections 最多 2 条且每条 <= 60 字、longitudinal_trend <= 80 字，只返回合法 JSON。"
+                )
+        assert letter is not None
 
         audit = audit_recap_output(letter)
         # Clear optional structural blocks only when their source domain is absent.
@@ -393,6 +406,11 @@ class CrossDomainRecapEngine:
             )
         except ValidationError as exc:
             raise RuntimeError(f"RECAP_SCHEMA_INVALID: {exc}") from exc
+        except Exception as exc:
+            cause = getattr(exc, "__cause__", None)
+            if isinstance(cause, ValidationError) or "RECAP_SCHEMA_INVALID" in str(exc) or "RecapLetter" in str(exc):
+                raise RuntimeError(f"RECAP_SCHEMA_INVALID: {exc}") from exc
+            raise
 
         if out.state != WorkflowExecutionState.COMPLETED:
             raise RuntimeError(f"RECAP_WORKFLOW_FAILED: state={out.state}")
@@ -411,18 +429,3 @@ class CrossDomainRecapEngine:
                 "stages": ["start", "assemble", "synthesize", "end"],
             },
         )
-
-
-def create_recap_dreaming_orchestrator(
-    sweep_fn: Callable[[], Awaitable[None]],
-    *,
-    interval_seconds: float = 3600.0,
-    busy_checker: Callable[[], bool] | None = None,
-) -> DreamingOrchestrator:
-    """Wrap periodic memory/recap consolidation inside openJiuwen's DreamingOrchestrator."""
-    return DreamingOrchestrator(
-        sweep_fn=sweep_fn,
-        interval_seconds=interval_seconds,
-        busy_checker=busy_checker,
-        name="zhijian_dreaming_recap",
-    )

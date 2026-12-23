@@ -23,7 +23,7 @@ def _outcome(result: dict, count: int) -> dict:
 def memory_trace(result: dict) -> dict:
     rows = result.get("memories", [])
     details = {"mode": "memory", **_outcome(result, len(rows))}
-    personal = sum(m.get("domain") in ("personal_inferred", "personal_ltm") for m in rows)
+    personal = sum(m.get("domain") in ("personal_inferred", "personal_ltm", "personal_chat") for m in rows)
     shared = sum(m.get("domain") in ("shared_fact", "shared_ltm") for m in rows)
     if personal + shared == len(rows):
         details.update(personalCount=personal, sharedCount=shared)

@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { useApp } from "../../app/provider";
 import { requireClient } from "../../lib/api";
+import { forOwner, sessionGuard } from "../../lib/session-boundary";
 import {
   fetchAdvicePlaybook,
   type AcePlaybookRule,
@@ -162,15 +163,22 @@ function FeedbackEditor({
     [error, setError] = useState("");
   const submit = async () => {
     if (busy || !feedback) return;
+    const active = sessionGuard(user);
     setBusy(true);
     setError("");
     try {
-      const result = await requireClient().rpc("submit_advice_feedback", {
-        p_advice: adviceId,
-        p_feedback: feedback,
-        p_reason: reason || null,
-      });
+      const db = requireClient();
+      const result = await forOwner(
+        db,
+        user,
+        db.rpc("submit_advice_feedback", {
+          p_advice: adviceId,
+          p_feedback: feedback,
+          p_reason: reason || null,
+        }),
+      );
       if (result.error) throw result.error;
+      if (!active()) return;
       await Promise.all([
         cache.invalidateQueries({
           queryKey: ["advice-feedback", user],
@@ -179,11 +187,11 @@ function FeedbackEditor({
         }),
         cache.invalidateQueries({ queryKey: ["advice-playbook", user] }),
       ]);
-      onSaved();
+      if (active()) onSaved();
     } catch {
-      setError("反馈保存失败，请重试。");
+      if (active()) setError("反馈保存失败，请重试。");
     } finally {
-      setBusy(false);
+      if (active()) setBusy(false);
     }
   };
   return (

@@ -1144,7 +1144,7 @@ function NegotiationDetail({ id, user }: { id: string; user: string | null }) {
                 查看完整建议 <Icon name="next" size={13} />
               </span>
             </button>
-            {isAgentServerEnabled() && p.tasks_json.length > 0 && (
+            {p.tasks_json.length > 0 && (
               <ol
                 style={{
                   margin: "10px 0 4px",
@@ -1154,7 +1154,7 @@ function NegotiationDetail({ id, user }: { id: string; user: string | null }) {
                   color: "var(--secondary)",
                 }}
               >
-                {p.tasks_json.slice(0, 3).map((step, idx) => (
+                {p.tasks_json.slice(0, 5).map((step, idx) => (
                   <li key={`${idx}-${step.title}`}>{step.title}</li>
                 ))}
               </ol>
@@ -1199,6 +1199,38 @@ function NegotiationDetail({ id, user }: { id: string; user: string | null }) {
           <div className="d1-step-summary-box">
             <small>共同建议 · 第 {p.version} 版</small>
             <strong>{p.title}</strong>
+            <p className="d1-step-proposal-body" style={{ marginTop: 8 }}>
+              {p.description ||
+                "双方找个彼此方便的时间，先确认需求，再一起决定。"}
+            </p>
+            {p.tasks_json.length > 0 && (
+              <ol
+                style={{
+                  margin: "8px 0 6px",
+                  paddingLeft: 18,
+                  fontSize: 13.5,
+                  lineHeight: 1.55,
+                  color: "var(--secondary)",
+                }}
+              >
+                {p.tasks_json.slice(0, 5).map((step, idx) => (
+                  <li key={`${idx}-${step.title}`}>{step.title}</li>
+                ))}
+              </ol>
+            )}
+            {p.rationale_public && (
+              <p className="tiny-label" style={{ marginTop: 6 }}>
+                考虑说明：{p.rationale_public}
+              </p>
+            )}
+            <button
+              type="button"
+              className="text-action"
+              style={{ marginTop: 6 }}
+              onClick={() => setReader("proposal")}
+            >
+              查看完整建议
+            </button>
           </div>
           <div className="d1-step-votes">
             <span

@@ -537,13 +537,21 @@ export function PersonalHub() {
       return m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : 0;
     };
     const todayMs = dayToMs(today);
+    const groupRank = (dayStr: string, items: typeof query.items) => {
+      if (dayStr === "__undated__") return 3;
+      const ms = dayToMs(dayStr);
+      const hasOpen = items.some((it) => !it.completed_at);
+      if (ms < todayMs && hasOpen) return 0; // 逾期未完成最优先提醒
+      if (ms === todayMs) return 1; // 今天
+      if (ms > todayMs) return 2; // 即将到来按时间先后
+      return 4; // 历史已完成日期
+    };
     return [...map.entries()]
-      .sort(([a], [b]) => {
-        if (a === "__undated__") return 1;
-        if (b === "__undated__") return -1;
-        const distA = Math.abs(dayToMs(a) - todayMs);
-        const distB = Math.abs(dayToMs(b) - todayMs);
-        if (distA !== distB) return distA - distB;
+      .sort(([a, itemsA], [b, itemsB]) => {
+        const rankA = groupRank(a, itemsA);
+        const rankB = groupRank(b, itemsB);
+        if (rankA !== rankB) return rankA - rankB;
+        if (rankA === 2) return a.localeCompare(b);
         return b.localeCompare(a);
       })
       .map(([key, items]) => ({

@@ -254,8 +254,16 @@ export async function executeChatRequest(
             if (latestInsight) result.insight = latestInsight;
             onRestore(result.answer);
             return result;
-          } else if (event.type === "error" && event.code === "PERSONAL_MODEL_UNAVAILABLE")
+          } else if (event.type === "pending") {
+            clearTimeout(firstTimer);
+            onStatus?.("上一条请求仍在生成，正在同步结果…");
+            break;
+          } else if (event.type === "error" && event.code === "KEY_EXPIRED")
+            throw new ChatRequestError("个人 Key 连接已失效，请打开模型设置重新连接", true, true);
+          else if (event.type === "error" && event.code === "PERSONAL_MODEL_UNAVAILABLE")
             throw new ChatRequestError("个人模型暂时不可用，请检查 Key、余额或稍后再试", true, true);
+          else if (event.type === "error" && event.code === "AI_TIMEOUT")
+            throw new Error("回复等待超时，正在核对结果");
           else if (event.type === "error")
             throw new Error("回复中断，正在恢复");
         }

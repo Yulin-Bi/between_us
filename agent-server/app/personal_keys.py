@@ -103,7 +103,7 @@ class TicketStore:
         recent = self._recent.get(account)
         replace = recent is not None and len(recent) >= TICKETS_PER_ACCOUNT
         if len(self.entries) >= MAX_TICKETS and not replace:
-            raise HTTPException(503, "KEY_CHECK_BUSY")
+            raise HTTPException(503, "KEY_CAPACITY_FULL")
         ident = secrets.token_hex(16)
         cipher = AESGCM(AESGCM.generate_key(bit_length=256))
         nonce = secrets.token_bytes(12)

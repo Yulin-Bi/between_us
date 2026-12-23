@@ -108,6 +108,12 @@ function computeMaxMetrics(host: HTMLElement | null) {
  * - 无论后端是逐 token 流式下发还是 buffered 校验后一次性返回，都能呈现平滑稳定的 demo1 吐字感；
  * - 回复较长时动态微调节奏，确保既不"一下全吐"也不拖沓；全部播完并弹簧收敛后调用 onRevealDone。
  */
+function cleanLiveMarkdown(text: string): string {
+  // Strip balanced inline bold markers during live reveal so switching to the
+  // persisted Markdown bubble never flashes raw `**` tokens.
+  return text.replace(/\*\*([^*\n]+)\*\*/g, "$1");
+}
+
 export function LiveStreamingBubble({
   text,
   finalized = false,
@@ -121,7 +127,8 @@ export function LiveStreamingBubble({
   onFrameGrow: () => void;
   onRevealDone?: () => void;
 }) {
-  const tokens = useMemo(() => tokenizeLiveText(text), [text]);
+  const displayText = useMemo(() => cleanLiveMarkdown(text), [text]);
+  const tokens = useMemo(() => tokenizeLiveText(displayText), [displayText]);
   const bubbleRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLParagraphElement>(null);
   const wordElsRef = useRef<Array<HTMLSpanElement | null>>([]);
@@ -172,9 +179,13 @@ export function LiveStreamingBubble({
 
   useLayoutEffect(() => {
     finalizedRef.current = finalized;
-    // Once the server confirms persistence, reveal the remaining words together
-    // over a bounded tail, including buffered answers and slow animation frames.
-    if (finalized && !finishByRef.current) finishByRef.current = performance.now() + 780;
+    // Once the server confirms persistence, bound only the remaining unrevealed tail
+    // (short when true streaming already revealed most words; up to 780ms for buffered replies).
+    if (finalized && !finishByRef.current) {
+      const remainingWords = Math.max(0, totalWordsRef.current - revealedCountRef.current);
+      const tailMs = remainingWords === 0 ? 0 : Math.min(780, Math.max(120, remainingWords * 36));
+      finishByRef.current = performance.now() + tailMs;
+    }
     if (!finalized) finishByRef.current = 0;
     const bubbleEl = bubbleRef.current;
     const textEl = textRef.current;

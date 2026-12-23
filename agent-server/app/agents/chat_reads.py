@@ -58,6 +58,13 @@ def _peer_record(clause: str) -> bool:
             continue
         if between.startswith(("本人", "自己", "私人", "个人")):
             return True
+        # Caller querying their own records/memories *about* a partner/friend/roommate
+        # (e.g. "查一下和伴侣有关的备忘", "回忆和老公一起出去玩的记忆").
+        if re.search(r"(?:和|跟|与|关于)$", before) and (
+            between.startswith(("有关", "相关", "一起", "出去", "聊过"))
+            or re.search(r"(?:有关|相关)的?$", between)
+        ):
+            continue
         if re.search(r"我(?:写|发|留|送)给$", before):
             continue
         if (before.endswith(("我给", "我为")) and len(between) > 1 and between.endswith("的")

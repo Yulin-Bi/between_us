@@ -106,20 +106,22 @@ export function ReviewsPage() {
   const { user } = useApp();
   const [joinedDate, setJoinedDate] = useState(() => {
     try {
-      const stored = localStorage.getItem("zhijian-first-letter-date");
+      const key = user ? `zhijian-first-letter-date:${user}` : "";
+      const stored = key ? localStorage.getItem(key) : null;
       if (stored) return stored;
       const today = new Date().toISOString();
-      localStorage.setItem("zhijian-first-letter-date", today);
+      if (key) localStorage.setItem(key, today);
       return today;
     } catch {
       return new Date().toISOString();
     }
   });
   useEffect(() => {
-    if (!supabase) return;
+    if (!supabase || !user) return;
     let live = true;
     void supabase.auth.getUser().then(({ data }) => {
-      if (live && data.user?.created_at) setJoinedDate(data.user.created_at);
+      if (live && data.user?.id === user && data.user.created_at)
+        setJoinedDate(data.user.created_at);
     });
     return () => {
       live = false;

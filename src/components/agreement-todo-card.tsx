@@ -420,10 +420,12 @@ export function AgreementTodoCard<T extends AgreementRowItem>({
           const isConsensus = agreement.origin === "negotiation";
           const exiting = !!pending?.exiting;
           const isReadonly = isConsensus || agreement.mine === null;
-          const displayTitle =
+          const meta =
             agreement.origin === "card"
-              ? splitInviteMeta(agreement.title).text
-              : agreement.title;
+              ? splitInviteMeta(agreement.title)
+              : { text: agreement.title, when: "", where: "" };
+          const displayTitle = meta.text;
+          const metaTail = [meta.when, meta.where].filter(Boolean).join(" · ");
 
           const subtitle = isConsensus
             ? "协商共识 · 双方已确认"
@@ -506,7 +508,9 @@ export function AgreementTodoCard<T extends AgreementRowItem>({
                     </span>
                   </div>
                   <div className="d1-agreement-sub-row">
-                    <small className="d1-agreement-sub">{subtitle}</small>
+                    <small className="d1-agreement-sub">
+                      {metaTail ? `${subtitle} · ${metaTail}` : subtitle}
+                    </small>
                     {isLong && (
                       <span
                         className="d1-agreement-more-cue"
@@ -540,10 +544,17 @@ export function AgreementTodoCard<T extends AgreementRowItem>({
                 : !isAgreementOngoing(liveItem);
           const isConsensus = liveItem.origin === "negotiation";
           const isReadonly = isConsensus || liveItem.mine === null;
-          const fullText =
+          const detailMeta =
             liveItem.origin === "card"
-              ? splitInviteMeta(liveItem.title).text
-              : liveItem.title;
+              ? splitInviteMeta(liveItem.title)
+              : { text: liveItem.title, when: "", where: "" };
+          const fullText = [
+            detailMeta.text,
+            detailMeta.when ? `时间：${detailMeta.when}` : "",
+            detailMeta.where ? `地点：${detailMeta.where}` : "",
+          ]
+            .filter(Boolean)
+            .join("\n");
           const originLabel = isConsensus ? "协商共识" : "小邀请";
           const statusLabel = isConsensus
             ? "双方已确认"

@@ -18,18 +18,13 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
-from openjiuwen.core.foundation.store import InMemoryKVStore
-from openjiuwen.core.foundation.store.db.default_db_store import DefaultDbStore
-from openjiuwen.core.foundation.store.kv.db_based_kv_store import DbBasedKVStore
-from openjiuwen.core.memory import LongTermMemory, MemoryEngineConfig
-
 from app.auth import SupabaseBridge
 from app.config import Settings
 from app.memory.relevance import (
     agreement_bonus, lexical_relevance, rank_score, recall_aliases, recall_topic, semantic_query,
     semantic_threshold,
 )
-from app.llm import build_embedding, build_model_configs
+from app.llm import build_embedding
 from app.memory.pgvector_adapter import (
     InMemoryBaseVectorStore,
     PGVectorBaseVectorStore,
@@ -130,7 +125,6 @@ class DualDomainMemoryService:
     def __init__(self, settings: Settings, *, supabase: SupabaseBridge | None = None) -> None:
         self._settings = settings
         self._supabase = supabase
-        self._ltm: LongTermMemory | None = None
         self._vector_store: PGVectorBaseVectorStore | InMemoryBaseVectorStore | None = None
         self._embedder: Any = None
         self._pending_embeddings: dict[_EmbeddingKey, _EmbeddingBatch] = {}
@@ -154,7 +148,7 @@ class DualDomainMemoryService:
 
     @property
     def ltm_ready(self) -> bool:
-        return self._initialized and self._ltm is not None
+        return self._initialized and self._vector_store is not None
 
     async def check_pgvector_ready(self) -> bool:
         if not self.ltm_ready or self._pg_engine is None:
@@ -175,19 +169,17 @@ class DualDomainMemoryService:
         return f"shared:{relationship_id}"
 
     async def initialize(self) -> None:
-        """Initialize openJiuwen LongTermMemory (pgvector when DATABASE_URL is set, else in-memory)."""
+        """Initialize the semantic vector store (pgvector when configured, else in-memory/lexical)."""
         if self._initialized:
             return
-        if not self._settings.llm_configured:
-            logger.info("LLM not configured; DualDomainMemoryService running in lexical rerank mode.")
-            self._vector_backend = "lexical_only"
-            return
-
-        client_cfg, req_cfg = build_model_configs(self._settings, temperature=0.2, max_tokens=1024)
         embed_pair = build_embedding(self._settings)
         embedder = embed_pair[1] if embed_pair else None
+        if not embedder:
+            logger.info("Embedding not configured; DualDomainMemoryService running in lexical rerank mode.")
+            self._vector_backend = "lexical_only"
+            self._initialized = True
+            return
 
-        ltm = LongTermMemory()
         if self._settings.pgvector_ready:
             self._pg_engine = create_async_engine(
                 self._settings.database_url,
@@ -201,33 +193,18 @@ class DualDomainMemoryService:
                     }
                 },
             )
-            kv_store = DbBasedKVStore(self._pg_engine)
-            db_store = DefaultDbStore(self._pg_engine)
-            vector_store = PGVectorBaseVectorStore(self._pg_engine, agreement_projection=self._agreement_projection)
+            vector_store: PGVectorBaseVectorStore | InMemoryBaseVectorStore = PGVectorBaseVectorStore(
+                self._pg_engine, agreement_projection=self._agreement_projection
+            )
             self._vector_backend = "pgvector"
         else:
-            kv_store = InMemoryKVStore()
-            db_store = None
             vector_store = InMemoryBaseVectorStore()
-            self._vector_backend = "in_memory_vector" if embedder else "lexical_only"
+            self._vector_backend = "in_memory_vector"
 
-        await ltm.register_store(
-            kv_store=kv_store,
-            vector_store=vector_store,
-            db_store=db_store,
-            embedding_model=embedder,
-        )
-        ltm.set_config(
-            MemoryEngineConfig(
-                default_model_cfg=req_cfg,
-                default_model_client_cfg=client_cfg,
-            )
-        )
-        self._ltm = ltm
         self._vector_store = vector_store
         self._embedder = embedder
         self._initialized = True
-        logger.info("openJiuwen LongTermMemory initialized (backend=%s)", self._vector_backend)
+        logger.info("DualDomainMemoryService initialized (backend=%s)", self._vector_backend)
 
     async def _ensure_semantic_collection(self) -> None:
         if not self._vector_store:

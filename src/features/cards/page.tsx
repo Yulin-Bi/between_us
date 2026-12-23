@@ -203,12 +203,16 @@ export function Cards() {
     name: "reply" | "withdraw" | "respond" | "repropose" | "delete",
     decision?: string,
     content?: string,
-  ) => {
+    throwOnError = false,
+  ): Promise<boolean> => {
     const card = cards.find((c) => c.id === cardId);
     if (!card || (opened?.id === cardId && card.revision !== opened.revision)) {
-      setFailure("邀请内容已更新，请重新查看后操作。");
-      return;
+      const msg = "邀请内容已更新，请重新查看后操作。";
+      setFailure(msg);
+      if (throwOnError) throw Error(msg);
+      return false;
     }
+    const active = sessionGuard(user);
     if (
       name === "withdraw" &&
       !(await confirm(
@@ -218,7 +222,7 @@ export function Cards() {
         card?.kind === "message" ? "撤回心里话？" : "撤回邀请？",
       ))
     )
-      return;
+      return false;
     if (
       name === "delete" &&
       !(await confirm(
@@ -226,15 +230,20 @@ export function Cards() {
         "删除心里话？",
       ))
     )
-      return;
+      return false;
+    if (!active()) return false;
     setBusy(true);
     setFailure("");
     try {
       await action(cardId, card.revision, name, decision, content);
+      return true;
     } catch (e) {
-      setFailure(e instanceof Error ? e.message : "操作失败");
+      const msg = e instanceof Error ? e.message : "操作失败";
+      if (active()) setFailure(msg);
+      if (throwOnError) throw Error(msg);
+      return false;
     } finally {
-      setBusy(false);
+      if (active()) setBusy(false);
     }
   };
 
@@ -597,7 +606,7 @@ export function Cards() {
                           onClose={() => setReplyCard(null)}
                           busy={busy}
                           onSend={async (content) => {
-                            await act(c.id, "respond", undefined, content);
+                            await act(c.id, "respond", undefined, content, true);
                           }}
                         />
                       )}
@@ -741,13 +750,13 @@ export function Cards() {
                           ]
                             .filter(Boolean)
                             .join("\n");
-                          await act(
+                          const ok = await act(
                             detailCard.id,
                             "reply",
                             "revise",
                             note || undefined,
                           );
-                          closeDetailModal();
+                          if (ok) closeDetailModal();
                         }}
                       >
                         <div className="compose-meta-grid">
@@ -793,8 +802,8 @@ export function Cards() {
                           className="d1-decision-accept"
                           disabled={busy}
                           onClick={async () => {
-                            await act(detailCard.id, "reply", "accepted");
-                            closeDetailModal();
+                            if (await act(detailCard.id, "reply", "accepted"))
+                              closeDetailModal();
                           }}
                         >
                           <Icon name="check" size={16} />
@@ -815,8 +824,8 @@ export function Cards() {
                             className="d1-decision-decline"
                             disabled={busy}
                             onClick={async () => {
-                              await act(detailCard.id, "reply", "declined");
-                              closeDetailModal();
+                              if (await act(detailCard.id, "reply", "declined"))
+                                closeDetailModal();
                             }}
                           >
                             <span>先婉拒</span>
@@ -859,13 +868,13 @@ export function Cards() {
                             ]
                               .filter(Boolean)
                               .join("\n");
-                            await act(
+                            const ok = await act(
                               detailCard.id,
                               "repropose",
                               undefined,
                               combined,
                             );
-                            closeDetailModal();
+                            if (ok) closeDetailModal();
                           }}
                         >
                           <textarea
@@ -948,6 +957,7 @@ export function Cards() {
                             "respond",
                             undefined,
                             content,
+                            true,
                           );
                         }}
                       />

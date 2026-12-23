@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { useVisibleReceipts } from "./use-visible-receipts";
 import { useNavigate } from "react-router-dom";
+import { useConfirm } from "../../components/confirmation";
 import { Icon } from "../../components/ui/icons";
 import { Button } from "../../components/ui/button";
 import { Loading } from "../../components/ui/loading";
@@ -32,6 +33,7 @@ import { hapticLight, hapticSelection } from "../../lib/native-ux";
 
 export function PlazaPage() {
   const navigate = useNavigate();
+  const confirm = useConfirm();
   const profileQuery = useProfile();
   const profile = profileQuery.data ?? fallbackProfile;
 
@@ -568,6 +570,8 @@ export function PlazaPage() {
                       className="d1-plaza-act is-delete"
                       aria-label="删除这条发言"
                       onClick={async () => {
+                        if (!(await confirm("删除后将无法恢复，确定删除这条发言吗？", "删除发言？", "danger")))
+                          return;
                         const res = await deletePost(post.id);
                         showToast(
                           res.ok
@@ -842,6 +846,8 @@ export function PlazaPage() {
                                     className="d1-plaza-comment-del"
                                     aria-label="删除这条评论"
                                     onClick={async () => {
+                                      if (!(await confirm("删除后将无法恢复，确定删除这条评论吗？", "删除评论？", "danger")))
+                                        return;
                                       const res = await deleteComment(
                                         activePost.id,
                                         c.id,

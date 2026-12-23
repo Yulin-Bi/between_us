@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.agents.recap_engine import CrossDomainRecapEngine, create_recap_dreaming_orchestrator
+from app.agents.recap_engine import CrossDomainRecapEngine
 from app.config import Settings
 
 
@@ -41,13 +41,3 @@ async def test_cross_domain_longitudinal_recap_workflow() -> None:
     assert res.token_budget["previous_review_count"] == 3
     assert len(res.letter["cross_domain_connections"]) == 1
     assert res.workflow_meta["skill"] == "longitudinal-life-recap"
-
-
-def test_dreaming_orchestrator_factory_wraps_openjiuwen_dreaming() -> None:
-    from openjiuwen.core.memory.dreaming.orchestrator import DreamingOrchestrator
-
-    async def noop() -> None:
-        return None
-
-    orch = create_recap_dreaming_orchestrator(noop, interval_seconds=1800.0)
-    assert isinstance(orch, DreamingOrchestrator)

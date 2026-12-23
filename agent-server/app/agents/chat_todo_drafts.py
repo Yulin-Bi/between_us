@@ -116,7 +116,7 @@ class TodoDraftTracker:
     def build_update(
         self,
         ref: Any,
-        content: Any,
+        content: Any = None,
         due_date: Any = None,
         clear_due_date: Any = False,
     ) -> tuple[dict[str, Any], TodoTarget]:
@@ -124,14 +124,17 @@ class TodoDraftTracker:
             raise ValueError("请先调用 read_my_memos 查询未完成待办，再使用本轮返回的 todo_ref。")
         if type(clear_due_date) is not bool:
             raise ValueError("clear_due_date 须为布尔值。")
-        if not isinstance(content, str):
-            raise ValueError("待办内容须为文本。")
-        cleaned = clean_todo_text(content)
+        target = self._targets[ref]
+        if content is None or content == "":
+            cleaned = target.content
+        else:
+            if not isinstance(content, str):
+                raise ValueError("待办内容须为文本。")
+            cleaned = clean_todo_text(content)
         if not cleaned or len(cleaned) > MAX_TODO_LEN:
             raise ValueError(f"待办内容需 1–{MAX_TODO_LEN} 字。")
         if clear_due_date and due_date not in (None, ""):
             raise ValueError("不能同时传入 due_date 和 clear_due_date=true。")
-        target = self._targets[ref]
         if clear_due_date:
             new_due = None
         elif due_date not in (None, ""):

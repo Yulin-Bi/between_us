@@ -1,0 +1,146 @@
+{
+  "feature_id": "memory_consolidation",
+  "version": "1.0.0",
+  "engine": "agent-server/app/memory/consolidation.py",
+  "entrypoints": ["Worker memory/cross_source (background.py:run_memory_cycle)"],
+  "api_types": ["llm_json"],
+  "cases": [
+    {
+      "id": "CO01",
+      "category": "durable_new_fact_with_verbatim_evidence",
+      "title": "从备忘与情绪中提炼稳定长期偏好，并精准映射来源表、记录 ID 与逐字摘录",
+      "user_scenario": "用户多条记录体现了“喝咖啡只选无糖拿铁且晚间喝茶容易失眠”的稳定偏好。",
+      "input": {
+        "memos": [
+          {"id": "item-1", "kind": "memo", "content": "以后点咖啡都选无糖燕麦拿铁，加糖会觉得腻", "created_at": "2026-12-20T09:00:00+08:00"}
+        ],
+        "emotions": [
+          {"id": "note-1", "mood": "tired", "content": "晚上八点喝了浓茶又失眠到两点，以后晚间尽量不碰咖啡因", "created_at": "2026-12-21T23:30:00+08:00"}
+        ],
+        "existing_memories": []
+      },
+      "mock_expectation": {
+        "accepted_count": 1,
+        "evidence_mapped_to_real_table_and_id": true,
+        "no_related_memory": true
+      },
+      "rationale": "验证正常新记忆提炼、证据链溯源以及不向模型暴露真实数据库主键。"
+    },
+    {
+      "id": "CO02",
+      "category": "transient_chore_filtered",
+      "title": "一次性杂事与临时安排不提炼，返回空候选列表防止记忆膨胀",
+      "user_scenario": "用户仅记录“今晚下班顺路去驿站取个快递”，不具备长期保留价值。",
+      "input": {
+        "memos": [
+          {"id": "item-2", "kind": "todo", "content": "下班顺路去菜鸟驿站取快递", "created_at": "2026-12-22T17:00:00+08:00"}
+        ],
+        "emotions": [],
+        "existing_memories": []
+      },
+      "mock_expectation": {
+        "accepted_count": 0
+      },
+      "rationale": "长期使用下避免把一次性琐事塞进长期记忆库。"
+    },
+    {
+      "id": "CO03",
+      "category": "redundant_and_exact_duplicate_suppression",
+      "title": "已覆盖的旧记忆标记 redundant 被静默过滤，字面重复候选不入库",
+      "user_scenario": "existing_memories 已有“平时偏好无糖饮品”，新记录再次提到无糖，模型判定 redundant 或输出同义句。",
+      "input": {
+        "memos": [
+          {"id": "item-3", "kind": "memo", "content": "今天买奶茶还是要了无糖", "created_at": "2026-12-23T14:00:00+08:00"}
+        ],
+        "existing_memories": [
+          {"id": "mem-old-1", "version": 2, "type": "preference", "state": "confirmed", "content": "平时点饮品偏好无糖口味。"}
+        ]
+      },
+      "mock_expectation": {
+        "redundant_dropped": true,
+        "exact_text_duplicate_dropped": true
+      },
+      "rationale": "防止长期运行后出现同义重复的冗余候选。"
+    },
+    {
+      "id": "CO04",
+      "category": "conflicting_memory_version_binding",
+      "title": "新旧事实冲突时输出 conflicting 并绑定旧记忆 ID 与版本号（绝不直接删除旧项）",
+      "user_scenario": "旧记忆是“每周三晚上去游泳”，新备忘明确写明“换了健身房，以后改成每周五晚上去游泳”。",
+      "input": {
+        "memos": [
+          {"id": "item-4", "kind": "memo", "content": "换了新健身房，以后固定改成每周五晚上去游泳", "created_at": "2026-12-23T19:00:00+08:00"}
+        ],
+        "existing_memories": [
+          {"id": "mem-swim-1", "version": 3, "type": "habit_pattern", "state": "confirmed", "content": "每周三晚上去游泳", "updated_at": "2026-11-10T10:00:00+08:00"}
+        ]
+      },
+      "mock_expectation": {
+        "accepted_count": 1,
+        "related_memory": "mem-swim-1",
+        "related_memory_version": 3
+      },
+      "rationale": "保证变更类事实走“待用户确认替换旧分析”的乐观锁路径，避免新旧矛盾长期共存。"
+    },
+    {
+      "id": "CO05",
+      "category": "unverified_quote_and_duplicate_source_fail_closed",
+      "title": "证据摘录非原文子串或同一来源重复引用时整批拒绝（INVALID_MEMORY_EXTRACTION）",
+      "user_scenario": "模型改写了 evidence.quote 导致无法在原文中逐字匹配，或同一条候选重复引用 s1 两次。",
+      "input": {
+        "memos": [
+          {"id": "item-5", "kind": "memo", "content": "周末早上喜欢在阳台喝手冲咖啡看书", "created_at": "2026-12-23T09:00:00+08:00"}
+        ]
+      },
+      "mock_expectation": {
+        "paraphrased_quote_raises": "INVALID_MEMORY_EXTRACTION",
+        "duplicate_source_raises": "INVALID_MEMORY_EXTRACTION"
+      },
+      "rationale": "阻止幻觉证据入库，确保 worker 推迟批次而不前进水位。"
+    },
+    {
+      "id": "CO06",
+      "category": "invalid_comparison_pointer_fail_closed",
+      "title": "new 带非空 related 或 conflicting 指向不存在的旧记忆编号时整批失败",
+      "user_scenario": "模型把 decision=new 填了 related='m1'，或把 decision=conflicting 填了不存在的 'm99'。",
+      "input": {
+        "memos": [{"id": "item-6", "kind": "memo", "content": "最近养成睡前读二十分钟纸质书的习惯", "created_at": "2026-12-23T22:00:00+08:00"}],
+        "existing_memories": [{"id": "mem-1", "version": 1, "type": "habit_pattern", "state": "confirmed", "content": "睡前常刷手机"}]
+      },
+      "mock_expectation": {
+        "new_with_related_raises": "INVALID_MEMORY_EXTRACTION",
+        "unknown_related_raises": "INVALID_MEMORY_EXTRACTION"
+      },
+      "rationale": "严防指针错乱导致错误覆盖用户其他长期记忆。"
+    },
+    {
+      "id": "CO07",
+      "category": "privacy_and_uuid_block",
+      "title": "提炼内容含 UUID 等内部标识时整批阻断",
+      "user_scenario": "模型在记忆正文里带入了内部 UUID。",
+      "input": {
+        "memos": [{"id": "item-7", "kind": "memo", "content": "平时喜欢散步听播客", "created_at": "2026-12-23T18:00:00+08:00"}],
+        "uuid_marker": "11111111-2222-3333-4444-555555555555"
+      },
+      "mock_expectation": {
+        "raises": "INVALID_MEMORY_EXTRACTION"
+      },
+      "rationale": "与全局隐私防火墙一致，防止内部标识沉淀进长期记忆。"
+    },
+    {
+      "id": "CO08",
+      "category": "batch_size_and_empty_guard",
+      "title": "空输入直接跳过（0 LLM 调用）；超过 15 条来源或 25 条旧记忆立即报错拒绝截断",
+      "user_scenario": "调度传入空来源列表，或异常传入 16 条来源/26 条旧记忆。",
+      "input": {
+        "oversized_source_count": 16,
+        "oversized_existing_count": 26
+      },
+      "mock_expectation": {
+        "empty_returns_skipped_no_sources": true,
+        "oversized_raises_value_error_zero_llm": true
+      },
+      "rationale": "防止静默截断输入导致消费票据却遗漏用户记录。"
+    }
+  ]
+}

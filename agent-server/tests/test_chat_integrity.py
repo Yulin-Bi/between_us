@@ -152,7 +152,7 @@ async def test_chat_timings_distinguish_live_and_committed_output(path, timings,
             yield {"type": "delta", "text": "preamble"}
             yield {"type": "status", "text": "reading"}
         if path != "whitespace":
-            yield {"type": "delta", "text": approved if path == "stream" else private}
+            yield {"type": "delta", "text": approved if path in ("stream", "history") else private}
         now += 0.080
         yield {"type": "result", "result": assistant.PersonalChatResult(answer=approved)}
 
@@ -184,7 +184,7 @@ async def test_chat_timings_distinguish_live_and_committed_output(path, timings,
         frames = frames[frames.index({"type": "reset"}) + 1:]
     assert [f["text"] for f in frames if f["type"] == "delta"] == [approved]
     report = timings()
-    live = path == "stream"
+    live = path in ("stream", "history")
     row = report["stream" if live else "buffered"]
     assert row["completed"] == 1
     assert report["buffered" if live else "stream"]["completed"] == 0
@@ -213,7 +213,7 @@ async def test_replays_and_pending_requests_do_not_generate_samples(status, timi
 
 
 @pytest.mark.parametrize("prior", [True, False])
-async def test_live_tool_and_history_are_buffered_until_commit(prior, timings):
+async def test_live_tool_is_buffered_and_history_resets_on_stale_commit(prior, timings):
     async def stream(**kwargs):
         assert kwargs["lease_token"] and kwargs["request_id"]
         if not prior:
@@ -224,13 +224,19 @@ async def test_live_tool_and_history_are_buffered_until_commit(prior, timings):
     history = [{"role": "assistant", "content": "previous"}] if prior else []
     app, body, calls = setup_chat(stream, history=history, reject=True)
     frames = await post(app, body)
-    assert {"type": "mode", "mode": "buffered"} in frames
-    assert not any(f["type"] in {"delta", "done", "insight"} for f in frames)
     assert frames[-1]["code"] == "STALE_CONTEXT"
     assert calls[-1][1]["p_code"] == "STALE_CONTEXT"
     assert timings()["failed"] == 1
-    assert timings()["buffered"]["firstAnswer"]["samples"] == 0
-    assert "synthetic sensitive answer" not in repr(frames)
+    if prior:
+        # Plain history streams live and emits reset immediately on STALE_CONTEXT commit failure.
+        assert {"type": "mode", "mode": "stream"} in frames
+        assert {"type": "reset"} in frames
+        assert not any(f["type"] in {"done", "insight"} for f in frames)
+    else:
+        assert {"type": "mode", "mode": "buffered"} in frames
+        assert not any(f["type"] in {"delta", "done", "insight"} for f in frames)
+        assert timings()["buffered"]["firstAnswer"]["samples"] == 0
+        assert "synthetic sensitive answer" not in repr(frames)
 
 
 @pytest.mark.parametrize("cut", ["headers", "mode", "delta", "done", "stalled", None])
@@ -352,28 +358,13 @@ async def test_recall_scopes_personal_and_shared_records():
     assert {h.mem_id for h in hits} == {"global", "local", "shared"}
 
 
-async def test_recall_uses_only_server_ledger_even_with_client_candidates():
+async def test_retired_memory_recall_endpoint_returns_404():
     app, body, _ = setup_chat(None)
-    runtime = app.state.runtime
-    owner = runtime.supabase.verify_jwt.return_value.user_id
-    runtime.memory = DualDomainMemoryService(runtime.settings)
-    runtime.supabase.rpc_as_user = AsyncMock(return_value=True)
-    runtime.supabase.rpc_as_admin = AsyncMock(return_value=[
-        {"id": "trusted", "owner_id": owner, "content": "fixture", "version": 1},
-    ])
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture") as client:
         response = await client.post("/v1/memory/recall", headers={"Authorization": "Bearer fixture"}, json={
             "relationshipId": body["relationshipId"], "query": "fixture",
-            "confirmedMemories": [{"id": "untrusted", "owner_id": owner, "content": "fixture"}],
         })
-    assert response.status_code == 200
-    assert [item["id"] for item in response.json()["items"]] == ["trusted"]
-    runtime.supabase.rpc_as_user.assert_awaited_once_with("fixture", "verify_relationship_membership", {
-        "p_relationship": body["relationshipId"],
-    })
-    runtime.supabase.rpc_as_admin.assert_awaited_with("chat_recall_ledger", {
-        "p_owner": owner, "p_relationship": body["relationshipId"],
-    })
+    assert response.status_code == 404
 
 
 async def test_draft_card_routes_only_complete_source_pairs_to_atomic_resolution():

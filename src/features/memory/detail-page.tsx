@@ -12,6 +12,7 @@ import { Icon } from "../../components/ui/icons";
 import { Loading } from "../../components/ui/loading";
 import { useApp } from "../../app/provider";
 import { ownedRpc } from "../../lib/api";
+import { syncMemoryVectors } from "../../lib/agent-client";
 import { sessionGuard } from "../../lib/session-boundary";
 import type { MemoryItem } from "../../lib/memory/types";
 import {
@@ -50,6 +51,12 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
     : personal.data?.pages[0]?.memories.find(
         (m) => m.id === memoryId && m.source_kind === "inferred",
       );
+  const relatedOldId =
+    !shared && item && "related_memory" in item ? item.related_memory ?? "" : "";
+  const relatedOldQuery = usePortraits(false, relatedOldId, !shared && !!relatedOldId);
+  const relatedOldItem = relatedOldId
+    ? relatedOldQuery.data?.pages[0]?.memories.find((row) => row.id === relatedOldId)
+    : undefined;
   const back = shared
     ? `/settings/memory/spaces/${id}`
     : `/settings/memory/portrait${archived ? "?archived=1" : ""}`;
@@ -129,6 +136,7 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
           p_action: action,
         });
         if (r.error) throw r.error;
+        void syncMemoryVectors();
       } else {
         await memoryProvider(user).manage(item.id, action);
       }
@@ -226,7 +234,7 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
             </div>
           </section>
 
-          {!archived && (editing || canConfirm || !shared) && (
+          {!archived && (editing || canConfirm || !shared || shared) && (
             <section className="d1-mem-actions" aria-label="管理记忆">
               {editing ? (
                 <form
@@ -251,6 +259,7 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
                         p_content: correction.trim(),
                       });
                       if (r.error) throw r.error;
+                      void syncMemoryVectors();
                       setEditing(false);
                       await refresh();
                     } catch {
@@ -309,14 +318,36 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
                     m?.related_memory &&
                     m.related_memory_version != null &&
                     item.confirmation_state !== "confirmed" && (
-                      <Button
-                        variant="outline"
-                        disabled={busy || paused}
-                        onClick={() => void manage("replace")}
-                      >
-                        替换旧分析
-                      </Button>
+                      <>
+                        {relatedOldItem && (
+                          <div className="d1-brief-private-note" style={{ marginBottom: 8 }}>
+                            <span>
+                              <strong>将替换的旧分析：</strong>
+                              {relatedOldItem.content}
+                            </span>
+                          </div>
+                        )}
+                        <Button
+                          variant="outline"
+                          disabled={busy || paused}
+                          onClick={() => void manage("replace")}
+                        >
+                          替换旧分析
+                        </Button>
+                      </>
                     )}
+                  {shared && (
+                    <div className="d1-mem-secondary-row">
+                      <button
+                        type="button"
+                        className="d1-mem-sec-btn is-danger"
+                        disabled={busy || paused}
+                        onClick={() => void manage("archive")}
+                      >
+                        停用这条共同记忆
+                      </button>
+                    </div>
+                  )}
                   {!shared && (
                     <div className="d1-mem-secondary-row">
                       <button

@@ -271,7 +271,6 @@ export function useCards(
       void client.invalidateQueries({ queryKey: baseKey });
       void client.invalidateQueries({ queryKey: ["cards-days", user, id] });
       void client.invalidateQueries({ queryKey: ["agreements-page"] });
-      void client.invalidateQueries({ queryKey: ["light-agreements"] });
       void client.invalidateQueries({ queryKey: ["space-summary"] });
       void client.invalidateQueries({ queryKey: ["wish-replies"] });
       void client.invalidateQueries({ queryKey: ["shared-memory"] });
@@ -303,23 +302,25 @@ export function useWishReplies(
     queryKey: ["wish-replies", user, cardId, adjustment],
     enabled: !!user && !!cardId,
     queryFn: async () => {
-      let request = requireClient()
+      const db = requireClient();
+      let request = db
         .from("wish_card_replies")
         .select("id,card_id,author_id,content,created_at")
         .eq("card_id", cardId);
       if (adjustment) {
         request = request.eq("author_id", adjustment.recipientId);
-        // Before migration 099 the status write and note shared one transaction timestamp.
         if (adjustment.round)
           request = request.eq("adjustment_round", adjustment.round);
-        else if (adjustment.updatedAt)
-          request = request.eq("created_at", adjustment.updatedAt);
         else return [];
       }
-      const { data, error } = await request
-        .order("created_at", { ascending: !adjustment })
-        .order("id", { ascending: !adjustment })
-        .limit(adjustment ? 1 : 50);
+      const { data, error } = await forOwner(
+        db,
+        user,
+        request
+          .order("created_at", { ascending: !adjustment })
+          .order("id", { ascending: !adjustment })
+          .limit(adjustment ? 1 : 50),
+      );
       if (error) throw Error("回复读取失败");
       return replySchema.parse(data);
     },

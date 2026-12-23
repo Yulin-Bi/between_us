@@ -214,6 +214,8 @@ export function ModelSettingsSheet({
             throw Error("这个 Key 目前无法使用 DeepSeek Flash");
           if (data?.detail === "KEY_CHECK_BUSY")
             throw Error("验证请求较频繁，请稍后再试");
+          if (data?.detail === "KEY_CAPACITY_FULL")
+            throw Error("当前连接人数较多，请稍后再试");
           if (data?.detail === "KEY_CHECK_UNAVAILABLE")
             throw Error("DeepSeek 校验接口暂时无响应，请稍后再试");
           throw Error("连接测试失败，请检查登录状态或稍后再试");

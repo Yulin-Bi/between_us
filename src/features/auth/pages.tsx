@@ -47,7 +47,7 @@ export function PrivacyPage() {
               </span>
               <strong>空间情绪海</strong>
             </span>
-            <span className="d1-privacy-pill is-private">仅自己可见</span>
+            <span className="d1-privacy-pill is-private">原文仅自己可见</span>
           </div>
           <div className="d1-privacy-row">
             <span className="d1-privacy-row-left">
