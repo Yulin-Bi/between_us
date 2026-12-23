@@ -197,3 +197,15 @@ def test_topic_suggestions_never_add_words_from_old_messages():
     assert "画架" in terms and "颜料" in terms
     assert all(t in message for t in terms) and len(terms) <= 4
     assert not chat_topic_terms(message, [])
+
+
+def test_latest_mention_does_not_hide_earlier_limits_or_open_a_second_hop():
+    older = "排练要先联系小郑。"
+    first = "小郑说展厅只开放两小时。"
+    update = "展厅周末门票涨价了。"
+    w = ChatWindow([("user", older), ("user", first), ("assistant", "可以逛一整天"),
+                    ("user", update)], 0, 0, 0)
+    assert recent_user_evidence(w, "周末门票多少钱？") == [
+        {"role": "user", "content": first}, {"role": "user", "content": update},
+    ]
+    assert not recent_user_evidence(w, "你推荐什么音乐？")

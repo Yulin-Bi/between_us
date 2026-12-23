@@ -206,6 +206,8 @@ def recent_user_evidence(window: ChatWindow, message: str) -> list[dict[str, str
     if not terms:
         return []
     recent = []
+    first_match = 0
+    anchor: set[str] = set()
     remaining = 360
     for role, text in reversed(window.messages[-10:]):
         if role != "user" or text.startswith((_HEADER, _SUPPLEMENT)):
@@ -214,11 +216,17 @@ def recent_user_evidence(window: ChatWindow, message: str) -> list[dict[str, str
             break
         remaining -= len(text)
         recent.append({"role": "user", "content": text})
-        if terms & _terms(text):
-            return list(reversed(recent))
+        words = _terms(text)
+        if not first_match and terms & words:
+            first_match = len(recent)
+            # The latest mention often gives just one changed condition.
+            # Follow at most one link to that utterance, never a rolling union.
+            anchor = (terms | words) - _COMMON_PAIRS
+        elif first_match and anchor & words:
+            first_match = len(recent)
         if len(recent) == 3:
             break
-    return []
+    return list(reversed(recent[:first_match]))
 
 
 @dataclass

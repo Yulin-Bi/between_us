@@ -9,7 +9,8 @@ import httpx
 import pytest
 from openjiuwen.core.foundation.llm.model_clients.openai_model_client import OpenAIModelClient
 
-from app.agents.chat_reads import DRAFT, MEMOS
+from app.agents.chat_memory import MemoryTurn
+from app.agents.chat_reads import DRAFT, MEMOS, plan_access
 from app.agents.chat_search import FOLLOW_UP_RULES, SEARCH_RULES
 from app.agents.personal_assistant import PersonalAssistantEngine, _system_prompt, validate_chat_output
 from app.config import Settings
@@ -176,8 +177,11 @@ async def test_chat_topics_are_optional_non_content_hints(follow_up, grant, owne
 @pytest.mark.parametrize("grant", [None, 1])
 async def test_routine_cue_does_not_require_a_tool(follow_up, grant):
     run, read = follow_up
-    result, calls = await run([], "我平时一到周末就睡懒觉。", "难得放松一下。", grant=grant)
-    assert ("反复遇到的情况" in json.dumps(calls[0], ensure_ascii=False)) == bool(grant)
+    message = "我平时一到周末就睡懒觉。"
+    expected = MemoryTurn.prepare(message, 1, plan_access(message), "u", "r", [], disabled=False).routine_hint()
+    assert expected.strip()
+    result, calls = await run([], message, "难得放松一下。", grant=grant)
+    assert any(expected.strip() in m["content"] for m in calls[0]["messages"]) == bool(grant)
     assert len(calls) == 1 and result.memory_action is None
     read.assert_not_awaited()
 

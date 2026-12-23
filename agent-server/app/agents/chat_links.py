@@ -111,13 +111,16 @@ _RELATIONAL_NOISE = _COMMON_PAIRS | _GENERIC | frozenset(
 )
 
 
-def _related(rows: list[dict], direct: set[str], seen: set[str]) -> list[RecalledMemory]:
+def _related(
+    rows: list[dict], direct: set[str], seen: set[str], *, asked: set[str] | None = None,
+) -> list[RecalledMemory]:
     """One hop from a direct subject via two distinct literals, never recursive."""
     def separate(text: str, left: str, right: str) -> bool:
         a, b = text.find(left), text.find(right)
         return min(a, b) >= 0 and (a + len(left) <= b or b + len(right) <= a)
 
-    anchors = [(row["content"].lower(), _terms(row["content"]) - _RELATIONAL_NOISE)
+    anchors = [(row["content"].lower(), _terms(row["content"]) - _RELATIONAL_NOISE,
+                _ledger_time(row.get("updated_at")))
                for row in rows if row["id"] in direct]
     if not anchors:
         return []
@@ -126,11 +129,25 @@ def _related(rows: list[dict], direct: set[str], seen: set[str]) -> list[Recalle
         if row["id"] in seen or _private(row["content"]):
             continue
         words = _terms(row["content"])
-        for source, anchor in anchors:
+        for source, anchor, start in anchors:
             overlap = words & anchor
+            if len(overlap) < 2:
+                continue
+            if asked is not None and not (asked & overlap):
+                # A newer description may repeat a full name from the first
+                # quote even if the user now refers to the group as a whole.
+                # Require an uninterrupted phrase of three overlapping pairs
+                # and a known ordering. A timestamp alone never wins a conflict.
+                stamp = _ledger_time(row.get("updated_at"))
+                if not (stamp and start and stamp > start and any(
+                    source[i:i+4] in row["content"].lower()
+                    and all(source[j:j+2] in overlap for j in range(i, i+3))
+                    for i in range(len(source) - 3)
+                )):
+                    continue
             # Two overlapping pairs of a single three-character string are
             # only one clue. Do not link on a single name or a shared prefix.
-            if len(overlap) < 2 or not any(
+            if not any(
                 separate(source, a, b) and separate(row["content"].lower(), a, b)
                 for a in overlap for b in overlap if a != b
             ):
@@ -138,7 +155,7 @@ def _related(rows: list[dict], direct: set[str], seen: set[str]) -> list[Recalle
             candidates.append((len(overlap), row))
             break
     candidates.sort(key=lambda pair: pair[0], reverse=True)
-    return [_lead(row, .28, "与直接命中项有多个共同词。核对是否谈同一组对象，按日期逐项比对更正，未变的属性沿用原说法。仅供核对。")
+    return [_lead(row, .28, "与命中项有多个共同词。核对是否谈同一组对象，按日期逐项比对更正，未变的属性沿用原说法。仅供核对。")
             for _, row in candidates[:2]]
 
 
@@ -228,6 +245,24 @@ def linked_chat_hits(
         linked = {m.mem_id for m in related}
         ranked = [m for m in ranked if m.mem_id not in linked]
         corrected.extend(related)
+    elif not writing and not corrected:
+        # A compound query can match an old multi-fact quote only weakly.
+        # Require two literals and corroboration from the user's question
+        # or a longer phrase in a newer quote. Neither is an edit ref.
+        asked = {t for t in _terms(message[:600]) - _RELATIONAL_NOISE if _usable(t)}
+        anchors = {
+            row["id"] for row in rows
+            if (match := keyed.get(row["id"])) and match.evidence_limit and match.score >= .25
+            and not match.alias_only and not _private(row["content"])
+        }
+        if anchors:
+            # Never displace a delivered hit, or expand a second hop.
+            seen = {m.mem_id for m in ranked if m.score >= .25}
+            links = _related(rows, anchors, seen, asked=asked)
+            if links:
+                excluded = seen | {m.mem_id for m in links}
+                return ([m for m in ranked if m.mem_id in seen] + links
+                        + [m for m in ranked if m.mem_id not in excluded])
     if not corrected:
         return ranked
     head = [m for m in ranked if m.score >= .25 and not m.evidence_limit]

@@ -175,3 +175,63 @@ def test_join_on_two_independent_literals_is_bounded_and_read_only():
     assert direct.mem_id == "a" and lead.mem_id == "b" and lead.evidence_limit and not lead.can_draft
     assert len(linked_chat_hits([hit(a)], rows, "表弟", "表弟去了哪", writing=True, neighbours=False)) == 1
     assert not linked_chat_hits([], rows, "表弟", "表弟去了哪", writing=False, neighbours=False)
+
+
+def test_restatement_cue_is_scoped_and_does_not_trigger_on_unrelated_statements():
+    own = entry(content="我每年给相册做一张封面。保密代号秋季。")
+    def hint(text, rows):
+        turn = MemoryTurn.prepare(text, 1, plan_access(text), "u", "r", rows, disabled=False)
+        assert turn.pending is None
+        return turn.routine_hint()
+
+    assert not hint("我昨天买了支笔。", [own])
+    restated = "我一直给相册做封面。"
+    cue = hint(restated, [own])
+    assert "重述" in cue and "秋季" not in cue and "相册" not in cue
+    assert "重述" not in hint(restated, [dict(own, relationship_id="elsewhere")])
+    assert "重述" not in hint(restated, [dict(own, owner_id="other")])
+
+
+def test_partial_match_requires_two_distinct_literals_and_one_in_the_question():
+    original = entry(content="河东的木工教室在南楼，陶艺教室在北楼。")
+    change = entry("b", "陶艺搬到新楼，木工照旧。")
+    third = entry("c", "新楼木工安排停车。")
+    confidential = entry("d", "陶艺和木工我都报了，别告诉他。")
+    partial = hit(original, evidence_limit="只作线索")
+
+    def read(question, *, items=None, draft=False, forget=False):
+        return linked_chat_hits(
+            [partial], items or [original, change, third, confidential], "课程安排", question,
+            writing=draft, neighbours=forget,
+        )
+
+    question = "想去陶艺教室，去哪儿？"
+    hits = read(question)
+    assert [h.mem_id for h in hits] == ["a", "b"]
+    assert all(h.evidence_limit and not h.can_draft for h in hits)
+    assert read("河东下雨了吗？") == [partial]
+    assert read(question, draft=True) == [partial]
+    assert read(question, forget=True) == [partial]
+    assert read(question, items=[original, dict(change, owner_id="other")]) == [partial]
+    assert read(question, items=[original, dict(change, relationship_id="elsewhere")]) == [partial]
+    assert read(question, items=[original, entry("e", "陶艺要涨价了。")]) == [partial]
+    assert read(question, items=[original, entry("f", "教室里要打扫。")]) == [partial]
+
+
+def test_only_a_later_contiguous_phrase_can_bridge_an_indirect_question():
+    ref = entry(content="外婆做的桔子果酱放在上层，其他的收进橱柜。")
+    weak = replace(hit(ref, evidence_limit="部分文字相同"), score=.26)
+    new = entry("b", "桔子果酱换到冷藏室了。", updated_at="2025-03-29T08:00:00Z")
+
+    def links(*others, anchor=weak):
+        return linked_chat_hits([anchor], [ref, *others], "收纳", "这些东西都放哪儿？",
+                                writing=False, neighbours=False)
+
+    found = links(new)
+    assert [m.mem_id for m in found] == ["a", "b"]
+    assert found[1].evidence_limit and not found[1].can_draft
+    assert links(dict(new, updated_at=None)) == [weak]
+    assert links(dict(new, updated_at="2025-03-26T07:55:05Z")) == [weak]
+    assert links(dict(new, content="桔子和别的果酱已经送人。")) == [weak]
+    assert links(dict(new, content="桔子果酱的事别告诉他。")) == [weak]
+    assert links(new, anchor=replace(weak, alias_only=True)) == [replace(weak, alias_only=True)]
