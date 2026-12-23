@@ -22,11 +22,11 @@ from openjiuwen.core.single_agent import (
 )
 from openjiuwen.core.single_agent.rail import AgentCallbackContext
 
-from app.agents.chat_filters import comparison_periods, infer_filters
+from app.agents.chat_filters import comparison_periods, infer_filters, requested_list_size
 from app.agents.chat_outgoing import Outgoing, card_issue as _card_issue
 from app.agents.chat_context import PAGED_TOOL_TOKENS, TOOL_TOKENS, ToolBudget
 from app.agents.chat_reads import AGREEMENTS, DRAFT, EMOTIONS, MEMOS, RECALL, plan_access
-from app.agents.chat_search import BEIJING, FOLLOW_UP_RULES, MAX_ACTIONS, SEARCH_RULES, SOURCES, ToolSequence, record_page, record_query
+from app.agents.chat_search import BEIJING, FOLLOW_UP_RULES, MAX_ACTIONS, SEARCH_RULES, SOURCES, ToolSequence, record_hint, record_page, record_query
 from app.agents.chat_sources import memory_trace, record_trace
 from app.agents.chat_transport import prepare_history, prepare_model
 from app.auth import SupabaseBridge
@@ -69,17 +69,17 @@ def _system_prompt(is_solo: bool, available: set[str]) -> str:
     if available & (SOURCES.keys() | {RECALL}):
         instructions.append(
             f"每轮最多 {MAX_ACTIONS} 次操作。独立查询可一起发起，也可根据结果补查。"
-            "用户明确要核对的每类资料都要以当轮查询为准，查不到或没有查就如实说明，"
-            "不要用前文代替查证。上轮说过的能力和结论都可能有误，以本轮实际权限和依据为准。不要把时间重合当作因果。"
-            "先核对人物、时间和所问属性。近似结果有多种解释时，列出可以区分它们的细节。"
-            "只有部分线索时，可用其中的辨识词继续查，"
-            "精确词没找到时，可换短词、同义说法或按日期和类别查，再从结果辨别目标。不要把一处未命中说成所有资料都没有。"
+            "用户明确要求核对的资料，以本轮实际权限和查询为准，未查到就说明。"
+            "可见对话里用户亲口说过的事本身就是依据，搜索为空也不能否定。助手曾经的猜测或转述不算用户确认。不要把时间重合当作因果。"
+            "问题包含多条线索时，先找能连接它们的对象，再核对细节。不同写法可能指同一件事，原计划、后续进展和更正要对照。"
+            "不要反复猜字眼。筛选落空时想想是范围太窄，还是证据更可能在另一类资料里。"
+            "给建议时尊重本轮明说的限制。可以参考共同经历，不把别人的喜好当成本人的。"
             "待办勾选和截止日期只说明记录状态，不能证明实际履约或占用整段时间。"
         )
     if RECALL in available:
         instructions.append(
             "涉及过往经历、长期习惯、个人偏好或持续的相处模式时，可检索长期记忆。"
-            "检索用简短的核心主题，避免堆叠同义词或只搜‘地点’等属性。"
+            "回忆时用简短的原始主题，两个关键概念可用空格分开。若没找到，可把经历换一种说法。"
             "回答时保留用户问的具体条件和单位。主题相似不等于事实一致，不能推断没写明的细节。"
             "按 domain 区分本人记录和共同事实。分开说明有依据和缺依据的部分，遵守 evidence_limit。"
             "摘要条数不代表实际提及次数，活动频次也不代表说了几次。"
@@ -428,13 +428,12 @@ class PersonalAssistantEngine:
                     and query.filters.get("mode") == "count"
                     and not query.filters.keys() - {"mode", "page"}):
                 meta["hint"] = "当前空间还没有约定。报数后，用一句话邀请双方先商量一件小事，不代替双方决定。"
-            if query.filters.get("mode", "list") == "list":
-                if not rows and query.filters.get("q"):
-                    meta["hint"] = "此字面写法未命中。若是自选关键词，可去掉它按时间或类别核对，留意同义表达。"
-                elif name == MEMOS and any(row.get("due_at") for row in rows):
-                    meta["hint"] = "due_at 是待办截止时间。活动的开始、结束和时长只取正文明确写明的部分。"
-                elif rows and query.filters.get("q"):
-                    meta["hint"] = "只含这个字面写法。核对对象和条件，相关的补充或更正可能用了别的说法。推测和原文分开说。"
+            if hint := record_hint(name, query, rows):
+                meta["hint"] = hint
+            if len(rows) > 1 and search_resume is None:
+                size = requested_list_size(message)
+                if size and size < len(rows):
+                    meta["hint"] = meta.get("hint", "") + f"若按本轮要求列举，只给 {size} 项。"
             key = SOURCES[name][1]
             # Tokenizing long pages must not block unrelated chat streams.
             # Parallel reads still consume one turn-local budget.
@@ -455,9 +454,9 @@ class PersonalAssistantEngine:
         @tool(
             name=recall_tool_name,
             description=(
-                "检索本人过往经历、长期习惯和个人画像，query 填与当前问题相关的主题。"
+                "检索本人的经历、习惯和偏好。query 聚焦事件本身，不加想知道的细节。"
                 if is_solo
-                else "检索本人经历、长期画像和当前关系的共同记忆，query 填与当前问题相关的主题。"
+                else "检索本人和双方的记忆。包括个人顾虑与习惯、共同经历、聊过的想法。query 聚焦事件本身，不加想知道的细节。"
             ),
         )
         async def recall_my_memories(query: str, top_k: int = 4) -> dict[str, Any]:
@@ -488,11 +487,12 @@ class PersonalAssistantEngine:
                 result = budget.take("memories", [_memory_evidence(m) for m in relevant])
             if not relevant and needs_subject(recall_topic(term)):
                 result["hint"] = "缺少查询对象。可根据允许的上下文补全主题，无法确定时请用户澄清。"
-            elif (result["memories"] and MEMOS in available and access.item_kind != "todo"
+            elif (MEMOS in available and access.item_kind != "todo"
                   and not any(t["tool"] == MEMOS for t in tool_traces)):
                 result["hint"] = (
-                    f"这是当时的记忆摘要。若只有对象而缺少所问细节，可用 {MEMOS} 的 q "
-                    "按刚查到的专名查随记原文，不必重复查摘要。"
+                    "摘要若缺细节，可用其中的专名核对随记里的原文与后续变化。"
+                    if result["memories"] else
+                    "这次没找到匹配摘要。可以用简短主题或不同说法回忆，或从近期原始记录找线索。"
                 )
             for m in relevant[:len(result["memories"])]:
                 dedup_key = f"{m.mem_id}:{m.domain}"
@@ -508,7 +508,7 @@ class PersonalAssistantEngine:
         @tool(
             name=memos_tool_name,
             description=(
-                "查本人随记、备忘和待办，可用已知的名称或短词核对原文。q 按连续字面搜正文，kind=memo 或 todo。待办 status=open 未完成、done 已完成、"
+                "查本人随记、备忘和待办原文。默认不填 q，可从最近一页找相关内容和后续变化。只有确信原文字眼时才适合填 q（连续字串）。kind=memo 或 todo。待办 status=open 未完成、done 已完成、"
                 "overdue 仅指昨天或更早到期且未完成。今天到期未完成用 open 和今天的日期。date_field 可选 created 创建、due 截止、completed 完成。"
                 "mode=list 列表、count 总条数、days 去重天数。每页最多 15 条。"
             ),
@@ -526,7 +526,7 @@ class PersonalAssistantEngine:
         @tool(
             name=EMOTIONS,
             description=(
-                "只查本人在本空间的情绪记录。q 搜正文，mood 填具体情绪标签，或用 distress 统计困扰标签，"
+                "查本人在本空间的情绪。可不填参数读最近几次，按标签和正文综合判断。q 只搜原文字串，mood 匹配标签，distress 统计困扰标签，"
                 "不能等同于用户每次真实感受。按创建日期筛选。mode=list 列表、count 总条数、days 去重天数。每页最多 12 条。"
             ),
         )
@@ -541,7 +541,7 @@ class PersonalAssistantEngine:
         @tool(
             name=AGREEMENTS,
             description=(
-                "查询当前空间的小约定，含已接受的邀请。q 搜标题，status=open 仍在进行、done 双方均完成。"
+                "查询当前空间的小约定，含已接受的邀请。q 字面搜标题，记不清原话可留空。status=open 仍在进行、done 双方均完成。"
                 "日期只能按约定创建时间筛选，不能据此推断完成时间，回答时说明此范围。"
                 "mode=list 列表、count 总条数、days 去重天数。每页最多 15 条。"
             ),

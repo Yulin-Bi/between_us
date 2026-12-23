@@ -1,6 +1,6 @@
 """Validate chat record filters and format a page for the model, without source IDs."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
@@ -27,16 +27,17 @@ _COMMON = {"q", "start_date", "end_date", "mode", "page"}
 
 MAX_ACTIONS = 4
 FOLLOW_UP_RULES = (
-    "追问省略了条件时，沿用获准前文中仍适用的条件，只替换用户更正的部分。"
+    "追问省略了条件时，沿用获准前文中仍适用的条件，只替换用户更正的部分。只改日期时保留所问状态和日期口径。"
     "指代有歧义时分开说明或问清，换话题就放下前题。要求保留原话时逐字摘取指定版本。"
     "对话历史不包含上轮查询的原始结果。新线索可能改变之前的判断，"
     "缺少依据时可在本轮允许的范围内重新核对，别凭转述猜细节。"
 )
 SEARCH_RULES = """
-在用户给定的范围内查。q 是连续字面匹配，避免用整句或把类别、状态当关键词。空结果只表示该条件未命中。可去掉自行添加的关键词、改用短词或按日期和类别核对。确认整类为空且没限定格式时可给起步建议。
+只在用户给定的范围内查。q 是连续字面匹配。可用名称中稳定的短词。若用户没指定字面条件，动作、类别、属性容易漏掉同一对象的其他记录。
+问变化、比较或回顾多件事时，优先考虑留空 q 读一小页，按意思辨认。用户没限定时段，别把自选日期当成全部。空结果只代表该条件未命中。确认整类为空且没限定格式时可给起步建议。
 日期按北京时间 YYYY-MM-DD，start_date 和 end_date 含首尾，默认创建日。对比多个时期时分别传入各段起止日。区分当日到期和此前已逾期，推算未来状态要说明仍未完成的前提。
 条数用 mode=count，去重天数用 mode=days。按口径报告 total，含零值。page_counts 的 total、done、open 仅是本页待办总数、已完成、未完成数。
-明细用 mode=list，按创建时间从新到旧。page 从 1 开始，limit 是每页条数，尽量按用户要的数量取。只展示所需条数，日期和内容逐条对应，截断处标明节选。
+明细用 mode=list，按创建时间从新到旧。page 从 1 开始，limit 是每页条数，尽量按用户要的数量取。只展示所需条数，不提前列下一条。日期和内容逐条对应，截断处标明节选。
 查找更早的内容时，以已展示的记录为界核对，避免跳过或重复。确需下一页且还有结果时，沿用原条件和每页条数。达到用户所限条数、只要一页或已找到答案时就停。"""
 
 
@@ -45,6 +46,43 @@ class RecordQuery:
     source: str
     limit: int
     filters: dict[str, Any]
+    # Hint provenance only. Never sent to the RPC or used as a search key.
+    user_keyword: bool = field(default=False, compare=False, repr=False)
+
+
+def record_hint(tool: str, query: RecordQuery, rows: list[dict[str, Any]]) -> str:
+    """Give the model context for the page it chose, without changing the search."""
+    filters = query.filters
+    if filters.get("mode", "list") != "list":
+        return ""
+    hints = []
+    if len(rows) > 1:
+        hints.append("本页供筛选。用户要列几项就只答几项，剩下的别预告或举例。")
+    if tool == AGREEMENTS and any(row.get("status") == "open" for row in rows):
+        hints.append("open 是已有约定尚未双方完成，不能据此判断哪一方做了。")
+    hints.append(_filter_hint(tool, query, rows))
+    return "".join(hints)
+
+
+def _filter_hint(tool: str, query: RecordQuery, rows: list[dict[str, Any]]) -> str:
+    filters = query.filters
+    if tool == MEMOS and any(row.get("due_at") for row in rows):
+        return "due_at 是待办截止时间。活动的开始、结束和时长只取正文明确写明的部分。"
+    if filters.get("page", 1) > 1:
+        return ""
+    if filters.get("q"):
+        if query.user_keyword:
+            return ("仅按指定的字面范围核对补充或更正。" if rows else
+                    "指定的字面条件未命中，不扩大范围。")
+        if not rows:
+            field = "q 只搜正文，不含情绪标签。可用 mood 核对标签。" if tool == EMOTIONS else ""
+            return field + "字面未命中。保留用户限定，自选词可留空。若资料类型不对，可以换个来源，不要来回试同类词。"
+        return "只匹配 q 整串。动作、类别或属性可能换了说法。若线索不全，可只用对象名的稳定片段核对补充或更正。"
+    if tool == EMOTIONS and rows:
+        return "结合标签和正文判断。同日多条只代表一天，自选时段之外的情况未知。"
+    if len(rows) > 1:
+        return "仅合并能确定属于同一事件的记录。对象有歧义时先区分。"
+    return ""
 
 
 class ToolSequence:
@@ -94,7 +132,7 @@ class ToolSequence:
         if (not more or "page" in hints or ("limit" in hints and "每页" not in message)
                 or type(page) is not int or page != previous.filters.get("page", 1) + 1 or page > 10000):
             raise ValueError("INVALID_CONTINUATION")
-        return RecordQuery(previous.source, previous.limit, {**previous.filters, "page": page})
+        return replace(previous, filters={**previous.filters, "page": page})
 
 
 def record_query(
@@ -102,6 +140,7 @@ def record_query(
     item_kind: str | None, resume: dict[str, Any] | None,
 ) -> RecordQuery:
     source, _, maximum = SOURCES[tool]
+    user_keyword = False
     if resume is not None:
         # Only the server's validated preceding snapshot can advance its page.
         if (resume.get("tool") != tool or resume.get("has_more") is not True
@@ -121,6 +160,7 @@ def record_query(
         if filters.get("date_field") == "created":
             filters.pop("date_field")
         hints = infer_filters(message, tool, today)
+        user_keyword = bool(hints.get("q"))
         if not ({"start_date", "end_date"} & hints.keys()):
             periods = comparison_periods(message, today)
             if periods:
@@ -182,7 +222,7 @@ def record_query(
             raise ValueError("INVALID_SEARCH_FILTER")
         if status or date_field != "created":
             filters["kind"] = "todo"
-    return RecordQuery(source, limit, filters)
+    return RecordQuery(source, limit, filters, user_keyword=user_keyword)
 
 
 def _local(value: Any) -> Any:

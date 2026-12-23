@@ -44,7 +44,7 @@ def recall_topic(query: str) -> str:
 
 
 def needs_subject(topic: str) -> bool:
-    return topic in _UNBOUND
+    return topic in _UNBOUND or re.sub(r"^[这那][个次件]", "", topic) in _UNBOUND
 
 
 def lexical_topic(topic: str) -> str:
@@ -96,11 +96,42 @@ def _contact_preference(query: str, content: str) -> bool:
     )
 
 
+def _query_terms(topic: str) -> set[str]:
+    parts = topic.split()
+    if not 2 <= len(parts) <= 5:
+        return set()
+    return {word for word in parts if re.fullmatch(r"[\u3400-\u9fff]{2,}", word) and not needs_subject(word)}
+
+
+def measurement_subjects(topic: str) -> set[str]:
+    """Separate a standalone measurement word from the model's named topic."""
+    terms = _query_terms(topic)
+    if len(terms) < 2:
+        return set()
+    attributes = {term for term in terms if any(
+        question.fullmatch(term) or question.fullmatch(term + "多少") for question, _ in _MEASUREMENTS
+    )}
+    return terms - attributes if attributes else set()
+
+
 def lexical_relevance(query: str, content: str, overlap: float, *, has_vector: bool) -> float:
     """Require stronger word overlap when a vector was available for this row."""
     if not 0.0 <= overlap <= 1.0:
         return 0.0
     score = 0.15 + 0.65 * overlap
+    # For several distinct Han terms, balance overlap with query coverage.
+    # A very short caption repeating just one term can win on cosine alone.
+    terms = _query_terms(query)
+    if terms:
+        matched = sum(term in content for term in terms)
+        if matched == 1 and len(terms) > 2:
+            # Do not promote a lone keyword in a broad query. Independent
+            # semantic evidence is evaluated separately.
+            return 0.0
+        if matched and len(terms) > 1:
+            return max(0.30, 0.15 + 0.65 * (overlap + matched / len(terms)) / 2)
+        if matched:
+            return max(0.30, score)
     if overlap >= (0.55 if has_vector else 0.28):
         return score
     if not has_vector and _contact_preference(query, content):
@@ -110,14 +141,13 @@ def lexical_relevance(query: str, content: str, overlap: float, *, has_vector: b
     phrase = query.strip().casefold()
     if len(phrase) >= 2 and phrase in content.casefold() and sum(ch.isalnum() for ch in phrase) >= 2:
         return max(0.30, score)
-    # Tool queries often contain both a subject and an attribute. Keep
-    # literal subject hits when the attribute is implicit in the record.
-    parts = phrase.split()
-    if 2 <= len(parts) <= 5 and any(
-        re.fullmatch(r"[\u3400-\u9fff]{2,}", part) and not needs_subject(part)
-        and part in content.casefold() for part in parts
-    ):
-        return max(0.30, score)
+    return 0.0
+
+
+def ownership_bonus(query: str, content: str) -> float:
+    """Break close personal ties on a bare subject, without removing other people."""
+    if re.fullmatch(r"[\u3400-\u9fff]{2,3}", query) and content.startswith(("我的" + query, "我" + query)):
+        return 0.02
     return 0.0
 
 

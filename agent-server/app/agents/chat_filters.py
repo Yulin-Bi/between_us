@@ -45,6 +45,22 @@ def _arabic(m: re.Match) -> str:
     return digits
 
 
+_LIST_SIZE = re.compile(
+    r"(?<![\d一二两三四五六七八九十])(\d{1,2}|[一二两三四五六七八九十]{1,3})"
+    r"(?:条|项|件(?=事|[呢吗啊？?，。]|$)|个(?=安排|约定|计划|任务|记录)|道|组|篇|段|次)"
+)
+
+
+def requested_list_size(message: str) -> int | None:
+    """Soft presentation hint only. Do not modify RPC filters or page size."""
+    text = _QUOTED.sub("…", unicodedata.normalize("NFKC", message))
+    matches = list(_LIST_SIZE.finditer(text))
+    if len(matches) != 1 or not re.search(r"最近|最新|更早|往前|列出|只看|只说|前面|最早", text):
+        return None
+    number = re.sub(r"[一二两三四五六七八九十]{1,3}", _arabic, matches[0][1])
+    return int(number) if number.isdecimal() and 1 <= int(number) <= 99 else None
+
+
 def _shift(d: date, months: int) -> date:
     year_diff, index = divmod(d.month - 1 + months, 12)
     year, month = d.year + year_diff, index + 1

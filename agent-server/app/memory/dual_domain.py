@@ -26,8 +26,8 @@ from openjiuwen.core.memory import LongTermMemory, MemoryEngineConfig
 from app.auth import SupabaseBridge
 from app.config import Settings
 from app.memory.relevance import (
-    agreement_bonus, lexical_relevance, lexical_topic, needs_subject, rank_score, recall_topic,
-    required_measurement, semantic_query, semantic_threshold,
+    agreement_bonus, lexical_relevance, lexical_topic, measurement_subjects, needs_subject,
+    ownership_bonus, rank_score, recall_topic, required_measurement, semantic_query, semantic_threshold,
 )
 from app.llm import build_embedding, build_model_configs
 from app.memory.pgvector_adapter import (
@@ -519,6 +519,7 @@ class DualDomainMemoryService:
         unbound = needs_subject(query)
         keyword = lexical_topic(query)
         query_terms = _char_bigrams(keyword)
+        subjects = measurement_subjects(keyword)
         threshold = semantic_threshold(self._settings.embedding_model)
         # 1) Score & filter Supabase-authorized memories (guarantees user consent/revocation compliance)
         for idx, row in enumerate(confirmed_memories):
@@ -613,6 +614,7 @@ class DualDomainMemoryService:
 
         words: dict[str, float] = {}
         meanings: dict[str, float] = {}
+        unverified_subjects: set[str] = set()
         for item in recalled:
             if item.domain == "personal_preference" or unbound:
                 continue
@@ -627,13 +629,15 @@ class DualDomainMemoryService:
                 if semantic > item.score:
                     item.score = semantic
                     item.source = f"{self._vector_backend}_semantic"
-            if measurement and not measurement.search(item.content):
-                # Only the assistant can surface partial evidence with a warning.
-                # Keep the standalone API's existing exact-measurement contract.
-                if evidence_question is None:
-                    item.score = 0.0
-                else:
-                    item.evidence_limit = "仅支持相关背景，缺少所问的明确数值，不可据此推算。"
+            if subjects and not any(term in item.content for term in subjects):
+                unverified_subjects.add(item.mem_id)
+                item.evidence_limit = "未核实是同一对象，不可把这里的数值用于所问对象。"
+            elif measurement and not measurement.search(item.content):
+                item.evidence_limit = "仅支持相关背景，缺少所问的明确数值，不可据此推算。"
+            # The standalone API does not expose the warning. Keep uncertain
+            # measurements out of that path even for high semantic matches.
+            if item.evidence_limit and evidence_question is None:
+                item.score = 0.0
         bonus = agreement_bonus(words, meanings)
 
         # Deduplicate by normalized text while keeping highest score
@@ -650,7 +654,9 @@ class DualDomainMemoryService:
             (m for m in deduped.values() if m.domain != "personal_preference"),
             key=lambda m: (
                 m.score >= 0.25 and not m.evidence_limit,
-                rank_score(m.score, decays[m.mem_id]) + bonus.get(m.mem_id, 0.0),
+                m.score >= 0.25 and m.mem_id not in unverified_subjects,
+                rank_score(m.score, decays[m.mem_id]) + bonus.get(m.mem_id, 0.0)
+                + (ownership_bonus(query, m.content) if m.domain == "personal_inferred" else 0.0),
             ),
             reverse=True,
         )
