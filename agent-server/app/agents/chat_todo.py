@@ -7,15 +7,6 @@ from typing import Any
 
 from app.rails.privacy_firewall import audit_private_disclosure
 
-DESCRIPTION = (
-    "用户明确要求记录或修改本人待办时直接执行，无需确认。创建用 operation=create 和 content。"
-    "改内容或改期先查待办，用 operation=update 和本轮唯一匹配项的 todo_ref 填 ref。"
-    "content 是完整事项，可写具体时段；due_date 是北京时间截止日 YYYY-MM-DD。未传字段保持不变。"
-    "转述、讨论计划、询问或记个人偏好时不要改待办。"
-    "只改一个明确目标，没找到就问，不新建替代。"
-)
-
-
 @dataclass
 class TodoTurn:
     permitted: str | None

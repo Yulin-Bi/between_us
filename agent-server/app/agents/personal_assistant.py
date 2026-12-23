@@ -22,14 +22,15 @@ from openjiuwen.core.single_agent import (
 )
 from openjiuwen.core.single_agent.rail import AgentCallbackContext
 
-from app.agents.chat_filters import comparison_periods, infer_filters, requested_list_size
+from app.agents.chat_filters import comparison_periods, infer_filters
 from app.agents.chat_fact_review import FactReview
 from app.agents.chat_outgoing import Outgoing, requests_card
 from app.agents.chat_context import PAGED_TOOL_TOKENS, TOOL_TOKENS, ToolBudget, chat_topic_terms, has_correction, recent_user_evidence
 from app.agents.chat_links import followup_terms, linked_chat_hits, order_chat_quotes, preference_cues
 from app.agents.chat_validity import timing_leads, validity_hint
 from app.agents.chat_memory import MEMORY_POLICY, NO_WRITES, MemoryTurn, eligible_chat_row, reconcile_confirmation
-from app.agents.chat_todo import DESCRIPTION as TODO_DESCRIPTION, TodoTurn
+from app.agents.chat_todo import TodoTurn
+from app.agents.chat_tool_schema import MEMORY_REF, QUOTE, integer, parameters, record_parameters, string
 from app.agents.chat_reads import AGREEMENTS, DRAFT, EMOTIONS, MEMOS, RECALL, TODO, plan_access
 from app.agents.chat_search import BEIJING, FOLLOW_UP_RULES, MAX_ACTIONS, SEARCH_RULES, SOURCES, ToolSequence, record_hint, record_page, record_query
 from app.agents.chat_sources import memory_trace, record_trace
@@ -71,7 +72,7 @@ def _system_prompt(is_solo: bool, available: set[str]) -> str:
     if available & SOURCES.keys():
         instructions.append(SEARCH_RULES)
     if TODO in available:
-        instructions.append("本人待办按要求直接操作，修改先查原项。不要承诺定时推送。")
+        instructions.append("待办没有定时推送。")
     if DRAFT in available and not is_solo:
         instructions.append("心意卡和小邀请只拟公开稿，须本人确认才发送。普通措辞建议直接回答。")
     return "\n".join(instructions)
@@ -373,14 +374,6 @@ class PersonalAssistantEngine:
         supabase = self._supabase
         memory_svc = self._memory
 
-        def ground_empty_read(result: dict[str, Any]) -> None:
-            # Keep evidence separate from counted search results and sources.
-            if conversation:
-                quotes = budget.take("conversation", conversation)
-                if quotes.get("conversation"):
-                    result["previous_user_messages"] = quotes["conversation"]
-                    result["hint"] = result.get("hint", "") + "附上先前用户原话供核对，不计入查询结果。"
-
         def check_access(name: str) -> None:
             # Enforce policy at the action as well as tool registration. An
             # unexpected provider selection must never reach a data source.
@@ -442,16 +435,8 @@ class PersonalAssistantEngine:
                 rows, meta = record_page(name, query, payload, today=today)
             if "total" in meta:
                 totals.append(meta["total"])
-            if (name == AGREEMENTS and meta.get("total") == 0 and not numeric_only
-                    and query.filters.get("mode") == "count"
-                    and not query.filters.keys() - {"mode", "page"}):
-                meta["hint"] = "当前空间还没有约定。报数后，用一句话邀请双方先商量一件小事，不代替双方决定。"
             if hint := record_hint(name, query, rows):
                 meta["hint"] = hint
-            if len(rows) > 1 and search_resume is None:
-                size = requested_list_size(message)
-                if size and size < len(rows):
-                    meta["hint"] = meta.get("hint", "") + f"若按本轮要求列举，只给 {size} 项。"
             key = SOURCES[name][1]
             # Tokenizing long pages must not block unrelated chat streams.
             # Parallel reads still consume one turn-local budget.
@@ -469,8 +454,6 @@ class PersonalAssistantEngine:
                             row.pop("todo_ref", None)
                     else:
                         todo.targets = targets
-                if not rows and "total" not in meta:
-                    ground_empty_read(result)
             if name != AGREEMENTS:
                 for row in rows:
                     if content := row.get("content"):
@@ -522,8 +505,12 @@ class PersonalAssistantEngine:
             description=(
                 "检索" + ({"shared": "本空间共同记忆", "personal": "本人记忆"}.get(access.memory_scope)
                         or ("本人记忆" if is_solo else "本人及当前空间共同记忆"))
-                + "。query 先写对象或主题，可用 | 分隔 2 到 5 种同义短语，每种至少两字。"
+                + "。"
             ),
+            input_params=parameters({
+                "query": string("对象或主题。可用 | 分隔最多 5 个同义短语，各 2–32 字"),
+                "top_k": integer("最多返回条数", maximum=6, default=4),
+            }, "query"),
         )
         async def recall_my_memories(query: str, top_k: int = 4) -> dict[str, Any]:
             check_access(RECALL)
@@ -551,28 +538,6 @@ class PersonalAssistantEngine:
                 result = budget.take("memories", [
                     describe(m) for m in relevant
                 ])
-            if "forget_memory" in memory_turn.available:
-                result["hint"] = (
-                    "不同细节可能分开保存。只忘掉已确认包含指定内容的那项。"
-                    "相邻原话没有可用的 ref。可选其中独特的原词作为首词单独再查，取得那一条的 ref。无法定位就说明未操作。"
-                )
-            elif any(row.get("domain") == "personal_chat" for row in result["memories"]):
-                result["hint"] = (
-                    "核实对象和用途后，直接给一句可说出口的话。先说结论，再说要满足的条件，规格用数字与简明单位。已知条件直接写进正文，别留空或要求用户再说一次。"
-                    "不照搬私聊原句，不写来源、私人背景或额外的承诺。"
-                    if outgoing.active else
-                    "只采用回答当前问题所需的事实，不顺带复述原话里的其他属性，它们可能已经变了。"
-                    "先核对称呼与姓名，按对象、属性和适用期合并变化。优先采用本轮补充。资料不足可换原词再查。"
-                )
-            elif not relevant and needs_subject(recall_topic(term)):
-                result["hint"] = "缺少查询对象。可根据允许的上下文补全主题，无法确定时请用户澄清。"
-            elif (MEMOS in available and access.item_kind != "todo"
-                  and not any(t["tool"] == MEMOS for t in tool_traces)):
-                result["hint"] = (
-                    "摘要若缺细节，可用其中的专名核对随记里的原文与后续变化。"
-                    if result["memories"] else
-                    "这次没找到匹配摘要。可以用简短主题或不同说法回忆，或从近期原始记录找线索。"
-                )
             if not relevant:
                 # A query can include too many modifiers. Suggest a shorter
                 # term from the user's question only after an authorized read.
@@ -580,18 +545,9 @@ class PersonalAssistantEngine:
                 # for a draft. A candidate word is never a source or an edit ref.
                 shorter = [word for word in topic_terms if word != term.casefold()]
                 if shorter:
-                    result["hint"] = (
-                        "这次没查到不代表用户没说过。如果要沿用旧条件，可把本轮问题里指代物品或偏好的短词放在最前面单独查，尤其是之前仅作为别名的词。"
-                        "候选词只供查询，不代表记忆内容。" + result.get("hint", "")
-                    )
                     result["search_terms"] = shorter
-                ground_empty_read(result)
             delivered = relevant[:len(result["memories"])]
-            if order_chat_quotes(result["memories"]):
-                result["hint"] = (
-                    "私聊原话按记录时间从早到晚排列。按对象核对最后一次明确更正，记录时间不等于生效时间。"
-                    "计算时先用所问时点适用的条件算出结果，再下结论。" + result.get("hint", "")
-                )
+            order_chat_quotes(result["memories"])
             if (outgoing.active and memory_turn.targets and access.include_history
                     and access.include_chat_memory and access.memory_scope != "shared"
                     and not required_measurement(message)
@@ -601,18 +557,6 @@ class PersonalAssistantEngine:
                         delivered, term,
                     ))):
                 result["search_terms"] = terms
-                result["hint"] = (
-                    "当前查到的可能是旧条件。用 search_terms 里的一个短词单独查询可以核对后续变化，"
-                    "不要猜测变化或把私人缘由写进消息。" + result.get("hint", "")
-                )
-            if (delivered and not outgoing.active and "forget_memory" not in memory_turn.available
-                    and MEMOS in available and access.item_kind != "todo"
-                    and not any(t["tool"] == MEMOS for t in tool_traces)
-                    and any(m.mem_id in memory_turn.targets for m in delivered)):
-                result["hint"] = result.get("hint", "") + (
-                    "若只知道人的要求，还缺判断选项所需的客观信息，可按具体对象的名字查原始记录。"
-                    "没写明的属性仍未知。"
-                )
             for m in delivered:
                 if not m.evidence_limit:
                     memory_turn.expose(m.mem_id)
@@ -627,16 +571,24 @@ class PersonalAssistantEngine:
             tool_traces.append({"tool": RECALL, "count": len(result["memories"])})
             return result
 
-        @tool(
-            name=memos_tool_name,
-            description=(
-                "查本人随记和待办。可补足当前对话省略的约定、数量、规格等决策依据。用户未提及随记也可自主查询。对象名很短时，q 可搜原话中的单字，找出不同全称，避免猜成某一种。按意思找或对照进展可用 topic，自动关联相同编号和片段。"
-                "topic 填 1 至 5 个短词（每词 2 至 32 字，可含别称），用 | 分隔。首词是用户说的单字时只按该字查原文。只配合 kind 和 limit，最多 12 条。按先后顺序列举请用普通列表。"
-                "q 连续字面匹配。按时间浏览或统计不填 topic。查日程冲突关注到期日和约定，创建日只表示何时记下。kind=memo 或 todo。待办 status=open 未完成、done 已完成、"
-                "overdue 仅指昨天或更早到期且未完成。今天到期未完成用 open 和今天的日期。date_field 可选 created 创建、due 截止、completed 完成。"
-                "mode=list 列表、count 总条数、days 去重天数。每页最多 15 条。"
+        item_scope = access.item_kind
+        item_fields = {
+            "topic": string(
+                "关联检索，1–5 个词以 | 分隔，各 2–32 字。仅配合 limit"
+                + (" 和 kind" if item_scope is None else "") + "，最多 12 条"
             ),
-        )
+        }
+        if item_scope is None:
+            item_fields["kind"] = string("随记或待办，省略查两类", enum=["memo", "todo"])
+        if item_scope != "memo":
+            item_fields.update(
+                status=string("未完成、已完成或昨天及更早到期且未完成", enum=["open", "done", "overdue"]),
+                date_field=string("创建日、截止日或完成日。后两项仅适用待办", enum=["created", "due", "completed"]),
+            )
+
+        @tool(name=memos_tool_name, description="查本人" + (
+            {"memo": "随记", "todo": "待办"}.get(item_scope) or "随记与待办"
+        ) + "。", input_params=record_parameters(8, 15, "正文连续字面匹配", **item_fields))
         async def read_my_memos(
             limit: int = 8, q: str = "", kind: str = "", status: str = "", topic: str = "",
             start_date: str = "", end_date: str = "", date_field: str = "",
@@ -649,10 +601,9 @@ class PersonalAssistantEngine:
 
         @tool(
             name=EMOTIONS,
-            description=(
-                "查本人在本空间的情绪。可不填参数读最近几次，按标签和正文综合判断。q 只搜原文字串，mood 匹配标签，distress 统计困扰标签，"
-                "不能等同于用户每次真实感受。按创建日期筛选。mode=list 列表、count 总条数、days 去重天数。每页最多 12 条。"
-            ),
+            description="查本人在当前空间的情绪记录，按创建日筛选。",
+            input_params=record_parameters(6, 12, "正文连续字面匹配", mood=string(
+                "情绪标签。distress 匹配困扰类标签", maxLength=48)),
         )
         async def read_my_emotions(
             limit: int = 6, q: str = "", mood: str = "", start_date: str = "", end_date: str = "",
@@ -664,11 +615,9 @@ class PersonalAssistantEngine:
 
         @tool(
             name=AGREEMENTS,
-            description=(
-                "查询当前空间的小约定，含已接受的邀请。q 字面搜标题，记不清原话可留空。status=open 仍在进行、done 双方均完成。"
-                "日期只能按约定创建时间筛选，不能据此推断完成时间，回答时说明此范围。"
-                "mode=list 列表、count 总条数、days 去重天数。每页最多 15 条。"
-            ),
+            description="查当前空间的小约定，含已接受的邀请。日期筛选按创建日。",
+            input_params=record_parameters(8, 15, "标题连续字面匹配", status=string(
+                "尚未双方完成或双方均已完成", enum=["open", "done"])),
         )
         async def read_shared_agreements(
             limit: int = 8, q: str = "", status: str = "", start_date: str = "", end_date: str = "",
@@ -678,10 +627,23 @@ class PersonalAssistantEngine:
                 AGREEMENTS, limit, q=q, status=status, start_date=start_date, end_date=end_date, mode=mode, page=page,
             )
 
-        @tool(name=TODO, description=TODO_DESCRIPTION)
-        async def manage_todo(operation: str, content: str = "", due_date: str = "",
+        todo_fields = {
+            "operation": string("本轮获准的操作", enum=[operation or "create"]),
+            "content": string("完整事项正文", minLength=1, maxLength=520),
+            "due_date": string("北京时间截止日 YYYY-MM-DD"),
+        }
+        if operation == "update":
+            todo_fields["ref"] = integer("本轮查询返回的 todo_ref")
+
+        @tool(name=TODO, description=(
+            "修改一项本人未完成的待办。先查询原项，至少填一项改动。"
+            if operation == "update" else "新增一项本人待办。"
+        ), input_params=parameters(todo_fields, "operation", "ref" if operation == "update" else "content"))
+        async def manage_todo(operation: str, content: str | None = None, due_date: str | None = None,
                               ref: int = 0) -> dict[str, Any]:
             check_access(TODO)
+            content = "" if content is None else content
+            due_date = "" if due_date is None else due_date
             if (draft_actions or memory_turn.pending or
                     not sequence.reserve(TODO, operation, ref, content, due_date)):
                 return {"accepted": False, "hint": "本轮未执行额外操作。"}
@@ -691,10 +653,11 @@ class PersonalAssistantEngine:
                 await event_queue.put(("status", "正在保存待办…"))
             return result
 
-        @tool(name=draft_tool_name, description=(
-            "为本人准备待确认的心意卡(kind=wish_card)或小邀请(kind=invitation)。"
-            "title 简短，detail 是完整公开正文。修改时重拟。普通聊天和待办不用此工具。"
-        ))
+        @tool(name=draft_tool_name, description="起草待本人确认的心意卡或小邀请。", input_params=parameters({
+            "kind": string("心意卡或小邀请", enum=["wish_card", "invitation"]),
+            "title": string("短标题。未填正文时作为正文", minLength=1, maxLength=80),
+            "detail": string("可向对方公开的正文", maxLength=300),
+        }, "kind", "title"))
         async def draft_action_suggestion(kind: str, title: str, detail: str = "") -> dict[str, Any]:
             check_access(DRAFT)
             if memory_turn.pending or todo.pending or kind not in ("wish_card", "invitation"):
@@ -711,23 +674,25 @@ class PersonalAssistantEngine:
                 "detail": _clean_draft_text(detail),
                 "requires_confirmation": True,
             }
-            # Check before truncating: a slice could conceal part of a UUID.
+            if len(draft["title"]) > 80 or len(draft["detail"]) > 300:
+                return {"draft_created": False, "error": "标题最多 80 字，正文最多 300 字。"}
             issue = outgoing.issue(draft["title"] + "\n" + draft["detail"])
             if issue:
                 return {"draft_created": False, "error": issue}
             if not _safe_draft(draft, private_sources):
                 return {"draft_created": False}
-            draft["title"] = draft["title"][:80]
-            draft["detail"] = draft["detail"][:300]
             if outgoing.revision:
                 draft_actions[:] = [item for item in draft_actions if item["kind"] != kind]
             draft_actions.append(draft)
             tool_traces.append({"tool": "draft_action_suggestion", "kind": draft["kind"]})
             return {"draft_created": True, "draft": draft}
 
-        async def propose(name: str, quote: str = "", ref: int = 0, subject: str = "",
-                          *, event_time: str = "") -> dict[str, Any]:
+        async def propose(name: str, quote: str | None = None, ref: int = 0, subject: str | None = None,
+                          *, event_time: str | None = None) -> dict[str, Any]:
             check_access(name)
+            quote = "" if quote is None else quote
+            subject = "" if subject is None else subject
+            event_time = "" if event_time is None else event_time
             if draft_actions or outgoing.active or todo.pending:
                 return {"accepted": False, "hint": "本轮在起草，不保存私聊记忆。"}
             if type(ref) is not int or not all(isinstance(s, str) for s in (quote, subject, event_time)):
@@ -741,25 +706,25 @@ class PersonalAssistantEngine:
                 await event_queue.put(("status", "正在整理个人记忆…"))
             return action
 
-        @tool(name="remember", description=(
-            "主动保存日后仍有用的本人事实或稳定偏好。不必等人要求。一次性细节不写。"
-            "混合叙述时用 quote 摘录本轮中完整、独立的长期事实，最多300字；整段都适合时用 whole=true。"
-            "非有效期的变更时间可原样填 event_time。已有事实明确改变时优先查旧项再用 update_memory。"
-        ))
-        async def remember(quote: str = "", whole: bool = False, event_time: str = "") -> dict[str, Any]:
+        @tool(name="remember", description="新增一条本人在当前空间的长期事实或偏好。", input_params=parameters({
+            **QUOTE,
+            "event_time": string("仅在保存完整原话时可填，逐字取单个发生时点"),
+        }))
+        async def remember(quote: str | None = None, whole: bool = False,
+                           event_time: str | None = None) -> dict[str, Any]:
             return await propose("remember", message if whole is True and not quote else quote, event_time=event_time)
 
-        @tool(name="update_memory", description="partial=false 整条替换，必须用本轮查到的 ref。只替换已完全失效的旧事实或已经结束的临时安排，不能把常态替换成例外。新原话省略对象时，subject 逐字取旧项中 2–20 字的对象名，去掉数量词和旧值。partial=true 只另记本轮变化，等同 remember，无需 ref。整段可保存时优先 whole=true，否则 quote 连续照抄完整陈述。")
-        async def update_memory(partial: bool, ref: int = 0, subject: str = "", quote: str = "",
-                                whole: bool = False, event_time: str = "") -> dict[str, Any]:
-            # An additive change uses only this user's words. A weak lead or
-            # guessed reference can never identify a row to replace.
+        @tool(name="update_memory", description="替换一条已失效的本人聊天记忆。部分变化可用 remember 另记。", input_params=parameters({
+            **QUOTE, "ref": MEMORY_REF,
+            "subject": string("新原话省略对象时，从旧原话逐字取对象名", minLength=2, maxLength=20),
+        }, "ref"))
+        async def update_memory(ref: int, subject: str | None = None, quote: str | None = None,
+                                whole: bool = False) -> dict[str, Any]:
             text = message if whole is True and not quote else quote
-            if partial is True:
-                return await propose("remember", text, event_time=event_time)
-            return await propose("update_memory", text, ref, subject, event_time=event_time)
+            return await propose("update_memory", text, ref, subject)
 
-        @tool(name="forget_memory", description="用户明确要求忘记时，停止使用指定记忆。ref 只取自本轮回忆中对应的一条。")
+        @tool(name="forget_memory", description="按用户要求停用一条本人在当前空间的聊天记忆。",
+              input_params=parameters({"ref": MEMORY_REF}, "ref"))
         async def forget_memory(ref: int) -> dict[str, Any]:
             return await propose("forget_memory", ref=ref)
 

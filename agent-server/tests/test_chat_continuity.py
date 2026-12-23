@@ -79,11 +79,14 @@ async def test_todo_clarification_and_unrelated_edits_keep_the_models_reply(foll
 async def test_create_then_reschedule_uses_the_actual_open_item(follow_up):
     run, read = follow_up
     first = "周三送电脑去维修，帮我写个待办"
-    prior, _ = await run([], first, "好的。", action=("manage_todo", {
+    prior, creation = await run([], first, "好的。", action=("manage_todo", {
         "operation": "create", "content": "送电脑去维修", "due_date": "2026-12-23",
     }))
     assert not prior.draft_actions and "已添加待办" in prior.answer
     assert prior.todo_action == {"op": "create", "content": "送电脑去维修", "due": "2026-12-23"}
+    create_fields = next(t["function"]["parameters"]["properties"] for t in creation[0]["tools"]
+                         if t["function"]["name"] == "manage_todo")
+    assert create_fields["operation"]["enum"] == ["create"] and "ref" not in create_fields
     history = [{"role": "user", "content": first}, {"role": "assistant", "content": prior.answer}]
     read.return_value = [{"kind": "todo", "created_at": "2026-12-20T11:00:00+08:00",
                           "due_at": "2026-12-23", "content": "送电脑去维修", "completed_at": None}]
@@ -91,6 +94,9 @@ async def test_create_then_reschedule_uses_the_actual_open_item(follow_up):
         action=(MEMOS, {}), retry=("manage_todo", {"operation": "update", "ref": 1,
                                                    "due_date": "2026-12-25"}))
     assert "todo_ref" in str(calls[1]["messages"][-1])
+    update_fields = next(t["function"]["parameters"]["properties"] for t in calls[0]["tools"]
+                         if t["function"]["name"] == "manage_todo")
+    assert update_fields["operation"]["enum"] == ["update"] and "ref" in update_fields
     assert result.todo_action["target"]["text"] == "送电脑去维修"
     assert "2026-12-25" in result.answer and result.todo_action["content"] == "送电脑去维修"
     assert not result.draft_actions and not result.memory_action

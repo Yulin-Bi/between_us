@@ -22,9 +22,11 @@ class WriteTool(LocalFunction):
     async def invoke(self, inputs, **kwargs):
         if not isinstance(inputs, dict) or type(inputs.get("ref", 0)) is not int:
             return {"accepted": False, "hint": "ref 应为本轮查到的整数编号。"}
-        if (type(inputs.get("whole", False)) is not bool
-                or (self.name == "update_memory" and type(inputs.get("partial")) is not bool)):
-            return {"accepted": False, "hint": "whole 和 partial 只能填 true 或 false，整条替换须明确 partial=false。"}
+        if type(inputs.get("whole", False)) is not bool:
+            return {"accepted": False, "hint": "whole 只能填 true 或 false。"}
+        schema = self.card.input_params
+        if inputs.keys() - schema["properties"].keys() or set(schema.get("required", ())) - inputs.keys():
+            return {"accepted": False, "hint": "仅使用工具定义中的参数。"}
         return await super().invoke(inputs, **kwargs)
 
 

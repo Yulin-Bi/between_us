@@ -31,10 +31,8 @@ FOLLOW_UP_RULES = (
     "上轮用户原话也是依据，助手推测不算确认。历史不含上轮查询原始结果，必要时可重新核对。"
 )
 SEARCH_RULES = (
-    "q 按连续文字匹配，宜用对象短名。浏览近期记录可留空。日期按北京时间 YYYY-MM-DD，起止日均含，默认创建日。"
-    "对比多个时期分别查询。mode=count 查条数，days 查去重天数，以 total 为准。"
-    "list 按创建时间倒序，page 从 1 开始，limit 为每页条数，page_counts 仅统计本页。"
-    "按需展示，节选注明截断。还有结果且确需翻页时保持原条件和每页条数。"
+    "日期按北京时间，含首尾，默认创建日。对比多个时期分别查询。"
+    "total 是查询范围的统计值，page_counts 仅统计本页。列表按创建时间倒序，翻页沿用原条件。"
 )
 
 
@@ -63,47 +61,22 @@ def _topic_terms(value: str) -> tuple[str, ...]:
 
 
 def record_hint(tool: str, query: RecordQuery, rows: list[dict[str, Any]]) -> str:
-    """Give the model context for the page it chose, without changing the search."""
+    """Describe what was actually searched and what returned fields mean."""
     filters = query.filters
     if filters.get("mode", "list") != "list":
         return ""
     hints = []
     if query.scoped_list:
-        hints.append("已按指定条件返回普通列表，没有按主题过滤。请在本页辨认相关项，不确定时可继续查。")
+        hints.append("返回普通列表，没有按主题过滤。")
     if query.related:
-        if not rows:
-            return "关联检索未命中。若仅知道类别，近期原文中可能只有具体名称，可留空 topic 和 q 浏览一小页。"
-        if len(rows) == 1:
-            hints.append("只找到一条不代表对象唯一。若查的是推测的名称或属性，可用 q 查用户原话中的短名称，或向用户确认。")
-        hints.append("仅为相关候选，按相关性返回，不代表全部或时间顺序。"
-                     "不同对象也会有相同片段。核对编号、主体和日期再关联，缺少证据的属性保留未知。")
-    if len(rows) > 1:
-        hints.append("本页供筛选。用户要列几项就只答几项，剩下的别预告或举例。")
+        hints.append("相关候选按相关度排列。" if rows else "关联检索未命中。")
     if tool == AGREEMENTS and any(row.get("status") == "open" for row in rows):
-        hints.append("open 是已有约定尚未双方完成，不能据此判断哪一方做了。")
-    hints.append(_filter_hint(tool, query, rows))
-    return "".join(hints)
-
-
-def _filter_hint(tool: str, query: RecordQuery, rows: list[dict[str, Any]]) -> str:
-    filters = query.filters
+        hints.append("open 表示尚未双方完成。")
     if tool == MEMOS and any(row.get("due_at") for row in rows):
-        return "due_at 是待办截止时间。活动的开始、结束和时长只取正文明确写明的部分。"
-    if filters.get("page", 1) > 1:
-        return ""
-    if filters.get("q"):
-        if query.user_keyword:
-            return ("仅按指定的字面范围核对补充或更正。" if rows else
-                    "指定的字面条件未命中，不扩大范围。")
-        if not rows:
-            field = "q 只搜正文，不含情绪标签。可用 mood 核对标签。" if tool == EMOTIONS else ""
-            return field + "字面未命中。保留用户限定，自选词可留空。若资料类型不对，可以换个来源，不要来回试同类词。"
-        return "只匹配 q 整串。动作、类别或属性可能换了说法。若线索不全，可只用对象名的稳定片段核对补充或更正。"
-    if tool == EMOTIONS and rows:
-        return "结合标签和正文判断，排除否定和无关项。按天比较时各主题分开列日期，同日多条只代表一天，按去重后的天数比较。自选时段之外的情况未知。"
-    if len(rows) > 1:
-        return "仅合并能确定属于同一事件的记录。对象有歧义时先区分。"
-    return ""
+        hints.append("due_at 是待办截止时间。")
+    if query.user_keyword and filters.get("page", 1) == 1:
+        hints.append("按用户指定文字匹配。")
+    return "".join(hints)
 
 
 class ToolSequence:
@@ -214,9 +187,15 @@ def record_query(
             # query. Never count a label/status as text in the body.
             literal = filters.get("q")
             kind = filters.get("kind")
+            date_field = filters.get("date_field")
             filters = {}
             if tool == MEMOS and kind:
                 filters["kind"] = kind
+            if (tool == MEMOS and (item_kind or hints.get("kind") or kind) == "todo"
+                    and date_field and "date_field" not in hints):
+                # A date range without an explicit date axis leaves the
+                # choice between creation, deadline and completion to the tool.
+                filters["date_field"] = date_field
             if (isinstance(literal, str) and literal in message and "mood" not in hints
                     and not _SOURCE.fullmatch(literal) and not ("status" in hints and _status(literal))):
                 filters["q"] = literal

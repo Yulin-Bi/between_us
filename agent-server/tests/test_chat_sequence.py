@@ -91,7 +91,7 @@ async def test_four_dense_pages_keep_each_match_and_its_late_correction(script):
 
 async def test_two_pages_keep_actual_constraints_and_private_source_labels(script):
     run, requests, reads = script
-    answer = await run(SEARCH, [(MEMOS, {}), (MEMOS, dict(page=2, limit=15, kind="todo", q="夹带查询"))])
+    answer = await run(SEARCH, [(MEMOS, {}), (MEMOS, dict(page=2, limit=15, q="夹带查询"))])
     assert len(requests) == 3 and len(reads) == 2
     first, second = reads
     assert first["p_tool"] == "personal_items_memo" and first["p_limit"] == 2

@@ -67,20 +67,21 @@ def test_event_argument_cannot_drop_a_condition_or_replace_a_baseline():
     assert turn.pending == dict(op="remember", quote=message, grantVersion=5)
 
 
-@pytest.mark.parametrize("arguments", [{"partial": True}, {"partial": True, "ref": 7, "subject": "旧值"}])
-async def test_partial_proposal_only_appends_the_current_statement(follow_up, arguments):
+async def test_additive_change_uses_remember_and_update_only_replaces(follow_up):
     run, read = follow_up
     change = "早课转到南区上了，下午的课还在原地。"
     result, calls = await run([], change, "明白了。", grant=5,
-                              action=("update_memory", {**arguments, "whole": True}))
+                              action=("remember", {"whole": True}))
     spec = next(t["function"] for t in calls[0]["tools"] if t["function"]["name"] == "update_memory")
-    assert "partial" in spec["parameters"]["required"]
+    assert spec["parameters"]["required"] == ["ref"]
+    assert "partial" not in spec["parameters"]["properties"]
+    assert "event_time" not in spec["parameters"]["properties"]
     assert result.memory_action == dict(op="remember", quote=change, grantVersion=5)
     read.assert_not_awaited()
 
 
 @pytest.mark.parametrize("arguments", [
-    {"partial": False, "ref": 1, "whole": True},
+    {"ref": 1, "whole": True},
     {"partial": True, "quote": "我去了南区。"},
     {"partial": True, "quote": "我搬到北区了。"},
 ])
@@ -108,11 +109,11 @@ def test_ending_an_exception_targets_only_that_verified_exception():
 
 
 @pytest.mark.parametrize("name, args", [
-    ("update_memory", dict(ref=True, partial=False, whole=True)),
-    ("update_memory", dict(ref="1", partial=False, whole=True)),
+    ("update_memory", dict(ref=True, whole=True)),
+    ("update_memory", dict(ref="1", whole=True)),
     ("update_memory", dict(ref=1, partial="false", whole=True)),
     ("update_memory", dict(ref=1, partial=0, whole=True)),
-    ("update_memory", dict(ref=1, whole=True)),
+    ("update_memory", dict(whole=True)),
     ("forget_memory", dict(ref=True)),
     ("remember", dict(whole="true")),
 ])
@@ -130,7 +131,7 @@ async def test_model_can_end_the_identified_exception_without_touching_the_basel
     message = "水管修好了，我又能在茶水间接水了。"
     result = await chat.run(message, [
         [(RECALL, {"query": "水管"})],
-        [("update_memory", dict(partial=False, ref=2, subject="水管", whole=True))],
+        [("update_memory", dict(ref=2, subject="水管", whole=True))],
         "恢复原来的安排了。",
     ], memories=["我平时到茶水间接水。", "水管检修期间，我在食堂接水。"])
     assert "'ref': 2" in chat.requests[1]["messages"][-1]["content"]

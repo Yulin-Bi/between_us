@@ -71,7 +71,7 @@ def _wire(calls, tool):
 async def test_explicit_filters_override_invented_arguments_and_keep_typed_scope(model_turn):
     answer, calls, read = await model_turn(
         "只查备忘，找2026年12月1日到2026年12月3日的“旅游”，第2页每页3条",
-        dict(q="别的字", start_date="2025-01-01", end_date="2027-01-01", kind="todo", mode="count", page=50, limit=15),
+        dict(q="别的字", start_date="2025-01-01", end_date="2027-01-01", mode="count", page=50, limit=15),
         dict(mode="list", page=2, limit=3, has_more=True, rows=[
             dict(content="海边旅游", kind="memo", created_at="2026-11-30T16:00:00Z", id="原始标识", revision=2),
             dict(content="越界内容", kind="todo"),
@@ -82,6 +82,9 @@ async def test_explicit_filters_override_invented_arguments_and_keep_typed_scope
         "p_filters": dict(q="旅游", start_date="2026-12-01", end_date="2026-12-03",
                           kind="memo", mode="list", page=2),
     })
+    spec = next(t["function"] for t in calls[0]["tools"] if t["function"]["name"] == MEMOS)
+    assert spec["description"] == "查本人随记。"
+    assert {"kind", "status", "date_field"}.isdisjoint(spec["parameters"]["properties"])
     page = _wire(calls, MEMOS)
     assert page["items"] == [dict(content="海边旅游", kind="memo", created_at="2026-12-01T00:00:00+08:00")]
     assert page["has_more"] and page["page"] == 2
@@ -173,6 +176,16 @@ def test_model_can_use_supported_filters_without_an_explicit_search_command():
     assert query.limit == 15 and query.filters == {**filters, "kind": "todo"}
 
 
+def test_model_can_select_due_date_when_user_only_specifies_a_day():
+    filters = dict(kind="todo", date_field="due")
+    today = date(2026, 12, 24)
+    query = record_query(MEMOS, "帮我看看今天还没做完的待办", today, 8, filters, None, None)
+    assert query.filters == {
+        **filters, "start_date": today.isoformat(), "end_date": today.isoformat(), "status": "open",
+    }
+    explicit = record_query(MEMOS, "查我今天创建的待办", today, 8, filters, None, None)
+    assert explicit.filters["date_field"] == "created"
+
 def test_statistic_must_not_include_body_or_lose_zero():
     query = record_query(EMOTIONS, "只查情绪，一共有几条？", date(2026, 11, 2), 6, {}, None, None)
     payload = dict(mode="count", page=1, limit=6, total=0, has_more=False, rows=[])
@@ -226,25 +239,20 @@ def test_due_today_and_mood_counts_explain_the_actual_filter():
         assert meta["scope"] == scope
 
 
-@pytest.mark.parametrize("message,expected", [
-    ("只查这个空间的共同约定，有几条？", True),
-    ("只查共同约定，本周创建的有几条？", False),
-    ("只查共同约定，有几条？只回答数字。", False),
-])
-async def test_first_agreement_hint_requires_unfiltered_count(model_turn, message, expected):
+async def test_empty_agreement_count_reports_only_the_result(model_turn):
     _, calls, _ = await model_turn(
-        message, dict(limit=3, mode="count"),
+        "只查这个空间的共同约定，有几条？", dict(limit=3, mode="count"),
         dict(mode="count", page=1, limit=3, has_more=False, rows=[], total=0),
     )
     output = _wire(calls, AGREEMENTS)
     assert output["total"] == 0
-    assert ("hint" in output) is expected
+    assert "hint" not in output
 
 
 @pytest.mark.parametrize("rows,expected", [
-    ([], "字面"),
+    ([], "指定"),
     ([dict(kind="todo", content="取回修好的相机", due_at="2026-12-20T06:00:00Z")], "截止时间"),
-    ([dict(kind="memo", content="相机维修报价，等配件到货")], "补充或更正"),
+    ([dict(kind="memo", content="相机维修报价，等配件到货")], "指定"),
 ])
 async def test_record_evidence_hint_is_scoped_to_query_and_rows(model_turn, rows, expected):
     result, calls, read = await model_turn(
