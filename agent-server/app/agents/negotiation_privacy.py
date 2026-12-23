@@ -26,7 +26,7 @@ _CAUSE = re.compile(r"[,，](?:因为|原因是|其实是|毕竟|主要是|我�
 _DETAILS = tuple(re.compile(words) for words in (
     r"复诊|复查|就医|看病|医院|病历|确诊|住院|治疗|心理咨询|抑郁|怀孕|就诊|看医生|医疗|身体检查|检查身体",
     r"辞职|离职|裁员|失业|被裁|面试|换工作|工作不稳|丢了工作|工作有变|岗位变动|工作变动|工作.{0,3}不确定|工作.{0,3}风险",
-    r"工资|收入|薪水|奖金|降薪|工资单",
+    r"工资|收入|薪水|奖金|降薪|工资单|存款|积蓄",
     r"欠款|还债|负债|借钱|欠债|债务|贷款|垫了钱",
     r"身份证|密码|银行卡",
 ))
@@ -58,27 +58,42 @@ def _requests(lines: list[str], *, explicit_answer: bool = False) -> str:
     return "".join(kept)
 
 
-def public_intent(text: str) -> str:
-    """Do not guess boundaries within a private sentence or expose earlier setup.
+def _local_secret(sentence: str) -> bool:
+    """A concrete private fact and the restriction are in the same sentence."""
+    marker = _PRIVATE.search(sentence)
+    if not marker or re.search(r"前面|之前|上述|刚才|上面|这些|以上|那件事|这件事|这段|一起|都|整段", sentence):
+        return False
+    subject = sentence[:marker.start()]
+    return not _DISCUSS.match(subject) and any(p.search(subject) for p in _DETAILS)
 
-    Keep independent requests following the last secrecy instruction.
-    An empty result means we need clarification, not consent to the other side.
-    """
+
+def public_intent(text: str) -> str:
+    """A blanket or ambiguous restriction can still withdraw prior requests."""
     if not confidential(text):
         return text
-    sentences = [s.strip() for s in re.split(r"(?<=[。！？!?；;\n])", text) if s.strip()]
-    last = next((i for i in reversed(range(len(sentences))) if confidential(sentences[i])), None)
-    if last is None or _ALL.search(_compact(text)):
+    if _ALL.search(_compact(text)):
         return ""
-    marker = _compact(sentences[last]).rstrip("。!?;")
-    rest = sentences[last + 1:]
-    # A leading instruction can describe the NEXT sentence, including one
-    # beginning with "我想". A colon with content already supplies that sentence.
-    if (_FORWARD.match(marker) or (not last and re.fullmatch(
-            r"(?:这件事|这段话?)?(?:请|帮我)?(?:保密|别告诉|不要告诉)(?:" + _PEER + r")?", marker
-    ))) and not re.search(r"[:,].+", marker):
-        rest = rest[1:]
-    return _requests(rest)
+    kept: list[str] = []
+    hide_next = False
+    sentences = (part.strip() for part in re.split(r"(?<=[。！？!?；;\n])", text))
+    for index, line in enumerate(filter(None, sentences)):
+        marker = _compact(line).rstrip("。!?;")
+        if confidential(line):
+            # Only preserve earlier standalone requests when the user has
+            # identified a separate private fact in this very sentence.
+            if not _local_secret(marker):
+                kept.clear()
+            else:
+                kept = [s for s in kept if not re.search(r"[,，:：]|秘密|私下|不公开|原因|其实", s)]
+            forward = _FORWARD.match(marker) or (not index and re.fullmatch(
+                r"(?:这件事|这段话?)?(?:请|帮我)?(?:保密|别告诉|不要告诉)(?:" + _PEER + r")?", marker
+            ))
+            hide_next = bool(forward and not re.search(r"[:,].+", marker))
+        elif hide_next:
+            hide_next = False
+        else:
+            kept.append(line)
+    return _requests(kept)
 
 
 def public_turn(brief: str, clarification: str, question: str) -> tuple[str, str]:

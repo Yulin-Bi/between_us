@@ -139,7 +139,8 @@ async def test_no_widening_when_resume_cannot_be_used(model_turn, name, more, qu
 async def test_invalid_user_date_never_falls_back_to_broad_read(model_turn):
     result, calls, read = await model_turn("只查情绪，2026年2月30日有几条？", {}, [])
     read.assert_not_awaited()
-    assert not result.tool_calls and "error" in _wire(calls, EMOTIONS)
+    assert not result.tool_calls and not calls
+    assert "还没查询" in result.answer and "日期" in result.answer
 
 
 @pytest.mark.parametrize("filters", [

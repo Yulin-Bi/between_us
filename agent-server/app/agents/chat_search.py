@@ -29,8 +29,9 @@ MAX_ACTIONS = 4
 SEARCH_RULES = """
 查记录时按用户明确的范围筛选。q 只填原文字词，不把类别、状态或整个问题当成关键词。日期用北京时间 YYYY-MM-DD，start_date 和 end_date 含首尾，默认按创建日。对比多个时期时，分别传入每段的起止日期。
 问条数用 mode=count，问天数用 mode=days（北京日期去重）。直接报告 total 和统计口径，包含零值，不用本页条数估算。要明细用 mode=list，page 从 1 开始，limit 是每页条数。
+待办明细的 page_counts.total、done、open 分别是本页条数、已完成和未完成条数。引用时核对清单，勿将单页当作全部。
 先看实际筛选和返回内容。若答案仍缺关键事实且有下一页，保留条件和每页条数，调用该工具的下一页。用户只要一页、限定条数、没有更多或已经找到答案时停下。截断的文字只能当作节选。
-空结果只代表所查范围未命中。筛选条件有误可修正后再查，仍缺依据就说明局限。"""
+空结果只代表所查范围未命中。筛选条件有误可修正后再查，仍缺依据就说明局限。首次查询为空时，若用户没有限定回答格式，给一个贴合该类资料的起步建议。"""
 
 
 @dataclass(frozen=True)
@@ -235,7 +236,7 @@ def record_page(
             meta["filters"]["kind"] = kind
     if rows and all(r.get("kind") == "todo" for r in rows):
         done = sum(bool(r.get("completed_at")) for r in rows)
-        meta["page_counts"] = {"done": done, "open": len(rows) - done}
+        meta["page_counts"] = {"total": len(rows), "done": done, "open": len(rows) - done}
     # Never relay source IDs, revisions, continuation state or extra fields.
     return [
         {k: _local(r[k]) if k.endswith("_at") else r[k] for k in _FIELDS[tool] if k in r}

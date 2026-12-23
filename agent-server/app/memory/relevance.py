@@ -31,6 +31,22 @@ def semantic_threshold(embedding_model: str) -> float:
     return 0.65 if embedding_model.strip().lower() == "text-embedding-v3" else 0.48
 
 
+_CONTACT = re.compile(r"联系|联络|沟通|交流")
+_CHANNEL = re.compile(r"文字|打字|短信|消息|电话|微信|语音|邮件|视频|当面|面谈|见面|发信息")
+
+
+def _contact_preference(query: str, content: str) -> bool:
+    """Recover a named channel, never infer a preference from contact details."""
+    return bool(
+        _CONTACT.search(query)
+        and re.search(r"偏好|喜[欢好]|倾向|方式|怎么|如何", query)
+        and not re.search(r"号码|账号|地址|几点|时间|频率|多久|何时", query)
+        and _CONTACT.search(content)
+        and re.search(r"喜欢|偏好|倾向|优先|最好|习惯|希望", content)
+        and _CHANNEL.search(content)
+    )
+
+
 def lexical_relevance(query: str, content: str, overlap: float, *, has_vector: bool) -> float:
     """Require stronger word overlap when a vector was available for this row."""
     if not 0.0 <= overlap <= 1.0:
@@ -38,6 +54,8 @@ def lexical_relevance(query: str, content: str, overlap: float, *, has_vector: b
     score = 0.15 + 0.65 * overlap
     if overlap >= (0.55 if has_vector else 0.28):
         return score
+    if not has_vector and _contact_preference(query, content):
+        return max(0.30, score)
     # A two-character name in a long note can have very little token overlap.
     # Do not give the same exception to punctuation or one-character fragments.
     phrase = query.strip().casefold()
