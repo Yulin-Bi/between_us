@@ -72,7 +72,7 @@ async def test_another_domain_history_cannot_establish_a_trend(scope):
     class Model:
         async def invoke(self, messages, **kwargs):
             assert "updated_at" in messages[0].content and "completed_at" in messages[0].content
-            assert "创建得早不代表拖延" in messages[0].content
+            assert "按期/提前完成" in messages[0].content
             return SimpleNamespace(parser_content={
                 **LETTER, "longitudinal_trend": trend, "cross_domain_connections": [link, " " + link],
             })
@@ -119,41 +119,14 @@ def test_material_correction_in_middle_keeps_both_ends_and_per_record_cap():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("present", [False, True])
-async def test_recap_checks_title_and_body_against_current_written_evidence(present):
-    detail = "周末和朋友在公园见面。"
-    real = "你在家画了画，觉得安静下来，原先的紧张也缓和了。"
+async def test_recap_preserves_natural_letter_without_regex_clause_deletion():
+    summary = "你和朋友去了公园，后来在家画画，感觉放松了一点。这几天你还提前归还了画册。"
     title = "把周末还给自己"
-    out = dict(title=title, summary=detail + "周末" + real,
-               advice="下个周末如果愿意，也可以再留一点时间画画。",
-               cross_domain_connections=[detail], longitudinal_trend="连续七天出差。")
 
-    class Model:
-        async def invoke(self, messages, **kwargs):
-            assert "标题也要有依据" in messages[0].content
-            return SimpleNamespace(parser_content=out)
-
-    ctx = AssembleLongitudinalContextComponent()._assemble(dict(
-        scope="memo", memos=[dict(content=(detail if present else "") + "在家画画。")],
-        emotions=[dict(content="画画后安静下来，不再紧张。")],
-        previous_reviews=[dict(scope="memo", summary=detail)], confirmed_memories=[dict(content=detail)],
-    ))
-    synth = SynthesizeRecapComponent(Settings(_env_file=None), llm_override=Model())
-    letter = (await synth.invoke(ctx, None, None))["letter"]
-    assert (letter["title"] == title) == present
-    assert ("周末" in letter["summary"]) == present and real in letter["summary"]
-    assert (detail in letter["summary"]) == present
-    assert letter["cross_domain_connections"] == []
-    assert not letter["longitudinal_trend"] and letter["advice"] == out["advice"]
-    RecapLetter.model_validate(letter)
-
-
-@pytest.mark.asyncio
-async def test_unsupported_clause_does_not_remove_the_rest_of_a_sentence():
     class Model:
         async def invoke(self, messages, **kwargs):
             return SimpleNamespace(parser_content={
-                **LETTER, "summary": "你和朋友去了公园，后来在家画画，感觉放松了一点。这几天你还提前归还了画册。",
+                **LETTER, "title": title, "summary": summary,
             })
 
     ctx = AssembleLongitudinalContextComponent()._assemble(dict(
@@ -161,4 +134,6 @@ async def test_unsupported_clause_does_not_remove_the_rest_of_a_sentence():
     ))
     synth = SynthesizeRecapComponent(Settings(_env_file=None), llm_override=Model())
     letter = (await synth.invoke(ctx, None, None))["letter"]
-    assert letter["summary"] == "后来在家画画，感觉放松了一点。这几天你还提前归还了画册。"
+    assert letter["title"] == title
+    assert letter["summary"] == summary
+    RecapLetter.model_validate(letter)

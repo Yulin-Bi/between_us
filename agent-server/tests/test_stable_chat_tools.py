@@ -81,6 +81,7 @@ async def test_concurrent_turns_share_only_the_model_facing_schema(monkeypatch, 
     expected = ["recall_my_memories", "read_my_memos"]
     if relationship:
         expected.extend(["read_my_emotions", "read_shared_agreements"])
+    expected.extend(["draft_new_todo", "draft_update_todo"])
     if relationship:
         expected.append("draft_action_suggestion")
     prompt, info = snapshots["a"]

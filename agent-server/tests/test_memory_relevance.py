@@ -81,31 +81,16 @@ async def test_shared_fact_after_a_year_beats_recent_distractors_and_ignores_oth
     svc._embedder.embed_query.assert_awaited_once()
 
 
-@pytest.mark.parametrize("question,missing,known", [
-    ("每周上几次钢琴课", "钢琴课在周末", "钢琴课每周两次"),
-    ("约好在几点去跳舞", "喜欢周三去跳舞", "晚上八点半一起去跳舞"),
-    ("去年买相机花了多少钱", "相机带了两块电池", "相机花了约三千元"),
-    ("旅行时各付多少钱", "带一块电池", "费用分摊，我付三成"),
-    ("猫咪今年几岁", "猫咪爱吃鱼肉", "猫咪今年三岁"),
-    ("手机的存储容量多大", "手机买了两年", "我买了256GB的手机"),
-    ("烤箱预热到多少度", "烤箱预热十分钟", "烤箱预热到180度"),
-])
-async def test_similar_topic_cannot_substitute_for_missing_measurement(question, missing, known):
+@pytest.mark.asyncio
+async def test_high_semantic_context_is_not_zeroed_for_missing_numbers():
     svc = DualDomainMemoryService(Settings(_env_file=None, embedding_api_key="fixture", embedding_model="text-embedding-v3"))
     svc._embedder = AsyncMock()
     svc._embedder.embed_query.return_value = [1., 0.]
     svc._vector_store = AsyncMock()
     svc._vector_store.rank_ledger.return_value = [
-        ("ledger:topic", missing, 0.84), ("ledger:fact", known, 0.80),
+        ("ledger:topic", "钢琴课在周末", 0.84), ("ledger:fact", "钢琴课每周两次", 0.80),
     ]
-    hits = await svc.recall_for_chat(query=question, user_id="owner", confirmed_memories=[
-        {"id": "topic", "content": missing}, {"id": "fact", "content": known},
+    hits = await svc.recall_for_chat(query="每周上几次钢琴课", user_id="owner", confirmed_memories=[
+        {"id": "topic", "content": "钢琴课在周末"}, {"id": "fact", "content": "钢琴课每周两次"},
     ])
-    assert [m.mem_id for m in hits if m.score >= 0.25] == ["fact"]
-
-
-def test_do_not_drop_partial_evidence_for_mixed_questions():
-    from app.memory.relevance import required_measurement
-
-    assert required_measurement("几点出门，车票多少钱？") is None
-    assert required_measurement("关于音乐课，给我几点建议") is None
+    assert {m.mem_id for m in hits if m.score >= 0.25} == {"topic", "fact"}

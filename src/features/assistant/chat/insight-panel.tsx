@@ -87,7 +87,7 @@ export function hasVisibleThought(insight?: ChatInsight) {
 export function AssistantThoughtBlock({ insight }: { insight: ChatInsight }) {
   const traces = insight.toolCalls.filter(sourceName);
   if (!traces.length) return null;
-  const beforeUpdate = insight.toolCalls.some((t) => t.tool === "manage_todo")
+  const beforeUpdate = insight.toolCalls.some((t) => t.tool === "draft_update_todo")
     && traces.some((t) => t.tool === "read_my_memos" && t.kind !== "memo");
   const labels = [...new Set(traces.map(sourceName))];
   const names = labels.length <= 2 ? labels.join("、") : `${labels.slice(0, 2).join("、")}等 ${labels.length} 类`;
@@ -99,7 +99,7 @@ export function AssistantThoughtBlock({ insight }: { insight: ChatInsight }) {
     <details className="chat-thought">
       <summary>
         <span className="chat-thought-dot" aria-hidden="true" />
-        <span className="chat-thought-label">{beforeUpdate && "待办变更前 · "}{summary}</span>
+        <span className="chat-thought-label">{beforeUpdate && "待办修改前 · "}{summary}</span>
         <span className="chat-thought-chevron" aria-hidden="true">
           <Icon name="next" size={16} />
         </span>
@@ -148,10 +148,14 @@ function DraftSlip({
   const [error, setError] = useState("");
   const shared = draft.kind === "wish_card" || draft.kind === "invitation";
   const invite = draft.kind === "invitation";
+  const todoUpdate = draft.kind === "todo_update";
   const title = cleanDraftText(draft.title, true);
   const detail = cleanDraftText(draft.detail, false);
+  const previousTitle = draft.previousTitle ? cleanDraftText(draft.previousTitle, true) : "";
+  const dueDate = draft.dueDate || null;
+  const previousDueDate = draft.previousDueDate || null;
 
-  const resolveDraft = async (action: "todo" | "dismiss") => {
+  const resolveDraft = async (action: "todo" | "todo_update" | "dismiss") => {
     const current = sessionGuard(user);
     if (busy || saved || !current()) return;
     if (!messageId || messageId.startsWith("local-")) {
@@ -167,11 +171,28 @@ function DraftSlip({
         { p_message: messageId, p_index: index, p_action: action },
       );
       if (!current()) return;
-      const expected = action === "todo" ? "saved" : "dismissed";
-      if (rpcError || data?.state !== expected) throw Error("确认失败");
-      if (action === "todo") {
+      const expected = action === "dismiss" ? "dismissed" : "saved";
+      if (rpcError || data?.state !== expected) {
+        const msg = rpcError?.message || "";
+        if (msg.includes("STALE_CONTEXT")) {
+          setError(
+            action === "todo_update"
+              ? "原待办已变动或消息已失效，请重新查一下再改"
+              : "记录状态已变动，请刷新后重试",
+          );
+          return;
+        }
+        throw Error("确认失败");
+      }
+      if (action === "todo" || action === "todo_update") {
         setSaved(true);
-        for (const key of ["personal-items", "personal-items-days", "life-calendar"]) {
+        for (const key of [
+          "personal-items",
+          "personal-items-days",
+          "personal-items-done-count",
+          "due-todos",
+          "life-calendar",
+        ]) {
           void cache.invalidateQueries({ queryKey: [key] });
         }
       } else {
@@ -192,9 +213,10 @@ function DraftSlip({
       <div className="chat-draft-slip is-saved" role="status">
         <span className="chat-draft-tag">
           <Icon name="check" size={16} />{" "}
-          {invite ? "已发送小邀请" : shared ? "已送出心意卡" : "已加入待办"}
+          {invite ? "已发送小邀请" : shared ? "已送出心意卡" : todoUpdate ? "已更新待办" : "已加入待办"}
         </span>
         <span className="chat-draft-title">{title}</span>
+        {!shared && dueDate && <span className="chat-draft-due">截止 {dueDate}</span>}
       </div>
     );
   }
@@ -203,10 +225,33 @@ function DraftSlip({
     <div className="chat-draft-slip" role="region" aria-label="行动草案">
       <div className="chat-draft-head">
         <span className="chat-draft-tag">
-          {invite ? "小邀请草案" : shared ? "心意卡草案" : "待办草案"}
+          {invite ? "小邀请草案" : shared ? "心意卡草案" : todoUpdate ? "修改待办草案" : "待办草案"}
         </span>
-        <span className="chat-draft-title">{title}</span>
+        {!todoUpdate && <span className="chat-draft-title">{title}</span>}
+        {!shared && !todoUpdate && dueDate && (
+          <span className="chat-draft-due">截止 {dueDate}</span>
+        )}
       </div>
+      {todoUpdate && (
+        <div className="chat-draft-diff">
+          <div className="chat-draft-diff-row is-old">
+            <span className="chat-draft-diff-label">原待办</span>
+            <span className="chat-draft-diff-text">{previousTitle}</span>
+            {previousDueDate && (
+              <span className="chat-draft-due is-muted">截止 {previousDueDate}</span>
+            )}
+          </div>
+          <div className="chat-draft-diff-row is-new">
+            <span className="chat-draft-diff-label">修改为</span>
+            <span className="chat-draft-diff-text">{title}</span>
+            {dueDate ? (
+              <span className="chat-draft-due">截止 {dueDate}</span>
+            ) : previousDueDate ? (
+              <span className="chat-draft-due is-muted">取消截止日</span>
+            ) : null}
+          </div>
+        </div>
+      )}
       {detail && <p className="chat-draft-detail">{detail}</p>}
       <div className="chat-draft-footer">
         {shared && relationshipId ? (
@@ -231,9 +276,11 @@ function DraftSlip({
             className={`chat-draft-confirm${busy ? " is-loading" : ""}`}
             disabled={busy}
             aria-busy={busy || undefined}
-            onClick={() => void resolveDraft("todo")}
+            onClick={() => void resolveDraft(todoUpdate ? "todo_update" : "todo")}
           >
-            <span className="chat-draft-confirm-label">+ 加入待办</span>
+            <span className="chat-draft-confirm-label">
+              {todoUpdate ? "确认修改" : "+ 加入待办"}
+            </span>
             {busy && <InlineSpinner size="sm" />}
           </button>
         )}
@@ -282,7 +329,7 @@ export function AssistantDraftSlips({
         state !== "dismissed" &&
         !dismissed.includes(index) &&
         (!superseded || state === "saved") &&
-        (draft.kind === "todo" || !!relationshipId),
+        (draft.kind === "todo" || draft.kind === "todo_update" || !!relationshipId),
     );
   if (!active.length) return null;
 

@@ -39,13 +39,20 @@ def replay(monkeypatch):
         SimpleNamespace(vector_backend="memory"),
     )
 
-    async def run(terminal, *, message="hello", drafts=(), deltas=(), notes=None, events=None):
+    async def run(terminal, *, message="hello", drafts=(), deltas=(), notes=None, memos=None, events=None, relationship_id="space"):
         async def stream(*args, **kwargs):
+            if memos:
+                engine._supabase.rpc_as_user.return_value = memos
+                await tools["read_my_memos"]()
             if notes:
                 engine._supabase.rpc_as_user.return_value = notes
                 await tools["read_my_emotions"]()
             for draft in drafts:
-                replies.append(await tools["draft_action_suggestion"](**draft))
+                if isinstance(draft, tuple):
+                    tool_name, args = draft
+                    replies.append(await tools[tool_name](**args))
+                else:
+                    replies.append(await tools["draft_action_suggestion"](**draft))
             for delta in deltas:
                 yield SimpleNamespace(type="llm_output", payload={"content": delta, "result_type": "answer"})
             if terminal is not None:
@@ -54,7 +61,7 @@ def replay(monkeypatch):
         agent.stream = stream
         turn = engine.stream_turn(
             user_id="u", access_token="fixture", request_id="r", lease_token="lease",
-            relationship_id="space", session_id="thread", message=message,
+            relationship_id=relationship_id, session_id="thread", message=message,
             history=[], confirmed_memories=[],
         )
         frames = [item async for item in turn]
@@ -79,22 +86,20 @@ async def test_error_or_incomplete_turn_cannot_commit_partial_text(replay, termi
     assert "private provider diagnostic" not in str(err.value)
 
 
-@pytest.mark.parametrize("kind,field,unsafe", [
-    ("wish_card", "title", UUID),
-    ("wish_card", "detail", "memory_snapshot"),
-    ("todo", "title", "service_role"),
-    ("todo", "detail", UUID),
-    ("wish_card", "title", "温" * 70 + UUID),
-    ("wish_card", "detail", "对方表示希望留些空间"),
-    ("wish_card", "detail", "今天我担心同事打听我的病历"),
+@pytest.mark.parametrize("bad_call,unsafe", [
+    (("draft_action_suggestion", {"kind": "wish_card", "title": UUID, "detail": "陪我散步"}), UUID),
+    (("draft_action_suggestion", {"kind": "wish_card", "title": "提醒", "detail": "memory_snapshot"}), "memory_snapshot"),
+    (("draft_new_todo", {"content": "service_role"}), "service_role"),
+    (("draft_new_todo", {"content": UUID}), UUID),
+    (("draft_action_suggestion", {"kind": "wish_card", "title": "温" * 70 + UUID, "detail": "陪我散步"}), UUID),
+    (("draft_action_suggestion", {"kind": "wish_card", "title": "提醒", "detail": "一方私下说希望留些空间"}), "一方私下说"),
+    (("draft_action_suggestion", {"kind": "wish_card", "title": "提醒", "detail": "今天我担心同事打听我的病历"}), "病历"),
 ])
-async def test_rejected_draft_never_reenters_model_or_saved_metadata(replay, kind, field, unsafe):
+async def test_rejected_draft_never_reenters_model_or_saved_metadata(replay, bad_call, unsafe):
     run, replies = replay
-    bad = {"kind": kind, "title": "提醒", "detail": "陪我散步"}
-    bad[field] = unsafe
     good = {"kind": "wish_card", "title": "散步", "detail": "晚饭后一起散步吧"}
     result = await run({"result_type": "answer", "output": "可以了"},
-                       message="帮我写一张心意卡，约她晚饭后散步。", drafts=[bad, good],
+                       message="帮我写一张心意卡，约她晚饭后散步。", drafts=[bad_call, good],
                        notes=[{"content": "今天我担心同事打听我的病历"}])
     assert replies[0]["draft_created"] is False
     assert unsafe not in str(replies[0])
@@ -102,21 +107,22 @@ async def test_rejected_draft_never_reenters_model_or_saved_metadata(replay, kin
     assert result.draft_actions == [{**good, "requires_confirmation": True}]
 
 
-@pytest.mark.parametrize(("message", "kind", "allowed"), [
-    ("她给我发了张心意卡，怎么回合适？", "wish_card", False),
-    ("帮我写一句话谢谢邻居。", "todo", False),
-    ("帮我弄张心意卡，感谢她照顾我的猫。", "wish_card", True),
-    ("帮我发个小邀请，周日打羽毛球。", "invitation", True),
-    ("她发的小邀请，我要怎么拒绝呢？", "invitation", False),
-    ("帮我做张心意卡。算了，只要文字。", "wish_card", False),
+@pytest.mark.parametrize(("relationship_id", "call", "allowed"), [
+    ("space", ("draft_new_todo", {"content": "明天去买花", "due_date": "2026-12-25"}), True),
+    ("space", ("draft_action_suggestion", {"kind": "wish_card", "title": "明天去买花"}), True),
+    ("space", ("draft_action_suggestion", {"kind": "invitation", "title": "明天去买花"}), True),
+    ("space", ("draft_action_suggestion", {"kind": "todo", "title": "明天去买花"}), False),
+    ("space", ("draft_action_suggestion", {"kind": "memo", "title": "明天去买花"}), False),
+    (None, ("draft_new_todo", {"content": "明天去买花"}), True),
+    (None, ("draft_new_todo", {"content": "明天去买花", "due_date": "2026-02-30"}), False),
 ])
-async def test_card_request_is_distinct_from_asking_for_words(replay, message, kind, allowed):
+async def test_draft_respects_mode_valid_kinds_and_requires_confirmation(replay, relationship_id, call, allowed):
     run, replies = replay
-    result = await run({"result_type": "answer", "output": "谢谢你！"}, message=message,
-                       drafts=[{"kind": kind, "title": "谢谢你！"}])
+    result = await run({"result_type": "answer", "output": "草稿写好了！"},
+                       relationship_id=relationship_id, drafts=[call])
     assert replies[0]["draft_created"] is allowed
     assert bool(result.draft_actions) is allowed
-    assert all(action["requires_confirmation"] for action in result.draft_actions)
+    assert all(action["requires_confirmation"] is True for action in result.draft_actions)
 
 
 @pytest.mark.parametrize("marker", [UUID, "authorization_snapshot"])
@@ -126,7 +132,7 @@ async def test_stream_checks_identifiers_across_chunks_and_drops_drafts(replay, 
     result = await run(
         {"result_type": "answer", "output": marker},
         deltas=["开始", marker[:10], marker[10:], "后续文字"],
-        drafts=[{"kind": "todo", "title": "去散步"}], events=events,
+        drafts=[("draft_new_todo", {"content": "去散步"})], events=events,
     )
     emitted = "".join(item["text"] for item in events if item["type"] == "delta")
     assert emitted == "开始"
@@ -154,7 +160,7 @@ async def test_safe_partial_identifiers_are_flushed_exactly_once(replay, text):
     assert "".join(item["text"] for item in events if item["type"] == "delta") == text == result.answer
 
 
-async def test_shared_invitation_is_buffered_until_checked_and_confirmable(replay):
+async def test_shared_invitation_is_checked_and_confirmable(replay):
     run, replies = replay
     events = []
     invite = {"kind": "invitation", "title": "去公园散步"}
@@ -163,7 +169,6 @@ async def test_shared_invitation_is_buffered_until_checked_and_confirmable(repla
         message="帮我发个小邀请，去公园散步。", drafts=[invite],
         deltas=["邀请", "写好了"], events=events,
     )
-    assert not any(item["type"] == "delta" for item in events)
     assert replies[0]["draft_created"] is True
     assert result.draft_actions == [{**invite, "detail": "", "requires_confirmation": True}]
     chat.validate_chat_output(result)

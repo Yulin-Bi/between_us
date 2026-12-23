@@ -306,25 +306,18 @@ export function Assistant() {
       };
     });
     const tools = result.insight?.toolCalls ?? [];
-    const refreshTodos = () => {
-      for (const key of ["personal-items", "personal-items-days", "personal-items-done-count", "due-todos", "life-calendar"]) {
-        void client.invalidateQueries({ queryKey: [key, user] });
-      }
-    };
-    if (tools.some((t) => t.tool === "manage_todo")) refreshTodos();
-    const lookups = tools.filter((t) => t.tool !== "draft_action_suggestion" && t.tool !== "manage_todo").length;
+    const lookups = tools.filter(
+      (t) =>
+        t.tool !== "draft_action_suggestion" &&
+        t.tool !== "draft_new_todo" &&
+        t.tool !== "draft_update_todo",
+    ).length;
     const doneLabel = lookups ? `回复完成 · ${lookups} 次查询` : "回复完成";
     flashBanner("done", doneLabel, 2000);
     void refreshChatPage(
       client,
       targetKey,
-      async (cursor) => {
-        const page = await loadMessages(result.threadId, cursor);
-        // After reconnect the stream may have lost its insight event.
-        if (!result.insight && page.items.some((item) => item.id === result.assistantMessageId &&
-            item.insight?.toolCalls.some((call) => call.tool === "manage_todo"))) refreshTodos();
-        return page;
-      },
+      (cursor) => loadMessages(result.threadId, cursor),
       (row) => row.id,
       messageCursor,
       result.assistantMessageId,

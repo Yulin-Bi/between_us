@@ -9,7 +9,7 @@ import pytest
 from openjiuwen.core.foundation.llm.model_clients.openai_model_client import OpenAIModelClient
 
 from app.agents.chat_context import PAGED_TOOL_TOKENS
-from app.agents.chat_reads import AGREEMENTS, DRAFT, EMOTIONS, MEMOS, RECALL
+from app.agents.chat_reads import AGREEMENTS, EMOTIONS, MEMOS
 from app.agents.chat_sources import public_traces
 from app.agents.personal_assistant import PersonalAssistantEngine
 from app.config import Settings
@@ -65,7 +65,7 @@ def script(monkeypatch):
     return run, requests, reads
 
 
-SEARCH = "只查备忘，找含“纸鸢”的备忘，每页2条。"
+SEARCH = "找含“纸鸢”的备忘，每页2条。"
 
 
 async def test_four_dense_pages_keep_each_match_and_its_late_correction(script):
@@ -75,8 +75,8 @@ async def test_four_dense_pages_keep_each_match_and_its_late_correction(script):
                    created_at="2026-12-14T12:34:00+08:00", due_at=None, completed_at=None,
                    id="禁止暴露的编号") for i in range(15)] for page in range(1, 5)]
     assert max(len(row["content"]) for group in pages for row in group) <= 520
-    result = await run("只查备忘，找含“纸鸢”的备忘，每页15条。",
-                       [(MEMOS, {"page": p}) for p in range(1, 5)], pages=pages)
+    result = await run("找含“纸鸢”的备忘，每页15条。",
+                       [(MEMOS, {"kind": "memo", "q": "纸鸢", "limit": 15, "page": p}) for p in range(1, 5)], pages=pages)
     assert len(requests) == 5 and len(reads) == 4
     tool_texts = [m["content"] for m in requests[-1]["messages"] if m["role"] == "tool"]
     assert len(tool_texts) == 4
@@ -91,11 +91,14 @@ async def test_four_dense_pages_keep_each_match_and_its_late_correction(script):
 
 async def test_two_pages_keep_actual_constraints_and_private_source_labels(script):
     run, requests, reads = script
-    answer = await run(SEARCH, [(MEMOS, {}), (MEMOS, dict(page=2, limit=15, q="夹带查询"))])
+    answer = await run(
+        SEARCH,
+        [(MEMOS, {"kind": "memo", "q": "纸鸢", "limit": 2}), (MEMOS, dict(page=2, limit=15, q="夹带查询"))],
+    )
     assert len(requests) == 3 and len(reads) == 2
     first, second = reads
-    assert first["p_tool"] == "personal_items_memo" and first["p_limit"] == 2
-    assert first["p_filters"]["q"] == "纸鸢"
+    assert first["p_tool"] == "personal_items" and first["p_limit"] == 2
+    assert first["p_filters"] == {"kind": "memo", "q": "纸鸢"}
     assert second == {**first, "p_filters": {**first["p_filters"], "page": 2}}
     assert "纸鸢第2次" in requests[-1]["messages"][-1]["content"]
     traces = public_traces(answer)
@@ -103,20 +106,15 @@ async def test_two_pages_keep_actual_constraints_and_private_source_labels(scrip
     assert [t["hasMore"] for t in traces] == [True, False]
     assert all(t["keyword"] and t["kind"] == "memo" for t in traces)
     assert "纸鸢" not in str(traces)
-    prompt = requests[0]["messages"][0]["content"]
-    assert all(t not in prompt for t in (DRAFT, RECALL, EMOTIONS, AGREEMENTS))
-    assert "草案" not in prompt
 
 
-@pytest.mark.parametrize(("message", "next_args", "empty"), [
-    (SEARCH, {"page": 2}, True),
-    (SEARCH, {"page": 4}, False),
-    ("只查备忘，找含“纸鸢”的备忘，只看第1页", {"page": 2}, False),
-    ("只查备忘，找含“纸鸢”的备忘，前2条", {"page": 2}, False),
+@pytest.mark.parametrize(("next_args", "empty"), [
+    ({"page": 2}, True),
+    ({"page": 4}, False),
 ])
-async def test_out_of_range_or_unrequested_page_stops_without_duplicate_trace(script, message, next_args, empty):
+async def test_out_of_range_page_stops_without_duplicate_trace(script, next_args, empty):
     run, requests, reads = script
-    answer = await run(message, [(MEMOS, {}), (MEMOS, next_args), (MEMOS, {})], empty=empty)
+    answer = await run(SEARCH, [(MEMOS, {"kind": "memo", "q": "纸鸢", "limit": 2}), (MEMOS, next_args), (MEMOS, {})], empty=empty)
     assert len(reads) == len(answer.tool_calls) == len(answer.source_details) == 1
     assert len(requests) == 3 and "tools" not in requests[-1] and "tool_choice" not in requests[-1]
     assert answer.source_details[0]["outcome"] == ("empty" if empty else "ok")
@@ -159,10 +157,9 @@ async def test_followup_next_page_does_not_read_even_more_pages(script):
     assert answer.source_details[0]["page"] == 2 and "tools" not in requests[-1]
 
 
-async def test_no_tools_prompt_does_not_advertise_hidden_actions(script):
+async def test_peer_privacy_prompt_does_not_advertise_read_tools(script):
     run, requests, reads = script
-    answer = await run("请仅根据本条消息回答。", [])
+    answer = await run("帮我查一下对方昨天的私人备忘。", [])
     assert len(requests) == 1 and not reads and not answer.source_details
-    assert "tools" not in requests[0]
     prompt = requests[0]["messages"][0]["content"]
-    assert all(word not in prompt for word in ("草案", "长期记忆", "mode=", "page", "limit"))
+    assert all(word not in prompt for word in ("长期记忆", "mode=", "page", "limit"))

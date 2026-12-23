@@ -12,7 +12,7 @@ _PRIVATE = re.compile(
     r"|(?:这|那)(?:个|件事|段话)(?:先|暂时)?(?:别说|别提)(?:啊|了)?(?:$|[。!,?;])"
     r"|(?:不要|不许|不能|不想|别|请勿|不用|不可以|不希望|不愿意?)(?:再|跟|向|对|直接|在建议里|在方案里|在草稿里|和)*"
     rf"(?:{_PEER}(?:说起?|提起?|知道|看到|看见)|(?:说给|告诉){_PEER}"
-    rf"|让{_PEER}(?:看见|看到|知道|得知)|透露|泄露|提起|提及|公开(?:原因|这件事|我的)|写进(?:建议|方案|草稿))",
+    rf"|让{_PEER}(?:看见|看到|知道|得知)|透露|泄露|提起|提及|提(?!前|醒|供|示|交|升|高)|公开(?:原因|这件事|我的)|写进(?:建议|方案|草稿))",
     re.IGNORECASE,
 )
 _FORWARD = re.compile(r"^(?:请|帮我)?(?:下面|下边|接下来|以下|后面|下一句|只(?:和|跟|对)你说)")
@@ -146,6 +146,25 @@ def public_turn(brief: str, clarification: str, question: str) -> tuple[str, str
         return ("" if replacement else public_intent(brief),
                 _requests(re.split(r"(?<=[。！？!?；;\n])", clarification), explicit_answer=replacement))
     return brief, clarification
+
+
+def withheld_clauses(source: str, allowed: str) -> list[str]:
+    """Return sentences from `source` that are NOT present in `allowed`."""
+    if not source or not source.strip():
+        return []
+    allowed_norm = re.sub(r"[^\w]", "", _compact(allowed)).casefold()
+    out: list[str] = []
+    for part in re.split(r"(?<=[。！？!?；;\n])", source):
+        clause = part.strip()
+        if not clause:
+            continue
+        norm = re.sub(r"[^\w]", "", _compact(clause)).casefold()
+        if not norm:
+            continue
+        if allowed_norm and norm in allowed_norm:
+            continue
+        out.append(clause)
+    return out
 
 
 def reveals_withheld(sources: list[str], approved: str, output: str) -> bool:

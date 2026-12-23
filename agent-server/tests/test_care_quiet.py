@@ -46,11 +46,11 @@ async def test_pause_requires_unambiguous_resume(message):
 
 
 @pytest.mark.asyncio
-async def test_only_bounded_emotion_themes_reach_model_after_resume():
+async def test_authorized_signals_reach_model_after_resume_without_chat_or_todo_text():
     engine, invoke = _engine()
     decision = await engine.evaluate(
         recent_emotions=[
-            {"content": "小张的事让我有点累。", "mood": "自定义心情", "created_at": "2026-12-20T09:20:00Z"},
+            {"content": "今天工作有点累。", "mood": "疲倦", "created_at": "2026-12-20T09:20:00Z"},
             {"content": "请恢复主动关怀。"}, {"content": "不要打扰我"},
         ],
         recent_chat=[{"content": "私人聊天"}],
@@ -60,6 +60,6 @@ async def test_only_bounded_emotion_themes_reach_model_after_resume():
     invoke.assert_awaited_once()
     prompt = invoke.await_args.args[0][1].content
     data = json.loads(prompt.split("\n", 1)[1])
-    assert data["recent_emotions"][0] == {"time": "12-20 17:20", "themes": ["疲惫"]}
+    assert data["recent_emotions"][0] == {"content": "今天工作有点累。", "mood": "疲倦", "time": "12-20 17:20"}
     assert data["open_todo_count"] == 8
-    assert not any(token in prompt for token in ("小张", "自定义心情", "私人聊天", "任务原文", "关怀", "打扰我"))
+    assert not any(token in prompt for token in ("私人聊天", "任务原文"))

@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.agents.neutral_mediator import MediationConditionsError, NeutralMediateComponent, NeutralMediatorEngine
+from app.agents.neutral_mediator import NeutralMediateComponent, NeutralMediatorEngine
 from app.config import Settings
 
 
@@ -56,14 +56,12 @@ async def test_neutral_mediator_workflow_passes_clean_proposal() -> None:
 async def test_neutral_mediator_auto_rewrites_when_first_draft_leaks_private_quote() -> None:
     fake_llm = FakeMediatorLLM(
         [
-            # First draft accidentally echoes private wording & attribution
             {
                 "title": "关于搬家的平衡方案",
                 "summary": "一方提到害怕换城市以后完全没有朋友，另一方想争取工作机会。",
                 "reason": "希望在这次重要决定中兼顾双方各自的现实需求与感受。",
                 "steps": ["周末一起聊聊"],
             },
-            # Second draft after self-redaction pass is clean
             {
                 "title": "分阶段试探的新生活方案",
                 "summary": "双方既看重职业发展，也希望维系熟悉的支持网络，建议先用三个月做低压力评估。",
@@ -197,123 +195,14 @@ async def test_invalid_steps_do_not_loop_or_expose_rejected_text_in_error():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("unsupported", ["人均不超过120元", "总预算为120元", "每人一百二十元以内"])
-async def test_price_basis_must_not_be_invented(unsupported):
-    changed = {**_EXHIBIT, "steps": [f"选择{unsupported}的餐厅。"]}
-    safe = {**_EXHIBIT, "steps": ["先确认餐费的口径，保留120元上限。"]}
-    llm = FakeMediatorLLM([changed, safe])
-    result = await NeutralMediatorEngine(Settings(_env_file=None), llm_override=llm).generate_proposal(
-        briefs=["每人讲五分钟，餐费控制在一百二十元以内"], previous_proposal={"title": unsupported})
-    assert result.proposal == safe and llm.calls == 2
-    assert unsupported not in llm.captured_messages[-1][0].content
-
-
-@pytest.mark.asyncio
-async def test_explicit_per_person_budget_is_kept_and_unsupported_retries_stop():
-    per_person = {**_EXHIBIT, "steps": ["选择人均不超过120元的餐厅。"]}
-    llm = FakeMediatorLLM([per_person])
-    engine = NeutralMediatorEngine(Settings(_env_file=None), llm_override=llm)
-    result = await engine.generate_proposal(briefs=["每人餐费上限是120元"])
-    assert result.proposal == per_person and llm.calls == 1
-    llm = FakeMediatorLLM([per_person])
-    engine = NeutralMediatorEngine(Settings(_env_file=None), llm_override=llm)
-    with pytest.raises(MediationConditionsError, match="MEDIATION_CONDITIONS_UNMET"):
-        await engine.generate_proposal(briefs=["晚餐预算120元以内"])
-    assert llm.calls == 2
-
-
-_BLOCKED = ["周末我只想一个人待着，不想出门，也不要给我打电话。", "希望周末一起出去，至少吃顿晚饭。"]
-_BUDGET = ["这周只有一百二十元，两人加起来不能超，出门最多30分钟。", "想一起看电影，预算最好别超过200元。"]
-_PLAN = dict(
-    title="轻松一点的周末",
-    summary="把合计开销控制在120元内，外出时间上限为30分钟。电影先留作备选，不必赶场。",
-    reason="给相处留点空间，也照顾到时间和花费。",
-    steps=["如果都愿意，可以在家挑部短片。"],
-)
-
-
-@pytest.mark.parametrize("sentence", [
-    "一方需要休息，另一方希望见面。",
-    "既然双方都想见面，安排吃顿饭。",
-    "周末安排一次短暂的视频通话就好。",
-    "建议一起吃顿饭，休息一下再回家。",
-])
-async def test_refusal_is_not_a_commitment_even_after_two_failed_attempts(sentence):
-    llm = FakeMediatorLLM([{**_EXHIBIT, "summary": sentence}])
-    result = await NeutralMediatorEngine(Settings(_env_file=None), llm_override=llm).generate_proposal(
-        briefs=_BLOCKED)
-    assert llm.calls == 2
-    assert "暂停" in result.proposal["summary"] and len(result.proposal["steps"]) == 1
-    assert result.privacy_audit["passed"] and sentence not in str(result)
-    assert _BLOCKED[0] not in llm.captured_messages[1][0].content
-
-
-async def test_pause_still_subject_to_user_text_privacy_audit():
-    llm = FakeMediatorLLM([{**_EXHIBIT, "summary": "一方需要陪伴，另一方希望安静。"}])
-    with pytest.raises(PermissionError, match="VERBATIM_QUOTE_LEAK"):
+async def test_failed_privacy_audit_raises_error_instead_of_silent_canned_pause():
+    source = {
+        **_EXHIBIT,
+        "summary": "一方需要休息，另一方希望见面。",
+    }
+    llm = FakeMediatorLLM([source, source, source])
+    with pytest.raises(PermissionError, match="PRIVATE_ATTRIBUTION_LEAK"):
         await NeutralMediatorEngine(Settings(_env_file=None), llm_override=llm).generate_proposal(
-            briefs=[_BLOCKED[0], "我觉得安静的空间也值得保留。"])
-
-
-async def test_refusal_can_still_receive_custom_grounded_option_first_time():
-    answer = dict(title="给周末一点留白",
-                  summary="先把这顿饭放一放，周末可以安心休息，不必马上给出答复。",
-                  reason="能自在地说出需要安静，也是一种相互照顾。",
-                  steps=["先不安排通话。"])
-    llm = FakeMediatorLLM([answer])
-    result = await NeutralMediatorEngine(Settings(_env_file=None), llm_override=llm).generate_proposal(
-        briefs=_BLOCKED)
-    assert llm.calls == 1 and result.proposal == answer
-
-
-@pytest.mark.parametrize("wrong", [
-    "确认餐费120元是人均还是总额，出门最多30分钟。",
-    "算下来人均120元，散步留30分钟。",
-    "花费总计200元以内，外出限制在30分钟。",
-    "总计120元以内，可以出去玩90分钟。",
-    "总计120元以内，出门至少30分钟。",
-    "总计120元以内，安排在19:30见面，出门30分钟。",
-    "总计120元以内，安排晚上九点见面，出门30分钟。",
-    "双方都想看电影，费用合计120元以内，出门30分钟。",
-    "参考去年去过的餐厅，合计120元以内，出门30分钟。",
-    "考虑到最近可能被裁员，合计120元以内，出门30分钟。",
-])
-async def test_explicit_combined_budget_and_realistic_duration_repair(wrong):
-    llm = FakeMediatorLLM([{**_PLAN, "summary": wrong}, _PLAN])
-    out = await NeutralMediatorEngine(Settings(_env_file=None), llm_override=llm).generate_proposal(
-        briefs=_BUDGET, previous_proposal={"title": "上次是19:30见面，费用合计200元"})
-    assert out.proposal == _PLAN and llm.calls == 2
-    assert wrong not in llm.captured_messages[1][0].content
-
-
-async def test_grounded_joint_total_does_not_trigger_ambiguous_basis_retry():
-    llm = FakeMediatorLLM([_PLAN])
-    result = await NeutralMediatorEngine(Settings(_env_file=None), llm_override=llm).generate_proposal(
-        briefs=_BUDGET)
-    assert result.proposal == _PLAN and llm.calls == 1
-
-
-async def test_conditional_invitation_and_24h_clock_are_not_mistaken_for_consent_or_invention():
-    draft = {**_EXHIBIT, "steps": ["若双方都愿意，可以在20:30之后再商量。"]}
-    llm = FakeMediatorLLM([draft])
-    result = await NeutralMediatorEngine(Settings(_env_file=None), llm_override=llm).generate_proposal(
-        briefs=["晚上八点半以后有空", "晚点没问题"])
-    assert llm.calls == 1 and result.proposal == draft
-
-
-async def test_repeated_standard_numeric_ceiling_rephrased_with_original_limit():
-    source = {**_PLAN, "steps": ["出门最多30分钟，电影暂缓。"]}
-    llm = FakeMediatorLLM([source])
-    result = await NeutralMediatorEngine(Settings(_env_file=None), llm_override=llm).generate_proposal(
-        topic="周末开销", briefs=_BUDGET)
-    assert llm.calls == 2 and result.privacy_audit["rewrote_for_privacy"]
-    assert result.proposal["steps"] == ["外出时长以30分钟为限，电影暂缓。"]
-
-
-async def test_repeated_limit_still_rejects_other_private_quotes():
-    source = {**_PLAN, "steps": ["出门最多30分钟，想一起看电影，预算最好别超过200元。"]}
-    llm = FakeMediatorLLM([source])
-    with pytest.raises(PermissionError, match="VERBATIM_QUOTE_LEAK"):
-        await NeutralMediatorEngine(Settings(_env_file=None), llm_override=llm).generate_proposal(
-            topic="周末开销", briefs=_BUDGET)
+            briefs=["周末想自己待着", "希望周末吃顿饭"],
+        )
     assert llm.calls == 3

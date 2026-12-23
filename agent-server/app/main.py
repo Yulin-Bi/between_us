@@ -752,11 +752,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 save_metadata = {**(save_metadata or {}), "memoryAction": result.memory_action}
             save_started = monotonic()
             args = {**lease, "p_message": body.message.strip(), "p_answer": result.answer, "p_metadata": save_metadata}
-            rpc = "finish_chat_request"
-            if getattr(result, "todo_action", None):
-                rpc = "finish_chat_todo"
-                args["p_todo"] = result.todo_action
-            saved = await rt.supabase.rpc_as_admin(rpc, args)
+            saved = await rt.supabase.rpc_as_admin("finish_chat_request", args)
             if not isinstance(saved, dict) or saved.get("status") != "completed":
                 raise RuntimeError("Chat result is unavailable")
             timing.save_ms = timing.elapsed_ms(save_started)

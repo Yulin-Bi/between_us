@@ -1,4 +1,4 @@
-"""Scope of chat memory changes. These tests exercise proposals, not model routing."""
+"""Scope of chat memory changes: consent, credentials, confidentiality, and older lookup."""
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -25,47 +25,10 @@ def turn(message):
     "我的登录验证码是 143098。",
     "我的帐号的ＰＩＮ是 234555。",
     "验证码是 524333。把这串数字记住。",
-    "我朋友说“记住我不喜欢蓝色”。",
     "My passcode is 341276.",
 ])
 def test_retention_refusal_or_credentials_block_writes(text):
     assert not turn(text).available
-
-
-@pytest.mark.parametrize("text, fragment", [
-    ("我不喜欢 木质香水。", "木质香水。"),
-    ("我不喜欢排队，只有特别想看的演出除外。", "我不喜欢排队"),
-    ("这几天例外，我改喝热水。", "我改喝热水。"),
-    ("同事请假的这两天，我替她开门。", "我替她开门。"),
-    ("下雨的时候，我会走地下通道。", "我会走地下通道。"),
-    ("我还不确定，是不是以后改去小剧场。", "是不是以后改去小剧场。"),
-    ("我姐姐说，她不吃榴莲。", "她不吃榴莲。"),
-    ("我姐姐说“好。我每天要读书。”", "我每天要读书。"),
-    ("我喜欢冷色，不对，我其实偏爱暖色。", "我喜欢冷色"),
-    ("我不太喜欢：过亮的颜色。", "过亮的颜色。"),
-])
-def test_qualifiers_and_subjects_must_not_be_cut(text, fragment):
-    t = turn(text)
-    assert not t.propose("remember", fragment)["accepted"]
-    assert t.pending is None
-
-
-@pytest.mark.parametrize("text", [
-    "我今天只是临时换用保温杯。",
-    "我这三天改坐地铁。",
-    "这两天我每天晚一点起床。",
-    "这周我换了午饭时间。以后还是老样子。",
-    "就这一次，我住一楼吧。",
-    "我暂时改在下午练琴。",
-    "我还没决定要不要换车。",
-])
-def test_short_exceptions_do_not_replace_old_habits(text):
-    t = turn(text)
-    t.visible[1] = ("old", 3)
-    for name in ("remember", "update_memory"):
-        result = t.propose(name, text, ref=1)
-        assert not result["accepted"] and result["hint"]
-        assert t.pending is None
 
 
 @pytest.mark.parametrize("text, quote", [
@@ -96,19 +59,8 @@ def test_user_can_state_durable_needs_or_entrust_a_future_plan(text, quote):
     assert t.pending["quote"] == quote
 
 
-def test_retry_for_the_stable_part_does_not_consume_the_update():
-    change = "以后我固定周六上课。"
-    text = change + "这周临时改周五。"
-    t = turn(text)
-    t.visible[2] = ("old", 4)
-    rejected = t.propose("update_memory", text, ref=2)
-    assert not rejected["accepted"] and rejected["hint"]
-    assert t.propose("update_memory", change, ref=2)["accepted"]
-    assert t.pending["target"] == "old" and t.pending["quote"] == change
-
-
 @pytest.mark.asyncio
-async def test_older_query_uses_the_same_topic_aliases_as_local_recall():
+async def test_older_query_validates_bounds_and_caps_aliases():
     t = turn("我换了通勤方式。")
     t.has_older = True
     db = SimpleNamespace(rpc_as_admin=AsyncMock(return_value=[]))
@@ -116,10 +68,10 @@ async def test_older_query_uses_the_same_topic_aliases_as_local_recall():
     for invalid in (" ", "\x00", "a" * 65, "a", "|公交车"):
         await t.older(*args, invalid)
     db.rpc_as_admin.assert_not_called()
-    await t.older(*args, "出行|记录|公交车|公交车|a")
+    await t.older(*args, "出行", aliases=("公交车", "公交车", "a"))
     assert db.rpc_as_admin.await_args.args[1]["p_terms"] == ["出行", "公交车"]
     await t.older(*args, "出行|公交车|地铁|开车|走路|打车")
-    assert db.rpc_as_admin.await_args.args[1]["p_terms"] == ["出行"]
+    assert db.rpc_as_admin.await_args.args[1]["p_terms"] == ["出行", "公交车", "地铁", "开车", "走路"]
 
 
 @pytest.mark.parametrize("condition", ["这事先别跟别人说。", "请保密。", "暂时别告诉对方。"])
@@ -138,19 +90,8 @@ def test_negative_preference_and_a_separate_save_request():
     assert not turn(original + "这条请别保存。").available
 
 
-def test_routine_cue_changes_neither_access_nor_pending_operation():
-    statement = turn("我每到一个新住处都会先熟悉逃生路线。")
-    ordinary = turn("我昨天认识了新邻居。")
-    assert statement.routine_hint() and not ordinary.routine_hint()
-    assert statement.available == ordinary.available and statement.pending is None
-    assert not turn("不要保存，我一直住在这里。").routine_hint()
-    assert not turn("我一般会先和谁商量？").routine_hint()
-    assert not turn("朋友说“我一般都自己做饭”。").routine_hint()
-
-
-def test_reporting_forgetfulness_does_not_request_erasure():
+def test_explicit_refusal_blocks_writes_while_normal_fact_remains_allowed():
     fact = "我每天出门先检查窗户。"
     t = turn(fact + "我经常忘了关窗。")
-    assert "forget_memory" not in t.available and t.propose("remember", fact)["accepted"]
+    assert t.propose("remember", fact)["accepted"]
     assert not turn("我总是忘记关窗，这次不用记下来。").available
-    assert not turn("我总是忘记关窗。请忘掉我的住址。").available

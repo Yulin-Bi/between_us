@@ -1018,6 +1018,7 @@
 }
 .chat-draft-slip.is-saved {
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 9px 12px;
@@ -1042,11 +1043,58 @@
   color: var(--accent);
   flex: 0 0 auto;
 }
+.chat-draft-due {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line-soft);
+  font-size: var(--text-11);
+  font-weight: 500;
+  color: var(--secondary);
+  flex: 0 0 auto;
+}
+.chat-draft-due.is-muted {
+  opacity: 0.78;
+}
 .chat-draft-title {
   font-size: var(--text-14);
   font-weight: 600;
   color: var(--text);
   line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.chat-draft-diff {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 2px;
+}
+.chat-draft-diff-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  font-size: var(--text-13);
+  line-height: 1.5;
+}
+.chat-draft-diff-label {
+  font-size: var(--text-11);
+  font-weight: 600;
+  color: var(--secondary);
+  flex: 0 0 auto;
+}
+.chat-draft-diff-row.is-old .chat-draft-diff-text {
+  color: var(--secondary);
+  text-decoration: line-through;
+  text-decoration-color: var(--line);
+  overflow-wrap: anywhere;
+}
+.chat-draft-diff-row.is-new .chat-draft-diff-text {
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
 }
 .chat-message .chat-draft-detail {
   margin: 0;
@@ -1143,6 +1191,15 @@
   background: rgba(156, 196, 228, 0.16);
   color: #cfe5f8;
 }
+:root[data-theme="dark"] .chat-draft-due {
+  background: rgba(226, 236, 248, 0.08);
+  border-color: rgba(226, 236, 248, 0.14);
+  color: #c2cedc;
+}
+:root[data-theme="dark"] .chat-draft-diff-label,
+:root[data-theme="dark"] .chat-draft-diff-row.is-old .chat-draft-diff-text {
+  color: #a6b4c4;
+}
 :root[data-theme="dark"] .chat-message .chat-draft-detail,
 :root[data-theme="dark"] .chat-draft-dismiss {
   color: #b4c0ce;
@@ -1182,6 +1239,15 @@
   :root:not([data-theme="light"]) .chat-draft-tag {
     background: rgba(175, 209, 183, 0.16);
     color: #cbe5d0;
+  }
+  :root:not([data-theme="light"]) .chat-draft-due {
+    background: rgba(236, 237, 228, 0.08);
+    border-color: rgba(236, 237, 228, 0.14);
+    color: #c9cec0;
+  }
+  :root:not([data-theme="light"]) .chat-draft-diff-label,
+  :root:not([data-theme="light"]) .chat-draft-diff-row.is-old .chat-draft-diff-text {
+    color: #b7bdb0;
   }
   :root:not([data-theme="light"]) .chat-message .chat-draft-detail,
   :root:not([data-theme="light"]) .chat-draft-dismiss {

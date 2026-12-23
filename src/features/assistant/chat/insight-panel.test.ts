@@ -56,9 +56,9 @@ const request = {
   message: "question",
 };
 
-it("distinguishes the lookup before a todo change from the saved receipt", () => {
-  const toolCalls = [tools[0], { tool: "manage_todo", kind: "todo" }];
-  expect(render(parseChatInsight({ toolCalls }))).toMatch(/待办变更前.*共 18 条/);
+it("distinguishes the lookup before a todo update draft from ordinary reads", () => {
+  const toolCalls = [tools[0], { tool: "draft_update_todo", kind: "todo_update" }];
+  expect(render(parseChatInsight({ toolCalls }))).toMatch(/待办修改前.*共 18 条/);
 });
 
 it("renders ordered pages, totals and truncation consistently after streaming, restore and history refresh", async () => {
@@ -222,8 +222,9 @@ it("distinguishes zero results from a budget stop and leaves legacy zero-count l
   expect(budget).toContain("达到本轮资料上限");
   expect(budget).not.toContain("未找到");
   expect(single({ tool: "read_my_memos", count: 0 })).not.toContain("未找到");
-  expect(single({ tool: "draft_action_suggestion", kind: "todo" })).toBe("");
-  expect(single({ tool: "manage_todo", kind: "todo" })).toBe("");
+  expect(single({ tool: "draft_action_suggestion", kind: "invitation" })).toBe("");
+  expect(single({ tool: "draft_new_todo", kind: "todo" })).toBe("");
+  expect(single({ tool: "draft_update_todo", kind: "todo_update" })).toBe("");
   expect(
     single({
       tool: "recall_my_memories",
@@ -250,6 +251,58 @@ it("presents an invitation for editing in its space and shows a receipt only aft
   expect(pending).toContain("编辑小邀请");
   expect(pending).not.toMatch(/已发送|加入待办/);
   expect(slips("space", true)).toContain("已发送小邀请");
+});
+
+it("renders create and update todo confirmation cards with due dates in solo and space modes and sanitizes invalid drafts", () => {
+  const client = new QueryClient();
+  const parsed = parseChatInsight({
+    draftActions: [
+      { kind: "todo", title: "下午去洗牙", detail: "", dueDate: "2026-12-29", requires_confirmation: true },
+      {
+        kind: "todo_update",
+        title: "去口腔医院洗牙",
+        detail: "",
+        dueDate: "2026-12-31",
+        previousTitle: "下午去洗牙",
+        previousDueDate: "2026-12-29",
+        previousCreatedAt: "2026-12-20T17:00:00+08:00",
+        requires_confirmation: true,
+      },
+      {
+        kind: "todo_update",
+        title: "取消截止日测试",
+        detail: "",
+        dueDate: null,
+        previousTitle: "取消截止日测试",
+        previousDueDate: "2026-12-29",
+        requires_confirmation: true,
+      },
+      { kind: "todo", title: "缺少确认标记", detail: "", requires_confirmation: false },
+      { kind: "todo_update", title: "缺少原待办", detail: "", requires_confirmation: true },
+    ],
+  });
+  expect(parsed?.draftActions).toHaveLength(3);
+  const renderSlips = (relationshipId?: string, draftStates?: Record<string, "saved" | "dismissed">) =>
+    renderToStaticMarkup(
+      createElement(QueryClientProvider, { client }, createElement(MemoryRouter, {},
+        createElement(Provider, { children: createElement(AssistantDraftSlips, {
+          drafts: parsed!.draftActions, relationshipId, messageId: "saved-message", draftStates,
+        }) }),
+      )),
+    );
+  const soloHtml = renderSlips(undefined);
+  expect(soloHtml).toContain("待办草案");
+  expect(soloHtml).toContain("截止 2026-12-29");
+  expect(soloHtml).toContain("+ 加入待办");
+  expect(soloHtml).toContain("修改待办草案");
+  expect(soloHtml).toContain("原待办");
+  expect(soloHtml).toContain("修改为");
+  expect(soloHtml).toContain("截止 2026-12-31");
+  expect(soloHtml).toContain("确认修改");
+  expect(soloHtml).toContain("取消截止日");
+  const savedHtml = renderSlips("space", { "0": "saved", "1": "saved" });
+  expect(savedHtml).toContain("已加入待办");
+  expect(savedHtml).toContain("已更新待办");
 });
 
 it("keeps card content out of history and expires the reference across sessions", () => {

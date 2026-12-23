@@ -1,12 +1,8 @@
 """openJiuwen AgentRail: Dual-Domain Privacy Firewall Rail.
 
-Replaces and fixes the broken regex-only privacy filter in `supabase/functions/_shared/privacy-filter.ts`:
-1. Fixes the production bug where `containsPrivateDisclosure` received an object instead of `list[str]`
-   and silently returned `False` (disabling all verbatim-quote leakage checks!).
-2. Removes the over-aggressive blanket rejection of digits (`\\d`) and Chinese quotation marks that
-   false-positived legitimate proposals like "周末散步 30 分钟".
-3. Implements proper n-gram / sliding-window verbatim leakage detection, internal metadata/UUID
-   scrubbing, and private-source attribution guards as a reusable `openjiuwen` `AgentRail`.
+Enforces n-gram verbatim leakage detection against private source texts, internal
+metadata/UUID scrubbing, control-char/length hygiene, and third-party private attribution
+guards as a reusable `openjiuwen` `AgentRail`.
 """
 
 from __future__ import annotations
@@ -28,21 +24,26 @@ _UUID_RE = re.compile(
 )
 _INTERNAL_FIELDS = ("authorization_snapshot", "memory_snapshot", "source_revisions", "service_role", "p_token")
 _INTERNAL_META_RE = re.compile("|".join(_INTERNAL_FIELDS), re.IGNORECASE)
-# A chunk can end at any position in a UUID or an internal field name. Hold
-# only that undecided suffix. The full patterns above reject complete matches.
 _PARTIAL_IDENTIFIER = re.compile(
     r"(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{0,11}|"
     r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){0,2}[0-9a-f]{0,4}|[0-9a-f]{1,8}|"
     + "|".join(field[:i] for field in _INTERNAL_FIELDS for i in range(1, len(field)))
     + r")\Z", re.IGNORECASE,
 )
-# Direct attribution phrases that reveal private raw inputs in third-party mediation outputs.
+# Direct private-source attribution phrases in third-party mediation outputs.
+# Avoid matching ordinary neutral phrases like "对方提到".
 _ATTRIBUTION_RE = re.compile(
-    r"(一方|对方|另一方|TA|他|她|甲方|乙方)\s*(原话|提到|表示|私下说|抱怨|悄悄说|吐槽|写道|觉得你|说你)"
-    r"|视角\s*[12一二]|(?:一方|另一方|甲方|乙方)\s*(?:希望|期待|担心|在意|需要|要求|不愿)"
+    r"(?:一方|对方|另一方|TA|他|她|甲方|乙方)\s*(?:原话|私下说|抱怨|悄悄说|吐槽|写道|觉得你|说你)"
+    r"|视角\s*[12一二]|(?:一方|另一方|甲方|乙方)\s*(?:提到|表示|希望|期待|担心|在意|需要|要求|不愿)"
 )
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _NORMALIZE_RE = re.compile(r"[\s，。！？、；：“”‘’\"'`（）()【】\[\]—\-·…,.!?;:]+")
+_PRIVACY_VIOLATIONS = frozenset({
+    "UUID_LEAK",
+    "INTERNAL_METADATA_LEAK",
+    "PRIVATE_ATTRIBUTION_LEAK",
+    "VERBATIM_QUOTE_LEAK",
+})
 
 
 def split_stream_fragment(text: str) -> tuple[str, str]:
@@ -101,7 +102,6 @@ def audit_private_disclosure(
                     redacted.append(norm_src)
                     break
                 continue
-            # Check every starting position, including an exact match at odd offsets.
             found = False
             for idx in range(len(norm_src) - window_size + 1):
                 gram = norm_src[idx : idx + window_size]
@@ -131,19 +131,24 @@ class PrivacyFirewallRail(AgentRail):
         private_sources: list[str] | None = None,
         block_attribution: bool = False,
         fallback_message: str = "为了保护双方隐私边界，我已拦截可能涉及未授权原文或内部标识的片段，请换一种方式继续。",
+        format_fallback_message: str = "这次回复内容过长或格式异常，请稍后重试，或告诉我你想先看哪一部分。",
     ) -> None:
         super().__init__()
         self._private_sources = list(private_sources or [])
         self._block_attribution = block_attribution
         self._fallback_message = fallback_message
+        self._format_fallback_message = format_fallback_message
         self.last_audit: PrivacyAuditResult | None = None
+
+    def fallback_for(self, violations: list[str]) -> str:
+        if any(v in _PRIVACY_VIOLATIONS for v in violations):
+            return self._fallback_message
+        return self._format_fallback_message
 
     async def after_model_call(self, ctx: AgentCallbackContext) -> None:
         if not isinstance(ctx.inputs, ModelCallInputs) or ctx.inputs.response is None:
             return
         content = getattr(ctx.inputs.response, "content", "") or ""
-        # Empty tool calls are intermediate. For empty no-tool responses the SDK
-        # must be allowed to retry and return its error frame on exhaustion.
         if not content.strip():
             return
 
@@ -158,11 +163,12 @@ class PrivacyFirewallRail(AgentRail):
             "violations": result.violations,
         }
         if not result.passed:
+            is_privacy = any(v in _PRIVACY_VIOLATIONS for v in result.violations)
             ctx.request_force_finish(
                 {
-                    "output": self._fallback_message,
+                    "output": self.fallback_for(result.violations),
                     "result_type": "answer",
-                    "privacy_blocked": True,
+                    "privacy_blocked": is_privacy,
                     "violations": result.violations,
                 }
             )

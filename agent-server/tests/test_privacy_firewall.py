@@ -37,3 +37,11 @@ def test_privacy_firewall_rail_is_openjiuwen_agent_rail() -> None:
     rail = PrivacyFirewallRail(private_sources=["秘密原文内容测试长度超过十个字"], block_attribution=True)
     assert isinstance(rail, AgentRail)
     assert rail.priority == 95
+
+
+def test_allows_neutral_mention_and_separates_length_error_from_privacy_warning() -> None:
+    res = audit_private_disclosure("如果对方提到周末有空，可以先确认时间。", [], block_attribution=True)
+    assert res.passed is True
+    rail = PrivacyFirewallRail()
+    assert "隐私" not in rail.fallback_for(["OUTPUT_TOO_LONG"])
+    assert "隐私" in rail.fallback_for(["UUID_LEAK"])

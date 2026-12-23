@@ -101,7 +101,7 @@ async def test_only_private_reason_uses_snapshot_without_model_or_writes(setup_e
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("scenario,status", [("repair", 200), ("leak", 422), ("omission", 422)])
+@pytest.mark.parametrize("scenario,status", [("repair", 200), ("leak", 422)])
 async def test_private_original_reaches_mediator_but_never_shared_response_or_rpc(scenario, status):
     original = "我准备辞职，请保密。我希望通勤在一小时以内。"
     approved = "我希望通勤在一小时以内。"
@@ -124,8 +124,6 @@ async def test_private_original_reaches_mediator_but_never_shared_response_or_rp
         async def invoke(self, messages, **kwargs):
             calls.append(messages[1].content)
             summary = "找住处时先把单程路上的时间控制在一小时以内。"
-            if scenario == "omission":
-                summary = "先看预算再一起考虑搬家。"
             reason = "先把能接受的范围说清楚，再决定是否换房。"
             if scenario == "leak" or (scenario == "repair" and len(calls) == 1):
                 reason = "考虑到离职后的压力，先确认租金。"
@@ -148,8 +146,6 @@ async def test_private_original_reaches_mediator_but_never_shared_response_or_rp
     assert [w["action"] for w in writes] == (["finish"] if status == 200 else ["fail"])
     visible = r.text + json.dumps(writes, ensure_ascii=False)
     assert not any(term in visible for term in ("复诊", "辞职", "离职", "private_original", "rewrote_for_privacy"))
-    if scenario == "omission":
-        assert r.json()["detail"]["code"] == "MEDIATION_CONDITIONS_UNMET"
 
 
 @pytest.mark.asyncio

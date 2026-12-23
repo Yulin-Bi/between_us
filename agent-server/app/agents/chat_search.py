@@ -1,11 +1,11 @@
-"""Validate chat record filters and format a page for the model, without source IDs."""
+"""Validate model-supplied chat record filters and format pages cleanly without internal IDs."""
 
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from app.agents.chat_filters import _status, comparison_periods, infer_filters
-from app.agents.chat_reads import AGREEMENTS, EMOTIONS, MEMOS, RECALL, _SOURCE
+from app.agents.chat_reads import AGREEMENTS, EMOTIONS, MEMOS, RECALL
+from app.agents.chat_tool_schema import MOOD_ENUM
 
 BEIJING = timezone(timedelta(hours=8))
 SOURCES = {
@@ -24,15 +24,15 @@ _FILTERS = {
     AGREEMENTS: {"status"},
 }
 _COMMON = {"q", "start_date", "end_date", "mode", "page"}
+_MOOD_SET = frozenset(MOOD_ENUM)
 
 MAX_ACTIONS = 4
 FOLLOW_UP_RULES = (
-    "续聊沿用仍有效的条件，只替换更正的部分，换题时放下旧条件。指代不清就问。"
-    "上轮用户原话也是依据，助手推测不算确认。历史不含上轮查询原始结果，必要时可重新核对。"
+    "续聊沿用仍有效的条件，换题时放下旧条件；指代不清就问。历史不含上轮查询原始结果，需要时可重新查询。"
 )
 SEARCH_RULES = (
-    "日期按北京时间，含首尾，默认创建日。对比多个时期分别查询。"
-    "total 是查询范围的统计值，page_counts 仅统计本页。列表按创建时间倒序，翻页沿用原条件。"
+    "日期按北京时间 YYYY-MM-DD（含首尾），默认按创建日；对比多个时期请分别查询。"
+    "total 是完整范围统计值，page_counts 仅统计本页；列表按创建时间倒序。"
 )
 
 
@@ -41,42 +41,28 @@ class RecordQuery:
     source: str
     limit: int
     filters: dict[str, Any]
-    # Hint provenance only. Never sent to the RPC or used as a search key.
-    user_keyword: bool = field(default=False, compare=False, repr=False)
-    # Model-supplied search expansions stay out of public traces and page filters.
+    # Model-supplied related search terms stay out of public traces and page filters.
     related: tuple[str, ...] = field(default=(), repr=False)
-    scoped_list: bool = field(default=False, compare=False, repr=False)
     resumed: bool = field(default=False, compare=False, repr=False)
 
 
-def _topic_terms(value: str) -> tuple[str, ...]:
-    if not isinstance(value, str) or len(value) > 200 or "\x00" in value:
+def _normalize_keywords(value: Any) -> tuple[str, ...]:
+    if isinstance(value, str):
+        if len(value) > 200 or "\x00" in value:
+            raise ValueError("INVALID_RELATED_SEARCH")
+        raw_parts = [word.strip() for word in value.split("|")]
+    elif isinstance(value, list):
+        if not 1 <= len(value) <= 5 or any(not isinstance(w, str) or "\x00" in w for w in value):
+            raise ValueError("INVALID_RELATED_SEARCH")
+        raw_parts = [word.strip() for word in value]
+    else:
         raise ValueError("INVALID_RELATED_SEARCH")
-    parts = [word.strip().lower() for word in value.split("|")]
+    parts = [word.lower() for word in raw_parts]
     if not 1 <= len(parts) <= 5 or not all(
         1 <= len(word) <= 32 and any(ch.isalnum() for ch in word) for word in parts
     ):
         raise ValueError("INVALID_RELATED_SEARCH")
     return tuple(dict.fromkeys(parts))
-
-
-def record_hint(tool: str, query: RecordQuery, rows: list[dict[str, Any]]) -> str:
-    """Describe what was actually searched and what returned fields mean."""
-    filters = query.filters
-    if filters.get("mode", "list") != "list":
-        return ""
-    hints = []
-    if query.scoped_list:
-        hints.append("返回普通列表，没有按主题过滤。")
-    if query.related:
-        hints.append("相关候选按相关度排列。" if rows else "关联检索未命中。")
-    if tool == AGREEMENTS and any(row.get("status") == "open" for row in rows):
-        hints.append("open 表示尚未双方完成。")
-    if tool == MEMOS and any(row.get("due_at") for row in rows):
-        hints.append("due_at 是待办截止时间。")
-    if query.user_keyword and filters.get("page", 1) == 1:
-        hints.append("按用户指定文字匹配。")
-    return "".join(hints)
 
 
 class ToolSequence:
@@ -94,8 +80,6 @@ class ToolSequence:
             self.stop = True
             return False
         if key in self.seen:
-            # Deduplicate one read, not the rest of the turn. Attempts still
-            # consume model iterations and every distinct action uses a slot.
             if key[0] != RECALL and key[0] not in SOURCES:
                 self.stop = True
             return False
@@ -103,7 +87,6 @@ class ToolSequence:
         return True
 
     def reserve_read(self, tool: str, query: RecordQuery) -> bool:
-        # Changing the page size cannot turn a repeat into another page.
         if query.related:
             return self.reserve(tool, query.source, "related", tuple(sorted(query.related)))
         f = dict(query.filters)
@@ -114,26 +97,24 @@ class ToolSequence:
         if f.get("page") == 1:
             f.pop("page")
         if "q" in f:
-            f["q"] = f["q"].lower()  # same literal search as the RPC
+            f["q"] = f["q"].lower()
         if query.source.startswith("personal_items_"):
             f.pop("kind", None)
         return self.reserve(tool, query.source, tuple(sorted(f.items())))
 
     def remember(self, tool: str, query: RecordQuery, result: dict) -> None:
-        # A standalone “next page” turn authorizes exactly one saved page.
         if query.resumed or "error" in result:
             self.stop = True
-        elif query.filters.get("mode", "list") == "list":
-            # The legacy unfiltered RPC returns only rows. A full legacy
-            # page may have older matches, so allow a single next-page probe.
+        elif query.filters.get("mode", "list") == "list" and not query.related:
             full = len(result.get(SOURCES[tool][1], [])) == query.limit
             self.pages[tool] = query, result.get("has_more", full)
 
-    def next_page(self, tool: str, page: int, message: str, today: date) -> RecordQuery:
+    def next_page(self, tool: str, page: int, _message: str = "", _today: date | None = None) -> RecordQuery:
+        if tool not in self.pages:
+            raise ValueError("INVALID_CONTINUATION")
         previous, more = self.pages[tool]
-        hints = infer_filters(message, tool, today)
-        if (not more or "page" in hints or ("limit" in hints and "每页" not in message)
-                or type(page) is not int or page != previous.filters.get("page", 1) + 1 or page > 10000):
+        if (not more or type(page) is not int
+                or page != previous.filters.get("page", 1) + 1 or page > 10000):
             raise ValueError("INVALID_CONTINUATION")
         return replace(previous, filters={**previous.filters, "page": page})
 
@@ -142,11 +123,10 @@ def record_query(
     tool: str, message: str, today: date, limit: int, model: dict[str, Any],
     item_kind: str | None, resume: dict[str, Any] | None,
 ) -> RecordQuery:
+    """Validate structural bounds and authorized item scope without overwriting model intent."""
     source, _, maximum = SOURCES[tool]
-    user_keyword = False
-    topic = None
+    raw_keywords = None
     if resume is not None:
-        # Only the server's validated preceding snapshot can advance its page.
         if (resume.get("tool") != tool or resume.get("has_more") is not True
                 or not isinstance(resume.get("filters"), dict)):
             raise ValueError("INVALID_SEARCH_RESUME")
@@ -156,69 +136,48 @@ def record_query(
                 or filters["page"] < 2):
             raise ValueError("INVALID_SEARCH_RESUME")
     else:
-        filters = {k: v for k, v in model.items() if v not in ("", None)}
+        filters = {k: v for k, v in model.items() if v not in ("", None, [])}
         if tool == MEMOS:
+            kw = filters.pop("keywords", None)
             topic = filters.pop("topic", None)
+            if kw is not None and topic is not None:
+                raise ValueError("INVALID_RELATED_SEARCH")
+            raw_keywords = kw if kw is not None else topic
         if filters.get("page") == 1:
             filters.pop("page")
         if filters.get("mode") == "list":
             filters.pop("mode")
         if filters.get("date_field") == "created":
             filters.pop("date_field")
-        hints = infer_filters(message, tool, today)
-        user_keyword = bool(hints.get("q"))
-        if not ({"start_date", "end_date"} & hints.keys()):
-            periods = comparison_periods(message, today)
-            if periods:
-                interval = filters.get("start_date"), filters.get("end_date")
-                if not all(isinstance(d, str) for d in interval) or interval not in periods:
-                    raise ValueError("INVALID_SEARCH_DATE")
-                hints.update(start_date=interval[0], end_date=interval[1])
-                if tool == MEMOS and hints.get("kind") == "todo":
-                    if any(word in message for word in ("创建", "新建", "添加", "新增")):
-                        hints["date_field"] = "created"
-                    elif any(word in message for word in ("到期", "截止", "需要完成")):
-                        hints["date_field"] = "due"
-                    elif hints.get("status") == "done":
-                        hints["date_field"] = "completed"
-        limit = hints.pop("limit", limit)
-        if hints:
-            # Preserve separate objects and record kinds in a multi-part
-            # query. Never count a label/status as text in the body.
-            literal = filters.get("q")
-            kind = filters.get("kind")
-            date_field = filters.get("date_field")
-            filters = {}
-            if tool == MEMOS and kind:
-                filters["kind"] = kind
-            if (tool == MEMOS and (item_kind or hints.get("kind") or kind) == "todo"
-                    and date_field and "date_field" not in hints):
-                # A date range without an explicit date axis leaves the
-                # choice between creation, deadline and completion to the tool.
-                filters["date_field"] = date_field
-            if (isinstance(literal, str) and literal in message and "mood" not in hints
-                    and not _SOURCE.fullmatch(literal) and not ("status" in hints and _status(literal))):
-                filters["q"] = literal
-        filters.update(hints)
 
     if type(limit) is not int or filters.keys() - (_COMMON | _FILTERS[tool]):
         raise ValueError("INVALID_SEARCH_FILTER")
     limit = min(maximum, max(1, limit))
     if tool == MEMOS and item_kind:
         source += "_" + item_kind
+        if "kind" in filters and filters["kind"] != item_kind:
+            raise ValueError("INVALID_SEARCH_FILTER")
         if "kind" in filters or resume is not None:
             filters["kind"] = item_kind
-    for field, max_length in (("mood", 48), ("q", 200)):
-        if field in filters:
-            value = filters[field]
+    for field_name, max_length in (("mood", 48), ("q", 200)):
+        if field_name in filters:
+            value = filters[field_name]
             if not isinstance(value, str) or not 1 <= len(value.strip()) <= max_length or "\x00" in value:
                 raise ValueError("INVALID_SEARCH_FILTER")
-            filters[field] = value.strip()
-    for field in ("start_date", "end_date"):
-        if field in filters:
-            value = filters[field]
-            if not isinstance(value, str) or date.fromisoformat(value).isoformat() != value:
+            cleaned = value.strip()
+            if field_name == "mood" and cleaned not in _MOOD_SET:
+                raise ValueError("INVALID_SEARCH_FILTER")
+            filters[field_name] = cleaned
+    for field_name in ("start_date", "end_date"):
+        if field_name in filters:
+            value = filters[field_name]
+            if not isinstance(value, str):
                 raise ValueError("INVALID_SEARCH_DATE")
+            try:
+                if date.fromisoformat(value).isoformat() != value:
+                    raise ValueError
+            except ValueError:
+                raise ValueError("INVALID_SEARCH_DATE") from None
     if filters.get("start_date", "") > filters.get("end_date", "9999-12-31"):
         raise ValueError("INVALID_SEARCH_DATE")
     mode, page = filters.get("mode", "list"), filters.get("page", 1)
@@ -237,22 +196,23 @@ def record_query(
             raise ValueError("INVALID_SEARCH_FILTER")
         if status or date_field != "created":
             filters["kind"] = "todo"
-        # A literal keyword or statistic always wins. Never turn a bounded
-        # date/status request into a search of the entire account.
-        if topic is not None and mode == "list" and "q" not in filters:
-            if filters.keys() - {"kind"}:
-                return RecordQuery(source, limit, filters, scoped_list=True)
-            parts = _topic_terms(topic)
-            # A one-character headword explicitly supplied by the model
-            # and the user is a literal clue, not an indexable bigram.
-            # Do not silently replace it with a narrower guessed name.
-            literal_head = len(parts[0]) == 1 and parts[0] in message.lower()
-            terms = tuple(word for word in parts if len(word) >= 2)
-            if terms and not literal_head:
-                scoped = "personal_items_" + kind if kind else source
-                return RecordQuery(scoped, min(limit, 12), filters, related=terms)
-            filters["q"] = topic.split("|", 1)[0].strip()
-    return RecordQuery(source, limit, filters, user_keyword=user_keyword, resumed=resume is not None)
+        if raw_keywords is not None:
+            parts = _normalize_keywords(raw_keywords)
+            has_other_filters = bool(filters.keys() - {"kind"})
+            if mode != "list" or "q" in filters or has_other_filters:
+                # If a single keyword was passed alongside date/status filters without q,
+                # seamlessly execute it as a literal q filter instead of silently dropping it.
+                if "q" not in filters and len(parts) == 1:
+                    filters["q"] = parts[0]
+                else:
+                    raise ValueError("INVALID_RELATED_SEARCH")
+            else:
+                terms = tuple(word for word in parts if len(word) >= 2)
+                if terms:
+                    scoped = "personal_items_" + kind if kind else source
+                    return RecordQuery(scoped, min(limit, 12), filters, related=terms)
+                filters["q"] = parts[0]
+    return RecordQuery(source, limit, filters, resumed=resume is not None)
 
 
 def _local(value: Any) -> Any:
@@ -269,6 +229,7 @@ def _local(value: Any) -> Any:
 def record_page(
     tool: str, query: RecordQuery, payload: Any, *, today: date | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Return objective rows and factual pagination/count metadata without answer instructions."""
     filters = query.filters
     mode = filters.get("mode", "list")
     meta: dict[str, Any] = {}
@@ -282,6 +243,8 @@ def record_page(
             raise RuntimeError("Invalid related search response")
         rows = payload.get("rows")
         meta = {"mode": mode, "filters": {k: v for k, v in filters.items() if k not in ("mode", "page")}}
+        if query.related:
+            meta["order"] = "relevance"
         if mode == "list":
             meta.update(page=page, limit=query.limit, has_more=payload["has_more"])
         else:
@@ -289,22 +252,12 @@ def record_page(
             if type(total) is not int or total < 0 or rows != [] or payload["has_more"]:
                 raise RuntimeError("Invalid chat statistic")
             meta.update(total=total, unit="北京时间去重天数" if mode == "days" else "条")
-        if filters.get("mood") == "distress":
-            meta["scope"] = "仅统计疲倦、哭泣、纠结、生气、愤怒、CPU烧了、做错事七个情绪标签"
-        elif filters.get("mood"):
-            meta["scope"] = "按情绪标签筛选"
         if tool == AGREEMENTS and ("start_date" in filters or "end_date" in filters):
-            meta["scope"] = "按创建日期筛选，完成代表目前双方已完成，未记录完成时间。回答时必须说明此范围。"
-        if filters.get("date_field") == "due" and filters.get("status") == "open":
-            same_day = today and filters.get("start_date") == filters.get("end_date") == today.isoformat()
-            meta["scope"] = "今天到期且未完成" if same_day else "未完成，按截止日期筛选（含首尾）"
-        if filters.get("status") == "overdue":
-            meta["scope"] = "未完成且截止日在北京今天之前的待办"
+            meta["date_field"] = "created"
     else:
         rows = payload
         if isinstance(rows, list) and len(rows) == query.limit:
             meta["limit"] = query.limit
-            meta["scope"] = "最近一页，可能还有更早记录"
     if not isinstance(rows, list) or len(rows) > query.limit or any(not isinstance(r, dict) for r in rows):
         raise RuntimeError("Invalid chat page")
     kind = query.source.removeprefix("personal_items_") if query.source.startswith("personal_items_") else filters.get("kind")

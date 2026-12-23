@@ -12,13 +12,13 @@ export type RecalledMemoryItem = {
 
 const sourceTools = [
   "read_my_memos", "read_my_emotions", "read_shared_agreements", "recall_my_memories",
-  "draft_action_suggestion", "manage_todo",
+  "draft_new_todo", "draft_update_todo", "draft_action_suggestion",
 ] as const;
 
 export type ToolCallTrace = {
   tool: (typeof sourceTools)[number];
   count?: number;
-  kind?: "memo" | "todo" | "wish_card" | "invitation";
+  kind?: "memo" | "todo" | "todo_update" | "wish_card" | "invitation";
   mode?: "list" | "count" | "days" | "memory";
   total?: number;
   page?: number;
@@ -53,7 +53,7 @@ function parseToolCall(input: unknown): ToolCallTrace[] {
   const row = input as Record<string, unknown>;
   if (!isOneOf(row.tool, sourceTools)) return [];
   const trace: ToolCallTrace = { tool: row.tool };
-  if (isOneOf(row.kind, ["memo", "todo", "wish_card", "invitation"] as const)) trace.kind = row.kind;
+  if (isOneOf(row.kind, ["memo", "todo", "todo_update", "wish_card", "invitation"] as const)) trace.kind = row.kind;
   if (isOneOf(row.mode, ["list", "count", "days", "memory"] as const)) trace.mode = row.mode;
   if (isOneOf(row.status, ["open", "done", "overdue"] as const)) trace.status = row.status;
   if (isOneOf(row.outcome, ["ok", "empty", "budget"] as const)) trace.outcome = row.outcome;
@@ -74,11 +74,47 @@ function parseToolCall(input: unknown): ToolCallTrace[] {
 }
 
 export type DraftAction = {
-  kind: "todo" | "wish_card" | "invitation";
+  kind: "todo" | "todo_update" | "wish_card" | "invitation";
   title: string;
   detail: string;
+  dueDate?: string | null;
+  previousTitle?: string;
+  previousDueDate?: string | null;
+  previousCreatedAt?: string;
   requires_confirmation: boolean;
 };
+
+function parseDraftAction(input: unknown): DraftAction[] {
+  if (!input || typeof input !== "object") return [];
+  const row = input as Record<string, unknown>;
+  if (
+    !isOneOf(row.kind, ["todo", "todo_update", "wish_card", "invitation"] as const) ||
+    typeof row.title !== "string" ||
+    !row.title.trim() ||
+    row.requires_confirmation !== true
+  ) {
+    return [];
+  }
+  const detail = typeof row.detail === "string" ? row.detail : "";
+  const draft: DraftAction = {
+    kind: row.kind,
+    title: row.title,
+    detail,
+    requires_confirmation: true,
+  };
+  if (row.kind === "todo" || row.kind === "todo_update") {
+    draft.dueDate = isDate(row.dueDate) ? row.dueDate : null;
+  }
+  if (row.kind === "todo_update") {
+    if (typeof row.previousTitle !== "string" || !row.previousTitle.trim()) return [];
+    draft.previousTitle = row.previousTitle;
+    draft.previousDueDate = isDate(row.previousDueDate) ? row.previousDueDate : null;
+    if (typeof row.previousCreatedAt === "string" && row.previousCreatedAt.trim()) {
+      draft.previousCreatedAt = row.previousCreatedAt;
+    }
+  }
+  return [draft];
+}
 
 export type ChatInsight = {
   recalledMemories: RecalledMemoryItem[];
@@ -94,7 +130,7 @@ export function parseChatInsight(raw: unknown): ChatInsight | undefined {
   const obj = raw as Record<string, unknown>;
   const toolCalls = Array.isArray(obj.toolCalls) ? obj.toolCalls.flatMap(parseToolCall) : [];
   const draftActions = Array.isArray(obj.draftActions)
-    ? (obj.draftActions as DraftAction[])
+    ? obj.draftActions.flatMap(parseDraftAction)
     : [];
   if (!toolCalls.length && !draftActions.length) return undefined;
   const rawStates =

@@ -3,7 +3,12 @@
 from datetime import date
 from typing import Any
 
-from app.agents.chat_reads import AGREEMENTS, DRAFT, EMOTIONS, MEMOS, RECALL, TODO, _MOOD
+from app.agents.chat_reads import (
+    AGREEMENTS, DRAFT, DRAFT_NEW_TODO, DRAFT_UPDATE_TODO, EMOTIONS, MEMOS, RECALL,
+)
+from app.agents.chat_tool_schema import MOOD_ENUM
+
+_MOOD_SET = frozenset(MOOD_ENUM)
 
 
 def _outcome(result: dict, count: int) -> dict:
@@ -51,7 +56,7 @@ def record_trace(name: str, query: Any, meta: dict, result: dict) -> dict:
         detail["status"] = filters["status"]
     if name == EMOTIONS:
         mood = filters.get("mood", "")
-        if mood == "distress" or (isinstance(mood, str) and _MOOD.fullmatch(mood)):
+        if isinstance(mood, str) and mood in _MOOD_SET:
             detail["mood"] = mood
     if result.get("error"):
         return {**detail, "outcome": "budget"}
@@ -75,7 +80,7 @@ def public_traces(result: Any) -> list[dict[str, Any]]:
     traces = []
     for i, raw in enumerate(result.tool_calls):
         tool = raw["tool"]
-        if tool in (DRAFT, TODO):
+        if tool in (DRAFT, DRAFT_NEW_TODO, DRAFT_UPDATE_TODO):
             traces.append({"tool": tool, "kind": raw["kind"]})
         elif tool in (RECALL, MEMOS, EMOTIONS, AGREEMENTS):
             traces.append({**details.get(i, {}), "tool": tool, "count": raw.get("count", 0)})
