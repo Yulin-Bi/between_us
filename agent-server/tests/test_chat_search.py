@@ -225,3 +225,21 @@ async def test_first_agreement_hint_requires_unfiltered_count(model_turn, messag
     output = _wire(calls, AGREEMENTS)
     assert output["total"] == 0
     assert ("hint" in output) is expected
+
+
+@pytest.mark.parametrize("rows,expected", [
+    ([], "字面"),
+    ([dict(kind="todo", content="取回修好的相机", due_at="2026-12-20T06:00:00Z")], "截止时间"),
+    ([dict(kind="memo", content="相机维修报价，等配件到货")], "补充或更正"),
+])
+async def test_record_evidence_hint_is_scoped_to_query_and_rows(model_turn, rows, expected):
+    result, calls, read = await model_turn(
+        "只查备忘和待办，找“相机”", dict(q="相机", limit=5),
+        dict(mode="list", page=1, limit=5, has_more=False, rows=rows),
+    )
+    read.assert_awaited_once()
+    page = _wire(calls, MEMOS)
+    assert expected in page["hint"]
+    assert len(page["items"]) == len(rows)
+    assert all(row["content"] not in page["hint"] for row in rows)
+    assert "hint" not in str(result.tool_calls)

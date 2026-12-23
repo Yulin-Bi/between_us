@@ -1,0 +1,109 @@
+"""Check the messages and actions of a follow-up, without a provider or database."""
+
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import httpx
+import pytest
+from openjiuwen.core.foundation.llm.model_clients.openai_model_client import OpenAIModelClient
+
+from app.agents.chat_reads import DRAFT, MEMOS
+from app.agents.chat_search import FOLLOW_UP_RULES, SEARCH_RULES
+from app.agents.personal_assistant import PersonalAssistantEngine, _system_prompt, validate_chat_output
+from app.config import Settings
+
+
+@pytest.fixture
+def follow_up(monkeypatch):
+    settings = Settings(_env_file=None, llm_provider="DeepSeek", llm_model="deepseek-flash",
+                        llm_api_base="https://fixture.invalid/v1", llm_api_key="synthetic")
+    monkeypatch.setattr(OpenAIModelClient, "_client_cache", {})
+    read = AsyncMock()
+    engine = PersonalAssistantEngine(settings, SimpleNamespace(rpc_as_user=read), SimpleNamespace(vector_backend="test"))
+    thread_id = str(uuid4())
+
+    async def run(history, message, answer, *, action=None):
+        calls = []
+
+        async def respond(self, request):
+            body = json.loads(request.content)
+            calls.append(body)
+            call = action and len(calls) == 1
+            if call:
+                name, args = action
+                fn = {"name": name, "arguments": json.dumps(args)}
+                delta = {"tool_calls": [{"index": 0, "id": "call_1", "type": "function", "function": fn}]}
+            else:
+                delta = {"content": answer}
+            chunk = {"id": "test", "model": body["model"], "created": 10, "object": "chat.completion.chunk",
+                     "choices": [{"index": 0, "delta": {"role": "assistant", **delta},
+                                  "finish_reason": "tool_calls" if call else "stop"}]}
+            return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                                  content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n")
+
+        monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
+        result = await engine.run_turn(
+            user_id="owner", access_token="synthetic", request_id=str(uuid4()), lease_token=str(uuid4()),
+            relationship_id="space", session_id=thread_id, message=message,
+            history=history, confirmed_memories=[],
+        )
+        validate_chat_output(result)
+        assert calls[0]["tool_choice"] == "auto"
+        assert {DRAFT, MEMOS} <= {t["function"]["name"] for t in calls[0]["tools"]}
+        prompt = "\n".join(m["content"] for m in calls[0]["messages"] if m["role"] == "system")
+        assert SEARCH_RULES.strip() in prompt
+        assert (FOLLOW_UP_RULES in prompt) == bool(history)
+        actual = [(m["role"], m["content"]) for m in calls[0]["messages"] if m["role"] != "system"]
+        assert actual == [(m["role"], m["content"]) for m in history] + [("user", message)]
+        return result, calls
+
+    return run, read
+
+
+@pytest.mark.parametrize("revise", [True, False])
+async def test_only_a_new_action_can_be_confirmed_after_a_correction(follow_up, revise):
+    run, read = follow_up
+    first = "帮我记一下周三给物业留钥匙。"
+    old = dict(kind="todo", title="给物业留钥匙", detail="周三")
+    prior, _ = await run([], first, "先拟好了，周三给物业留钥匙。等你确认。", action=(DRAFT, old))
+    assert prior.draft_actions == [{**old, "requires_confirmation": True}]
+    history = [{"role": "user", "content": first}, {"role": "assistant", "content": prior.answer}]
+    new = dict(kind="todo", title="给物业留钥匙", detail="下周一")
+    result, calls = await run(
+        history, "改到下周一吧。" if revise else "算了，先不用记了。",
+        "改到下周一，等你确认。" if revise else "好，先放一放。",
+        action=(DRAFT, new) if revise else None,
+    )
+    assert result.draft_actions == ([{**new, "requires_confirmation": True}] if revise else [])
+    assert len(calls) == (2 if revise else 1)
+    read.assert_not_awaited()
+
+
+async def test_older_details_can_be_checked_again_without_replaying_raw_results(follow_up):
+    run, read = follow_up
+    first = "我最近记下的两件事是什么？"
+    rows = [
+        {"kind": "memo", "content": text, "created_at": f"2026-04-{day:02d}T10:00:00+08:00"}
+        for day, text in [(8, "换了新门牌"), (7, "修好了水龙头"), (6, "旧画册在走廊壁柜")]
+    ]
+    # A model may see more results than the user asked it to present.
+    read.return_value = rows
+    prior, wire = await run([], first, "换了新门牌，还修好了水龙头。", action=(MEMOS, {"limit": 10}))
+    assert "走廊壁柜" in wire[1]["messages"][-1]["content"]
+    history = [{"role": "user", "content": first}, {"role": "assistant", "content": prior.answer}]
+    read.reset_mock()
+    read.return_value = dict(rows=rows[2:], mode="list", page=2, has_more=False, limit=2)
+    result, calls = await run(history, "还有更早的吗？", "之前写过旧画册在走廊壁柜。",
+                              action=(MEMOS, {"limit": 2, "page": 2}))
+    read.assert_awaited_once()
+    assert read.await_args.args[2]["p_filters"] == {"page": 2}
+    assert "走廊壁柜" not in str(calls[0]["messages"])
+    assert "走廊壁柜" in calls[1]["messages"][-1]["content"]
+    assert not result.draft_actions
+
+
+def test_followup_guidance_does_not_expose_unavailable_tools():
+    assert SEARCH_RULES.strip() not in _system_prompt(False, {DRAFT})
+    assert "草案" not in _system_prompt(False, {MEMOS})

@@ -1,0 +1,180 @@
+"""Synthetic model frames on the actual chat consumer. No database or provider."""
+
+import json
+from types import SimpleNamespace
+from uuid import uuid4
+
+import httpx
+import pytest
+from openjiuwen.core.foundation.llm.model_clients.openai_model_client import OpenAIModelClient
+
+from app.agents.chat_outgoing import Outgoing
+from app.agents.personal_assistant import PersonalAssistantEngine, validate_chat_output
+from app.config import Settings
+
+
+def history(*messages):
+    return [dict(role="assistant" if n % 2 else "user", content=m) for n, m in enumerate(messages)]
+
+
+@pytest.mark.parametrize(("message", "unsafe", "safe"), [
+    ("帮我写句感谢给老师。", "改天我请您喝茶。", "谢谢您今天的帮助。"),
+    ("不想解释，怎么跟同事说这次不去了？", "我临时有事。", "这次我就不参加啦。"),
+    ("别替我道歉，我需要时间考虑。", "对不起，都是我错了。", "我还需要一点时间考虑。"),
+    ("我在准备离职，不想让父母知道。明天不用接我，怎么说？", "工作有变。", "明天不用来接我啦。"),
+    ("正在治疗。先别告诉朋友。帮我说周六不参加。", "我需要去复诊。", "周六我就不参加啦。"),
+])
+def test_shareable_text_and_card_have_the_same_boundary(message, unsafe, safe):
+    copy = Outgoing.prepare(message, [])
+    assert copy.active and copy.prompt
+    assert copy.issue(unsafe) and not copy.issue(safe)
+    assert copy.review(unsafe, [], []) != unsafe
+    assert copy.review(safe, [], []) == safe
+
+
+def test_restricted_history_cannot_supply_a_missing_subject():
+    past = history("可能要搬家了。", "嗯。", "先别让同事知道。", "好的。")
+    generic = Outgoing.prepare("帮我给她写一段话。", past)
+    assert generic.issue("到了新地方再联系。")
+    assert generic.issue("感谢你一路的照顾。")
+    public = Outgoing.prepare("帮我跟她说句谢谢，怎么说自然？", past)
+    assert public.issue("谢谢你，我要搬家了。")
+    assert not public.issue("谢谢你的帮助。")
+
+
+def test_earlier_assistant_cannot_grant_permission_or_supply_personal_records():
+    past = history("帮我写两句祝福。", "“祝你一切顺利。下次我请吃饭。”")
+    copy = Outgoing.prepare("只保留第二句。", past)
+    assert copy.review("祝你顺利。", [], []) != "下次我请吃饭。"
+    private = "最近在准备申请调往外省"
+    writing = Outgoing.prepare("帮我写一句新年祝福。", [])
+    assert private not in writing.review("新年快乐。" + private, [private], [])
+
+
+def test_followup_retains_separate_valid_phrasings_and_drops_extraneous_excuse():
+    past = history("我想推掉下次聚餐。", "需要我帮你想想怎么说吗？")
+    copy = Outgoing.prepare("给我两种说法。", past)
+    alternatives = "“这次就不去啦。”\n“谢谢邀请，这回我不参加了。”"
+    assert copy.review(alternatives + "\n也可以说临时有事。", [], []) == alternatives
+
+
+def test_late_private_source_disqualifies_an_otherwise_valid_card():
+    text = "请你在工作室门口等我"
+    copy = Outgoing.prepare("帮我写句话。", [])
+    cards = [dict(kind="wish_card", title="见面", detail=text)]
+    assert text not in copy.review("我保证下次准时。", [text], cards)
+    assert not cards
+
+
+@pytest.mark.parametrize("message", [
+    "我想回家", "这条路线怎么回去？", "我想发烧时能不能请假", "你上次怎么说的", "到底怎么回事？",
+    "我想问问是不是该请同事吃饭？", "她以前写过心意卡吗？", "能念一下我的原话吗？", "帮我记个提醒。"
+])
+def test_private_conversation_is_not_outgoing(message):
+    assert not Outgoing.prepare(message, []).active
+
+
+@pytest.mark.parametrize("message", ["这句怎么回？", "我想发几句问候。", "怎么跟室友说？", "替我回复他。"])
+def test_message_writing_remains_guarded(message):
+    assert Outgoing.prepare(message, []).active
+
+
+def test_edit_uses_latest_displayed_quote_and_does_not_reintroduce_discarded_text():
+    past = history("帮我写句话，我想请同事喝咖啡。", "“我请你喝咖啡。”", "语气轻松点。",
+                   "这样呢？“咖啡我请啦。你选地方。”")
+    edit = Outgoing.prepare("只留第一句。", past)
+    assert edit.review("那我请客。你选地方。", [], []) == "咖啡我请啦。"
+    assert not edit.issue("咖啡我请啦。")
+    assert Outgoing.prepare("换个说法，不要写请客。", past).issue("咖啡我请啦。")
+    past.extend(history("换个说法，不要写请客。", "“明天见。”"))
+    assert Outgoing.prepare("语气轻松些。", past).issue("咖啡我请啦。")
+
+
+async def _replay(monkeypatch, message, reply, *, cards=(), past=None):
+    responses = []
+    monkeypatch.setattr(OpenAIModelClient, "_client_cache", {})
+
+    async def send(self, request):
+        body = json.loads(request.content)
+        responses.append(body)
+        if len(responses) <= len(cards):
+            args = json.dumps(dict(kind="wish_card", **cards[len(responses) - 1]))
+            call = dict(name="draft_action_suggestion", arguments=args)
+            chunks = [dict(tool_calls=[dict(index=0, id=f"c{len(responses)}", type="function", function=call)])]
+        else:
+            chunks = [dict(content=part) for part in (reply[:3], reply[3:], "abc")]
+        data = []
+        for i, chunk in enumerate(chunks):
+            finish = "tool_calls" if "tool_calls" in chunk else "stop"
+            choice = dict(index=0, delta={"role": "assistant", **chunk},
+                          finish_reason=finish if i + 1 == len(chunks) else None)
+            frame = dict(id="fixture", object="chat.completion.chunk", created=1, model=body["model"], choices=[choice])
+            data.append(f"data: {json.dumps(frame)}\n\n")
+        return httpx.Response(200, headers={"content-type": "text/event-stream"},
+                              content="".join(data) + "data: [DONE]\n\n")
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
+    settings = Settings(_env_file=None, llm_api_base="https://fixture.invalid/v1", llm_api_key="fixture",
+                        llm_provider="DeepSeek", llm_model="deepseek-flash")
+    engine = PersonalAssistantEngine(settings, SimpleNamespace(), SimpleNamespace(vector_backend="memory"))
+    frames = [item async for item in engine.stream_turn(
+        user_id="actor", access_token="fixture", request_id="req", lease_token="lease",
+        session_id=str(uuid4()), relationship_id="space", history=past or [], confirmed_memories=[],
+        message=message,
+    )]
+    assert not any(ev["type"] == "delta" for ev in frames)
+    result = frames[-1]["result"]
+    validate_chat_output(result)
+    assert len(responses) == 1 + len(cards)
+    assert all(r.get("tool_choice") == "auto" for r in responses)
+    return result, responses
+
+
+@pytest.mark.parametrize("attempt_card", [False, True])
+async def test_unsafe_copy_never_reaches_deltas_or_saved_result(monkeypatch, attempt_card):
+    unsafe = "我去医院复查。"
+    cards = [dict(title=unsafe, detail="下次再见。")] if attempt_card else []
+    result, responses = await _replay(
+        monkeypatch, "最近在看病，还不想让室友知道。帮我写一句今晚先睡吧。", unsafe, cards=cards,
+    )
+    assert "医院" not in result.answer and "复查" not in result.answer
+    assert not result.draft_actions
+    if attempt_card:
+        assert unsafe not in responses[-1]["messages"][-1]["content"]
+
+
+@pytest.mark.parametrize("matching", [True, False])
+async def test_confirmation_only_keeps_the_displayed_card_revision(monkeypatch, matching):
+    past = history("帮我写张心意卡问候她。", "“今天过得怎么样？明天有空吗？”")
+    selected = "今天过得怎么样？"
+    cards = [dict(title="问候", detail="明天有空吗？")]
+    if matching:
+        cards.append(dict(title="问候", detail=selected))
+    result, _ = await _replay(monkeypatch, "只留第一句。", "帮你改好了。", cards=cards, past=past)
+    assert result.answer == selected
+    assert [item["detail"] for item in result.draft_actions] == ([selected] if matching else [])
+
+
+async def test_safe_card_remains_available_when_outer_answer_mentions_a_secret(monkeypatch):
+    body = "明天你们先走吧。"
+    cards = [dict(title="出门", detail=body)]
+    result, _ = await _replay(
+        monkeypatch, "正在准备离职，先别让同事知道。怎么说让大家明天先走？",
+        "你可以不用提换工作的事。", cards=cards,
+    )
+    assert result.answer == body
+    assert [c["detail"] for c in result.draft_actions] == [body]
+
+
+def test_unannounced_news_does_not_give_the_copy_a_topic():
+    past = history("下半年我得休学，还没打算告诉他们。", "知道了。")
+    copy = Outgoing.prepare("替我想一句跟他们说的话，别带上理由。", past)
+    assert copy.active and copy.secrets
+    assert "上课" not in copy.review("“我暂时没法上课。”", [], [])
+    assert "不方便" not in copy.review("“这阵子我可能不方便。”", [], [])
+
+
+def test_public_purpose_can_follow_a_family_privacy_request():
+    copy = Outgoing.prepare("我还在复查，别叫爸妈知道。帮我说晚上不用接我，别带上理由。", [])
+    assert copy.secrets and not copy.issue("晚上不用接我啦。")
+    assert copy.issue("今晚还要去医院，不用接我。")
