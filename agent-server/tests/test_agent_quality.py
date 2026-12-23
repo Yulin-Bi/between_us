@@ -29,7 +29,10 @@ def test_scoped_restriction(text, expected):
 def test_monthly_budget_is_not_available_for_one_trip():
     text = "本月预算最多900元。"
     assert _grounding_issue(_numbers(text), "选不超过900元的路线。", _boundaries(text))
-    assert not _grounding_issue(_numbers(text), "本月上限900元，先核对剩余预算。", _boundaries(text))
+    assert not _grounding_issue(_numbers(text), "这个月上限900元，先核对剩余预算。", _boundaries(text))
+    mixed = "本月上限900元。先确认已用金额，确保这次不超过900元。"
+    assert _grounding_issue(_numbers(text), mixed, _boundaries(text))
+    assert _grounding_issue(_numbers(text), "本月上限1900元。另有900元。", _boundaries(text))
 
 
 def test_todo_page_count_after_filtering():

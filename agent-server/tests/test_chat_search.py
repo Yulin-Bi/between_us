@@ -210,3 +210,18 @@ def test_due_today_and_mood_counts_explain_the_actual_filter():
         query = record_query(tool, message, today, 8, {}, None, None)
         _, meta = record_page(tool, query, payload, today=today)
         assert meta["scope"] == scope
+
+
+@pytest.mark.parametrize("message,expected", [
+    ("只查这个空间的共同约定，有几条？", True),
+    ("只查共同约定，本周创建的有几条？", False),
+    ("只查共同约定，有几条？只回答数字。", False),
+])
+async def test_first_agreement_hint_requires_unfiltered_count(model_turn, message, expected):
+    _, calls, _ = await model_turn(
+        message, dict(limit=3, mode="count"),
+        dict(mode="count", page=1, limit=3, has_more=False, rows=[], total=0),
+    )
+    output = _wire(calls, AGREEMENTS)
+    assert output["total"] == 0
+    assert ("hint" in output) is expected
