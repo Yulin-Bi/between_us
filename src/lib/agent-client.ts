@@ -12,13 +12,13 @@ export type RecalledMemoryItem = {
 
 const sourceTools = [
   "read_my_memos", "read_my_emotions", "read_shared_agreements", "recall_my_memories",
-  "draft_action_suggestion",
+  "draft_action_suggestion", "manage_todo",
 ] as const;
 
 export type ToolCallTrace = {
   tool: (typeof sourceTools)[number];
   count?: number;
-  kind?: "memo" | "todo" | "wish_card";
+  kind?: "memo" | "todo" | "wish_card" | "invitation";
   mode?: "list" | "count" | "days" | "memory";
   total?: number;
   page?: number;
@@ -53,7 +53,7 @@ function parseToolCall(input: unknown): ToolCallTrace[] {
   const row = input as Record<string, unknown>;
   if (!isOneOf(row.tool, sourceTools)) return [];
   const trace: ToolCallTrace = { tool: row.tool };
-  if (isOneOf(row.kind, ["memo", "todo", "wish_card"] as const)) trace.kind = row.kind;
+  if (isOneOf(row.kind, ["memo", "todo", "wish_card", "invitation"] as const)) trace.kind = row.kind;
   if (isOneOf(row.mode, ["list", "count", "days", "memory"] as const)) trace.mode = row.mode;
   if (isOneOf(row.status, ["open", "done", "overdue"] as const)) trace.status = row.status;
   if (isOneOf(row.outcome, ["ok", "empty", "budget"] as const)) trace.outcome = row.outcome;
@@ -74,7 +74,7 @@ function parseToolCall(input: unknown): ToolCallTrace[] {
 }
 
 export type DraftAction = {
-  kind: "todo" | "wish_card";
+  kind: "todo" | "wish_card" | "invitation";
   title: string;
   detail: string;
   requires_confirmation: boolean;

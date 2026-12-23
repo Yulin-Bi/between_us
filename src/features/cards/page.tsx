@@ -18,6 +18,8 @@ import {
 } from "../../components/brand/crayon-fx";
 import { Postcard, splitInviteMeta, formatWhen } from "./postcard";
 import { CardReply, CardReplyAction } from "./thread";
+import { readCardDraft } from "./chat-draft";
+import { sessionGuard } from "../../lib/session-boundary";
 import {
   useCardActiveDays,
   useCards,
@@ -1006,27 +1008,24 @@ function formatShortInviteDate(day: string, today: string) {
 }
 
 export function CardComposer() {
+  const location = useLocation();
+  return <CardEditor key={location.key} />;
+}
+
+function CardEditor() {
   const { id = "", kind } = useParams();
   const location = useLocation();
   const queryClient = useQueryClient();
-  const draftState = (location.state ?? null) as {
-    draftContent?: string;
-    draftTitle?: string;
-    sourceMessageId?: string;
-    draftIndex?: number;
-  } | null;
-  const initialDraftText =
-    kind === "message"
-      ? (draftState?.draftContent ?? draftState?.draftTitle ?? "").slice(0, 600)
-      : "";
+  const [draftState] = useState(() => readCardDraft(queryClient, id, kind, location.state));
   const { spaces } = useSpaces();
   const isCompanion = !!spaces.find((item) => item.id === id)?.is_companion;
   const invite = kind === "invitation";
   const navigate = useNavigate();
-  const { send } = useCards(id);
+  const { send, user } = useCards(id);
+  const current = sessionGuard(user);
   const myProfile = useProfile().data;
   const dialog = useRef<HTMLDialogElement>(null);
-  const [content, setContent] = useState(initialDraftText);
+  const [content, setContent] = useState(draftState?.content.slice(0, 600) ?? "");
   const [when, setWhen] = useState("");
   const [where, setWhere] = useState("");
   const [seal, setSeal] = useState<"平静" | "肯定" | "期待" | "想念">(
@@ -1039,20 +1038,6 @@ export function CardComposer() {
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const prevKindRef = useRef(kind);
-
-  useEffect(() => {
-    if (prevKindRef.current === kind) return;
-    prevKindRef.current = kind;
-    setContent("");
-    setWhen("");
-    setWhere("");
-    setSeal(kind === "invitation" ? "期待" : "平静");
-    setSealOpen(false);
-    setCalOpen(false);
-    setRequestId(crypto.randomUUID());
-    setError("");
-  }, [kind]);
 
   useEffect(() => {
     if (!sealOpen && !calOpen) return;
@@ -1074,6 +1059,8 @@ export function CardComposer() {
     .filter(Boolean)
     .join("\n");
 
+  if (location.state?.draftRef && !draftState)
+    return <p role="alert">草稿已失效，请回到聊天重新打开。</p>;
   if (kind !== "message" && kind !== "invitation")
     return (
       <div className="cards-page">
@@ -1372,20 +1359,10 @@ export function CardComposer() {
             onClick={async () => {
               setBusy(true);
               try {
-                const source =
-                  draftState?.sourceMessageId &&
-                  !draftState.sourceMessageId.startsWith("local-") &&
-                  typeof draftState.draftIndex === "number" &&
-                  Number.isInteger(draftState.draftIndex) &&
-                  draftState.draftIndex >= 0
-                    ? {
-                        sourceMessageId: draftState.sourceMessageId,
-                        draftIndex: draftState.draftIndex,
-                      }
-                    : undefined;
-                if (draftState?.draftIndex !== undefined && !source) {
-                  throw Error("草案还未同步，请回到聊天刷新后再发送。");
-                }
+                if (!current() || (draftState && !draftState.current())) return;
+                const source = draftState && {
+                  sourceMessageId: draftState.sourceMessageId, draftIndex: draftState.draftIndex,
+                };
                 await send(
                   publicContent,
                   requestId,
@@ -1394,15 +1371,18 @@ export function CardComposer() {
                   source,
                   seal,
                 );
-                if (source) {
+                if (!current()) return;
+                if (draftState) {
+                  queryClient.removeQueries({ queryKey: draftState.key, exact: true });
                   void queryClient.invalidateQueries({
                     queryKey: ["chat-messages"],
                   });
                 }
                 dialog.current?.close();
-                navigate("/spaces/" + id + "/cards?filter=sent");
+                navigate("/spaces/" + id + "/cards?filter=sent", { replace: !!draftState });
               } catch (e) {
-                if (draftState?.sourceMessageId) {
+                if (!current()) return;
+                if (draftState) {
                   void queryClient.invalidateQueries({
                     queryKey: ["chat-messages"],
                   });
@@ -1411,7 +1391,7 @@ export function CardComposer() {
                   e instanceof Error ? e.message : "发送失败，内容已保留",
                 );
               } finally {
-                setBusy(false);
+                if (current()) setBusy(false);
               }
             }}
           >

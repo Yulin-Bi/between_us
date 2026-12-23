@@ -8,7 +8,7 @@ import {
 } from "@tanstack/react-query";
 import { z } from "zod";
 import { useApp } from "../../app/provider";
-import { requireClient } from "../../lib/api";
+import { ownedRpc, requireClient } from "../../lib/api";
 import { parseChatInsight } from "../../lib/agent-client";
 import { useConfirm } from "../../components/confirmation";
 import { Icon } from "../../components/ui/icons";
@@ -263,20 +263,12 @@ export function Assistant() {
         }
       }
     }
-    if (staleDrafts.length > 0) {
-      const db = requireClient();
-      for (const item of staleDrafts) {
-        void db
-          .rpc("resolve_agent_draft", {
-            p_message: item.messageId,
-            p_index: item.index,
-            p_action: "dismiss",
-          })
-          .then(
-            () => {},
-            () => {},
-          );
-      }
+    for (const item of staleDrafts) {
+      void ownedRpc(user, "resolve_agent_draft", {
+        p_message: item.messageId,
+        p_index: item.index,
+        p_action: "dismiss",
+      }).catch(() => {});
     }
     void client.cancelQueries({ queryKey: targetKey, exact: true });
     client.setQueryData<InfiniteData<MessagePage>>(targetKey, (previous) => {
@@ -313,13 +305,26 @@ export function Assistant() {
         ],
       };
     });
-    const lookups = result.insight?.toolCalls.filter((t) => t.tool !== "draft_action_suggestion").length;
+    const tools = result.insight?.toolCalls ?? [];
+    const refreshTodos = () => {
+      for (const key of ["personal-items", "personal-items-days", "personal-items-done-count", "due-todos", "life-calendar"]) {
+        void client.invalidateQueries({ queryKey: [key, user] });
+      }
+    };
+    if (tools.some((t) => t.tool === "manage_todo")) refreshTodos();
+    const lookups = tools.filter((t) => t.tool !== "draft_action_suggestion" && t.tool !== "manage_todo").length;
     const doneLabel = lookups ? `回复完成 · ${lookups} 次查询` : "回复完成";
     flashBanner("done", doneLabel, 2000);
     void refreshChatPage(
       client,
       targetKey,
-      (cursor) => loadMessages(result.threadId, cursor),
+      async (cursor) => {
+        const page = await loadMessages(result.threadId, cursor);
+        // After reconnect the stream may have lost its insight event.
+        if (!result.insight && page.items.some((item) => item.id === result.assistantMessageId &&
+            item.insight?.toolCalls.some((call) => call.tool === "manage_todo"))) refreshTodos();
+        return page;
+      },
       (row) => row.id,
       messageCursor,
       result.assistantMessageId,

@@ -18,7 +18,8 @@ const result = {
 async function fixture(
   page: Page,
   mode: "normal" | "lost-done" | "reload" | "cancelled" | "uncertain" | "history"
-    | "limited" | "missing" | "failed" | "stopped",
+    | "limited" | "missing" | "failed" | "stopped" | "invitation",
+  sent: unknown[] = [],
 ) {
   const user = {
     id: uid,
@@ -68,7 +69,7 @@ async function fixture(
     { user, token, expires, mode, rid, uid },
   );
   const posts: { requestId: string; message: string }[] = [];
-  let saved = mode === "reload" || mode === "history",
+  let saved = mode === "reload" || mode === "history" || mode === "invitation",
     cancelled = false;
   const sameTimestamp = "2026-10-28T01:00:00+00:00";
   const history = Array.from({ length: 22 }, (_, index) => ({
@@ -133,16 +134,20 @@ async function fixture(
         saved
           ? [
               {
+                id: assistantId,
+                role: "assistant",
+                content: answer,
+                metadata: mode === "invitation" ? {
+                  draftActions: [{ kind: "invitation", title: "周末", detail: "周六一起去公园吗？", requires_confirmation: true }],
+                  draftStates: sent.length ? { "0": "saved" } : {},
+                } : null,
+                created_at: "2026-10-28T01:00:00.001Z",
+              },
+              {
                 id: userId,
                 role: "user",
                 content: message,
                 created_at: "2026-10-28T01:00:00Z",
-              },
-              {
-                id: assistantId,
-                role: "assistant",
-                content: answer,
-                created_at: "2026-10-28T01:00:00.001Z",
               },
             ]
           : [],
@@ -174,6 +179,10 @@ async function fixture(
       );
     if (path === "/rest/v1/rpc/cancel_chat_request")
       return json(saved ? result : { status: "cancelled" });
+    if (path === "/v1/wish-cards" && mode === "invitation") {
+      sent.push(route.request().postDataJSON());
+      return json({ state: "saved" });
+    }
     if (path === "/v1/personal-agent") {
       posts.push(route.request().postDataJSON());
       if (mode === "limited" && posts.length === 1)
@@ -245,6 +254,30 @@ test("loads an older question sharing its answer's timestamp", async ({ page }) 
   const messages = await page.getByText(/同一轮的/).allTextContents();
   expect(messages).toEqual(["同一轮的问题", "同一轮的回答"]);
 });
+test("小邀请只在确认后发送，回退不再显示已发送的草稿", async ({ page }) => {
+  const sent: unknown[] = [];
+  await fixture(page, "invitation", sent);
+  await page.goto(`/spaces/${rid}/assistant`);
+  await page.getByRole("button", { name: "编辑小邀请" }).click();
+  const editor = page.getByLabel("想对你说", { exact: true });
+  await expect(editor).toHaveValue("周六一起去公园吗？");
+  expect(await page.evaluate(() => JSON.stringify(history.state))).not.toContain("公园");
+  await editor.fill("周日一起去公园吗？");
+  await page.getByRole("button", { name: "预览发送" }).click();
+  expect(sent).toHaveLength(0);
+  await page.getByRole("button", { name: "确认发出邀请" }).click();
+  await expect(page).toHaveURL(/cards\?filter=sent/);
+  expect(sent).toEqual([expect.objectContaining({
+    kind: "invitation", sourceMessageId: assistantId, draftIndex: 0, relationshipId: rid,
+    content: "周日一起去公园吗？", confirm: true,
+  })]);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/assistant$/);
+  await expect(page.getByText("已发送小邀请")).toBeVisible();
+  await expect(page.getByRole("button", { name: "编辑小邀请" })).toHaveCount(0);
+  await expect(editor).toHaveCount(0);
+});
+
 test("buffered saved response stays single after reload", async ({ page }) => {
   const posts = await fixture(page, "normal");
   await page.goto(`/spaces/${rid}/assistant`);

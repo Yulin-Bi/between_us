@@ -37,6 +37,8 @@ uv run --locked --extra dev --no-sync pytest -q -rs
 | --- | --- | --- |
 | 新用户 | 首登空目录时模拟一次初始化失败，重试不丢已有空间。并发加载只初始化一次，合法空结果不反复创建。注册前的邀请可在登录后继续，空名称不展示程序报错 | [新用户](../tests/e2e-memory/space-onboarding.spec.ts) |
 | 助手智能 | 明确拒查后不读记忆，允许查备忘时保留用户指定范围。将半年前偏好与后续更正的时间交换，模型能分辨更新时间。未确认的冲突请用户澄清 | [读取策略](../agent-server/tests/test_chat_decisions.py)、[工具输入](../agent-server/tests/test_chat_reads.py) |
+| 私人待办 | 询问到期日时即使模型误调新增也不写入。明确要求改期时按原截止日找未完成事项。改期后只保留新回执供下一轮使用，重复请求不重复执行，页面另行编辑后旧回执失效 | [连续对话](../agent-server/tests/test_chat_continuity.py)、[日期筛选](../agent-server/tests/test_chat_filters.py)、[事务与回放](../src/test/chat-sources.test.ts) |
+| 聊天草稿 | 在 375 和 390 像素宽度下从聊天编辑小邀请，预览时没有发送请求，确认后只发送一次，回退可见已发送状态。换账号或重新登录不能用旧引用恢复草稿 | [手机浏览器](../tests/e2e-p2/chat.spec.ts)、[草稿与会话](../src/features/assistant/chat/insight-panel.test.ts) |
 | 双人关系 | 模拟发起成功后丢响应，同意图重试只创建一条。另一端先保存草稿，当前输入仍在，显式选版本后才能提交。双方同意后直接看到只读共识 | [协商恢复](../tests/e2e-memory/negotiation-recovery.spec.ts) |
 | 私人整理 | 默认参考本人授权资料，拒查时不取。补充最多一轮，授权、账号或稿件变化时丢弃旧响应。检查供应商输入中没有记录原文，私密原因不进入提案 | [整理接口](../agent-server/tests/test_alignment_api.py)、[私人提示](../agent-server/tests/test_brief_alignment.py)、[保密与边界](../agent-server/tests/test_negotiation_private_intent.py) |
 | 双稿与选择分享 | A 提交两份不同稿，B 默认看不到。预览、分享确认稿、换原稿、撤回分别用 B 的身份重查。修改后不继承分享。本人可回看旧单稿和新版双稿 | [手机版本回看](../tests/e2e-memory/negotiation-alignment.spec.ts)、[数据投影](../src/test/negotiation-context.test.ts)、[版本权限](../src/test/negotiation-editions.test.ts) |

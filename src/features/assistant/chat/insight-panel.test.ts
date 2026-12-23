@@ -2,8 +2,13 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { parseChatInsight, type ChatInsight } from "../../../lib/agent-client";
-import { AssistantThoughtBlock, hasVisibleThought } from "./insight-panel";
+import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { AssistantDraftSlips, AssistantThoughtBlock, hasVisibleThought } from "./insight-panel";
 import { executeChatRequest } from "./request-protocol";
+import { Provider } from "../../../app/provider";
+import { setSessionOwner } from "../../../lib/session-boundary";
+import { prepareCardDraft, readCardDraft } from "../../cards/chat-draft";
 
 function render(insight?: ChatInsight) {
   if (!insight) return "";
@@ -50,6 +55,11 @@ const request = {
   relationshipId: "space",
   message: "question",
 };
+
+it("distinguishes the lookup before a todo change from the saved receipt", () => {
+  const toolCalls = [tools[0], { tool: "manage_todo", kind: "todo" }];
+  expect(render(parseChatInsight({ toolCalls }))).toMatch(/待办变更前.*共 18 条/);
+});
 
 it("renders ordered pages, totals and truncation consistently after streaming, restore and history refresh", async () => {
   const data = { toolCalls: tools, recalledMemories: [], draftActions: [] };
@@ -213,6 +223,7 @@ it("distinguishes zero results from a budget stop and leaves legacy zero-count l
   expect(budget).not.toContain("未找到");
   expect(single({ tool: "read_my_memos", count: 0 })).not.toContain("未找到");
   expect(single({ tool: "draft_action_suggestion", kind: "todo" })).toBe("");
+  expect(single({ tool: "manage_todo", kind: "todo" })).toBe("");
   expect(
     single({
       tool: "recall_my_memories",
@@ -221,4 +232,43 @@ it("distinguishes zero results from a budget stop and leaves legacy zero-count l
       personalCount: 1,
     }),
   ).not.toContain("共同 2 条");
+});
+
+it("presents an invitation for editing in its space and shows a receipt only after confirmation", () => {
+  const client = new QueryClient();
+  const invitation = { kind: "invitation" as const, title: "下午茶", detail: "一起喝茶吗？", requires_confirmation: true };
+  const slips = (relationshipId?: string, saved = false) => renderToStaticMarkup(
+    createElement(QueryClientProvider, { client }, createElement(MemoryRouter, {},
+      createElement(Provider, { children: createElement(AssistantDraftSlips, {
+        drafts: [invitation], relationshipId, messageId: "saved-message",
+        draftStates: saved ? { "0": "saved" } : undefined,
+      }) }),
+    )),
+  );
+  expect(slips()).toBe("");
+  const pending = slips("space");
+  expect(pending).toContain("编辑小邀请");
+  expect(pending).not.toMatch(/已发送|加入待办/);
+  expect(slips("space", true)).toContain("已发送小邀请");
+});
+
+it("keeps card content out of history and expires the reference across sessions", () => {
+  const client = new QueryClient();
+  const draft = { sourceMessageId: "m1", draftIndex: 0, content: "一起去划船吗？" };
+  setSessionOwner("a");
+  try {
+    const state = prepareCardDraft(client, "a", "space", "invitation", draft);
+    expect(state).toEqual({ draftRef: expect.any(String) });
+    const read = () => readCardDraft(client, "space", "invitation", state);
+    expect(read()).toMatchObject(draft);
+    expect(readCardDraft(client, "elsewhere", "invitation", state)).toBeUndefined();
+    expect(readCardDraft(client, "space", "message", state)).toBeUndefined();
+    setSessionOwner("b");
+    expect(read()).toBeUndefined();
+    setSessionOwner("a");
+    expect(read()).toBeUndefined();
+  } finally {
+    client.clear();
+    setSessionOwner(null);
+  }
 });

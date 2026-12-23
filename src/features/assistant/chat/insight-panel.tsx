@@ -3,7 +3,10 @@ import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Icon } from "../../../components/ui/icons";
 import { InlineSpinner } from "../../../components/ui/loading";
-import { requireClient } from "../../../lib/api";
+import { ownedRpc } from "../../../lib/api";
+import { useApp } from "../../../app/provider";
+import { sessionGuard } from "../../../lib/session-boundary";
+import { prepareCardDraft } from "../../cards/chat-draft";
 import type { ChatInsight, DraftAction, ToolCallTrace } from "../../../lib/agent-client";
 
 function cleanDraftText(text: string, singleLine = false): string {
@@ -84,6 +87,8 @@ export function hasVisibleThought(insight?: ChatInsight) {
 export function AssistantThoughtBlock({ insight }: { insight: ChatInsight }) {
   const traces = insight.toolCalls.filter(sourceName);
   if (!traces.length) return null;
+  const beforeUpdate = insight.toolCalls.some((t) => t.tool === "manage_todo")
+    && traces.some((t) => t.tool === "read_my_memos" && t.kind !== "memo");
   const labels = [...new Set(traces.map(sourceName))];
   const names = labels.length <= 2 ? labels.join("、") : `${labels.slice(0, 2).join("、")}等 ${labels.length} 类`;
   const summary = traces.length === 1
@@ -94,7 +99,7 @@ export function AssistantThoughtBlock({ insight }: { insight: ChatInsight }) {
     <details className="chat-thought">
       <summary>
         <span className="chat-thought-dot" aria-hidden="true" />
-        <span className="chat-thought-label">{summary}</span>
+        <span className="chat-thought-label">{beforeUpdate && "待办变更前 · "}{summary}</span>
         <span className="chat-thought-chevron" aria-hidden="true">
           <Icon name="next" size={16} />
         </span>
@@ -136,15 +141,19 @@ function DraftSlip({
   onDismiss: () => void;
 }) {
   const navigate = useNavigate();
+  const { user } = useApp();
   const cache = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(initialState === "saved");
   const [error, setError] = useState("");
+  const shared = draft.kind === "wish_card" || draft.kind === "invitation";
+  const invite = draft.kind === "invitation";
   const title = cleanDraftText(draft.title, true);
   const detail = cleanDraftText(draft.detail, false);
 
   const resolveDraft = async (action: "todo" | "dismiss") => {
-    if (busy || saved) return;
+    const current = sessionGuard(user);
+    if (busy || saved || !current()) return;
     if (!messageId || messageId.startsWith("local-")) {
       setError("消息尚未保存，请刷新后重试");
       return;
@@ -152,10 +161,12 @@ function DraftSlip({
     setBusy(true);
     setError("");
     try {
-      const { data, error: rpcError } = await requireClient().rpc(
+      const { data, error: rpcError } = await ownedRpc(
+        user,
         "resolve_agent_draft",
         { p_message: messageId, p_index: index, p_action: action },
       );
+      if (!current()) return;
       const expected = action === "todo" ? "saved" : "dismissed";
       if (rpcError || data?.state !== expected) throw Error("确认失败");
       if (action === "todo") {
@@ -167,10 +178,12 @@ function DraftSlip({
         onDismiss();
       }
     } catch {
-      setError("未能确认草案状态，请刷新后重试");
+      if (current()) setError("未能确认草案状态，请刷新后重试");
     } finally {
-      void cache.invalidateQueries({ queryKey: ["chat-messages"] });
-      setBusy(false);
+      if (current()) {
+        void cache.invalidateQueries({ queryKey: ["chat-messages"] });
+        setBusy(false);
+      }
     }
   };
 
@@ -179,7 +192,7 @@ function DraftSlip({
       <div className="chat-draft-slip is-saved" role="status">
         <span className="chat-draft-tag">
           <Icon name="check" size={16} />{" "}
-          {draft.kind === "wish_card" ? "已送出心意卡" : "已加入待办"}
+          {invite ? "已发送小邀请" : shared ? "已送出心意卡" : "已加入待办"}
         </span>
         <span className="chat-draft-title">{title}</span>
       </div>
@@ -190,29 +203,27 @@ function DraftSlip({
     <div className="chat-draft-slip" role="region" aria-label="行动草案">
       <div className="chat-draft-head">
         <span className="chat-draft-tag">
-          {draft.kind === "wish_card" ? "心意卡草案" : "待办草案"}
+          {invite ? "小邀请草案" : shared ? "心意卡草案" : "待办草案"}
         </span>
         <span className="chat-draft-title">{title}</span>
       </div>
       {detail && <p className="chat-draft-detail">{detail}</p>}
       <div className="chat-draft-footer">
-        {draft.kind === "wish_card" && relationshipId ? (
+        {shared && relationshipId ? (
           <button
             type="button"
             className="chat-draft-confirm"
             disabled={busy || !messageId || messageId.startsWith("local-")}
-            onClick={() =>
-              navigate(`/spaces/${relationshipId}/cards/new/message`, {
-                state: {
-                  draftContent: detail || title,
-                  draftTitle: title,
-                  sourceMessageId: messageId,
-                  draftIndex: index,
-                },
-              })
-            }
+            onClick={() => {
+              if (!messageId) return;
+              const kind = invite ? "invitation" : "message";
+              const state = prepareCardDraft(cache, user, relationshipId, kind, {
+                content: detail || title, sourceMessageId: messageId, draftIndex: index,
+              });
+              if (state) navigate(`/spaces/${relationshipId}/cards/new/${kind}`, { state });
+            }}
           >
-            去写心意卡
+            {invite ? "编辑小邀请" : "去写心意卡"}
           </button>
         ) : (
           <button
@@ -271,7 +282,7 @@ export function AssistantDraftSlips({
         state !== "dismissed" &&
         !dismissed.includes(index) &&
         (!superseded || state === "saved") &&
-        (draft.kind !== "wish_card" || !!relationshipId),
+        (draft.kind === "todo" || !!relationshipId),
     );
   if (!active.length) return null;
 
