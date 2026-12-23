@@ -102,7 +102,7 @@ def _filter_hint(tool: str, query: RecordQuery, rows: list[dict[str, Any]]) -> s
             return field + "字面未命中。保留用户限定，自选词可留空。若资料类型不对，可以换个来源，不要来回试同类词。"
         return "只匹配 q 整串。动作、类别或属性可能换了说法。若线索不全，可只用对象名的稳定片段核对补充或更正。"
     if tool == EMOTIONS and rows:
-        return "结合标签和正文判断。同日多条只代表一天，自选时段之外的情况未知。"
+        return "结合标签和正文判断，排除否定和无关项。按天比较时各主题分开列日期，同日多条只代表一天，按去重后的天数比较。自选时段之外的情况未知。"
     if len(rows) > 1:
         return "仅合并能确定属于同一事件的记录。对象有歧义时先区分。"
     return ""

@@ -11,7 +11,7 @@ from openjiuwen.core.foundation.llm.model_clients.openai_model_client import Ope
 
 from app import llm_usage, personal_keys
 from app.agents.chat_fact_review import REVIEW_OUTPUT_LIMIT
-from app.agents.chat_reads import MEMOS, RECALL
+from app.agents.chat_reads import EMOTIONS, MEMOS, RECALL
 from app.agents.personal_assistant import PersonalAssistantEngine, validate_chat_output
 from app.config import Settings
 from app.memory.dual_domain import RecalledMemory
@@ -130,6 +130,21 @@ async def test_current_thread_correction_keeps_user_and_assistant_roles(chat):
     assert last["messages"][:-2] == first["messages"]
     assert result.answer == "19" and not any(e["type"] == "delta" for e in chat.events)
     chat.read.assert_not_awaited()
+    chat.recall.assert_not_awaited()
+
+
+async def test_dated_moods_review_uses_only_the_existing_results(chat):
+    chat.read.return_value = dict(
+        rows=[dict(content="排练顺利", mood="开心", created_at="2026-05-02T07:40:00Z"),
+              dict(content="担心排练迟到", mood="焦虑", created_at="2026-05-02T01:40:00Z")],
+        mode="list", page=1, limit=8, has_more=False,
+    )
+    dates = dict(start_date="2026-05-01", end_date="2026-05-04", limit=8)
+    result = await chat.run("五月初有几天为排练担心？", [[(EMOTIONS, dates)], "两天", "一天"])
+    assert result.answer == "一天" and len(chat.requests) == 3
+    assert "按日期去重" in chat.requests[-1]["messages"][-1]["content"]
+    assert "tools" not in chat.requests[-1]
+    chat.read.assert_awaited_once()
     chat.recall.assert_not_awaited()
 
 

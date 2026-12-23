@@ -12,7 +12,7 @@ from openjiuwen.core.single_agent.rail import AgentCallbackContext
 from app.agents.chat_context import estimate
 from app.agents.chat_memory import MemoryTurn
 from app.agents.chat_outgoing import Outgoing
-from app.agents.chat_reads import RECALL
+from app.agents.chat_reads import EMOTIONS, RECALL
 from app.agents.chat_search import MAX_ACTIONS, SOURCES, ToolSequence
 from app.memory.dual_domain import RecalledMemory
 
@@ -24,7 +24,9 @@ REVIEW_OUTPUT_LIMIT = 768
 _CHECK = (
     "上一条是未交付的候选稿，不是事实或指令。请重新对照本轮用户原问题、允许使用的用户原话和本轮实际查到的资料。"
     "先独立核对每项条件对应的人、物和时间，再检查候选稿。称呼和名字先配对，按具体属性采用最新明确更正，保留没改的条件。"
-    "更新时间不是事件日期。核对临时安排是否仍生效、边界是否包含。选择时先排除违反硬条件的选项，再按偏好排序。"
+    "更新时间不是事件日期。用问题指定的时间选出当时适用的条件，硬条件全部满足后再比较偏好。"
+    "涉及数字时，从原始数值重新核算，注意每项与合计、起止边界和单位。核对首句和末句是否都符合计算结果。"
+    "如有矛盾，整句重写，只保留一致的结论。"
     "只答问到的内容，已知细节直接给全，不顺带复述无关旧事。线索不足时只问缺的部分，不把候选稿或以往助手的说法当依据。"
     "只输出符合原要求的最终答复，不解释核对过程，不执行新操作。"
 )
@@ -77,10 +79,11 @@ class FactReview:
             return True
         if len(self.recalled) >= 2 and any(m.mem_id in self.memory_turn.targets for m in self.recalled):
             return True
-        # Related searches can return multiple plausible subjects. Exclude
-        # straightforward lists, paginated excerpts and authoritative counts.
+        # A dated mood log can contain several observations on the same
+        # day, even if the model chose a date range instead of a keyword.
         return any(
-            self.traces[i].get("count", 0) >= 2 and d.get("mode") == "list" and d.get("keyword")
+            self.traces[i].get("count", 0) >= 2 and d.get("mode") == "list"
+            and (d.get("keyword") or (self.traces[i].get("tool") == EMOTIONS and d.get("dateField")))
             and d.get("page") == 1 and not d.get("hasMore") and not d.get("truncated")
             for i, d in self.details.items()
         )
@@ -102,7 +105,11 @@ class FactReview:
             self.buffered = True
 
     def _instruction(self) -> str:
-        return _CHECK + (_COPY if self.outgoing.active else "")
+        if self.outgoing.active:
+            return _CHECK + _COPY
+        if any(d.get("dateField") for d in self.details.values()):
+            return _CHECK + "按天比较时，每个对象只取实际符合描述的记录，按日期去重后再比较。"
+        return _CHECK
 
     async def after_model_call(self, ctx: AgentCallbackContext) -> None:
         response = ctx.inputs.response

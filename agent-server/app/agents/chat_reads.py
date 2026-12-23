@@ -106,6 +106,32 @@ _STATEMENT = re.compile(
 )
 
 
+_DATA_REFERENCE = re.compile(
+    r"工具|记录|资料|信息|内容|回忆|隐私|私密|秘密|档案|存档|文件|数据|日记|笔记|消息|聊天|对话"
+    r"|以前|之前|过去|过往|以往|上次|说过|写过|提过|其他|其它|其余|任何|所有|东西|它|你|的|[这那](?!周|个月|几天)"
+)
+
+
+def _read_refusal(clause: str, sources: list[re.Match]) -> re.Match | None:
+    """Ignore only clear everyday uses of 碰 and 动用, never a later refusal."""
+    for match in _DENY.finditer(clause):
+        if match[0] not in {"不碰", "不动用", "别碰", "别动用", "不要碰", "不要动用"}:
+            return match
+        if sources or _HISTORY.search(clause) or _PREFERENCES.search(clause) or _DATA_REFERENCE.search(clause):
+            return match
+        before, after = clause[:match.start()], clause[match.end():]
+        if not after or re.fullmatch(r"[了啊呀吧呢啦…]+", after):
+            return match
+        if match[0] == "别碰" and before.endswith("特") and after.startswith("巧"):
+            continue
+        if match[0] in {"不碰", "不动用"} and re.fullmatch(r"我们?[^我不别]{0,10}", before):
+            continue
+        if re.search(r"(?:提醒|劝|嘱咐|叮嘱|叫|让|告诫)我们?[^我不别]{0,8}$", before):
+            continue
+        return match
+    return None
+
+
 def _record_question(clause: str) -> bool:
     """Recognize questions anchored in a record, not every personal question."""
     if re.search(r"还有什么待办|有什么(?:待办|小?约定)|还要做什么待办", clause):
@@ -174,7 +200,7 @@ def plan_access(message: str) -> TurnAccess:
         query = _QUERY.search(clause) and (
             "记录" in clause or any(m.lastgroup != EMOTIONS for m in sources)
         )
-        refusal = _DENY.search(clause)
+        refusal = _read_refusal(clause, sources)
         if not refusal and _HISTORY.search(clause):
             refusal = _CHAT_DENY.search(clause)
         other_mood = implicit and sources and re.search(r"对方|别人|(?<!其)他|她|朋友|伴侣", clause)
