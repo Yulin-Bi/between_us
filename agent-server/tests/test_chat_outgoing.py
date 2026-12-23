@@ -178,3 +178,18 @@ def test_public_purpose_can_follow_a_family_privacy_request():
     copy = Outgoing.prepare("我还在复查，别叫爸妈知道。帮我说晚上不用接我，别带上理由。", [])
     assert copy.secrets and not copy.issue("晚上不用接我啦。")
     assert copy.issue("今晚还要去医院，不用接我。")
+
+
+def test_chat_lookups_for_writing_do_not_reveal_withheld_details():
+    message = "帮我给工匠写句话，按我的老习惯订制一个书柜。"
+    ordinary = "书柜一般要做成浅色的，深度三十厘米。"
+    hidden = "我搬家这件事不要告诉别人，书柜先留在原地。"
+    writing = Outgoing.prepare(message, [])
+    assert writing.active and writing.can_consult_chat(ordinary)
+    assert not writing.can_consult_chat(hidden)
+    assert ordinary not in writing.review(ordinary, [ordinary], [])
+
+    private = Outgoing.prepare("我平时怎么挑书柜？", [])
+    assert private.can_consult_chat(hidden)
+    private.protect_chat(hidden)
+    assert private.issue("我要搬家了，先不买书柜。")

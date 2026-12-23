@@ -24,7 +24,7 @@ def follow_up(monkeypatch):
     engine = PersonalAssistantEngine(settings, SimpleNamespace(rpc_as_user=read), SimpleNamespace(vector_backend="test"))
     thread_id = str(uuid4())
 
-    async def run(history, message, answer, *, action=None, grant=None, retry=None):
+    async def run(history, message, answer, *, action=None, grant=None, retry=None, memories=None, check_defaults=True):
         calls = []
 
         async def respond(self, request):
@@ -47,10 +47,12 @@ def follow_up(monkeypatch):
         result = await engine.run_turn(
             user_id="owner", access_token="synthetic", request_id=str(uuid4()), lease_token=str(uuid4()),
             relationship_id="space", session_id=thread_id, message=message,
-            history=history, confirmed_memories=[], chat_memory_version=grant,
+            history=history, confirmed_memories=memories or [], chat_memory_version=grant,
         )
         validate_chat_output(result)
         assert calls[0]["tool_choice"] == "auto"
+        if not check_defaults:
+            return result, calls
         assert {DRAFT, MEMOS} <= {t["function"]["name"] for t in calls[0]["tools"]}
         prompt = "\n".join(m["content"] for m in calls[0]["messages"] if m["role"] == "system")
         assert SEARCH_RULES.strip() in prompt
@@ -148,3 +150,48 @@ async def test_recent_origin_is_available_even_without_a_read(follow_up):
     assert not result.memory_action
     assert "remember" not in {t["function"]["name"] for t in wire[0]["tools"]}
     read.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("grant", "owner", "space", "message", "cue"), [
+    (1, "owner", "space", "这回给阳台花架上什么漆比较好？", True),
+    (None, "owner", "space", "这回给阳台花架上什么漆比较好？", False),
+    (1, "other", "space", "这回给阳台花架上什么漆比较好？", False),
+    (1, "owner", "elsewhere", "这回给阳台花架上什么漆比较好？", False),
+    (1, "owner", "space", "你觉得晚饭吃点什么好？", False),
+    (1, "owner", "space", "别参考私聊，但可以查个人记忆。阳台花架怎么刷？", False),
+])
+async def test_chat_topics_are_optional_non_content_hints(follow_up, grant, owner, space, message, cue):
+    run, read = follow_up
+    excerpt = "阳台花架我一直喜欢橄榄绿。"
+    item = dict(field="chat", scope_type="personal", owner_id=owner, relationship_id=space,
+                id=str(uuid4()), version=1, content=excerpt)
+    _, calls = await run([], message, "还有其他要求吗？", grant=grant, memories=[item], check_defaults=False)
+    assert calls[0]["tool_choice"] == "auto"
+    wire = json.dumps(calls[0], ensure_ascii=False)
+    assert ("当前话题可能有" in wire) == cue
+    assert "橄榄绿" not in wire
+    read.assert_not_awaited()
+
+
+@pytest.mark.parametrize("grant", [None, 1])
+async def test_routine_cue_does_not_require_a_tool(follow_up, grant):
+    run, read = follow_up
+    result, calls = await run([], "我平时一到周末就睡懒觉。", "难得放松一下。", grant=grant)
+    assert ("反复遇到的情况" in json.dumps(calls[0], ensure_ascii=False)) == bool(grant)
+    assert len(calls) == 1 and result.memory_action is None
+    read.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("answer", "same"), [
+    ("好的，我已经帮你记下了。", False),
+    ("书房用暖光，记住了！", False),
+    ("你之前说过“我记住了”，对吧？", True),
+    ("她说“放心，已经记住了。”", True),
+    ("上次提到过这件事。", True),
+])
+async def test_do_not_confirm_a_write_without_a_proposal(follow_up, answer, same):
+    run, _ = follow_up
+    result, _ = await run([], "书房我喜欢暖光。", answer, grant=1)
+    assert (result.answer == answer) == same
+    if not same:
+        assert "没有写入长期记忆" in result.answer

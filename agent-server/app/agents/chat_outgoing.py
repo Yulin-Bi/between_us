@@ -152,6 +152,16 @@ class Outgoing:
             preceding = item
         return cls(writing or revision, revision, "\n".join(reversed(edits)), secrets, selected)
 
+    def can_consult_chat(self, excerpt: str) -> bool:
+        """Do not bring confidential chat notes into a task addressed to someone else."""
+        return not self.active or not (self.secrets or _private(excerpt))
+
+    def protect_chat(self, excerpt: str) -> None:
+        # A card may be proposed later in a conversational turn. Retain
+        # explicit confidentiality even if recall ran before drafting.
+        if _private(excerpt) and excerpt not in self.secrets:
+            self.secrets.append(excerpt)
+
     @property
     def prompt(self) -> str:
         if not self.active:

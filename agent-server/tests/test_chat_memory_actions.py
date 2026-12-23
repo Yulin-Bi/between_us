@@ -7,9 +7,10 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from app.agents.chat_context import ChatWindow, recent_user_evidence
+from app.agents.chat_context import ChatWindow, chat_topic_terms, recent_user_evidence
 from app.agents.chat_memory import MemoryTurn
 from app.agents.chat_reads import plan_access
+from app.agents.chat_search import ToolSequence
 from app.auth import AuthUser, SupabaseRpcError
 from app.config import Settings
 from app.main import AppRuntime, create_app
@@ -175,3 +176,24 @@ async def test_short_overlaps_are_caveated_and_cannot_edit_or_cross_scopes():
     assert "ref" not in t.describe("local", {"evidence_limit": result[0].evidence_limit})
     kwargs["chat_question"] = "晚饭吃什么？"
     assert all(item.score < 0.25 for item in await service.recall_for_chat(**kwargs))
+
+
+def test_only_new_evidence_allows_retrying_a_rejected_reference():
+    turn = prepare("请忘掉我原来的社团职务。", rows=[row()])
+    sequence = ToolSequence()
+    key = ("forget_memory", 1, "")
+    assert sequence.reserve(*turn.proposal_key(*key))
+    assert not turn.propose("forget_memory", ref=1)["accepted"]
+    turn.expose("local")
+    assert sequence.reserve(*turn.proposal_key(*key))
+    assert turn.propose("forget_memory", ref=1)["accepted"]
+    assert not sequence.reserve(*turn.proposal_key(*key))
+    assert not turn.propose("forget_memory", ref=1)["accepted"]
+
+
+def test_topic_suggestions_never_add_words_from_old_messages():
+    message = "画架和颜料放在哪个柜子了？"
+    terms = chat_topic_terms(message, ["我的颜料和画架都在小王家东面的阳台柜子。"])
+    assert "画架" in terms and "颜料" in terms
+    assert all(t in message for t in terms) and len(terms) <= 4
+    assert not chat_topic_terms(message, [])

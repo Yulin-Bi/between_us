@@ -29,6 +29,8 @@
 
 先依次部署[迁移 174](../supabase/migrations/202612230174_chat_memory_access.sql)和[迁移 175](../supabase/migrations/202612230175_chat_memory_turn.sql)，再更新服务和网页。用户默认未授权，开启后由 Agent 自主选择 `remember`、`update_memory` 和 `forget_memory`。只在本人同一空间使用。禁止保存、拒查、仅使用本轮输入或代拟消息时收窄可用操作。未授权时，当前线程的可见原话仍能用于回答。
 
+判断保存价值时，模型区分可重复使用的事实、同一对象的不同属性和短期例外。服务端校验原话是否完整，校验失败就不提交该提案。话题有交集时，只提示可能有线索，原文仍需主动查询。参见[保存与更正测试](tests/test_chat_retention.py)、[查询范围测试](tests/test_private_recall_scope.py)。
+
 工具不会单独写库。[聊天提交](app/main.py)会把私有指令交给 `finish_chat_request`。响应必须在事务成功后发送。旧数据库无法执行这些指令，应用端只在收到有效的授权版本后注册写工具。详见[记忆范围与撤回](../docs/architecture/README.md#私聊怎样跨会话保留事实)和[回归测试](tests/test_chat_memory_actions.py)。
 
 ## 接口与运行状态

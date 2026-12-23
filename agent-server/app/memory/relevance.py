@@ -67,13 +67,18 @@ def recall_aliases(query: str) -> tuple[str, tuple[str, ...]]:
         return query, ()
     primary = primary.strip()
     phrases = [primary.lower(), *(part.strip().lower() for part in rest.split("|", 4))]
-    if len(phrases) > 5 or not all(
-        2 <= len(p) <= 32 and sum(ch.isalnum() for ch in p) >= 2 and p.isprintable()
-        and not needs_subject(p) and p not in _GENERIC_LABELS and not _is_measurement(p)
-        for p in phrases
-    ):
+
+    def usable(phrase: str) -> bool:
+        return (
+            2 <= len(phrase) <= 32 and phrase.isprintable() and sum(ch.isalnum() for ch in phrase) >= 2
+            and not needs_subject(phrase) and phrase not in _GENERIC_LABELS and not _is_measurement(phrase)
+        )
+
+    # A bare attribute cannot expand a search. A stray label in a mixed
+    # query should not erase independently useful alternatives either.
+    if len(phrases) > 5 or not usable(phrases[0]):
         return primary, ()
-    return primary, tuple(dict.fromkeys(phrases))[1:]
+    return primary, tuple(dict.fromkeys(p for p in phrases if usable(p)))[1:]
 
 
 def semantic_query(topic: str) -> bool:

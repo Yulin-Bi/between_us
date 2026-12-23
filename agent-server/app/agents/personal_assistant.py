@@ -24,8 +24,8 @@ from openjiuwen.core.single_agent.rail import AgentCallbackContext
 
 from app.agents.chat_filters import comparison_periods, infer_filters, requested_list_size
 from app.agents.chat_outgoing import Outgoing, card_issue as _card_issue
-from app.agents.chat_context import PAGED_TOOL_TOKENS, TOOL_TOKENS, ToolBudget, recent_user_evidence
-from app.agents.chat_memory import MEMORY_POLICY, NO_WRITES, MemoryTurn, eligible_chat_row
+from app.agents.chat_context import PAGED_TOOL_TOKENS, TOOL_TOKENS, ToolBudget, chat_topic_terms, recent_user_evidence
+from app.agents.chat_memory import MEMORY_POLICY, NO_WRITES, MemoryTurn, eligible_chat_row, reconcile_confirmation
 from app.agents.chat_reads import AGREEMENTS, DRAFT, EMOTIONS, MEMOS, RECALL, plan_access
 from app.agents.chat_search import BEIJING, FOLLOW_UP_RULES, MAX_ACTIONS, SEARCH_RULES, SOURCES, ToolSequence, record_hint, record_page, record_query
 from app.agents.chat_sources import memory_trace, record_trace
@@ -285,7 +285,8 @@ class PersonalAssistantEngine:
         confirmed_memories = [
             row for row in confirmed_memories if row.get("field") != "chat" or (
                 type(chat_memory_version) is int and chat_memory_version > 0
-                and access.context_flags()["personal"] and eligible_chat_row(row, user_id, relationship_id)
+                and access.include_chat_memory and access.context_flags()["personal"]
+                and eligible_chat_row(row, user_id, relationship_id)
             )
         ]
         private_sources = _baseline_preferences(confirmed_memories) if access.include_preferences else []
@@ -373,6 +374,26 @@ class PersonalAssistantEngine:
                 "先读那条用户消息，再看助手的回复。上轮及更早的用户陈述都算此前亲口提过，"
                 "即便没有单独保存。不以助手的转述判断用户是否说过。核对主体和语气，疑问、引用和猜测不算确认。"
             )
+        preferences += memory_turn.routine_hint()
+        topic_terms = ()
+        if memory_turn.targets and access.include_history and RECALL in available:
+            excerpts = [
+                text for row in confirmed_memories
+                if row.get("id") in memory_turn.targets and isinstance(text := row.get("content"), str)
+                and outgoing.can_consult_chat(text)
+            ]
+            topic_terms = chat_topic_terms(message, excerpts)
+            if len(topic_terms) >= 2 or any(len(term) >= 3 for term in topic_terms):
+                preferences += (
+                    "\n当前话题可能有本人在此空间说过的相关信息。这只是线索，不是事实依据。"
+                    "如果答案取决于此前的决定、习惯或具体条件，可先用用户提到的具体名词核对。不同对象分开查，别把修饰语、用途和要问的属性都拼到查询词里。"
+                    "已有充分依据时直接回应，不把临时情况或他人的经历当作本人常态。"
+                )
+                if outgoing.active:
+                    preferences += (
+                        "代拟时，用户要求沿用的客观条件也可核对。只转述完成本次请求必要的部分，"
+                        "保留单位，数值可用阿拉伯数字。不给收件人补写私人经过、动机或其他背景。"
+                    )
         if not deepseek_flash and preferences:
             system_prompt += "\n\n" + preferences
         budget = ToolBudget(limit=TOOL_TOKENS if expanded_history else PAGED_TOOL_TOKENS)
@@ -504,9 +525,13 @@ class PersonalAssistantEngine:
             extra = await memory_turn.older(
                 supabase, user_id, relationship_id, request_id, lease_token, term,
             )
+            candidates = [
+                row for row in confirmed_memories + extra
+                if row.get("field") != "chat" or outgoing.can_consult_chat(str(row.get("content") or ""))
+            ]
             return await memory_svc.recall_for_chat(
                 query=term, user_id=user_id, relationship_id=relationship_id,
-                confirmed_memories=confirmed_memories + extra, top_k=10, chat_lease=(request_id, lease_token),
+                confirmed_memories=candidates, top_k=10, chat_lease=(request_id, lease_token),
                 **({"memory_scope": access.memory_scope} if access.memory_scope else {}),
                 **({"chat_question": message} if memory_turn.targets else {}),
                 **({"evidence_question": message} if required_measurement(message) else {}),
@@ -536,6 +561,9 @@ class PersonalAssistantEngine:
                 m
                 for m in hits
                 if m.domain != "personal_preference" and m.score >= 0.25
+                and (m.mem_id not in memory_turn.targets or (
+                    outgoing.can_consult_chat(m.content) and not (outgoing.active and m.evidence_limit)
+                ))
                 and (not access.memory_scope or
                      (m.domain in ("shared_fact", "shared_ltm")) == (access.memory_scope == "shared"))
             ][:safe_k]
@@ -543,7 +571,12 @@ class PersonalAssistantEngine:
                 result = budget.take("memories", [
                     memory_turn.describe(m.mem_id, _memory_evidence(m)) for m in relevant
                 ])
-            if not relevant and needs_subject(recall_topic(term)):
+            if "forget_memory" in memory_turn.available:
+                result["hint"] = (
+                    "不同细节可能分开保存。只忘掉已确认包含指定内容的那项。"
+                    "只有线索时可用原话中的具体词再核对，无法定位就说明未操作，用户也可在个人画像中查看和遗忘。"
+                )
+            elif not relevant and needs_subject(recall_topic(term)):
                 result["hint"] = "缺少查询对象。可根据允许的上下文补全主题，无法确定时请用户澄清。"
             elif (MEMOS in available and access.item_kind != "todo"
                   and not any(t["tool"] == MEMOS for t in tool_traces)):
@@ -553,10 +586,21 @@ class PersonalAssistantEngine:
                     "这次没找到匹配摘要。可以用简短主题或不同说法回忆，或从近期原始记录找线索。"
                 )
             if not relevant:
+                # A query can include too many modifiers. Suggest a shorter
+                # term from the user's question only after an authorized read.
+                shorter = [word for word in topic_terms if word not in term.casefold().split("|")]
+                if shorter:
+                    result["hint"] = (
+                        "这次没查到不代表用户没说过。若需要，可用本轮问题里的短词分别核对。"
+                        "候选词只供查询，不代表记忆内容。" + result.get("hint", "")
+                    )
+                    result["search_terms"] = shorter
                 ground_empty_read(result)
             for m in relevant[:len(result["memories"])]:
                 if not m.evidence_limit:
                     memory_turn.expose(m.mem_id)
+                if m.mem_id in memory_turn.targets:
+                    outgoing.protect_chat(m.content)
                 dedup_key = f"{m.mem_id}:{m.domain}"
                 if dedup_key not in recalled_seen_ids:
                     recalled_seen_ids.add(dedup_key)
@@ -672,18 +716,18 @@ class PersonalAssistantEngine:
                 return {"accepted": False, "hint": "本轮在起草，不保存私聊记忆。"}
             # Retrying a corrected excerpt is distinct from replaying the
             # same rejected call. A successful action still consumes the turn.
-            if not sequence.reserve(name, ref, quote.strip()):
+            if not sequence.reserve(*memory_turn.proposal_key(name, ref, quote)):
                 return {"accepted": False, "hint": "未执行额外操作。"}
             action = memory_turn.propose(name, quote, ref)
             if action["accepted"]:
                 await event_queue.put(("status", "正在整理个人记忆…"))
             return action
 
-        @tool(name="remember", description="新增值得跨会话保留的事实。quote 逐字摘录本轮完整陈述，保留主体与条件，最多300字。")
+        @tool(name="remember", description="主动新增一条可长期复用的习惯、条件或托付的事实。同一对象的另一项信息也在这里单独记。quote 为本轮完整原话，保留主体与条件，最多300字。")
         async def remember(quote: str) -> dict[str, Any]:
             return await propose("remember", quote)
 
-        @tool(name="update_memory", description="用户明确更正时，用本轮原话 quote 替换已回忆的旧事实。ref 取自回忆结果。")
+        @tool(name="update_memory", description="将 ref 指向的旧原话整条替换成 quote。只用于同一事实的纠错或长期改变。补充不同属性应另记，临时例外不改。ref 取自回忆结果。")
         async def update_memory(ref: int, quote: str) -> dict[str, Any]:
             return await propose("update_memory", quote, ref)
 
@@ -900,6 +944,11 @@ class PersonalAssistantEngine:
         # draft was created. Recheck against the complete, turn-local inputs.
         if any(not _safe_draft(draft, private_sources) for draft in draft_actions):
             raise RuntimeError("MODEL_UNAVAILABLE: invalid assistant draft")
+        memory_action = memory_turn.pending if audit.passed and not protocol_error and not draft_actions else None
+        # The route buffers all opted-in turns until the commit succeeds.
+        if (chat_memory_version and not memory_action and not draft_actions and not outgoing.active
+                and audit.passed and not protocol_error):
+            final_answer = reconcile_confirmation(final_answer)
         if audit.passed and not outgoing.active and stream_tail and final_answer.endswith(stream_tail):
             yield {"type": "delta", "text": stream_tail}
         audit_info = {
@@ -916,7 +965,7 @@ class PersonalAssistantEngine:
                 tool_calls=tool_traces,
                 source_details=source_details,
                 draft_actions=draft_actions,
-                memory_action=memory_turn.pending if audit.passed and not protocol_error and not draft_actions else None,
+                memory_action=memory_action,
                 privacy_audit=audit_info,
                 context_stats={
                     "mode": "solo" if is_solo else "space",

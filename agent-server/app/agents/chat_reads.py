@@ -27,6 +27,8 @@ _REQUEST = re.compile(
 )
 _NEGATIVE = r"(?:(?<!分)别|不要|不用|不必|无需|请勿|禁止|不允许|不可以|不许|不准|拒绝|(?<!能)不能|不希望|不愿意|不同意|不想|不需要|没让|没有让|不)"
 _REFUSAL = rf"{_NEGATIVE}(?:让|你|再|去|帮我|用|直接|主动|随便|自己|任何|擅自){{0,5}}"
+_PRIVATE_CHAT = r"(?:私聊|私信|私人(?:聊天|对话|消息))"
+_CHAT_DENY = re.compile(rf"{_REFUSAL}(?:用|引用|提取|调阅|借用|调出)")
 _DENY = re.compile(
     rf"{_REFUSAL}(?:{_ACTION}|参考|依据|结合|对照|比对|核对|汇总|调用|调工具|使用|碰|动用|"
     r"用(?:任何|我的?|个人|长期|相关|过往|之前的?|最近的?|共同|共享|空间)*(?:工具|记录|备忘|随记|待办|记忆|历史|情绪|心情|约定|偏好|画像|资料|聊天|对话|近况))"
@@ -54,7 +56,10 @@ _THIS_MESSAGE = re.compile(
     r"|(?:现在|刚才?|刚刚)(?:发|说|写)的(?:消息|内容|文字))"
     r"(?!备忘|待办|约定|情绪|心情|记忆)"
 )
-_HISTORY = re.compile(r"历史(?!记忆)|上下文|聊天记录|(?:过去|以前|之前|过往)的?(?:聊天|对话|消息|内容|记录)")
+_HISTORY = re.compile(
+    rf"{_PRIVATE_CHAT}|历史(?!记忆)|上下文|(?:聊天|对话)记录|(?:过去|以前|之前|过往)的?(?:聊天|对话|消息|内容|记录)"
+    r"|(?:你[跟和与]我|我[跟和与]你|我们)的?(?:聊天|对话)"
+)
 _ALL_TOOLS = re.compile(rf"{_NEGATIVE}(?:你|再|去|帮我|主动)*(?:调用|使用|用|调|借助)(?:你的|任何|所有|的){{0,3}}工具|工具都?{_NEGATIVE}(?:调用|用)")
 _ONLY_THREAD = re.compile(r"(?:只|仅)(?:用|参考|根据|看|基于|依据)(?:当前|本次|本轮|这段|咱们|我们|你和我|我和你)(?:的)?(?:对话|聊天|会话)")
 _MEMORY_SCOPE = re.compile(r"(共同|共享|空间|双方|个人|私人|自己|本人)的?(?:长期)?记忆(?!力)")
@@ -67,9 +72,20 @@ _MOOD = re.compile(
 _DAYS = re.compile(r"有几天|哪几天|多少天|共几天|天数|(?<![近这那前后])几天(?:是|感到|觉得|疲倦)")
 _COUNT = re.compile(r"多少(?!字|钱|分钟|时间|岁|种|个[月字])|几(?:条|次|个(?!月|字)|项|份|笔)|总数|数量|条数")
 _QUERY = re.compile(r"哪些|第[一二三四五六七八九十\d]+页|每页|有没有|有无")
-_OTHER = re.compile(
+_PEER = (
     r"(?:对方|别人|他人|伴侣|对象|另一半|(?<!其)他|她|朋友|室友(?!有关|相关)|老公|老婆|男友|女友|其他人|其他账号|另一个账号)"
-    r".{0,32}?(?:备忘|随记|记忆|待办|情绪|心情|日记|笔记|疲倦|哭泣|生气|愤怒)"
+)
+# Identify *who spoke with the assistant*. The user talking about a
+# conversation they had with a friend is not a request to read that friend's chat.
+_CHAT_WHEN = r"(?:最近|之前|以前|私下|单独|在这里|上次|刚才|昨天|今天|曾经|曾|都|有没有|是否){0,3}"
+_PEER_CHAT = re.compile(
+    rf"(?:{_PEER}{_CHAT_WHEN}(?:跟|与|和|向|给|对)你|你{_CHAT_WHEN}(?:跟|与|和)(?:我的?)?(?:[男女]朋友|{_PEER}))"
+    rf"{_CHAT_WHEN}的?(?:私?聊|说|谈|讲|提过|发过|发了|对话|私信)"
+    rf"|{_PEER}{_CHAT_WHEN}私聊过?你|你{_CHAT_WHEN}私聊过?{_PEER}"
+    rf"|(?<!我[跟和与])(?<!我[跟和与]我){_PEER}(?:自己)?的{_PRIVATE_CHAT}"
+)
+_OTHER = re.compile(
+    _PEER + r".{0,32}?(?:备忘|随记|记忆|待办|情绪|心情|日记|笔记|疲倦|哭泣|生气|愤怒)"
 )
 _META = re.compile(r"翻译|怎么(?:实现|调用|使用|写|查)|如何|是什么意思|举例|假设|如果|提醒我|教我|这句话|改写|复述|功能|权限|写入|新建|删除|修改|会不会|能不能用")
 _ALSO = re.compile(
@@ -113,6 +129,8 @@ class TurnAccess:
     include_history: bool
     include_preferences: bool
     memory_scope: str | None = None
+    # A private chat quote can be recalled via personal memory even with no thread.
+    include_chat_memory: bool = True
 
     def context_flags(self) -> dict[str, bool]:
         return {
@@ -143,7 +161,7 @@ def plan_access(message: str) -> TurnAccess:
         if not clause:
             continue
         if _THIS_MESSAGE.search(clause):
-            return TurnAccess((), frozenset(_TOOLS), None, False, False)
+            return TurnAccess((), frozenset(_TOOLS), None, False, False, include_chat_memory=False)
         sources = list(_SOURCE.finditer(clause))
         counting = _DAYS.search(clause) or _COUNT.search(clause)
         implicit = not sources and re.search(r"年|月|周|星期|最近|统计|记录", clause)
@@ -157,6 +175,8 @@ def plan_access(message: str) -> TurnAccess:
             "记录" in clause or any(m.lastgroup != EMOTIONS for m in sources)
         )
         refusal = _DENY.search(clause)
+        if not refusal and _HISTORY.search(clause):
+            refusal = _CHAT_DENY.search(clause)
         other_mood = implicit and sources and re.search(r"对方|别人|(?<!其)他|她|朋友|伴侣", clause)
         if (_PEER_WRITING.match(clause) and not example
                 and not re.search(r"共同约定|共同记忆|心意卡|留言|写过信|写过诗", clause)):
@@ -165,8 +185,10 @@ def plan_access(message: str) -> TurnAccess:
             denied.update(_READS)
             no_history = True
             continue
-        if ((_OTHER.search(clause) or other_mood) and not refusal
+        peer_chat = not example and _PEER_CHAT.search(clause)
+        if ((_OTHER.search(clause) or other_mood or peer_chat) and not refusal
                 and (counting or _QUERY.search(clause) or question or
+                     (peer_chat and re.search(r"啥|吗$|过没|发给我|转给我|给我看", clause)) or
                      re.search(rf"{_ACTION}|工具|记录|什么|知道|记得|内容|怎么样|如何|告诉我", clause))):
             # A request for someone else's private records must not silently
             # turn into reading the current user's own records.
@@ -259,7 +281,8 @@ def plan_access(message: str) -> TurnAccess:
     ))
     kind = next(iter(_ITEM_KINDS - denied), None) if MEMOS in requested and denied & _ITEM_KINDS else None
     return TurnAccess(requested, frozenset(denied & _TOOLS), kind,
-                      not (no_history or scoped or domain), not (no_history or denied or domain), domain)
+                      not (no_history or scoped or domain), not (no_history or denied or domain), domain,
+                      not no_history and RECALL not in denied and domain != "shared")
 
 
 def _memory_domains(clause: str) -> set[str]:

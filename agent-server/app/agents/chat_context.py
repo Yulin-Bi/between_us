@@ -48,6 +48,30 @@ def _terms(text: str) -> set[str]:
     return set(re.findall(r"(?=([\u3400-\u9fff]{2}))", text)) | set(re.findall(r"[a-z0-9]{3,}", text.lower()))
 
 
+_COMMON_PAIRS = frozenset(
+    "我的 我们 我想 自己 这个 那个 今天 明天 之前 最近 时候 以前 以后 一下 "
+    "平时 一直 现在 还是 记得 记住 习惯 喜欢 什么 怎么 帮我 能不 不能 说过".split()
+)
+
+
+def chat_topic_terms(message: str, excerpts: list[str]) -> tuple[str, ...]:
+    """A non-content cue, never authority to read, disclose or edit a row."""
+    terms = _terms(message[:600]) - _COMMON_PAIRS
+    if not terms:
+        return ()
+    matches: set[str] = set()
+    for text in excerpts:
+        matches.update(word for word in terms & _terms(text[:300]) if len(word) <= 24 and not word.isdigit())
+    # Only literal text from this turn, no fragments unique to an old conversation.
+    lowered = message[:600].lower()
+    return tuple(sorted(matches, key=lambda word: (-len(word), lowered.find(word)))[:4])
+    for text in excerpts:
+        common = terms & _terms(text[:300])
+        if len(common) >= 2 or any(len(word) >= 3 for word in common):
+            return True
+    return False
+
+
 def _last_edit(text: str) -> int:
     last = -1
     for match in _CORRECTION.finditer(text):

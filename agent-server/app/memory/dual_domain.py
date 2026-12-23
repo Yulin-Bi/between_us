@@ -124,7 +124,7 @@ class _EmbeddingBatch:
 
 
 def _chat_leads(
-    rows: list[RecalledMemory], ids: set[str], question: str, topics: tuple[str, ...],
+    rows: list[RecalledMemory], ids: set[str], question: str, topic: str,
 ) -> None:
     """Find short anchors shared by a user question, the chosen query and a saved quote."""
     # Chinese compounds often share just one substantive character with
@@ -134,16 +134,44 @@ def _chat_leads(
     def anchors(text: str) -> set[str]:
         return set(re.findall(r"[\u3400-\u9fff]", text[:600])) - ignored
 
-    shared = anchors(question) & anchors(" ".join(topics))
-    if not shared:
-        return
+    # An alternative can match a whole phrase above. Do not pool isolated
+    # characters across alternatives to make an unrelated quote look relevant.
+    asked = anchors(question)
+    terms = [anchors(term) for term in topic.split()]
+    shared = [(term & asked, len(term)) for term in terms if term & asked]
+    simple = re.fullmatch(r"[\u3400-\u9fff]{2,}", topic)
+    head, tail = topic[:2], topic[-2:]
+    boundary = re.compile(re.escape(head) + r"(?:$|[^\u3400-\u9fff]|[" + "".join(sorted(ignored)) + "])")
+    use_head = simple and len(topic) >= 4 and head in question and len(anchors(head)) == 2
+    use_tail = simple and len(topic) >= 4 and tail in question and len(anchors(tail)) == 2 and not needs_subject(tail)
     weak = []
     for row in rows:
-        if row.mem_id not in ids or row.score >= 0.25 or row.evidence_limit:
+        if row.mem_id not in ids or row.evidence_limit:
             continue
-        overlap = shared & anchors(row.content)
-        if overlap:
-            weak.append((len(overlap), row))
+        words = anchors(row.content)
+        # A two-character subject can appear before an attribute or after a
+        # qualifier. A shared prefix inside a different compound is not enough.
+        pair = (
+            (use_head and head in row.content and (needs_subject(topic[2:]) or boundary.search(row.content)))
+            or (use_tail and tail in row.content)
+        )
+        if row.score >= 0.25:
+            # Short quotes can cross the cosine threshold on one stray character.
+            if not simple or topic in row.content:
+                continue
+            if not pair and len(terms[0] & words) * 2 > len(terms[0]):
+                continue
+            row.score = 0.0
+        best = 2 if pair else 0
+        for common, size in shared:
+            count = len(common & words)
+            # Keep a short category clue when the user names only one
+            # character of it. A longer topic needs more than half its
+            # anchors so a shared prefix alone generally cannot qualify.
+            if count * 2 > size or (size == 2 and len(common) == count == 1):
+                best = max(best, count)
+        if best:
+            weak.append((best, row))
     for count, item in sorted(weak, key=lambda entry: entry[0], reverse=True)[:2]:
         item.score = min(0.29, 0.25 + 0.01 * count)
         item.evidence_limit = "仅部分文字相同，核对原话的对象和条件，不相关就忽略，不足以直接判定要修改的记录。"
@@ -694,7 +722,7 @@ class DualDomainMemoryService:
         if chat_ids and chat_question and not unbound and not measurement:
             # User excerpts have no semantic vector. Keep a few weaker literal
             # leads separate from direct matches, never as proof of identity.
-            _chat_leads(recalled, chat_ids, chat_question, (keyword, *aliases))
+            _chat_leads(recalled, chat_ids, chat_question, keyword)
         bonus = agreement_bonus(words, meanings)
 
         # Deduplicate by normalized text while keeping highest score
