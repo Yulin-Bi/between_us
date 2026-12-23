@@ -22,12 +22,13 @@ import { useSharedMemory } from "./shared-service";
 import {
   memoryState,
   memoryStateTone,
-  memoryTypeLabels,
+  memoryLabel,
 } from "./entry-card";
 import { MemorySourceRecords } from "./source-records";
 import { portraitUpdatedDate } from "./portrait-model";
 
 const sourceLabels: Record<string, string> = {
+  agent_messages: "聊天原话",
   private_notes: "情绪海",
   personal_items: "个人备忘",
   profile_entries: "用户偏好",
@@ -78,6 +79,7 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
     action: "confirm" | "archive" | "forget" | "replace" | "restore",
   ) => {
     if (!item || busy) return;
+    const chat = !shared && "context_tag" in item && item.context_tag === "chat";
     const messages = {
       confirm: [
         shared
@@ -86,12 +88,16 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
         "确认这条记忆？",
       ],
       archive: [
-        "将这条结论移出当前画像，不再用于建议。之后可在「个人画像 → 已归档」查看或恢复；新的记录仍可能形成新的分析。",
+        chat
+          ? "这条聊天记忆将停止使用，你可以在已归档里恢复。"
+          : "将这条结论移出当前画像，不再用于建议。之后可以查看或恢复，新记录仍可能形成新的分析。",
         "归档这条画像？",
       ],
       forget: [
-        "停止使用这条画像，并停止从它关联的原记录中继续提炼记忆。原记录本身不会被删除。",
-        "不再记忆这些来源？",
+        chat
+          ? "Mango 将停止使用这条记忆，原聊天记录仍保留。"
+          : "停止使用这条画像，并停止从它关联的原记录中继续提炼记忆。原记录本身不会被删除。",
+        chat ? "忘记这条聊天记忆？" : "不再记忆这些来源？",
       ],
       replace: [
         "这条结论会替换关联的旧分析，旧分析移入已归档。你手动填写的偏好保持原样。",
@@ -189,7 +195,7 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
           >
             <div className="d1-mem-hero-top">
               <span className="d1-mem-type">
-                {shared ? "相处模式" : memoryTypeLabels[item.type]}
+                {memoryLabel(item, shared)}
               </span>
               <span className={`d1-mem-pill is-${tone}`}>{statusLabel}</span>
             </div>

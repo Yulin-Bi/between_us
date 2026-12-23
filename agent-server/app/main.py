@@ -643,7 +643,9 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             confirmed_memories = ctx.get("confirmed_memories") or []
             buffered = mode == "buffered"
             # An earlier answer may itself depend on a revocable source.
-            if not buffered and (ctx.get("mode") == "buffered" or history or confirmed_memories):
+            chat_grant = ctx.get("chat_memory_version")
+            can_write_memory = type(chat_grant) is int and chat_grant > 0
+            if not buffered and (ctx.get("mode") == "buffered" or history or confirmed_memories or can_write_memory):
                 buffered = True
                 yield _sse_frame({"type": "mode", "mode": "buffered"})
 
@@ -659,6 +661,8 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 confirmed_memories=confirmed_memories,
                 expanded_history=ctx.get("expanded_history") is True,
             )
+            if can_write_memory:
+                params["chat_memory_version"] = chat_grant
             if wants_next_page(params["message"]):
                 # Only the authorized, still-current tail of this thread can
                 # supply a continuation. Missing or stale pages fail closed.
@@ -740,6 +744,12 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                     **metadata,
                     "recalledMemories": [{"id": item["id"]} for item in result.recalled_memories],
                 }
+            # A private proposal goes only to the atomic finish RPC. The
+            # client never sees target IDs, source text or pending changes.
+            if getattr(result, "memory_action", None):
+                if not can_write_memory or result.memory_action.get("grantVersion") != chat_grant:
+                    raise RuntimeError("Chat memory authorization changed")
+                save_metadata = {**(save_metadata or {}), "memoryAction": result.memory_action}
             save_started = monotonic()
             saved = await rt.supabase.rpc_as_admin(
                 "finish_chat_request",

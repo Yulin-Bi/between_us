@@ -177,6 +177,31 @@ def build_window(history: list[dict[str, Any]], query: str, expanded: bool = Fal
     return ChatWindow(messages, used, tokens, count)
 
 
+def recent_user_evidence(window: ChatWindow, message: str) -> list[dict[str, str]]:
+    """Resurface a small, role-preserving part of the already authorized window.
+
+    Never relabel a summary, a model reply, or a quoted earlier turn as a
+    user assertion. Keep the later user turns too, in case of corrections.
+    """
+    terms = _terms(message[:600])
+    if not terms:
+        return []
+    recent = []
+    remaining = 360
+    for role, text in reversed(window.messages[-10:]):
+        if role != "user" or text.startswith((_HEADER, _SUPPLEMENT)):
+            continue
+        if len(text) > remaining:
+            break
+        remaining -= len(text)
+        recent.append({"role": "user", "content": text})
+        if terms & _terms(text):
+            return list(reversed(recent))
+        if len(recent) == 3:
+            break
+    return []
+
+
 @dataclass
 class ToolBudget:
     """Share a turn budget across ranked memories and ordered record pages."""

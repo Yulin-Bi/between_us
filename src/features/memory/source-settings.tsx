@@ -6,6 +6,7 @@ import { useApp } from "../../app/provider";
 import { forOwner, sessionGuard } from "../../lib/session-boundary";
 import { requireClient } from "../../lib/api";
 import { useMemoryConsents } from "./consents";
+import { ChatMemorySetting } from "./chat-memory-setting";
 import { PreferenceAnalysisSetting } from "./analysis-setting";
 export function SourceAnalysisSettings() {
   const cache = useQueryClient(),
@@ -70,6 +71,7 @@ export function SourceAnalysisSettings() {
       </div>
       <div className="d1-group">
         <PreferenceAnalysisSetting />
+        <ChatMemorySetting key={user} />
         {[
           ["personal_items", "随记中的目标与偏好", "从随记提炼目标与偏好"],
           ["private_notes", "近期情绪模式", "从多日情绪记录中整理规律"],

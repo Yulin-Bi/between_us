@@ -11,10 +11,19 @@ export const memoryTypeLabels: Record<string, string> = {
   shared_fact: "共同经历",
 };
 
+export function memoryLabel(item: MemoryItem | SharedMemoryItem, shared: boolean) {
+  if (shared) return "相处模式";
+  if ("context_tag" in item && item.context_tag === "chat")
+    return item.chat_space ? `私人对话 · ${item.chat_space}` : "私人对话";
+  return memoryTypeLabels[item.type];
+}
+
 export function memoryState(
   item: MemoryItem | SharedMemoryItem,
   shared = false,
 ) {
+  if (!shared && "context_tag" in item && item.context_tag === "chat")
+    return "已记住";
   if (item.confirmation_state === "confirmed")
     return shared ? "双方已确认" : "已确认";
   return shared
@@ -52,7 +61,7 @@ export function MemoryEntryCard({
     <Link className="d1-mem-card memory-entry-card" to={to}>
       <div className="d1-mem-card-top">
         <span className="d1-mem-type">
-          {shared ? "相处模式" : memoryTypeLabels[item.type]}
+          {memoryLabel(item, shared)}
         </span>
         <span className="d1-mem-card-right">
           <span className={`d1-mem-pill is-${tone}`}>

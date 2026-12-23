@@ -64,6 +64,7 @@ const personal = {
 async function fixture(page: Page, portrait: typeof personal = personal) {
   portrait = structuredClone(portrait);
   const archived: typeof portrait.memories = [];
+  const chat = { enabled: portrait.memories.some((m) => "context_tag" in m && m.context_tag === "chat"), version: 0 };
   const state: SharedMemoryState = {
     enabled: true,
     peer_enabled: true,
@@ -146,6 +147,15 @@ async function fixture(page: Page, portrait: typeof personal = personal) {
       ];
       data = null;
     }
+    if (path === "chat_memory_access") data = chat;
+    if (path === "set_chat_memory_access") {
+      const { p_owner, p_enabled, p_version } = req.postDataJSON();
+      expect(p_owner).toBe(owner);
+      expect(p_version).toBe(chat.version);
+      chat.enabled = p_enabled;
+      chat.version++;
+      data = chat;
+    }
     if (path === "personal_memory_state")
       data = { ...portrait, portrait_count: portrait.memories.length };
     if (path === "personal_portraits") {
@@ -161,7 +171,7 @@ async function fixture(page: Page, portrait: typeof personal = personal) {
       data = (entry?.source_refs ?? []).map((s, index) => ({
         table: s.table,
         id: s.id,
-        content: `完整来源记录 ${index + 1}：晚饭后一起去散步，慢慢聊今天的小事。回家后，我给自己留了一段安静的时间，读完了喜欢的那本书。`,
+        content: s.table === "agent_messages" ? entry?.factual_basis[index]?.quote : `完整来源记录 ${index + 1}：晚饭后一起去散步，慢慢聊今天的小事。回家后，我给自己留了一段安静的时间，读完了喜欢的那本书。`,
         created_at: stamp,
       }));
     }

@@ -1,6 +1,7 @@
 import type { MemoryItem } from "../../lib/memory/types";
 
 const topics = [
+  { key: "chat", label: "聊天记忆", tags: ["chat"] },
   { key: "care", label: "关心与支持", tags: ["care"] },
   {
     key: "communication",

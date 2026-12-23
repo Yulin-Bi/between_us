@@ -161,6 +161,7 @@ async function fixture(page: Page, defaultEnabled = true) {
           ).toISOString(),
         })),
       );
+    if (path === "/rest/v1/rpc/chat_memory_access") return json({ enabled: false, version: 0 });
     if (path === "/rest/v1/rpc/personal_memory_state")
       return json({ ...memory, portrait_count: memory.memories.length });
     if (path === "/rest/v1/rpc/personal_portraits") return json(memory);
@@ -279,6 +280,7 @@ test("analysis defaults are enabled and individual opt-outs survive reload witho
   await expect(
     analysis.getByRole("switch", { name: "允许分析你的个人偏好" }),
   ).toBeVisible();
+  await expect(analysis.getByRole("switch", { name: "聊天长期记忆" })).not.toBeChecked();
   await expect(
     page.getByRole("heading", { name: "个人偏好", exact: true }),
   ).toHaveCount(0);

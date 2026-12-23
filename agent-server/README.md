@@ -25,6 +25,12 @@
 - **后台调度**。[调度器](app/workers/background.py)按配置检查个人记忆提炼、共享提取、向量同步、周期回顾、建议、Mango 关怀和账号注销。共享提取的读取凭据随队列项保存，关系建议的输入快照随任务保存。详见[数据结构与迁移](../docs/architecture/README.md#数据库结构与迁移)。
 - **免打扰**。迁移 159 复核近 72 小时的全部已授权情绪笔记，模型只接收分类、时间及数量。关系建议另按本批授权记录检查拒绝。两者都依赖中文规则，生效范围不同。
 
+### 私聊长期记忆
+
+先依次部署[迁移 174](../supabase/migrations/202612230174_chat_memory_access.sql)和[迁移 175](../supabase/migrations/202612230175_chat_memory_turn.sql)，再更新服务和网页。用户默认未授权，开启后由 Agent 自主选择 `remember`、`update_memory` 和 `forget_memory`。只在本人同一空间使用。禁止保存、拒查、仅使用本轮输入或代拟消息时收窄可用操作。未授权时，当前线程的可见原话仍能用于回答。
+
+工具不会单独写库。[聊天提交](app/main.py)会把私有指令交给 `finish_chat_request`。响应必须在事务成功后发送。旧数据库无法执行这些指令，应用端只在收到有效的授权版本后注册写工具。详见[记忆范围与撤回](../docs/architecture/README.md#私聊怎样跨会话保留事实)和[回归测试](tests/test_chat_memory_actions.py)。
+
 ## 接口与运行状态
 
 [路由定义](app/main.py)是接口路径和请求类型的依据。

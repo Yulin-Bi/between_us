@@ -220,14 +220,14 @@ it("keeps the old transcript but excludes only untracked nonempty live reads fro
   expect(history.map((row) => row.content).sort()).toEqual(["empty", "other", "question"]);
 });
 
-it.each(["chat-search", "chat-search-lifecycle", "chat-related-items"])("checks %s in a rollback-only fixture", async (fixture) => {
+it.each(["chat-search", "chat-search-lifecycle", "chat-related-items", "chat-memory-access", "chat-memory-turn"])("checks %s in a rollback-only fixture", async (fixture) => {
   await db.exec("reset role; begin");
   try {
     await db.exec(readFileSync(`src/test/${fixture}.sql`, "utf8"));
   } finally {
     await db.exec("rollback");
   }
-});
+}, 60_000);
 
 it("narrows a leased item read before limiting and preserves canonical revocation edges", async () => {
   await db.exec("reset role; begin");

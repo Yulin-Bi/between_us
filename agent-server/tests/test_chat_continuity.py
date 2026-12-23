@@ -24,17 +24,17 @@ def follow_up(monkeypatch):
     engine = PersonalAssistantEngine(settings, SimpleNamespace(rpc_as_user=read), SimpleNamespace(vector_backend="test"))
     thread_id = str(uuid4())
 
-    async def run(history, message, answer, *, action=None):
+    async def run(history, message, answer, *, action=None, grant=None, retry=None):
         calls = []
 
         async def respond(self, request):
             body = json.loads(request.content)
             calls.append(body)
-            call = action and len(calls) == 1
+            call = {1: action, 2: retry}.get(len(calls))
             if call:
-                name, args = action
+                name, args = call
                 fn = {"name": name, "arguments": json.dumps(args)}
-                delta = {"tool_calls": [{"index": 0, "id": "call_1", "type": "function", "function": fn}]}
+                delta = {"tool_calls": [{"index": 0, "id": f"call_{len(calls)}", "type": "function", "function": fn}]}
             else:
                 delta = {"content": answer}
             chunk = {"id": "test", "model": body["model"], "created": 10, "object": "chat.completion.chunk",
@@ -47,7 +47,7 @@ def follow_up(monkeypatch):
         result = await engine.run_turn(
             user_id="owner", access_token="synthetic", request_id=str(uuid4()), lease_token=str(uuid4()),
             relationship_id="space", session_id=thread_id, message=message,
-            history=history, confirmed_memories=[],
+            history=history, confirmed_memories=[], chat_memory_version=grant,
         )
         validate_chat_output(result)
         assert calls[0]["tool_choice"] == "auto"
@@ -123,3 +123,28 @@ async def test_related_read_is_optional_and_stays_inside_the_leased_tool(follow_
     body = wire[1]["messages"][-1]["content"]
     assert "松林路" in body and "internal" not in body and "revision" not in body
     assert result.tool_calls == [{"tool": MEMOS, "count": 1}]
+
+
+async def test_chat_memory_rejects_paraphrase_then_accepts_source_text(follow_up):
+    run, read = follow_up
+    original = "我吹了六年长笛。"
+    result, wire = await run([], original, "已经记下。", grant=5,
+                             action=("remember", {"quote": "我吹了6年长笛。"}),
+                             retry=("remember", {"quote": original}))
+    assert len(wire) == 3
+    assert "accepted" in wire[1]["messages"][-1]["content"]
+    assert result.memory_action == {"op": "remember", "quote": original, "grantVersion": 5}
+    assert not result.tool_calls
+    read.assert_not_awaited()
+
+
+async def test_recent_origin_is_available_even_without_a_read(follow_up):
+    run, read = follow_up
+    first = "我有一副新耳机。"
+    history = [{"role": "user", "content": first}, {"role": "assistant", "content": "太好了。"}]
+    result, wire = await run(history, "我之前提过耳机吗？", "你提到过。")
+    system = "".join(m["content"] for m in wire[0]["messages"] if m["role"] == "system")
+    assert "时间线核对" in system and first not in system
+    assert not result.memory_action
+    assert "remember" not in {t["function"]["name"] for t in wire[0]["tools"]}
+    read.assert_not_awaited()

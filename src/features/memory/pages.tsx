@@ -13,6 +13,7 @@ import {
 } from "./service";
 import { PreferenceDeck } from "./preference-deck";
 import { groupPortraits } from "./portrait-model";
+import { ChatMemorySetting } from "./chat-memory-setting";
 import { MemoryEntryCard } from "./entry-card";
 
 function MemoryHeader({
@@ -86,7 +87,7 @@ export function PersonalMemoryPage() {
               从日常中发现
             </span>
             <span>
-              {query.isPending ? "正在读取…" : `${query.data?.portrait_count ?? 0} 条分析结果`}
+              {query.isPending ? "正在读取…" : `${query.data?.portrait_count ?? 0} 条记忆`}
             </span>
           </div>
           <h2>
@@ -162,6 +163,7 @@ function SuppressedEntries({ data }: { data: Omit<PersonalMemory, "memories"> })
 }
 
 export function PortraitPage() {
+  const { user } = useApp();
   const [params, setParams] = useSearchParams();
   const archived = params.get("archived") === "1";
   const setArchived = (value: boolean) =>
@@ -184,9 +186,14 @@ export function PortraitPage() {
           归档的画像保留在这里，不再用于建议；点进任意一条可随时恢复使用。
         </p>
       ) : (
-        <p className="memory-archive-note">
-          当你积累足够新动态时，Mango 会定期安静整理一次，经你确认后才会记住。
-        </p>
+        <>
+          <div className="d1-group">
+            <ChatMemorySetting key={user} />
+          </div>
+          <p className="memory-archive-note">
+            随记和情绪记录中提炼的画像仍需你确认。聊天记忆仅自己可见，删除原对话后也会失效。
+          </p>
+        </>
       )}
       {current.isPending ? (
         <QueryState error={false} retry={() => void current.refetch()} />

@@ -123,6 +123,32 @@ class _EmbeddingBatch:
     waiters: int = 0
 
 
+def _chat_leads(
+    rows: list[RecalledMemory], ids: set[str], question: str, topics: tuple[str, ...],
+) -> None:
+    """Find short anchors shared by a user question, the chosen query and a saved quote."""
+    # Chinese compounds often share just one substantive character with
+    # a more general category. Never search on function words alone.
+    ignored = set("我你他她它们的了过一下在是有也就很都没不想要把给让怎么还记得说这那之前最近以前吗呢什么帮知道喜欢平时常")
+
+    def anchors(text: str) -> set[str]:
+        return set(re.findall(r"[\u3400-\u9fff]", text[:600])) - ignored
+
+    shared = anchors(question) & anchors(" ".join(topics))
+    if not shared:
+        return
+    weak = []
+    for row in rows:
+        if row.mem_id not in ids or row.score >= 0.25 or row.evidence_limit:
+            continue
+        overlap = shared & anchors(row.content)
+        if overlap:
+            weak.append((len(overlap), row))
+    for count, item in sorted(weak, key=lambda entry: entry[0], reverse=True)[:2]:
+        item.score = min(0.29, 0.25 + 0.01 * count)
+        item.evidence_limit = "仅部分文字相同，核对原话的对象和条件，不相关就忽略，不足以直接判定要修改的记录。"
+
+
 class DualDomainMemoryService:
     """Orchestrates openJiuwen LongTermMemory with 知间's dual-domain privacy & decay rules."""
 
@@ -506,6 +532,7 @@ class DualDomainMemoryService:
         chat_lease: tuple[str, str] | None = None,
         memory_scope: str | None = None,
         evidence_question: str | None = None,
+        chat_question: str | None = None,
     ) -> list[RecalledMemory]:
         """Rank current authorized memories, scoped to the user and optional relationship.
 
@@ -517,6 +544,7 @@ class DualDomainMemoryService:
         candidates: dict[str, dict[str, Any]] = {}
         scores: dict[str, float] = {}
         decays: dict[str, float] = {}
+        chat_ids: set[str] = set()
         # Only the chat tool propagates the caveat on an alternative match.
         # The standalone endpoint may use a literal pipe in its search text.
         aliases: tuple[str, ...] = ()
@@ -572,7 +600,10 @@ class DualDomainMemoryService:
 
             if not is_pref:
                 decays[recalled[-1].mem_id] = recency_decay(recalled[-1].updated_at or row.get("created_at"))
-            if not is_pref and not unbound and row.get("id"):
+            if field_name == "chat" and chat_question and chat_lease:
+                chat_ids.add(recalled[-1].mem_id)
+            # Private chat excerpts never enter the shared vector pipeline.
+            if not is_pref and field_name != "chat" and not unbound and row.get("id"):
                 scope = self.shared_scope(str(relationship_id)) if is_shared else self.personal_scope(user_id)
                 key = "ledger:" + str(row["id"])
                 candidates[key] = {"doc_id": key, "scope_id": scope, "version": row.get("version")}
@@ -660,6 +691,10 @@ class DualDomainMemoryService:
                             "仅命中其他表述，未核实是同一对象，不可直接套用数值。"
                             if measurement else "仅命中其他表述，只作线索，需核实对象和事实。"
                         )
+        if chat_ids and chat_question and not unbound and not measurement:
+            # User excerpts have no semantic vector. Keep a few weaker literal
+            # leads separate from direct matches, never as proof of identity.
+            _chat_leads(recalled, chat_ids, chat_question, (keyword, *aliases))
         bonus = agreement_bonus(words, meanings)
 
         # Deduplicate by normalized text while keeping highest score
