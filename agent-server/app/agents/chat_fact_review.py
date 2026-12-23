@@ -31,11 +31,8 @@ _CHECK = (
     "只输出符合原要求的最终答复，不解释核对过程，不执行新操作。"
 )
 _COPY = (
-    "代拟只写收件人需要知道的事实，换自己的句式，不连续照搬私聊原句。不要补写理由、日程、感受、承诺或任何私人背景。"
-    "逐件核对最新进度，条件已满足不等于行动已经开始。安慰靠语气，不添加后续联系承诺。"
-    "对方提供的备选项不代表本人都同意。保留已确认的要求和未定的语气，不把建议说成决定。"
-    "已有依据能选时直接落实到措辞里；缺少本人决定时用未定的说法，不代为选择或承诺。"
-    "若还要回答本人的问题，先单独给结论，再另起一行给可转述的短句。只问怎么回时只给能直接说的话，不解释删改，不补场景。"
+    "核对给对方的文字是否符合已确认的要求，保留未定的语气。只写必要事实，不照搬私人原话。"
+    "若还要回复用户本人的问题，和给对方的话分开写。"
 )
 _ANONYMOUS = (
     "从熟悉当事人的读者角度，核对原话、后补的顾虑和最后要求。删除能识别个人的经过或暗示，"
@@ -81,7 +78,11 @@ class FactReview:
         if self.outgoing.active:
             # Exact text edits and confidential drafts retain their stricter
             # deterministic disposition without resubmitting a rejected draft.
-            return not self.outgoing.selected and not self.outgoing.secrets
+            if self.outgoing.selected or self.outgoing.secrets:
+                return False
+            # A plain chat reply already passes the local output guard.
+            # Recheck anonymous copy and wording drawing on fetched records.
+            return self.outgoing.anonymous or bool(self.recalled) or any(t.get("count") for t in self.traces)
         if self.history_evidence >= 2 and any(c in self.memory_turn.message for c in "？?吗呢"):
             return True
         if len(self.recalled) >= 2 and any(m.mem_id in self.memory_turn.targets for m in self.recalled):

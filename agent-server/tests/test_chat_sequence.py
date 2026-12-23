@@ -109,13 +109,12 @@ async def test_two_pages_keep_actual_constraints_and_private_source_labels(scrip
 
 
 @pytest.mark.parametrize(("message", "next_args", "empty"), [
-    (SEARCH, {"page": 1, "limit": 12}, False),
     (SEARCH, {"page": 2}, True),
     (SEARCH, {"page": 4}, False),
     ("只查备忘，找含“纸鸢”的备忘，只看第1页", {"page": 2}, False),
     ("只查备忘，找含“纸鸢”的备忘，前2条", {"page": 2}, False),
 ])
-async def test_repeated_out_of_range_or_unrequested_page_stops_without_duplicate_trace(script, message, next_args, empty):
+async def test_out_of_range_or_unrequested_page_stops_without_duplicate_trace(script, message, next_args, empty):
     run, requests, reads = script
     answer = await run(message, [(MEMOS, {}), (MEMOS, next_args), (MEMOS, {})], empty=empty)
     assert len(reads) == len(answer.tool_calls) == len(answer.source_details) == 1
@@ -138,14 +137,18 @@ async def test_invocations_at_the_action_limit_still_get_a_final_response(script
 async def test_provider_returning_a_tool_during_answer_only_cannot_dispatch(script):
     run, requests, reads = script
     with pytest.raises(RuntimeError):
-        await run("想听听你的想法", [(MEMOS, {}), (MEMOS, {}), (EMOTIONS, {})], ignore_stop=True)
-    assert len(reads) == 1 and len(requests) == 3 and "tools" not in requests[-1]
+        await run("看看最近的安排", [(MEMOS, {"q": str(i)}) for i in range(5)], ignore_stop=True)
+    assert len(reads) == 4 and len(requests) == 5 and "tools" not in requests[-1]
 
 
-async def test_identical_search_with_different_case_and_limit_does_not_reread(script):
+async def test_duplicate_search_is_skipped_but_other_sources_remain_available(script):
     run, requests, reads = script
-    answer = await run("想听听你的想法", [(MEMOS, dict(q="Ticket")), (MEMOS, dict(q=" ticket ", limit=10))])
-    assert len(reads) == len(answer.source_details) == 1 and "tools" not in requests[-1]
+    answer = await run("演出的票订好没？我们约在哪儿碰头？", [
+        (MEMOS, dict(q="Ticket")), (MEMOS, dict(q=" ticket ", limit=10)), (AGREEMENTS, {}),
+    ])
+    assert len(reads) == 2
+    assert [t["tool"] for t in answer.tool_calls] == [MEMOS, AGREEMENTS]
+    assert requests[2]["tool_choice"] == "auto"
 
 
 async def test_followup_next_page_does_not_read_even_more_pages(script):

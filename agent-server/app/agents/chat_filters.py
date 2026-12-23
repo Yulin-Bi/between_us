@@ -6,7 +6,7 @@ import unicodedata
 from datetime import date, timedelta
 
 from app.agents.chat_reads import (
-    AGREEMENTS, EMOTIONS, MEMOS, _COUNT, _DAYS, _DENY, _MOOD, _QUOTED, _REQUEST, _SOURCE, plan_access,
+    AGREEMENTS, EMOTIONS, MEMOS, _COUNT, _DAYS, _MOOD, _QUOTED, _REQUEST, _SOURCE, _read_refusal, plan_access,
 )
 
 
@@ -183,7 +183,7 @@ def _keyword(text: str, quotes: list[str]) -> str | None:
     ):
         return quotes[0].strip() or None
     term = re.search(
-        r"(?:关于|包含|含有|带有|提到|涉及|关键词|关键字)(?:为|是|叫|:)?"
+        r"(?:关于|包含|含有|带有|提到了?|涉及|关键词|关键字)(?:为|是|叫|:)?"
         r"([^,。?!;…]{1,64}?)(?:的(?:个人|小|共同|共享)?(?:备忘|随记|待办|情绪|心情|约定|记录|第|总|数量|共)"
         r"|的是哪几条|有多少|有哪些|有几条|[,。?!;]|$)",
         text,
@@ -220,9 +220,10 @@ def infer_filters(message: str, tool: str, today: date) -> dict:
     kinds = set()
     scope = set()
     for part in re.split(r"[,。!?\n;]", text):
-        if _DENY.search(part):
+        mentions = list(_SOURCE.finditer(part))
+        if _read_refusal(part, mentions):
             continue
-        sources = {m.lastgroup for m in _SOURCE.finditer(part)}
+        sources = {m.lastgroup for m in mentions}
         items = sources & {"todo", "memo"}
         if items:
             sources.add(MEMOS)

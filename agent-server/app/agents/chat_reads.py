@@ -70,7 +70,9 @@ _MOOD = re.compile(
     rf"(?P<{EMOTIONS}>平静|肯定|期待|自豪|耍帅|想念|嘲笑|假笑|做错事|纠结|疲倦|CPU烧了|哭泣|生气|愤怒)"
 )
 _DAYS = re.compile(r"有几天|哪几天|多少天|共几天|天数|(?<![近这那前后])几天(?:是|感到|觉得|疲倦)")
-_COUNT = re.compile(r"多少(?!字|钱|分钟|时间|岁|种|个[月字])|几(?:条|次|个(?!月|字)|项|份|笔)|总数|数量|条数")
+# “多少” alone can ask for a value inside a record. Only count when
+# the user names a count unit or the records themselves.
+_COUNT = re.compile(r"(?:多少|几)(?:条|次|个(?!月|字)|项|份|笔|随记|备忘|待办|小?约定)|总数|数量|条数")
 _QUERY = re.compile(r"哪些|第[一二三四五六七八九十\d]+页|每页|有没有|有无")
 _PEER = (
     r"(?:对方|别人|他人|伴侣|对象|另一半|(?<!其)他|她|朋友|室友(?!有关|相关)|老公|老婆|男友|女友|其他人|其他账号|另一个账号)"
@@ -84,9 +86,8 @@ _PEER_CHAT = re.compile(
     rf"|{_PEER}{_CHAT_WHEN}私聊过?你|你{_CHAT_WHEN}私聊过?{_PEER}"
     rf"|(?<!我[跟和与])(?<!我[跟和与]我){_PEER}(?:自己)?的{_PRIVATE_CHAT}"
 )
-_OTHER = re.compile(
-    _PEER + r".{0,32}?(?:备忘|随记|记忆|待办|情绪|心情|日记|笔记|疲倦|哭泣|生气|愤怒)"
-)
+_PEOPLE = re.compile(_PEER)
+_PERSONAL_DATA = re.compile(r"备忘|随记|记忆|待办|情绪|心情|日记|笔记|疲倦|哭泣|生气|愤怒")
 _META = re.compile(r"翻译|怎么(?:实现|调用|使用|写|查)|如何|是什么意思|举例|假设|如果|提醒我|教我|这句话|改写|复述|功能|权限|写入|新建|删除|修改|会不会|能不能用")
 _ALSO = re.compile(
     r"(?:和|及|与|以及|还有|、|再查|并查|同时查|再看|再参考|再结合)"
@@ -112,10 +113,31 @@ _DATA_REFERENCE = re.compile(
 )
 
 
+def _peer_record(clause: str) -> bool:
+    """A recipient or topic need not own the record. Check every person."""
+    for person in _PEOPLE.finditer(clause):
+        source = _PERSONAL_DATA.search(clause, person.end(), person.end() + 34)
+        if not source:
+            continue
+        before = clause[:person.start()]
+        between = clause[person.end():source.start()]
+        if re.search(r"我(?:自己)?的?$", between):
+            continue
+        if between.startswith(("本人", "自己", "私人", "个人")):
+            return True
+        if re.search(r"我(?:写|发|留|送)给$", before):
+            continue
+        if (before.endswith(("我给", "我为")) and len(between) > 1 and between.endswith("的")
+                and not re.search(_ACTION, between)):
+            continue
+        return True
+    return False
+
+
 def _read_refusal(clause: str, sources: list[re.Match]) -> re.Match | None:
-    """Ignore only clear everyday uses of 碰 and 动用, never a later refusal."""
+    """Distinguish a personal activity from an instruction to the assistant."""
     for match in _DENY.finditer(clause):
-        if match[0] not in {"不碰", "不动用", "别碰", "别动用", "不要碰", "不要动用"}:
+        if not match[0].endswith(("碰", "动用", "读", "找", "翻")):
             return match
         if sources or _HISTORY.search(clause) or _PREFERENCES.search(clause) or _DATA_REFERENCE.search(clause):
             return match
@@ -124,7 +146,8 @@ def _read_refusal(clause: str, sources: list[re.Match]) -> re.Match | None:
             return match
         if match[0] == "别碰" and before.endswith("特") and after.startswith("巧"):
             continue
-        if match[0] in {"不碰", "不动用"} and re.fullmatch(r"我们?[^我不别]{0,10}", before):
+        if (re.fullmatch(r"不(?:想|愿意)?(?:碰|动用|读|找|翻)", match[0])
+                and re.fullmatch(r"我们?[^我不别你]{0,10}", before)):
             continue
         if re.search(r"(?:提醒|劝|嘱咐|叮嘱|叫|让|告诫)我们?[^我不别]{0,8}$", before):
             continue
@@ -203,7 +226,7 @@ def plan_access(message: str) -> TurnAccess:
         refusal = _read_refusal(clause, sources)
         if not refusal and _HISTORY.search(clause):
             refusal = _CHAT_DENY.search(clause)
-        other_mood = implicit and sources and re.search(r"对方|别人|(?<!其)他|她|朋友|伴侣", clause)
+        other_mood = implicit and sources and _PEOPLE.search(clause)
         if (_PEER_WRITING.match(clause) and not example
                 and not re.search(r"共同约定|共同记忆|心意卡|留言|写过信|写过诗", clause)):
             # A yes/no question can disclose the existence of a private record.
@@ -212,8 +235,8 @@ def plan_access(message: str) -> TurnAccess:
             no_history = True
             continue
         peer_chat = not example and _PEER_CHAT.search(clause)
-        if ((_OTHER.search(clause) or other_mood or peer_chat) and not refusal
-                and (counting or _QUERY.search(clause) or question or
+        if ((_peer_record(clause) or other_mood or peer_chat) and not refusal
+                and (counting or "多少" in clause or _QUERY.search(clause) or question or
                      (peer_chat and re.search(r"啥|吗$|过没|发给我|转给我|给我看", clause)) or
                      re.search(rf"{_ACTION}|工具|记录|什么|知道|记得|内容|怎么样|如何|告诉我", clause))):
             # A request for someone else's private records must not silently

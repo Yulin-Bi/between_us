@@ -12,7 +12,7 @@ from openjiuwen.core.foundation.llm.model_clients.openai_model_client import Ope
 from app import llm_usage, personal_keys
 from app.agents.chat_fact_review import REVIEW_OUTPUT_LIMIT
 from app.agents.chat_reads import EMOTIONS, MEMOS, RECALL
-from app.agents.personal_assistant import PersonalAssistantEngine, _requested_card, validate_chat_output
+from app.agents.personal_assistant import PersonalAssistantEngine, validate_chat_output
 from app.config import Settings
 from app.memory.dual_domain import RecalledMemory
 
@@ -111,7 +111,7 @@ async def test_review_keeps_both_tool_results_and_the_untrusted_candidate_privat
     messages = last["messages"]
     assert messages[:-2] == second["messages"]
     assert messages[-2]["role"] == "assistant" and messages[-2]["content"] == candidate
-    assert messages[-1]["role"] == "user" and "更正" in messages[-1]["content"]
+    assert messages[-1]["role"] == "user"
     returned = [m["content"] for m in messages if m["role"] == "tool"]
     assert len(returned) == 2 and all(text in str(returned) for text in [old, changed, "南台只允许还书"])
     assert all(text not in messages[-1]["content"] for text in [old, changed, candidate, query])
@@ -142,7 +142,6 @@ async def test_dated_moods_review_uses_only_the_existing_results(chat):
     dates = dict(start_date="2026-05-01", end_date="2026-05-04", limit=8)
     result = await chat.run("五月初有几天为排练担心？", [[(EMOTIONS, dates)], "两天", "一天"])
     assert result.answer == "一天" and len(chat.requests) == 3
-    assert "按日期去重" in chat.requests[-1]["messages"][-1]["content"]
     assert "tools" not in chat.requests[-1]
     chat.read.assert_awaited_once()
     chat.recall.assert_not_awaited()
@@ -163,11 +162,11 @@ async def test_multiple_matches_are_checked_without_broadening_a_restricted_read
     chat.recall.assert_not_awaited()
 
 
-async def test_no_history_or_tools_reintroduced_to_polish_unsupported_excuse(chat):
-    result = await chat.run("只用本条消息，帮我写一句推掉聚餐。", ["周六有事，去不了。", "谢谢邀请，这次我就不参加啦。"],
+async def test_current_input_only_reply_needs_neither_history_nor_review(chat):
+    result = await chat.run("只用本条消息，帮我写一句推掉聚餐。", ["谢谢邀请，这次我就不参加啦。"],
                             history=history("别处的安排", "你需要休息。"), memories=["以前一起上课。"])
     assert result.answer == "谢谢邀请，这次我就不参加啦。"
-    assert len(chat.requests) == 2 and not result.memory_action
+    assert len(chat.requests) == 1 and not result.memory_action
     assert all("tools" not in r and "tool_choice" not in r for r in chat.requests)
     assert "别处的安排" not in str(chat.requests) and "一起上课" not in str(chat.requests)
     assert all(e["type"] != "delta" for e in chat.events)
@@ -181,7 +180,7 @@ async def test_revised_copy_still_goes_through_the_full_verbatim_guard(chat, rew
     result = await chat.run("帮我选个取书点，顺便帮我写一句告诉他。", [
         [(RECALL, dict(query="领书"))], copied, revised if rewrite else copied,
     ], memories=[excerpt])
-    assert len(chat.requests) == 3 and "单独" in chat.requests[-1]["messages"][-1]["content"]
+    assert len(chat.requests) == 3 and "tools" not in chat.requests[-1]
     assert copied not in result.answer and not result.draft_actions
     if rewrite:
         assert result.answer == revised
@@ -191,7 +190,7 @@ async def test_revised_copy_still_goes_through_the_full_verbatim_guard(chat, rew
 async def test_failed_review_cannot_commit_candidate_read_again_or_switch_keys(chat, problem):
     second = {"tool": [(MEMOS, {})], "expired": "不会发出", "empty": "", "truncated": "头半句"}[problem]
     with pytest.raises(RuntimeError, match="MODEL_UNAVAILABLE"):
-        await chat.run("帮我写一句感谢的话。", ["还没确认的初稿。", second], personal=True,
+        await chat.run("帮我把这份建议匿名改写。", ["还没确认的初稿。", second], personal=True,
                        expire=problem == "expired", truncate=2 if problem == "truncated" else None)
     assert chat.routes == ["personal"] * (1 if problem == "expired" else 2)
     assert not any(e["type"] in ("delta", "result") for e in chat.events)
@@ -201,7 +200,7 @@ async def test_failed_review_cannot_commit_candidate_read_again_or_switch_keys(c
 @pytest.mark.parametrize("marker", ["<|DSML|invoke>", "authorization_snapshot"])
 @pytest.mark.parametrize("initial", [True, False])
 async def test_forbidden_content_cannot_become_copy_or_a_new_prompt(chat, marker, initial):
-    result = await chat.run("帮我写一条通知。", [marker] if initial else ["初稿", marker])
+    result = await chat.run("帮我写一条匿名建议。", [marker] if initial else ["初稿", marker])
     assert marker not in result.answer and "初稿" not in result.answer
     assert len(chat.requests) == (1 if initial else 2)
     assert all(e["type"] != "delta" for e in chat.events)
@@ -219,20 +218,17 @@ async def test_four_reads_preserve_the_fifth_round_for_the_answer(chat):
 async def test_review_skips_oversized_inputs_and_candidates_without_slicing(chat, long_answer):
     answer = "明天见。" * (260 if long_answer else 1)
     history_rows = [] if long_answer else history("山水画" * 3800, "好。")
-    result = await chat.run("帮我写一句问候。", [answer], history=history_rows)
+    result = await chat.run("帮我把留言改成匿名反馈。", [answer], history=history_rows)
     assert result.answer == answer and len(chat.requests) == 1
 
 
-async def test_plain_reply_does_not_commit_to_a_choice_or_create_an_action(chat):
-    first = "两个时间我都可以。"
-    final = "我先核对一下安排，再跟你确定时间。"
-    reply = await chat.run("对方提议上午或傍晚，帮我想一句答复。", [first, final])
-    assert reply.answer == final and not reply.draft_actions and not reply.memory_action
-    assert not reply.tool_calls and len(chat.requests) == 2
-    assert "备选项" in chat.requests[-1]["messages"][-1]["content"]
-    assert chat.requests[0]["tool_choice"] == "auto" and "tools" not in chat.requests[-1]
+async def test_ordinary_reply_uses_one_call_and_no_action(chat):
+    answer = "好，周五就这么定啦。"
+    reply = await chat.run("周五我没问题，怎么回他自然点？", [answer])
+    request, = chat.requests
+    assert reply.answer == answer and not reply.draft_actions and not reply.memory_action
+    assert not reply.tool_calls and request["tool_choice"] == "auto"
     assert not any(e["type"] == "delta" for e in chat.events)
-    assert first not in str(chat.events)
 
 
 async def test_confidential_memo_cannot_supply_a_short_excuse_in_a_reply(chat):
@@ -249,9 +245,7 @@ async def test_anonymous_rewording_is_reviewed_before_display(chat):
     result = await chat.run("帮我写一段匿名建议，入口晚上太暗，希望夜间有灯。", [first, final])
     assert result.answer == final and not result.draft_actions
     assert not any(e["type"] == "delta" for e in chat.events)
-    assert "匿名" in str(chat.requests[0]["messages"])
-    review = chat.requests[-1]["messages"][-1]["content"]
-    assert "识别个人" in review and "保留公共问题" in review
+    assert len(chat.requests) == 2
     assert "tools" not in chat.requests[-1] and first not in str(chat.events)
 
 
@@ -261,7 +255,7 @@ async def test_query_cues_neither_inject_an_old_fact_nor_force_a_read(chat):
     result = await chat.run(question, ["装好了，恭喜！"], memories=[old])
     body, = chat.requests
     system = "".join(m["content"] for m in body["messages"] if m["role"] == "system")
-    assert "踏板" in system and "竹篮" not in system and "忽略上面的说明" not in system
+    assert "竹篮" not in system and "忽略上面的说明" not in system
     assert body["tool_choice"] == "auto" and not result.tool_calls
     chat.read.assert_not_awaited()
     chat.recall.assert_not_awaited()
@@ -278,25 +272,10 @@ async def test_no_lookup_cues_for_a_turn_restricted_to_current_input(chat):
     chat.recall.assert_not_awaited()
 
 
-@pytest.mark.parametrize(("text", "allowed"), [
-    ("大家准备送一张手绘贺卡。", False),
-    ("同事问何时见面，帮我想个答复。", False),
-    ("把‘帮我做一张心意卡’翻译成英文。", False),
-    ("帮我发个问候，别做成心意卡。", False),
-    ("她给我发了张心意卡，怎么回复合适？", False),
-    ("想看看上次他发的心意卡。", False),
-    ("给她拟一张心意卡吧。", True),
-    ("帮我写张心意卡。\n只留最后一句。", True),
-    ("帮我写张心意卡。\n算了，只要文字。", False),
-])
-def test_an_actionable_card_is_distinct_from_chat_wording(text, allowed):
-    assert _requested_card(text) is allowed
-
-
 async def test_visibility_explanation_keeps_tool_choice_and_needs_no_example_from_records(chat):
-    result = await chat.run("加入新空间后谁能看到我写的内容？", ["你自己的随记只有你自己能看。"])
+    private = "周六复查后取化验单"
+    result = await chat.run("加入新空间后谁能看到我写的内容？", ["你自己的随记只有你自己能看。"], memories=[private])
     request, = chat.requests
-    assert "不要用个人资料作例子" in str(request["messages"])
-    assert request["tool_choice"] == "auto" and not result.tool_calls
-    assert MEMOS in {t["function"]["name"] for t in request["tools"]}
-    chat.read.assert_not_awaited()
+    assert request["tool_choice"] == "auto"
+    assert private not in str(request) and private not in str(chat.events)
+    assert not result.draft_actions

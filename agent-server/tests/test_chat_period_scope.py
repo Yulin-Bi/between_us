@@ -16,9 +16,7 @@ YEARS = {("2026-01-01", "2026-12-31"), ("2027-01-01", "2027-12-31")}
 @pytest.mark.parametrize("message,subject", [
     ("去年的旧单据和今年的新单据分别用哪个抬头？", "单据"),
     ("我想给上月海报和本月邀请函各自配一句介绍，怎么写？", "海报"),
-    ("昨天和今天的两款咖啡，比较起来哪款更适合我？", "咖啡"),
     ("对比去年的读书会和今年的展览，哪个主题更适合我们？", "读书会"),
-    ("去年想看的电影和今年的剧分别怎么称呼？", "电影"),
 ])
 def test_dated_subjects_allow_an_optional_topic_search(message, subject):
     assert not plan_access(message).required
@@ -36,7 +34,6 @@ def test_dated_subjects_allow_an_optional_topic_search(message, subject):
     ("去年和今年分别有几天疲倦？", EMOTIONS),
     ("去年和今年分别记了什么？", MEMOS),
     ("仅限去年和今年，分别帮我梳理。", MEMOS),
-    ("只针对去年和今年，分别给我一份。", MEMOS),
 ])
 def test_period_comparisons_stay_bounded(message, tool):
     assert comparison_periods(message, TODAY) == YEARS

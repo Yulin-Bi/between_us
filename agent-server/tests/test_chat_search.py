@@ -153,6 +153,20 @@ def test_bad_filters_do_not_expand_scope(filters):
         record_query(MEMOS, "想听听你的建议", date(2026, 11, 2), 8, filters, None, None)
 
 
+@pytest.mark.parametrize("message, query", [
+    ("帮我看看随记里的快递单号是多少？", "快递单号"),
+    ("看看随记里订酒店预付了多少？", "酒店"),
+])
+def test_value_in_a_record_is_not_the_number_of_records(message, query):
+    request = record_query(MEMOS, message, date.today(), 8, {"q": query}, None, None)
+    assert request.filters == {"q": query}
+
+
+def test_explicit_record_count_keeps_user_keyword():
+    request = record_query(MEMOS, "有多少条随记提到了租房？", date.today(), 8, {"q": "其他"}, None, None)
+    assert request.filters == {"kind": "memo", "mode": "count", "q": "租房"}
+
+
 def test_model_can_use_supported_filters_without_an_explicit_search_command():
     filters = dict(q="旅行", status="open", page=2, date_field="due", end_date="2026-12-31")
     query = record_query(MEMOS, "旅行要准备什么？", date(2026, 11, 2), 50, filters, None, None)

@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from app.agents.chat_filters import comparison_periods, infer_filters
-from app.agents.chat_reads import AGREEMENTS, EMOTIONS, MEMOS
+from app.agents.chat_reads import AGREEMENTS, EMOTIONS, MEMOS, RECALL
 
 BEIJING = timezone(timedelta(hours=8))
 SOURCES = {
@@ -51,6 +51,7 @@ class RecordQuery:
     # Model-supplied search expansions stay out of public traces and page filters.
     related: tuple[str, ...] = field(default=(), repr=False)
     scoped_list: bool = field(default=False, compare=False, repr=False)
+    resumed: bool = field(default=False, compare=False, repr=False)
 
 
 def _topic_terms(value: str) -> tuple[str, ...]:
@@ -119,8 +120,14 @@ class ToolSequence:
         self.read_failed = False
 
     def reserve(self, *key: Any) -> bool:
-        if key in self.seen or len(self.seen) >= MAX_ACTIONS:
+        if len(self.seen) >= MAX_ACTIONS:
             self.stop = True
+            return False
+        if key in self.seen:
+            # Deduplicate one read, not the rest of the turn. Attempts still
+            # consume model iterations and every distinct action uses a slot.
+            if key[0] != RECALL and key[0] not in SOURCES:
+                self.stop = True
             return False
         self.seen.add(key)
         return True
@@ -143,7 +150,8 @@ class ToolSequence:
         return self.reserve(tool, query.source, tuple(sorted(f.items())))
 
     def remember(self, tool: str, query: RecordQuery, result: dict) -> None:
-        if "error" in result:
+        # A standalone “next page” turn authorizes exactly one saved page.
+        if query.resumed or "error" in result:
             self.stop = True
         elif query.filters.get("mode", "list") == "list":
             # The legacy unfiltered RPC returns only rows. A full legacy
@@ -265,7 +273,7 @@ def record_query(
                 scoped = "personal_items_" + kind if kind else source
                 return RecordQuery(scoped, min(limit, 12), filters, related=terms)
             filters["q"] = topic.split("|", 1)[0].strip()
-    return RecordQuery(source, limit, filters, user_keyword=user_keyword)
+    return RecordQuery(source, limit, filters, user_keyword=user_keyword, resumed=resume is not None)
 
 
 def _local(value: Any) -> Any:

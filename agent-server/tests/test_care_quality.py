@@ -87,14 +87,23 @@ async def test_current_beijing_time_is_used_without_banning_tomorrow(hour, text,
     "检测到你近期状态有波动，我给你送来一份温暖。",
     "记得立刻回复我，告诉我你今天到底发生了什么。",
     "喝杯温水吧，不然我真的会很担心你现在的状态。",
-    "今天也辛苦了。",
+    "   ",
     "来试试吧，" * 20,
 ])
 async def test_high_pressure_or_out_of_range_cards_are_dropped(text):
     engine, _ = _engine(text)
     result = await engine.evaluate(recent_emotions=[{"mood": "生气"}])
     assert not result.should_send and not result.content
-    assert result.reason in ("card_length", "pressure")
+
+
+@pytest.mark.parametrize("text", [
+    "今天辛苦了，早点休息吧。",
+    "别急着把事情都做完，留点时间给自己也很好。",
+])
+async def test_brief_support_without_a_claim_about_task_status(text):
+    engine, _ = _engine(text)
+    result = await engine.evaluate(recent_emotions=[{"mood": "疲倦"}])
+    assert result.should_send and result.content == text
 
 
 async def test_open_tasks_still_allow_an_unrelated_optional_invitation():

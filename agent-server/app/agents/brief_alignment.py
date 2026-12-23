@@ -114,7 +114,7 @@ _REFUSAL = re.compile(
 )
 _NEW_CLAIM = re.compile(
     r"我(?:愿意|答应|同意|保证|承诺|原谅|会让步|可以接受|错了)|对不起|抱歉|已经约好|达成一致"
-    r"|上次|去年|连续|记得|加班|出差|住院|失眠|辞职|失业|怀孕|公司|父母|家人|医院"
+    r"|上次|去年|连续|记得|加班|出差|住院|失眠|辞职|失业|怀孕|公司|父母|家人|医院|银行卡"
 )
 _CLEAR = re.compile(r"希望|请你|我想要|只想|只要|只需要|至少|最多|不追问|别问|别再问|不用问|不要问|能不能|可不可以")
 _ACCUSATION = re.compile(
@@ -135,11 +135,11 @@ _REFUSED_ACTION = re.compile(
 # particular, never ask the model to restore a number the user asked to omit.
 _OMIT = re.compile(
     r"(?:不要|别|不用|不想|不准|不能|请勿|避免)(?:再|向对方)?"
-    r"(?:透露|提起?(?!前|醒|议|交|供)|告诉(?:他|她|对方)|写出|说出|让(?:对方|他|她)知道|追问|问我?"
+    r"(?:透露|提起?(?!前|醒|议|交|供)|告诉(?:他|她|对方)|写出|说出|让(?:对方|他|她)知道"
     r"|(?:查阅?|参考|结合|读取|翻看?)(?=[^，,。；;！？!?\n]{0,10}(?:画像|备忘|记忆|生活|情绪|近况|记录)))"
     r"[^，,。；;！？!?\n]*"
 )
-_SENSITIVE = re.compile(r"裁员|确诊|抑郁症|工资单|银行卡|身份证|密码|病历")
+_SENSITIVE = re.compile(r"裁员|确诊|抑郁症|工资单|卡号|银行卡(?:尾号|后四位)|\d(?:-?\d){11,}|身份证|密码|病历")
 
 
 def _compact(text: str) -> str:
@@ -150,6 +150,19 @@ def _sentence_count(text: str) -> int:
     return len(re.findall(r"[^。！？!?；;\n]+", _compact(text.replace("\n", "。"))))
 
 
+def _preserves_anchors(body: str, source: str) -> bool:
+    if _ANCHOR.findall(body) == _ANCHOR.findall(source):
+        return True
+    # Complete self-contained clauses may trade places. Never sort bare
+    # times or amounts, which would mask a swapped assignment or range.
+    def clauses(text: str) -> list[str]:
+        return sorted(filter(None, re.split(r"[,。!?;\n]", text)))
+
+    pieces = clauses(source)
+    return (pieces == clauses(body)
+            and all(_ANCHOR.search(p) and _ANCHOR.sub("", p) for p in pieces))
+
+
 def _issue(draft: str, source: str) -> str:
     if not audit_private_disclosure(draft, [], block_attribution=False).passed:
         return "删除系统字段或内部标识。"
@@ -157,12 +170,15 @@ def _issue(draft: str, source: str) -> str:
     if _ACCUSATION.search(body) or (_ACCUSATION.search(source) and _REQUEST.search(source)
                                      and re.search(r"受够了|受不了你|烦死了|忍无可忍", body)):
         return "把指责改成自己观察到的情况和真实感受，不能复写对人的定性。"
-    if _ANCHOR.findall(body) != _ANCHOR.findall(source):
+    if not _preserves_anchors(body, source):
         return "逐字保留本人表达中的时间、数字、单位、口径和限制，按原顺序，不增加或换算。"
-    if (any(word not in _REFUSAL.findall(body) for word in _REFUSAL.findall(source))
+    # Equivalent wording still needs to refuse the same action.
+    original = _ANCHOR.sub("", source).replace("不愿意", "不想")
+    revised = _ANCHOR.sub("", body).replace("不愿意", "不想")
+    if (not set(_REFUSAL.findall(original)) <= set(_REFUSAL.findall(revised))
             or (re.search(r"(?:先|暂时|暂且)别", source)
                 and not re.search(r"(?:先|暂时|暂且)(?:别|不|不要)", body))
-            or not set(_REFUSED_ACTION.findall(source)) <= set(_REFUSED_ACTION.findall(body))):
+            or not set(_REFUSED_ACTION.findall(original)) <= set(_REFUSED_ACTION.findall(revised))):
         return "原有拒绝和边界要明确保留，不得改为同意或妥协。"
     if any(claim not in source for claim in re.findall(r"你(?:最近|一直|又)?(?:情绪失控|不在乎我|故意躲我|不爱我)", body)):
         return "不要揣测对方的情绪或动机。"

@@ -30,7 +30,7 @@ _MANGO_CARE_SYSTEM_PROMPT = """你是「知间（between us）」里用户专属
 2. 卡片类型二选一：
    - `"invitation"`：发一个当下适合、5–15 分钟能完成的轻松邀请。不要安排不合时宜的活动。
    - `"message"`：一句温和、有呼吸感的心里话，不说教、不讲大道理、不提具体系统字段。
-3. 像真实好朋友一样说话：自然、简短（18–75 字），绝不出现「根据你的情绪日志」「检测到你近期…」这种机器腔，也不要大段复述原文。
+3. 像真实好朋友一样说话：自然、简短（不超过 75 字），绝不出现「根据你的情绪日志」「检测到你近期…」这种机器腔，也不要大段复述原文。
 4. 严禁输出 UUID 或系统内部字段名。
 5. 以最新状态为准。已恢复、明确不想被打扰或没有足够信号时不发送。待办数量不代表焦虑，未完成的事不能当成已完成。不要猜测已经交付、见面、失眠或其他未记录的事实。
 6. 以当前北京时间为准，优先推荐现在就能做的事。不要把上午说成睡前，也不要晚上邀请用户参加今天上午的活动。
@@ -43,7 +43,7 @@ _MANGO_CARE_SYSTEM_PROMPT = """你是「知间（between us）」里用户专属
 {
   "should_send": true,
   "kind": "invitation | message",
-  "content": "18~75 字给用户的自然温暖文案（should_send 为 false 时留空）",
+  "content": "不超过 75 字的自然温暖文案（should_send 为 false 时留空）",
   "reason": "不超过 40 字的触发原因简述"
 }
 只返回合法 JSON。
@@ -175,7 +175,7 @@ def _card_issue(content: str, cards: list[dict], hour: int) -> str:
         return "task_outcome"
     if any(text == normalize_for_leak_check(str(c.get("content") or "")) for c in cards):
         return "duplicate_card"
-    if not 18 <= len(content) <= 75:
+    if not text or len(content) > 75:
         return "card_length"
     if _PRESSURE.search(re.sub(r"(?:不用|无需|不必|不需要)(?:立刻|马上|赶紧|一定要)", "", text)):
         return "pressure"
@@ -198,8 +198,9 @@ _UNSEEN_SCENE = re.compile(
     r"昨天|昨晚|昨夜|前天|上周|上次|刚才|连续[一二三四五六七八九十两\d]+(?:天|晚|周)"
     r"|加班|熬夜|通宵|开会|考试|吵架|出差|失恋|同事|室友|伴侣"
 )
+_FINISH = r"(?:赶|写|忙|做|处理|交)完"
 _TASK_OUTCOME = re.compile(
-    r"(?:赶|写|忙|做|处理|交)完|交上去|交了稿|(?:已经?|终于)(?:完成|提交|搞定|交付)"
+    rf"{_FINISH}(?:了|没|吗|吧|的|事)|交上去|交了稿|(?:已经?|终于)(?:完成|提交|搞定|交付|{_FINISH})"
     r"|(?:报告|作业|项目|任务|工作).{0,4}(?:交了|完成|结束|搞定|收尾)"
 )
 

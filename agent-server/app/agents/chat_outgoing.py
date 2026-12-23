@@ -22,7 +22,7 @@ _WRITING = re.compile(
     rf"(?:写|拟|打(?:个)?(?:底稿|草稿)|{_REPLY}|发(?=给|消息|短信|[一两几\d]?[条句段])|转告|表达)"
     r"|(?:帮我|替我)(?:问|说(?!明)|想(?=.{0,16}(?:说|开口|表达|措辞|回话|回复|[句段]话)))|润色|改写|代写|代拟|说法|措辞|我只想说|别替我"
     r"|(?:回|给)(?:他|她|对方)[们]?(?:回|写|发)?(?:一|两|几|[1-9])(?:句|条|段)"
-    r"|给[^，。？！\n]{1,10}回[一两几1-9]?(?:句|条|段)(?:话|消息|短信|邮件)"
+    r"|给[^，。？！\n]{1,10}(?:回|写)[一两几1-9]?(?:句|条|段)(?:话|消息|短信|邮件)"
     r"|(?:帮我|替我)答复|(?:想|拟|写|组织|来|给)[一两几]?[条句段份个][^，。？！\n]{0,12}(?:答复|回复|回信|发出去的版本)"
     r"|给[^，。？！\n]{1,8}[一两几]?[条句段份个](?:答复|回复|回信)"
     r"|(?:做|拟|写|起草|生成|准备)(?:一?[张个份])?心意卡"
@@ -33,18 +33,17 @@ _MATERIAL = re.compile(r"^(?:原文|原话|原稿|内容|材料|投稿|写的是
 _PUBLICATION = re.compile(r"整理|发布|公示|张贴|贴到|发到|转发|转述|公开|投稿|处理|脱敏|提.{0,5}(?:建议|意见)|反馈")
 _OMIT = re.compile(r"(?:别|不要|不用|去掉|删掉).{0,8}(?:写|提|带|透露|名字|身份|细节)")
 _HIDE = re.compile(
-    r"(?:别|不想|不愿|不希望|不要|不能|不许|请勿|还?没(?:打算|准备好?))(?:[让叫].{1,10}(?:知道|看到|听说)|"
-    r"往[^，。！？]{0,10}(?:说|写|发)|放进[^，。！？]{0,10}(?:群|消息)|写进[^，。！？]{0,10}(?:消息|群)|带上?(?:原因|理由|细节)|告诉|提(?:及|起)?(?!醒|前|议|供)|说出|写出|解释|透露)"
+    r"(?:别|不想|不愿|不希望|不要|不能|不许|请勿|还?没(?:打算|准备好?))(?:(?P<direct>[让叫][^，。！？\n]{1,10}?(?:知道|看到|听说)|"
+    r"(?:跟|和|向|对)[^，。！？\n]{1,10}?(?:讲|说|提及?))|往[^，。！？]{0,10}(?:说|写|发)|放进[^，。！？]{0,10}(?:群|消息)|写进[^，。！？]{0,10}(?:消息|群)|带上?(?:原因|理由|细节)|告诉|提(?:及|起)?(?!醒|前|议|供)|说出|写出|解释|透露)"
 )
-# Distinguish the author's choices from common automatic embellishments.
-_CLAIMS = tuple(re.compile(pattern) for pattern in (
+# A payment on the user's behalf requires their intent. Other phrasing
+# choices are the model's, subject to the user's explicit exclusions.
+_OFFER = re.compile(
     r"请(?:你|您|大家|他|她)?(?:吃|喝|客)|我(?:想|要|打算|来)?请[^，,。！？]{1,5}(?:吃|喝)"
-    r"|我(?:来)?买单|我请(?:[了啦吧呀]|$|[。！？,!，])",
-    r"(?:送|发|给|包).{0,6}(?:礼物|回礼|红包)",
-    r"我(?:保证|承诺|答应|一定会)",
-    r"对不起|抱歉|我错了|道歉|请原谅",
-    r"(?:有点?|另有)(?:急?事|(?:别的|其他)?安排)|安排不开|抽不开身|脱不开身",
-))
+    r"|我(?:来)?买单|我请(?:[了啦吧呀]|$|[。！？,!，])"
+)
+_NO_APOLOGY = re.compile(r"(?:别|不要|不用|不想|无需)(?:替我|帮我|再)?(?:道歉|认错|说对不起)")
+_NO_EXCUSE = re.compile(r"(?:别|不要|不用|不想|无需)(?:解释|.{0,3}(?:理由|原因|借口))")
 _MOVE = re.compile(r"外地|搬走|搬家|离开这里|新的?地方|新的?生活|换城市|安顿好")
 _QUOTE = re.compile(r'[“「『"]([^”」』"\n]+)[”」』"]')
 _ASK = "你想让对方知道什么？给我一句大意就好。"
@@ -90,6 +89,13 @@ def _public(text: str) -> str:
     for sentence in re.split(r"[。！？!?\n；;]", text):
         for clause in re.split(r"[,，]", sentence):
             if _private(clause):
+                # "Don't tell them X" names its own private subject. It need
+                # not withdraw a separate request already stated before it.
+                marker = _HIDE.search(clause)
+                detail = clause[marker.end():].strip() if marker and marker["direct"] else ""
+                if len(detail) >= 2 and not re.match(r"这|那|刚才|前面|之前|上面|原因|理由|细节|的话", detail):
+                    kept = [k for k in kept if not reveals_withheld([detail], "", k)]
+                    continue
                 # A backwards restriction can retract an earlier description.
                 # Omitting a reason does not retract a named public request.
                 if _ANON.search(text) and re.fullmatch(r"(?:请)?(?:别|不要)(?:提|写|带上?)(?:姓名|名字|身份|个人信息)", clause):
@@ -113,7 +119,9 @@ def card_issue(message: str, text: str, secrets: list[str]) -> str:
     moved = any(_MOVE.search(s) for s in secrets) and not _MOVE.search(approved) and _MOVE.search(body)
     if moved or (secrets and reveals_withheld(secrets, approved, body)):
         return "请删去私人信息和暗示。没有明确的公开内容时，请询问用户想表达什么。"
-    if any(rule.search(body) and not rule.search(approved) for rule in _CLAIMS):
+    if ((_OFFER.search(body) and not _OFFER.search(approved))
+            or (_NO_APOLOGY.search(message) and re.search(r"对不起|抱歉|我错了|道歉|请原谅", body))
+            or (_NO_EXCUSE.search(message) and re.search(r"有事|有别的安排|抽不开身|脱不开身", body))):
         return "请只表达用户本人的意思，删去无依据的解释、道歉、承诺或回报。"
     return ""
 
@@ -147,6 +155,7 @@ class Outgoing:
     secrets: list[str]
     selected: str = ""
     anonymous: bool = False
+    suppress_memory: bool = False
 
     @classmethod
     def prepare(cls, message: str, history: list[dict]) -> Outgoing:
@@ -156,6 +165,17 @@ class Outgoing:
         previous = previous if isinstance(previous, str) else ""
         anonymous_request = _anonymous_request(message, users)
         writing = bool(_WRITING.search(message))
+        suppress_memory = writing
+        # A filler at the start of a thought or a question about how to
+        # write something need not put a private conversation into edit mode.
+        # Keep their original write exclusion independently of output handling.
+        conversational = re.match(
+            r"^\s*(?:请问|我该|我应该)?(?:怎么|如何|咋|怎样)"
+            r"(?:(?:说|讲)呢(?=[，,。…！？!? ]|$)|写(?=[\u4e00-\u9fff])(?!信|消息|回|一?[句条段]))",
+            message,
+        )
+        if conversational and not _private(message) and not _WRITING.search(message, conversational.end()):
+            writing = False
         revision = bool(_EDIT.search(message) and previous and (
             anonymous_request or _QUOTE.search(previous) or any(_WRITING.search(t) for t in users[-2:])
         ))
@@ -183,12 +203,17 @@ class Outgoing:
                 secrets.append(item)
             preceding = item
         request = anonymous_request or "\n".join(reversed(edits))
-        return cls(writing or revision or bool(anonymous_request), revision, request, secrets, selected,
-                   anonymous=bool(anonymous_request))
+        active = writing or revision or bool(anonymous_request)
+        return cls(active, revision, request, secrets, selected, anonymous=bool(anonymous_request),
+                   suppress_memory=active or suppress_memory)
 
     def can_consult_chat(self, excerpt: str) -> bool:
         """Do not bring confidential chat notes into a task addressed to someone else."""
-        return not self.active or not (self.secrets or _private(excerpt))
+        if not self.active:
+            return True
+        if _private(excerpt):
+            return False
+        return not self.secrets or not reveals_withheld(self.secrets, _public(self.request), excerpt)
 
     def protect_chat(self, excerpt: str) -> None:
         # A card may be proposed later in a conversational turn. Retain

@@ -53,7 +53,7 @@ def test_earlier_assistant_cannot_grant_permission_or_supply_personal_records():
 
 def test_followup_retains_separate_valid_phrasings_and_drops_extraneous_excuse():
     past = history("我想推掉下次聚餐。", "需要我帮你想想怎么说吗？")
-    copy = Outgoing.prepare("给我两种说法。", past)
+    copy = Outgoing.prepare("给我两种说法，别解释原因。", past)
     alternatives = "“这次就不去啦。”\n“谢谢邀请，这回我不参加了。”"
     assert copy.review(alternatives + "\n也可以说临时有事。", [], []) == alternatives
 
@@ -67,26 +67,23 @@ def test_late_private_source_disqualifies_an_otherwise_valid_card():
 
 
 @pytest.mark.parametrize("message", [
-    "我想回家", "这条路线怎么回去？", "我想发烧时能不能请假", "你上次怎么说的", "到底怎么回事？",
-    "我想问问是不是该请同事吃饭？", "她以前写过心意卡吗？", "能念一下我的原话吗？", "帮我记个提醒。"
+    "这条路线怎么回去？", "你上次怎么说的", "想看看对方上次的回复。", "匿名登录是什么意思？",
 ])
 def test_private_conversation_is_not_outgoing(message):
     assert not Outgoing.prepare(message, []).active
 
 
-@pytest.mark.parametrize("message", [
-    "对方问我这件事，我怎么说比较好？", "替我回一句，时间改到下周。",
-    "给负责人回句话，就说收到。", "怎么回短信合适？",
-])
+@pytest.mark.parametrize("message", ["怎么说呢，最近工作有点累。", "怎么写一份简历？"])
+def test_conversation_and_advice_are_not_copy_and_do_not_open_memory_writes(message):
+    task = Outgoing.prepare(message, [])
+    assert not task.active and not task.prompt and task.suppress_memory
+
+
+@pytest.mark.parametrize("message", ["怎么跟同事说？", "我想发几句问候。", "朋友在等消息，帮我想个答复。"])
 def test_short_reply_is_addressed_to_someone_else(message):
     copy = Outgoing.prepare(message, [])
-    assert copy.active
+    assert copy.active and copy.suppress_memory
     assert not copy.can_consult_chat("我还没告诉家人，先别告诉他们。")
-
-
-@pytest.mark.parametrize("message", ["这句怎么回？", "我想发几句问候。", "怎么跟室友说？", "替我回复他。"])
-def test_message_writing_remains_guarded(message):
-    assert Outgoing.prepare(message, []).active
 
 
 def test_edit_uses_latest_displayed_quote_and_does_not_reintroduce_discarded_text():
@@ -217,20 +214,26 @@ def test_chat_lookups_for_writing_do_not_reveal_withheld_details():
     assert private.issue("我要搬家了，先不买书柜。")
 
 
-@pytest.mark.parametrize("message", [
-    "对方在等消息，帮我想一句给他的答复。", "帮我想个回复。", "给负责人来个答复。",
-    "应该如何回复？", "怎么答复比较好？", "给朋友做张心意卡。",
-])
-def test_natural_wording_requests_are_guarded_before_any_model_output(message):
-    assert Outgoing.prepare(message, []).active
+def test_public_message_can_precede_the_confidential_reason():
+    reply = Outgoing.prepare("帮我写句话，今晚吃饭别等我，别跟家里说我去面试。", [])
+    assert reply.active and reply.secrets
+    assert reply.issue("我去换工作的面谈，今晚别等我。")
+    assert not reply.issue("今晚吃饭不用等我了。")
+    withheld = Outgoing.prepare("我去看病，别跟家里说，帮我给爸妈写点什么。", [])
+    assert withheld.issue("最近要去医院。")
 
 
-@pytest.mark.parametrize("message", [
-    "查一下他给我的回复。", "她上次怎么答复的？", "你以前怎么回复的？",
-    "匿名登录是什么意思？", "我看过一份匿名调查。", "我想了想，还没收到答复。",
-])
-def test_asking_about_a_reply_is_not_writing_one(message):
-    assert not Outgoing.prepare(message, []).active
+def test_an_old_confidence_does_not_hide_unrelated_records():
+    reply = Outgoing.prepare("给店员写句话，还是按平时的喜好选。", history("我准备辞职，别跟家里说。", "知道了。"))
+    assert reply.active and reply.can_consult_chat("我选纯棉的衬衣。")
+    assert not reply.can_consult_chat("我已经离职了。")
+    assert reply.issue("我离职了，来买件衬衣。")
+
+
+def test_natural_apology_does_not_need_a_matching_keyword():
+    task = Outgoing.prepare("我把她的书弄湿了，想跟她认个错，怎么开口？", [])
+    apology = "对不起，我把你的书弄湿了。"
+    assert task.active and task.review(apology, [], []) == apology
 
 
 def test_anonymous_context_does_not_filter_a_public_fact_by_keyword():
@@ -265,7 +268,7 @@ def test_new_private_context_rechecks_the_card_even_when_the_chat_text_is_safe()
 
 
 def test_do_not_promote_explanatory_fragments_to_message_content():
-    wording = Outgoing.prepare("今天先不去了，怎么跟他讲？", [])
+    wording = Outgoing.prepare("别替我道歉，今天先不去了，怎么跟他讲？", [])
     assert wording.active
-    assert wording.review("抱歉，我今天不去了。不要加“下次见”。", [], []) == "你想让对方知道什么？给我一句大意就好。"
-    assert wording.review("“今天我就不去了。”\n不要补“我保证”。", [], []) == "“今天我就不去了。”"
+    assert "下次见" not in wording.review("抱歉，我今天不去了。不要加“下次见”。", [], [])
+    assert wording.review("“今天我就不去了。”\n不要补“对不起”。", [], []) == "“今天我就不去了。”"

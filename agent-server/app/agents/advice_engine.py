@@ -102,12 +102,17 @@ _FEEDBACK_RULES = {
     "not_relevant": ("timing", "先看时机是否合适，给彼此留出改天再做的选择。"),
     "offensive": ("tone", "保持简短和温和，不说教，不催促回复。"),
 }
+_CLAUSES = re.compile(r"[，,。！？!?；;：:\n]+|但是|不过|可是|但")
+_DENY = r"(?:不要|(?<!特)别(?!人)|不想|不愿|不希望|不用|不必|无需|不需要|不允许|请勿|禁止|暂停|停止|关闭|取消)"
 _QUIET = re.compile(
     r"免打扰|勿扰|请保密|不要外传|(?:想|让我)(?:自己|一个人)?(?:静静|静一静|安静|独处|单独待)"
     r"|想(?:自己|一个人)待一会"
-    r"|(?:不要|(?<!特)别(?!人)|不想|不愿|不希望|不用|不必|无需|不需要|不允许|请勿|禁止|暂停|停止|关闭|取消)"
-    r".{0,16}(?:打扰|联系|回应|安慰|关心|关怀|发卡|卡片|消息|建议|过问|问我|陪|找我|提醒|推送|私信|让.{0,6}担心"
-    r"|知道|知晓|看到|看见|告诉|透露|提起|告知|转告|转达|分享|通知|外传|说出去|说给|说这件事)"
+    rf"|{_DENY}"
+    r".{0,16}(?:打扰|联系|回应|安慰|关心|关怀|发卡|卡片|消息|建议|过问|问我|陪|找我|提醒|推送|私信)"
+)
+_WITHHOLD = re.compile(
+    rf"{_DENY}"
+    r".{0,16}(?:让.{0,6}担心|知道|知晓|看到|看见|告诉|透露|提起|告知|转告|转达|分享|通知|外传|说出去|说给|说这件事)"
 )
 _RESUME_ADVICE = re.compile(
     r"(?:我|现在|请|希望|可以|同意|允许){0,4}(?:恢复|重新允许|重新开启|继续)"
@@ -134,7 +139,21 @@ def _active_signals(signals: list[str], notes: list[str] | None) -> list[str]:
     # Only an explicit instruction in the full note can restart cross-user
     # advice. A mood label, a question or resuming personal care cannot do so.
     def quiet(text: str) -> bool:
-        return bool(_QUIET.search(_compact(text)))
+        # Protect the entire note when the author withholds information,
+        # even if the disclosure request spans punctuation.
+        if _WITHHOLD.search(_compact(text)):
+            return True
+        # Keep negation local. Compacting the whole note first can join a
+        # declined activity to an unrelated request for company.
+        carry = ""
+        for part in _CLAUSES.split(text):
+            clause = carry + _compact(part)
+            if _QUIET.search(clause):
+                return True
+            # Punctuation after an incomplete refusal does not end it.
+            denial = re.search(_DENY + "$", clause)
+            carry = denial[0] if denial else ""
+        return False
 
     if notes and len(notes) != len(signals):
         # A partial audit list has no reliable chronology for a restart.
@@ -153,7 +172,7 @@ def _active_signals(signals: list[str], notes: list[str] | None) -> list[str]:
 def _need(signal: str) -> str | None:
     """A later statement can correct a mood label or an earlier state."""
     need = None
-    for clause in re.split(r"[，,。！？!?；;：:\n]+|但是|不过|可是|但", signal):
+    for clause in _CLAUSES.split(signal):
         text = _compact(clause)
         if not text or _OTHER_SUBJECT.match(text):
             continue

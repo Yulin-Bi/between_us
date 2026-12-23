@@ -63,7 +63,8 @@ async def test_avoid_leading_or_unnecessary_questions(text, question):
     ("周一晚上九点半之前", "周一晚上九点半之后"),
     ("今晚8点左右", "今晚8点"),
     ("预算120元", "预算人均120元"),
-    ("我不想见面。", "我不想争论了，那就见面。"),
+    ("周日陪你吃饭，周六我想自己休息。", "周六陪你吃饭，周日我想自己休息。"),
+    ("我不想今天见面。", "今天我不想争论了，那就见面。"),
     ("我不同意。", "我同意。"),
     ("我有点累。", "我有点累，对不起。"),
     ("我很失落。", "上次你加班，我很失落。"),
@@ -74,6 +75,18 @@ async def test_repair_anchors_without_echoing_rejected_draft(source, wrong):
     assert (await _run(model, source))["draft"] == source
     assert len(model.calls) == 2 and model.calls[0][1] == model.calls[1][1]
     assert wrong not in model.calls[1][0]
+
+
+@pytest.mark.parametrize("source,draft", [
+    ("我希望你不要问我什么时候结婚。", "我希望你不要再追问我的婚期。"),
+    ("我希望我们把银行卡分开保管。", "我希望咱们各自保管自己的银行卡。"),
+    ("周日陪你吃饭，周六我想自己休息。", "周六我想自己休息，周日陪你吃饭。"),
+    ("我不想今天见面。", "今天我不愿意见面。"),
+])
+async def test_preserves_the_request_without_requiring_identical_words(source, draft):
+    model = _Model({"draft": draft})
+    assert (await _run(model, source))["draft"] == draft
+    assert len(model.calls) == 1
 
 
 async def test_confidential_followup_replaces_old_input_even_after_repeated_questions():

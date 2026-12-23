@@ -102,6 +102,21 @@ async def test_rejected_draft_never_reenters_model_or_saved_metadata(replay, kin
     assert result.draft_actions == [{**good, "requires_confirmation": True}]
 
 
+@pytest.mark.parametrize(("message", "kind", "allowed"), [
+    ("她给我发了张心意卡，怎么回合适？", "wish_card", False),
+    ("帮我写一句话谢谢邻居。", "todo", False),
+    ("帮我弄张心意卡，感谢她照顾我的猫。", "wish_card", True),
+    ("帮我做张心意卡。算了，只要文字。", "wish_card", False),
+])
+async def test_card_request_is_distinct_from_asking_for_words(replay, message, kind, allowed):
+    run, replies = replay
+    result = await run({"result_type": "answer", "output": "谢谢你！"}, message=message,
+                       drafts=[{"kind": kind, "title": "谢谢你！"}])
+    assert replies[0]["draft_created"] is allowed
+    assert bool(result.draft_actions) is allowed
+    assert all(action["requires_confirmation"] for action in result.draft_actions)
+
+
 @pytest.mark.parametrize("marker", [UUID, "authorization_snapshot"])
 async def test_stream_checks_identifiers_across_chunks_and_drops_drafts(replay, marker):
     run, _ = replay
