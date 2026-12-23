@@ -195,3 +195,23 @@ async def test_do_not_confirm_a_write_without_a_proposal(follow_up, answer, same
     assert (result.answer == answer) == same
     if not same:
         assert "没有写入长期记忆" in result.answer
+
+@pytest.mark.parametrize("original,accepted", [
+    ("我每年都带妈妈去海边。她喜欢住安静的客栈。", True),
+    ("我每年都带妈妈去海边吗？", False),
+    ("我还没决定去哪里。", False),
+])
+async def test_whole_user_statement_is_optional_and_still_validated(follow_up, original, accepted):
+    run, _ = follow_up
+    result, wire = await run([], original, "明白。", grant=5, action=("remember", {"whole": True}))
+    assert wire[0]["tool_choice"] == "auto"
+    assert bool(result.memory_action) is accepted
+    if accepted:
+        assert result.memory_action["quote"] == original
+
+
+async def test_rejected_deletion_cannot_be_reported_as_complete(follow_up):
+    run, _ = follow_up
+    result, _ = await run([], "把之前记下的学校地址忘掉吧。", "学校地址已删除。", grant=5, check_defaults=False)
+    assert not result.memory_action
+    assert "没有删除" in result.answer and "学校地址" not in result.answer

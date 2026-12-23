@@ -39,14 +39,19 @@ def _plain(text: str) -> str:
     return re.sub(r"(?:起|开始)(?=[至到])", "", text)
 
 
+# A time of discovery is distinct from the period in which a fact applies.
+_DISCOVERY = re.compile(r"(?:今天|这周|本周)(?:刚|才|终于|刚才|刚刚)*(?:核实|确认|发现|查明|知道|得知|弄清|核对|搞清|想起)")
+_UNTIL = re.compile(r"(?:截至|截止到?|直到|到|至)(?P<date>(?:\d{4}年)?\d{1,2}月\d{1,2}[日号])(?P<exclusive>之前|以前|前)?")
+
 def _short(text: str) -> bool:
+    text = _DISCOVERY.sub("", text)
     return any(_SHORT.search(part) and not re.search(r"从今|今后|以后|长期|不再|开始", part)
                for part in re.split(r"[。；;！!？?\n]", text))
 
 
 def _calendar(text: str) -> bool:
     dates = list(_STAMP.finditer(text))
-    return bool(_LIMIT.search(text) or _DURATION.search(text) or (
+    return bool(_UNTIL.search(text) or _LIMIT.search(text) or _DURATION.search(text) or (
         len(dates) == 2 and _RANGE.fullmatch(text[dates[0].end():dates[1].start()])
     ) or (dates and (
         text[:dates[0].start()].endswith(("到", "至"))
@@ -74,7 +79,7 @@ def validate_timing(message: str, quote: str, op: str) -> str:
         _ASK.search(message) and re.search(r"(?:这|本|下)(?:个?月|周|星期)", text)
     ):
         return _BRIEF
-    if _short(text):
+    if _short(text) and not _UNTIL.search(text):
         if not _ASK.search(message) and (not bounded or re.search(r"这\d+天|今明2天", text)):
             return _BRIEF
         bounded = True
@@ -86,6 +91,24 @@ def validate_timing(message: str, quote: str, op: str) -> str:
 def _bounds(text: str, anchor: date) -> tuple[date | None, date | None]:
     if "今明2天" in text:
         return anchor, anchor + timedelta(days=1)
+    end_at = _UNTIL.search(text)
+    if end_at:
+        # An introductory date can precede the actual deadline. Never treat it
+        # as the end of a multi-clause arrangement.
+        dates = list(_STAMP.finditer(text[:end_at.start()]))
+        start = None
+        if dates and text[dates[-1].end():end_at.start()] in {"", "起", "开始"}:
+            start, _ = _period(dates[-1][0], anchor)
+        raw = end_at["date"]
+        end = _period(raw, start or anchor)[1]
+        if "年" not in raw and end < (start or anchor) and (start or anchor).month == 12 and end.month == 1:
+            if not start and not re.search(r"将|接下来|未来|只到|仅到|一直到", text[:end_at.start("date")]):
+                return None, None
+            end = end.replace(year=end.year + 1)
+        end -= timedelta(days=int(bool(end_at["exclusive"])))
+        if start and end < start:
+            return None, None
+        return start, end
     when = _STAMP.search(text)
     span = _DURATION.search(text)
     if span and span[1].isdigit() and (n := int(span[1])):

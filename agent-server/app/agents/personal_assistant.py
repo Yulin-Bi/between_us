@@ -397,7 +397,7 @@ class PersonalAssistantEngine:
                     preferences += "询问本人偏好时，偏好常藏在当时的口语里，必要时可用表达喜好的动词本身查询，核对适用场景。"
                 if outgoing.active:
                     preferences += (
-                        "代拟时，用户要求沿用的客观条件也可核对。只转述完成本次请求必要的部分，"
+                        "用户希望沿用以前做法，且没给全具体条件时，先考虑核实，避免直接给占位模板。只转述必要的客观条件，"
                         "可以直接用用户所说的物品名称作首个查询词。不给收件人补写私人经过、动机或其他背景。"
                     )
         if not deepseek_flash and preferences:
@@ -607,7 +607,7 @@ class PersonalAssistantEngine:
                     "核实对象和用途后，直接给一句可说出口的话。先说物品名，另起短句说要满足的条件，规格用数字与简明单位。"
                     "不照搬私聊原句，不写来源、私人背景或额外的承诺。"
                     if outgoing.active else
-                    "用已核实的条件和偏好回答当前问题，包括用户希望避免的做法。区分对象、时间和适用条件，"
+                    "用已核实的条件做选择，包括用户希望避免的做法。多条记录按对象和属性合并，只在适用期间采用临时安排。"
                     "优先采纳用户本轮的补充。线索不够时可以再查原词或澄清。"
                 )
             elif not relevant and needs_subject(recall_topic(term)):
@@ -759,13 +759,13 @@ class PersonalAssistantEngine:
                 await event_queue.put(("status", "正在整理个人记忆…"))
             return action
 
-        @tool(name="remember", description="主动新增一条可复用的习惯、条件、带期限的安排或托付的事实。同一对象的另一项信息也在这里单独记。quote 为本轮完整原话，保留主体与条件，最多300字。")
-        async def remember(quote: str) -> dict[str, Any]:
-            return await propose("remember", quote)
+        @tool(name="remember", description="主动新增一条可复用的习惯、条件、带期限的安排或托付的事实。同一对象的另一项信息也在这里单独记。整段都是要保留的事实时可用 whole=true，或用 quote 摘录本轮完整原话。保留主体与条件，最多300字。")
+        async def remember(quote: str = "", whole: bool = False) -> dict[str, Any]:
+            return await propose("remember", message if whole is True and not quote else quote)
 
-        @tool(name="update_memory", description="将 ref 指向的旧原话整条替换成 quote。只用于同一事实的纠错或长期改变。补充不同属性应另记，临时例外不改常态。ref 取自回忆结果。若更正省略对象名，subject 选旧原话中指代对象的简短名词，连续原文 2–20 字，不含旧值。")
-        async def update_memory(ref: int, quote: str, subject: str = "") -> dict[str, Any]:
-            return await propose("update_memory", quote, ref, subject)
+        @tool(name="update_memory", description="将 ref 指向的旧记录整条替换成 quote，或用 whole=true 保留本轮整段陈述。只用于同一事实的纠错或长期改变。补充不同属性应另记，临时例外不改常态。ref 取自回忆结果。若更正省略对象名，subject 选旧原话中指代对象的简短名词，连续原文 2–20 字，不含旧值。")
+        async def update_memory(ref: int, quote: str = "", subject: str = "", whole: bool = False) -> dict[str, Any]:
+            return await propose("update_memory", message if whole is True and not quote else quote, ref, subject)
 
         @tool(name="forget_memory", description="用户明确要求忘记时，停止使用指定记忆。ref 只取自本轮回忆中对应的一条。")
         async def forget_memory(ref: int) -> dict[str, Any]:
@@ -981,6 +981,14 @@ class PersonalAssistantEngine:
         if any(not _safe_draft(draft, private_sources) for draft in draft_actions):
             raise RuntimeError("MODEL_UNAVAILABLE: invalid assistant draft")
         memory_action = memory_turn.pending if audit.passed and not protocol_error and not draft_actions else None
+        # Use the actual proposal to confirm an explicit privacy action.
+        # Never echo the target in a confirmation, even if the model did.
+        if "forget_memory" in memory_turn.available and not draft_actions and audit.passed:
+            final_answer = (
+                "已从当前空间的聊天长期记忆中移除这一项。原聊天和其他记忆保留。"
+                if memory_action and memory_action["op"] == "forget" else
+                "这次没有删除任何长期记忆。请再说明要移除哪一项，或在个人画像里选择对应记录。"
+            )
         # The route buffers all opted-in turns until the commit succeeds.
         if (chat_memory_version and not memory_action and not draft_actions and not outgoing.active
                 and audit.passed and not protocol_error):

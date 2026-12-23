@@ -98,3 +98,24 @@ def test_cues_never_supply_terms_absent_from_the_request():
     assert not preference_cues("她喜欢什么", rows)
     assert not preference_cues("我的偏好是什么", rows)
     assert not preference_cues("我最喜欢什么", [])
+
+
+def test_report_time_is_not_an_expiry_and_conditions_are_not_corrections():
+    from datetime import date, datetime, timezone
+    from app.agents.chat_validity import validity_hint, validate_timing
+    stamp = datetime(2026, 6, 10, tzinfo=timezone.utc)
+    discovery = "今天刚核实过，仓库一直是东侧的门。"
+    assert not validate_timing(discovery, discovery, "update")
+    assert not validity_hint(discovery, stamp, date(2026, 7, 1))
+    timed = "今天是六月十号。到六月十六号之前暂时在西侧等。"
+    assert not validate_timing(timed, timed, "remember")
+    assert validate_timing(timed, timed, "update")
+    assert "2026-06-15" in validity_hint(timed, stamp, date(2026, 6, 14))
+    assert "已过期" in validity_hint(timed, stamp, date(2026, 6, 16))
+
+
+def test_incidental_forgetfulness_cannot_authorize_deletion():
+    msg = "我每次预约都选上午，柜台总是忘记登记。"
+    turn = MemoryTurn.prepare(msg, 1, plan_access(msg), "u", "r", [], disabled=False)
+    assert "forget_memory" not in turn.available
+    assert turn.propose("remember", msg)["accepted"]
