@@ -890,3 +890,64 @@ describe("179 streaming mode, shared pattern archive, and dead function cleanup"
     await root();
   });
 });
+
+describe("180 flatten Matryoshka wrapper functions", () => {
+  it("drops all 37 historical intermediate wrapper functions and preserves ACL boundaries", async () => {
+    await root();
+    const { rows } = await db.query<{ proname: string }>(
+      `select p.proname
+         from pg_proc p
+         join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname in ('public', 'private')
+          and p.proname ~ '(_pre_p\\d+|_p0[a-z]?|_p[0-9]|_before_[a-z0-9_]+|_[0-9]{2,3}|_p3_sources|_pre_retention)$'
+          and p.proname not like '%preference%'`,
+    );
+    expect(rows).toEqual([]);
+
+    const { rows: [acls] } = await db.query<{
+      del_svc: boolean;
+      del_auth: boolean;
+      mem_auth: boolean;
+      mem_svc: boolean;
+      neg_auth: boolean;
+      rel_auth: boolean;
+      wish_auth: boolean;
+      gen_svc: boolean;
+      gen_auth: boolean;
+      set_mc_auth: boolean;
+      set_mc_svc: boolean;
+      msa_auth: boolean;
+      msa_svc: boolean;
+    }>(`
+      select
+        has_function_privilege('service_role', 'public.execute_account_deletion(uuid)', 'EXECUTE') as del_svc,
+        has_function_privilege('authenticated', 'public.execute_account_deletion(uuid)', 'EXECUTE') as del_auth,
+        has_function_privilege('authenticated', 'public.manage_memory(uuid,text)', 'EXECUTE') as mem_auth,
+        has_function_privilege('service_role', 'public.manage_memory(uuid,text)', 'EXECUTE') as mem_svc,
+        has_function_privilege('authenticated', 'private.negotiation_action(text,jsonb)', 'EXECUTE') as neg_auth,
+        has_function_privilege('authenticated', 'private.relationship_action(text,jsonb)', 'EXECUTE') as rel_auth,
+        has_function_privilege('authenticated', 'private.wish_card_action(text,jsonb)', 'EXECUTE') as wish_auth,
+        has_function_privilege('service_role', 'private.generation_action(text,uuid,uuid,integer,uuid,jsonb)', 'EXECUTE') as gen_svc,
+        has_function_privilege('authenticated', 'private.generation_action(text,uuid,uuid,integer,uuid,jsonb)', 'EXECUTE') as gen_auth,
+        has_function_privilege('authenticated', 'public.set_memory_consent(text,boolean,uuid,text[],timestamptz)', 'EXECUTE') as set_mc_auth,
+        has_function_privilege('service_role', 'public.set_memory_consent(text,boolean,uuid,text[],timestamptz)', 'EXECUTE') as set_mc_svc,
+        has_function_privilege('authenticated', 'private.memory_source_authorization(text,uuid)', 'EXECUTE') as msa_auth,
+        has_function_privilege('service_role', 'private.memory_source_authorization(text,uuid)', 'EXECUTE') as msa_svc
+    `);
+    expect(acls).toEqual({
+      del_svc: true,
+      del_auth: false,
+      mem_auth: true,
+      mem_svc: false,
+      neg_auth: true,
+      rel_auth: true,
+      wish_auth: true,
+      gen_svc: true,
+      gen_auth: false,
+      set_mc_auth: false,
+      set_mc_svc: false,
+      msa_auth: false,
+      msa_svc: false,
+    });
+  });
+});
