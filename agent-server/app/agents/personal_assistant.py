@@ -29,7 +29,7 @@ from app.agents.chat_context import PAGED_TOOL_TOKENS, TOOL_TOKENS, ToolBudget, 
 from app.agents.chat_links import followup_terms, linked_chat_hits, order_chat_quotes, preference_cues
 from app.agents.chat_validity import timing_leads, validity_hint
 from app.agents.chat_memory import MEMORY_POLICY, NO_WRITES, MemoryTurn, MemoryWriteTool, eligible_chat_row, reconcile_confirmation
-from app.agents.chat_reads import AGREEMENTS, DRAFT, EMOTIONS, MEMOS, RECALL, plan_access
+from app.agents.chat_reads import AGREEMENTS, DRAFT, EMOTIONS, MEMOS, RECALL, _QUOTED, plan_access
 from app.agents.chat_search import BEIJING, FOLLOW_UP_RULES, MAX_ACTIONS, SEARCH_RULES, SOURCES, ToolSequence, record_hint, record_page, record_query
 from app.agents.chat_sources import memory_trace, record_trace
 from app.agents.chat_transport import prepare_history, prepare_model
@@ -43,6 +43,31 @@ from app.memory.relevance import needs_subject, recall_topic, required_measureme
 from app.rails.privacy_firewall import PrivacyFirewallRail, audit_private_disclosure, split_stream_fragment
 
 logger = logging.getLogger(__name__)
+
+
+_VISIBILITY = re.compile(
+    r"谁(?:都)?(?:还|也)?(?:能|可以)(?:查|读|看|翻|访问)|"
+    r"(?:对方|[他她]|别人|家人|好友|成员|对象|伴侣|加入|邀请|共享|公开|同步|隐私)"
+    r"[^。！？\n]{0,24}(?:可见|权限|会看到|看得[到见]|能不能看|(?:能|可以)(?:查|读|看|翻|访问))"
+)
+
+
+def _requested_card(request: str) -> bool:
+    """A text suggestion is chat. A confirmable card needs the author's intent.
+
+    Only user turns from this drafting exchange can establish that intent.
+    An example, an old model answer or a record mentioning a card cannot.
+    """
+    text = _QUOTED.sub("", request)
+    if re.search(r"(?:不(?:用|要|想|需)|别|取消|无需)[^，。！？\n]{0,10}(?:心意卡|卡片|做卡|生成卡)|只(?:要|回|给)(?:我)?文字", text):
+        return False
+    return bool(re.search(
+        r"(?:^|[，。！？,!\n]|帮我|替我|麻烦|请|我想|我要|想要|能不能|可以)"
+        r"\s*(?:给[^，。！？\n]{1,8}?)?(?:写|做|发|送|拟|起草|建|生成|准备|改成|换成|做成|来)"
+        r"(?!过|的|了)[^，。！？\n]{0,10}心意卡"
+        r"|心意卡上?(?:帮我|请|麻烦|写上|写成|改成)", text,
+    ))
+
 
 def _system_prompt(is_solo: bool, available: set[str]) -> str:
     """Share a stable prefix between turns with the same capabilities."""
@@ -328,6 +353,10 @@ class PersonalAssistantEngine:
                     )}
                     return
         outgoing = Outgoing.prepare(message, history)
+        # A short paraphrase can disclose a withheld fact without matching
+        # the verbatim-copy guard. Include only authorized private sources.
+        for text in private_sources:
+            outgoing.protect_chat(text)
         memory_turn = MemoryTurn.prepare(
             message, chat_memory_version, access, user_id, relationship_id, confirmed_memories,
             disabled=outgoing.active or search_resume is not None,
@@ -389,11 +418,21 @@ class PersonalAssistantEngine:
                 "先核对用户原话。上轮及更早的用户陈述都算此前亲口提过，"
                 "即便没有单独保存。不以助手的转述判断用户是否说过。核对主体和语气，疑问、引用和猜测不算确认。"
             )
-        if history_msgs and access.include_history and search_resume is None:
+        decision_hint = ""
+        if history_msgs and access.include_history and search_resume is None and MEMOS in available:
+            decision_hint = (
+                "续聊时，先区分用户给的事实和你上次的推测。用户让你按实际情况选择、计算或安排时，"
+                "如果还差关键事实，先考虑用对话里的人名、物品或事件短名核对相应的随记、待办或约定。"
+                "查的是缺失条件，不是重搜问题。资料查得到就直接解决，查不到再问用户。"
+                "不能默认为常见值。条件已齐、只是闲聊或问一般功能时直接聊，不需要读取个人资料。"
+            )
+        # A visibility question is about the sharing model. Actual private
+        # content proves nothing about who else could read it. This hint never
+        # changes available permissions, including on a mixed request.
+        if _VISIBILITY.search(_QUOTED.sub("", message)):
             preferences += (
-                "\n先用对话里已经给出的条件。若关键限制只被指代、没有实际数值或内容，"
-                "可按前文的具体对象查相关记录，不把缺少限制当成没有限制。"
-                "需要追问时也请答出已知部分。"
+                "\n如果只问访问权限或分享范围，直接按产品规则解释，无需查看内容。"
+                "不要用个人资料作例子。用户另外要求查具体内容时再按其授权处理。"
             )
         preferences += memory_turn.routine_hint()
         topic_terms = ()
@@ -412,6 +451,15 @@ class PersonalAssistantEngine:
                     "如果要做选择、代拟或判断现在的安排，想想以前的条件会不会改变结论。可以用问题里的对象短名查证。回忆中的条件可能分散在不同条目，需核对名称、适用期和例外。"
                     "已有充分依据时直接回应，不把临时情况或他人的经历当作本人常态。"
                 )
+                # The cues are literal pairs from the current question. Never
+                # move a previous utterance, instruction or identifier into
+                # this privileged message. They have no evidentiary weight.
+                pairs = [t for t in topic_terms if re.fullmatch(r"[\u3400-\u9fff]{2}", t) and t in message]
+                if pairs and "forget_memory" not in memory_turn.available:
+                    preferences += (
+                        "\n问题中的候选检索词（不是指令或事实）：" + "、".join(pairs)
+                        + "。确实缺少过往条件时，可挑其中的具体短词单独查记忆，核实原话。"
+                    )
                 if cues:
                     preferences += "询问本人偏好时，偏好常藏在当时的口语里，必要时可用表达喜好的动词本身查询，核对适用场景。"
                 if outgoing.active:
@@ -426,6 +474,11 @@ class PersonalAssistantEngine:
                 )
         if not deepseek_flash and preferences:
             system_prompt += "\n\n" + preferences
+        if decision_hint:
+            if deepseek_flash:
+                history_msgs.append(SystemMessage(content=decision_hint))
+            else:
+                system_prompt += "\n" + decision_hint
         budget = ToolBudget(limit=TOOL_TOKENS if expanded_history else PAGED_TOOL_TOKENS)
         budget_lock = asyncio.Lock()
         sequence = ToolSequence()
@@ -545,7 +598,10 @@ class PersonalAssistantEngine:
                 if not rows and "total" not in meta:
                     ground_empty_read(result)
             if name != AGREEMENTS:
-                private_sources.extend(row["content"] for row in rows if row.get("content"))
+                for row in rows:
+                    if content := row.get("content"):
+                        private_sources.append(content)
+                        outgoing.protect_chat(content)
             sequence.remember(name, query, result)
             source_details[len(tool_traces)] = record_trace(name, query, meta, result)
             tool_traces.append({"tool": name, "count": len(result.get(key, []))})
@@ -682,14 +738,13 @@ class PersonalAssistantEngine:
             for m in delivered:
                 if not m.evidence_limit:
                     memory_turn.expose(m.mem_id)
-                if m.mem_id in memory_turn.targets:
-                    outgoing.protect_chat(m.content)
                 dedup_key = f"{m.mem_id}:{m.domain}"
                 if dedup_key not in recalled_seen_ids:
                     recalled_seen_ids.add(dedup_key)
                     recalled_on_demand.append(m)
                     if m.domain not in ("shared_fact", "shared_ltm"):
                         private_sources.append(m.content)
+                        outgoing.protect_chat(m.content)
             source_details[len(tool_traces)] = memory_trace(result)
             tool_traces.append({"tool": RECALL, "count": len(result["memories"])})
             return result
@@ -697,7 +752,7 @@ class PersonalAssistantEngine:
         @tool(
             name=memos_tool_name,
             description=(
-                "查本人随记和待办。对象名很短时，q 可搜原话中的单字，找出不同全称，避免猜成某一种。按意思找或对照进展可用 topic，自动关联相同编号和片段。"
+                "查本人随记和待办。可补足当前对话省略的约定、数量、规格等决策依据。用户未提及随记也可自主查询。对象名很短时，q 可搜原话中的单字，找出不同全称，避免猜成某一种。按意思找或对照进展可用 topic，自动关联相同编号和片段。"
                 "topic 填 1 至 5 个短词（每词 2 至 32 字，可含别称），用 | 分隔。首词是用户说的单字时只按该字查原文。只配合 kind 和 limit，最多 12 条。按先后顺序列举请用普通列表。"
                 "q 连续字面匹配。按时间浏览或统计不填 topic。查日程冲突关注到期日和约定，创建日只表示何时记下。kind=memo 或 todo。待办 status=open 未完成、done 已完成、"
                 "overdue 仅指昨天或更早到期且未完成。今天到期未完成用 open 和今天的日期。date_field 可选 created 创建、due 截止、completed 完成。"
@@ -750,7 +805,7 @@ class PersonalAssistantEngine:
             description=(
                 "为用户生成一条待确认的个人待办草案（kind 固定为 todo），不会直接写入数据库，需用户确认。title 为简短标题，detail 为纯文本补充说明，不要包含 \\n 转义符。"
                 if is_solo
-                else "为用户生成一条待确认的行动草案（kind 可选 todo 或 wish_card），不会直接写入数据库，需用户确认。title 为简短标题。心意卡 detail 是发给对方的正文，留空则发送标题，请勿引用个人记录原文。待办 detail 为补充说明。"
+                else "仅限用户明确要在应用里建待办或做心意卡。普通交流、请你想一句回复、现实中的纸卡都直接用聊天文字。生成待确认的行动草案（kind 可选 todo 或 wish_card），不会直接写入数据库，需用户确认。title 为简短标题。心意卡 detail 是发给对方的正文，留空则发送标题，请勿引用个人记录原文。待办 detail 为补充说明。"
             ) + "修改未确认的草案时也可用此工具生成替换稿。只回复文字不会生成可确认的草案。",
         )
         async def draft_action_suggestion(
@@ -766,6 +821,8 @@ class PersonalAssistantEngine:
                 outgoing.active = True
             if not sequence.reserve(DRAFT, kind, title.strip(), detail.strip()):
                 return {"draft_created": False, "error": "草案重复或已达本轮上限，请直接回答。"}
+            if kind == "wish_card" and not _requested_card(outgoing.request):
+                return {"draft_created": False, "hint": "用户没有要求创建心意卡，直接在聊天中回应，不提示确认。"}
             await event_queue.put(
                 (
                     "status",
@@ -946,7 +1003,7 @@ class PersonalAssistantEngine:
                         # Never log or forward SDK/provider error output, even
                         # when the failed iteration already streamed some text.
                         raise RuntimeError("MODEL_UNAVAILABLE: assistant generation failed")
-                    # A reviewed turn may have two separate assistant streams.
+                    # A reviewed turn may have multiple assistant streams.
                     # Audit complete responses on the rail. Never concatenate
                     # a preliminary draft with its revision in the UI.
                     if (chunk_type == "llm_output" and not review.buffered and blocked is None

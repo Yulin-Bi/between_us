@@ -6,7 +6,7 @@ import unicodedata
 from datetime import date, timedelta
 
 from app.agents.chat_reads import (
-    AGREEMENTS, EMOTIONS, MEMOS, _COUNT, _DAYS, _DENY, _MOOD, _QUOTED, _SOURCE, plan_access,
+    AGREEMENTS, EMOTIONS, MEMOS, _COUNT, _DAYS, _DENY, _MOOD, _QUOTED, _REQUEST, _SOURCE, plan_access,
 )
 
 
@@ -144,15 +144,27 @@ def _dates(text: str, today: date) -> dict:
         raise ValueError("INVALID_SEARCH_DATE") from None
 
 
-def comparison_periods(message: str, today: date) -> set[tuple[str,str]]:
-    """Only admit complete periods the user actually named, never a guessed range."""
+_COMPARISON = re.compile(r"分别|各有|各自|对比|比较")
+_RECORD_SCOPE = re.compile(
+    r"查|搜|检索|调取|统计|列出|记录|资料|笔记|日记|数据|档案|历史|原文|聊天|对话|消息"
+    r"|(?:说|记|写|提)(?:过|了|下)|时段|范围|限定|限于|(?:只|仅)(?:限|按|用|从|据|根据|参考|考虑|针对)"
+)
+
+
+def comparison_periods(message: str, today: date) -> set[tuple[str, str]]:
+    """Require complete named periods for record comparisons only."""
     text = _NUMBERS.sub(_arabic, _QUOTED.sub("…", unicodedata.normalize("NFKC", message)))
     stamps = list(_STAMP.finditer(text))
-    if len(stamps) < 2 or not re.search(r"分别|各有|各自|对比|比较",text):
+    if len(stamps) < 2 or not _COMPARISON.search(text):
         return set()
-    if any(text[a.end():b.start()].strip() in {"至", "到", "~", "-", "—"} for a,b in zip(stamps, stamps[1:])):
+    # Two objects can be dated independently of when either was recorded.
+    # Keep explicit reads, counts and user limits even without a named source.
+    if not (_SOURCE.search(text) or _COUNT.search(text) or _DAYS.search(text) or _RECORD_SCOPE.search(text)
+            or any(_REQUEST.match(part.strip()) for part in re.split(r"[,。!?;\n]", _COMPARISON.sub(",", text)))):
         return set()
-    return {(start.isoformat(), end.isoformat()) for start,end in (_period(m[0],today) for m in stamps)}
+    if any(text[a.end():b.start()].strip() in {"至", "到", "~", "-", "—"} for a, b in zip(stamps, stamps[1:])):
+        return set()
+    return {(start.isoformat(), end.isoformat()) for start, end in (_period(m[0], today) for m in stamps)}
 
 
 def _status(text: str) -> str | None:

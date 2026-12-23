@@ -12,19 +12,26 @@ from app.rails.privacy_firewall import audit_private_disclosure
 # This affects presentation and output checks only. Source and tool permissions
 # are determined independently, before any history reaches this module.
 _REPLY = (
-    r"回(?=复|答|应|信|他|她|对方|消息|比较|才|合适|[，。？！?!]|$"
+    r"回(?=复|答|应|信|话|他|她|对方|消息|比较|才|合适|[，。？！?!]|$"
     r"|[一两几1-9]?(?:句|条|段)(?!路|街|线|河)|短信|邮件)"
 )
 _WRITING = re.compile(
     r"(?:怎么|如何|咋|怎样)(?:(?:跟|给|向|和|对)[^，。？！\n]{1,6})?"
-    rf"(?:开口|说(?!的|过|来着)|写(?!的|过)|表达|问|{_REPLY})"
+    rf"(?:开口|(?:说|讲)(?!的|过|来着)|写(?!的|过)|表达|问|答复(?!的|过)|{_REPLY}(?!复(?:的|过)))"
     r"|(?:帮我|替我|我想|麻烦你)(?:给[^，。！\n]{1,6})?"
     rf"(?:写|拟|打(?:个)?(?:底稿|草稿)|{_REPLY}|发(?=给|消息|短信|[一两几\d]?[条句段])|转告|表达)"
-    r"|(?:帮我|替我)(?:问|说(?!明)|想(?=.{0,16}(?:说|开口|表达|措辞|[句段]话)))|润色|改写|代写|代拟|说法|措辞|我只想说|别替我"
+    r"|(?:帮我|替我)(?:问|说(?!明)|想(?=.{0,16}(?:说|开口|表达|措辞|回话|回复|[句段]话)))|润色|改写|代写|代拟|说法|措辞|我只想说|别替我"
     r"|(?:回|给)(?:他|她|对方)[们]?(?:回|写|发)?(?:一|两|几|[1-9])(?:句|条|段)"
     r"|给[^，。？！\n]{1,10}回[一两几1-9]?(?:句|条|段)(?:话|消息|短信|邮件)"
+    r"|(?:帮我|替我)答复|(?:想|拟|写|组织|来|给)[一两几]?[条句段份个][^，。？！\n]{0,12}(?:答复|回复|回信|发出去的版本)"
+    r"|给[^，。？！\n]{1,8}[一两几]?[条句段份个](?:答复|回复|回信)"
+    r"|(?:做|拟|写|起草|生成|准备)(?:一?[张个份])?心意卡"
 )
-_EDIT = re.compile(r"改(?:成|为|得|一下|短)|换个|口语|语气|留着|保留|只留|删掉|压到|精简|第.{1,3}句")
+_EDIT = re.compile(r"改(?:成|为|得|一下|短)|换个(?!话题)|换成|口语|语气|口气|再[^，。！？]{1,6}(?:点儿?|一些|些)(?:[，。！？]|$)|留着|保留|只留|删掉|去掉|压(?:到|成|缩)|精简|再短|第.{1,3}句")
+_ANON = re.compile(r"匿名|不署名|不具名|去标识|隐去身份|(?:别|不能|不让).{0,9}(?:认出|看出是谁)|看不出是谁|认不出|(?:认出|猜到|看出).{0,10}(?:避开|去掉|删掉|隐去)")
+_MATERIAL = re.compile(r"^(?:原文|原话|原稿|内容|材料|投稿|写的是|[“‘「『\"])|(?:原文|原话|写的)(?:是|如下|[:：])")
+_PUBLICATION = re.compile(r"整理|发布|公示|张贴|贴到|发到|转发|转述|公开|投稿|处理|脱敏|提.{0,5}(?:建议|意见)|反馈")
+_OMIT = re.compile(r"(?:别|不要|不用|去掉|删掉).{0,8}(?:写|提|带|透露|名字|身份|细节)")
 _HIDE = re.compile(
     r"(?:别|不想|不愿|不希望|不要|不能|不许|请勿|还?没(?:打算|准备好?))(?:[让叫].{1,10}(?:知道|看到|听说)|"
     r"往[^，。！？]{0,10}(?:说|写|发)|放进[^，。！？]{0,10}(?:群|消息)|写进[^，。！？]{0,10}(?:消息|群)|带上?(?:原因|理由|细节)|告诉|提(?:及|起)?(?!醒|前|议|供)|说出|写出|解释|透露)"
@@ -46,20 +53,35 @@ _GENERIC = re.compile(
 )
 
 _PROMPT = (
-    "\n替用户开口时，正文、备选句和补充建议都遵守同一边界。直接给可用的第一人称短句，"
-    "只求措辞时不写分析。若还问你怎么选，先单独回答本人的问题，把给对方的话另起一行用引号括起。"
-    "要求多个版本时每个版本都要完整可直接使用，数量和用户要求一致。只问语气或几种说法时，沿用上轮用户说清的公开意图，"
-    "每种说法分别用引号括起，只变语气，不变事实。已经说清想法时不要再问是否要改写。"
-    "只有用户明确想告诉对方的内容才能写。缺理由就省略，不编借口、感受、共同经历，"
-    "不代为道歉、许诺或回礼。用户主动提出的邀请、拒绝及条件照原意保留。"
-    "保密要求也适用于之前说过的事，不暗示隐情、去向或正在保密，不提供掩饰的说辞。"
-    "没有公开主题时只问想传达什么。按最新要求编辑上一版，纯删减时保留原句，不重复旧版。"
-    "只给措辞时不提确认、保存或发送。"
+    "\n帮用户想措辞时，直接给一句能用的自然回复；用户另有格式、版本或语气要求时按要求来。"
+    "若还问你怎么选，先回答本人的问题，再另起一行给对方的话。"
+    "以用户愿意告诉对方的事实为准，保留尚未确定的语气。不要擅自补理由、经历、感受或承诺。"
+    "逐轮沿用保密要求，检查正文、每个备选句和附注，不暗示隐情。改语气时别改变事实。"
+    "只要文字就在聊天里回复，不创建卡片或提示发送。"
 )
 
 
 def _private(text: str) -> bool:
     return confidential(text) or bool(_HIDE.search(text))
+
+
+def _anonymous_request(message: str, users: list[str]) -> str:
+    """Keep user-provided context through an editing exchange. No content blacklist."""
+    chain = []
+    active = False
+    for line in [message, *reversed(users)]:
+        if re.search(r"换个?话题|不(?:用)?改了|先不写|另一个问题", line):
+            break
+        material = _MATERIAL.search(line.strip()) or _QUOTE.search(line)
+        editing = _EDIT.search(line) or _OMIT.search(line) or re.search(
+            r"改改|改下|语调|写得|像在|像跟|稍微|认出|猜出|识别|猜到|暴露", line,
+        )
+        if _ANON.search(line) and (editing or material or _WRITING.search(line) or _PUBLICATION.search(line)):
+            active = True
+        elif not (editing or material):
+            break
+        chain.append(line)
+    return "\n".join(reversed(chain)) if active else ""
 
 
 def _public(text: str) -> str:
@@ -70,6 +92,8 @@ def _public(text: str) -> str:
             if _private(clause):
                 # A backwards restriction can retract an earlier description.
                 # Omitting a reason does not retract a named public request.
+                if _ANON.search(text) and re.fullmatch(r"(?:请)?(?:别|不要)(?:提|写|带上?)(?:姓名|名字|身份|个人信息)", clause):
+                    continue
                 if not re.fullmatch(r"(?:请)?(?:别|不要|不用)(?:解释|提|说|带上?)(?:原因|理由|细节)?", clause):
                     kept.clear()
                 continue
@@ -122,6 +146,7 @@ class Outgoing:
     request: str
     secrets: list[str]
     selected: str = ""
+    anonymous: bool = False
 
     @classmethod
     def prepare(cls, message: str, history: list[dict]) -> Outgoing:
@@ -129,9 +154,10 @@ class Outgoing:
         last = history[-1] if history else {}
         previous = last.get("content") if last.get("role") == "assistant" else ""
         previous = previous if isinstance(previous, str) else ""
+        anonymous_request = _anonymous_request(message, users)
         writing = bool(_WRITING.search(message))
         revision = bool(_EDIT.search(message) and previous and (
-            _QUOTE.search(previous) or any(_WRITING.search(t) for t in users[-2:])
+            anonymous_request or _QUOTE.search(previous) or any(_WRITING.search(t) for t in users[-2:])
         ))
         # An earlier model answer may identify the text being edited. It cannot
         # grant permission for a commitment or disclosure on the user's behalf.
@@ -156,7 +182,9 @@ class Outgoing:
                     secrets.append(preceding)
                 secrets.append(item)
             preceding = item
-        return cls(writing or revision, revision, "\n".join(reversed(edits)), secrets, selected)
+        request = anonymous_request or "\n".join(reversed(edits))
+        return cls(writing or revision or bool(anonymous_request), revision, request, secrets, selected,
+                   anonymous=bool(anonymous_request))
 
     def can_consult_chat(self, excerpt: str) -> bool:
         """Do not bring confidential chat notes into a task addressed to someone else."""
@@ -172,6 +200,12 @@ class Outgoing:
     def prompt(self) -> str:
         if not self.active:
             return ""
+        if self.anonymous:
+            return (
+                "\n用户在整理匿名意见。结合每轮的补充，分清哪些是要转述的问题和建议，哪些是只有熟人懂的身份线索。"
+                "只用前者，保留必要条件。不要把投稿人当作本人。若只给了背景，先问具体意见。"
+                "给出可直接使用的正文，不解释删了哪些信息。"
+            )
         if self.secrets:
             return _PROMPT + "用户有未公开的背景。不要靠它补写生活变化或借口。只要有独立明确的公开意思，就直接写那部分。"
         return _PROMPT
@@ -186,6 +220,9 @@ class Outgoing:
                 text, private_sources, window_size=8, block_attribution=card,
             ).passed
 
+        # A clean outer answer does not certify the attached title or detail.
+        drafts[:] = [d for d in drafts if d["kind"] != "wish_card"
+                     or safe(d["title"] + "\n" + d["detail"], card=True)]
         if self.selected:
             # Only keep a confirmation that sends exactly the selected wording.
             drafts[:] = [d for d in drafts if d["kind"] == "wish_card"
@@ -198,12 +235,14 @@ class Outgoing:
             if not drafts:
                 answer = re.sub(r"(?:你)?确认[^。\n]{0,6}我(?:就|来|再)(?:保存|发送)[^。\n]*。?$", "", answer).strip()
             return answer or _ASK
-        # Explanatory text may have introduced an unapproved detail. Recheck
-        # the independent card against all sources, including late tool reads.
-        cards = [d for d in drafts if d["kind"] == "wish_card" and safe(d["title"] + "\n" + d["detail"], card=True)]
+        # An independent, already checked card can still be useful.
+        cards = [d for d in drafts if d["kind"] == "wish_card"]
         drafts[:] = cards
         if cards:
             return "\n".join(d["detail"] or d["title"] for d in cards)
         # Keep independent complete alternatives, never splice partial clauses.
-        alternatives = dict.fromkeys(q for q in _QUOTE.findall(answer) if safe(q))
-        return "\n".join(f"“{q}”" for q in alternatives) or _ASK
+        # Explanations can quote the exact phrase the author wants removed.
+        quotes = [q[1] for line in answer.splitlines() if (q := _QUOTE.fullmatch(line.strip()))]
+        alternatives = dict.fromkeys(q for q in quotes if safe(q))
+        fallback = "请只说想反映的问题和希望怎么改，我会省去能认出当事人的经过。" if self.anonymous else _ASK
+        return "\n".join(f"“{q}”" for q in alternatives) or fallback

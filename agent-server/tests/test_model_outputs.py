@@ -39,7 +39,7 @@ def replay(monkeypatch):
         SimpleNamespace(vector_backend="memory"),
     )
 
-    async def run(terminal, *, drafts=(), deltas=(), notes=None, events=None):
+    async def run(terminal, *, message="hello", drafts=(), deltas=(), notes=None, events=None):
         async def stream(*args, **kwargs):
             if notes:
                 engine._supabase.rpc_as_user.return_value = notes
@@ -54,7 +54,7 @@ def replay(monkeypatch):
         agent.stream = stream
         turn = engine.stream_turn(
             user_id="u", access_token="fixture", request_id="r", lease_token="lease",
-            relationship_id="space", session_id="thread", message="hello",
+            relationship_id="space", session_id="thread", message=message,
             history=[], confirmed_memories=[],
         )
         frames = [item async for item in turn]
@@ -94,7 +94,8 @@ async def test_rejected_draft_never_reenters_model_or_saved_metadata(replay, kin
     bad[field] = unsafe
     good = {"kind": "wish_card", "title": "散步", "detail": "晚饭后一起散步吧"}
     result = await run({"result_type": "answer", "output": "可以了"},
-                       drafts=[bad, good], notes=[{"content": "今天我担心同事打听我的病历"}])
+                       message="帮我写一张心意卡，约她晚饭后散步。", drafts=[bad, good],
+                       notes=[{"content": "今天我担心同事打听我的病历"}])
     assert replies[0]["draft_created"] is False
     assert unsafe not in str(replies[0])
     assert replies[1]["draft_created"] is True

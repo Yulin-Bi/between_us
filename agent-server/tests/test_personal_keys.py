@@ -163,9 +163,11 @@ async def test_real_sdk_routes_each_key_without_global_cache(monkeypatch, caplog
         body = json.loads(request.content)
         assert body["model"] == keys.MODEL and body["stream"]
         rows = body["messages"]
-        assert len(rows) == 43 and [m["role"] for m in rows[:2]] == ["system", "system"]
+        assert len(rows) == 44 and [m["role"] for m in rows[:2]] == ["system", "system"]
+        assert rows[-2]["role"] == "system" and "续聊" in rows[-2]["content"]
+        assert rows[-1]["role"] == "user"
         n = rows[-1]["content"].split("-")[-1]
-        assert [m["content"] for m in rows[2:-1]] == [f"turn {n}/{i}" for i in range(40)]
+        assert [m["content"] for m in rows[2:-2]] == [f"turn {n}/{i}" for i in range(40)]
         assert "沟通偏好" in rows[1]["content"]
         seen.append((request.headers["authorization"], body["messages"][-1]["content"]))
         stream = ('data: {"id":"t","model":"deepseek-flash","created":100,'

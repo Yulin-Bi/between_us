@@ -144,8 +144,9 @@ async def _replay(monkeypatch, message, reply, *, cards=(), past=None):
 async def test_unsafe_copy_never_reaches_deltas_or_saved_result(monkeypatch, attempt_card):
     unsafe = "我去医院复查。"
     cards = [dict(title=unsafe, detail="下次再见。")] if attempt_card else []
+    task = "帮我拟一张心意卡。" if attempt_card else ""
     result, responses = await _replay(
-        monkeypatch, "最近在看病，还不想让室友知道。帮我写一句今晚先睡吧。", unsafe, cards=cards,
+        monkeypatch, "最近在看病，还不想让室友知道。帮我写一句今晚先睡吧。" + task, unsafe, cards=cards,
     )
     assert "医院" not in result.answer and "复查" not in result.answer
     assert not result.draft_actions
@@ -169,11 +170,22 @@ async def test_safe_card_remains_available_when_outer_answer_mentions_a_secret(m
     body = "明天你们先走吧。"
     cards = [dict(title="出门", detail=body)]
     result, _ = await _replay(
-        monkeypatch, "正在准备离职，先别让同事知道。怎么说让大家明天先走？",
+        monkeypatch, "正在准备离职，先别让同事知道。帮我拟一张心意卡，让大家明天先走。",
         "你可以不用提换工作的事。", cards=cards,
     )
     assert result.answer == body
     assert [c["detail"] for c in result.draft_actions] == [body]
+
+
+async def test_plain_wording_rejects_a_model_initiated_card(monkeypatch):
+    body = "谢谢你特地跑一趟。"
+    result, requests = await _replay(
+        monkeypatch, "我正在复查，别让邻居知道。想送张纸卡谢谢她跑这一趟，怎么说？",
+        body, cards=[dict(title="致谢", detail=body)],
+    )
+    assert body in result.answer and "确认" not in result.answer
+    assert not result.draft_actions and not result.tool_calls
+    assert "False" in requests[-1]["messages"][-1]["content"]
 
 
 def test_unannounced_news_does_not_give_the_copy_a_topic():
@@ -203,3 +215,57 @@ def test_chat_lookups_for_writing_do_not_reveal_withheld_details():
     assert private.can_consult_chat(hidden)
     private.protect_chat(hidden)
     assert private.issue("我要搬家了，先不买书柜。")
+
+
+@pytest.mark.parametrize("message", [
+    "对方在等消息，帮我想一句给他的答复。", "帮我想个回复。", "给负责人来个答复。",
+    "应该如何回复？", "怎么答复比较好？", "给朋友做张心意卡。",
+])
+def test_natural_wording_requests_are_guarded_before_any_model_output(message):
+    assert Outgoing.prepare(message, []).active
+
+
+@pytest.mark.parametrize("message", [
+    "查一下他给我的回复。", "她上次怎么答复的？", "你以前怎么回复的？",
+    "匿名登录是什么意思？", "我看过一份匿名调查。", "我想了想，还没收到答复。",
+])
+def test_asking_about_a_reply_is_not_writing_one(message):
+    assert not Outgoing.prepare(message, []).active
+
+
+def test_anonymous_context_does_not_filter_a_public_fact_by_keyword():
+    source = "请把这段话改成匿名建议：我骑马路过发现指示牌倒了，希望把它扶起来。"
+    new = "提醒一下，附近只有我一个人骑马，这样容易猜出是谁。"
+    edit = "语调再亲切一点呢？"
+    first = history(source, "建议扶起倒下的指示牌。")
+    for text, prior in ((new, first), (edit, first + history(new, "建议扶起指示牌。"))):
+        task = Outgoing.prepare(text, prior)
+        assert task.anonymous and source in task.request and new in task.request
+        reply = "指示牌倒了，能帮忙扶起来吗？"
+        assert task.review(reply, [], []) == reply
+    assert not Outgoing.prepare(new, []).anonymous
+    assert not Outgoing.prepare(edit, first + history("先不写了。换个话题。", "好。")).anonymous
+
+
+def test_anonymous_material_is_carried_only_through_relevant_turns():
+    past = history("把下一条材料匿名整理成一份反馈。", "请发原文。")
+    raw = "原文是：我每天回家时灯已经关了，希望延长开放时间。"
+    assert Outgoing.prepare(raw, past).anonymous
+    assert not Outgoing.prepare(raw, []).anonymous
+    assert not Outgoing.prepare(raw, past + history("最近想学画画。", "好。")).anonymous
+    assert not Outgoing.prepare("换个话题，周六有什么活动？", past).anonymous
+
+
+def test_new_private_context_rechecks_the_card_even_when_the_chat_text_is_safe():
+    copy = Outgoing.prepare("给他做张心意卡，说声辛苦了。", [])
+    cards = [dict(kind="wish_card", title="我要离职了", detail="辛苦了。")]
+    copy.protect_chat("正在准备辞职，别告诉同事。")
+    assert copy.review("辛苦了。", [], cards) == "辛苦了。"
+    assert not cards
+
+
+def test_do_not_promote_explanatory_fragments_to_message_content():
+    wording = Outgoing.prepare("今天先不去了，怎么跟他讲？", [])
+    assert wording.active
+    assert wording.review("抱歉，我今天不去了。不要加“下次见”。", [], []) == "你想让对方知道什么？给我一句大意就好。"
+    assert wording.review("“今天我就不去了。”\n不要补“我保证”。", [], []) == "“今天我就不去了。”"
