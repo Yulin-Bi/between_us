@@ -63,7 +63,7 @@ def _system_prompt(is_solo: bool, available: set[str]) -> str:
         instructions.append(
             "根据用户真正想解决的问题，自主判断是否查资料、查哪些、按什么顺序查。"
             "用户不需要说出工具名。谈到近况、生活安排或关系时，可以主动结合相关记录，"
-            "用具体事实给贴合当下的建议。记录只能代表已记录的部分。已有足够依据时直接回应。"
+            "用具体事实给贴合当下的建议。记录只能代表已记录的部分。已有足够依据时直接回应。未记载的属性不能据此判断有无。"
             "尊重用户限定的范围。仅承诺自己能执行的操作，把给用户的建议和实际执行分清。调用时使用工具接口，不在正文里写调用指令。"
         )
     if available & (SOURCES.keys() | {RECALL}):
@@ -79,7 +79,8 @@ def _system_prompt(is_solo: bool, available: set[str]) -> str:
     if RECALL in available:
         instructions.append(
             "涉及过往经历、长期习惯、个人偏好或持续的相处模式时，可检索长期记忆。"
-            "回忆时用简短的原始主题，两个关键概念可用空格分开。若没找到，可把经历换一种说法。"
+            "回忆时聚焦那次经历本身。同一个对象可能有不同叫法，query 可用 | 分隔 2 至 5 种短语，每个至少两字。只把确有依据的内容当答案。"
+            "用户想问的细节不一定和经历写在一起。确认对象后，可用刚找到的名称或编号查相关原文。"
             "回答时保留用户问的具体条件和单位。主题相似不等于事实一致，不能推断没写明的细节。"
             "按 domain 区分本人记录和共同事实。分开说明有依据和缺依据的部分，遵守 evidence_limit。"
             "摘要条数不代表实际提及次数，活动频次也不代表说了几次。"
@@ -394,6 +395,9 @@ class PersonalAssistantEngine:
                 else:
                     query = record_query(name, message, today, limit, filters, access.item_kind, search_resume)
             except ValueError as exc:
+                if str(exc) == "INVALID_RELATED_SEARCH":
+                    return {"error": "topic 用 | 分隔 1 至 5 个短词，每词 2 至 32 字。"
+                                     "仅可配合 kind 和 limit。限定日期、状态或分页时请用普通查询。"}
                 if str(exc) == "INVALID_SEARCH_DATE":
                     try:
                         periods = comparison_periods(message, today)
@@ -408,9 +412,14 @@ class PersonalAssistantEngine:
             if not sequence.reserve_read(name, query):
                 return {"error": "查询重复或已达本轮上限，请直接依据本轮已有结果回答。"}
             args = {"p_request": request_id, "p_token": lease_token, "p_tool": query.source, "p_limit": query.limit}
-            if query.filters:
+            if query.related:
+                rpc = "chat_related_items"
+                args["p_terms"] = list(query.related)
+            elif query.filters:
+                rpc = "chat_search_sources"
                 args["p_filters"] = query.filters
-            rpc = "chat_search_sources" if query.filters else "chat_read_sources"
+            else:
+                rpc = "chat_read_sources"
             status = {MEMOS: "备忘和待办", EMOTIONS: "情绪记录", AGREEMENTS: "小约定"}[name]
             if query.source.startswith("personal_items_") or "kind" in query.filters:
                 status = "待办" if query.source.endswith("_todo") or query.filters.get("kind") == "todo" else "备忘"
@@ -440,7 +449,7 @@ class PersonalAssistantEngine:
             async with budget_lock:
                 more = search_resume is None and meta.get("has_more", len(rows) == query.limit)
                 result = await asyncio.to_thread(
-                    budget.page, key, rows, meta, keyword=query.filters.get("q", ""),
+                    budget.page, key, rows, meta, keyword=query.related or query.filters.get("q", ""),
                     pending=len(requested - {t["tool"] for t in tool_traces}),
                     pages_left=MAX_ACTIONS - len(sequence.seen) if more else 0,
                 )
@@ -454,9 +463,9 @@ class PersonalAssistantEngine:
         @tool(
             name=recall_tool_name,
             description=(
-                "检索本人的经历、习惯和偏好。query 聚焦事件本身，不加想知道的细节。"
+                "检索本人的经历、习惯和偏好。query 是经历或主题，可用 | 分隔同义表述。"
                 if is_solo
-                else "检索本人和双方的记忆。包括个人顾虑与习惯、共同经历、聊过的想法。query 聚焦事件本身，不加想知道的细节。"
+                else "检索本人和双方的记忆。包括个人顾虑与习惯、共同经历、聊过的想法。query 写事件主题，可用 | 分隔同义表述。"
             ),
         )
         async def recall_my_memories(query: str, top_k: int = 4) -> dict[str, Any]:
@@ -508,18 +517,20 @@ class PersonalAssistantEngine:
         @tool(
             name=memos_tool_name,
             description=(
-                "查本人随记、备忘和待办原文。默认不填 q，可从最近一页找相关内容和后续变化。只有确信原文字眼时才适合填 q（连续字串）。kind=memo 或 todo。待办 status=open 未完成、done 已完成、"
+                "查本人随记和待办。按意思找、查进展或对照几条记录，宜用 topic，自动关联相同编号和片段。"
+                "topic 填 1 至 5 个可能写过的短词（每词 2 至 32 字，可含别称），用 | 分隔。只配合 kind 和 limit，最多 12 条。按先后顺序列举请用普通列表。"
+                "精确匹配原文字串用 q。按时间浏览或统计不填 topic。kind=memo 或 todo。待办 status=open 未完成、done 已完成、"
                 "overdue 仅指昨天或更早到期且未完成。今天到期未完成用 open 和今天的日期。date_field 可选 created 创建、due 截止、completed 完成。"
                 "mode=list 列表、count 总条数、days 去重天数。每页最多 15 条。"
             ),
         )
         async def read_my_memos(
-            limit: int = 8, q: str = "", kind: str = "", status: str = "",
+            limit: int = 8, q: str = "", kind: str = "", status: str = "", topic: str = "",
             start_date: str = "", end_date: str = "", date_field: str = "",
             mode: str = "list", page: int = 1,
         ) -> dict[str, Any]:
             return await read_sources(
-                MEMOS, limit, q=q, kind=kind, status=status, start_date=start_date, end_date=end_date,
+                MEMOS, limit, q=q, kind=kind, topic=topic, status=status, start_date=start_date, end_date=end_date,
                 date_field=date_field, mode=mode, page=page,
             )
 

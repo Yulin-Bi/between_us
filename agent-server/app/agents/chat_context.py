@@ -55,10 +55,15 @@ def _last_edit(text: str) -> int:
     return last
 
 
-def _snippet(text: str, width: int, keyword: str) -> str:
+def _snippet(text: str, width: int, keyword: str | tuple[str, ...]) -> str:
     """Keep the literal match and a later correction or ending as separate quotes."""
     if len(text) <= width:
         return text
+    if isinstance(keyword, tuple):
+        # Each related record can use a different name. A linked neighbor
+        # need not contain any query term; retain the normal excerpt then.
+        lower = text.lower()
+        keyword = max((term for term in keyword if term in lower), key=len, default="")
     at = text.lower().find(keyword.lower()) if keyword else -1
     match_len = len(keyword) if at >= 0 else 0
     at = max(0, at)
@@ -192,7 +197,7 @@ class ToolBudget:
 
     def page(
         self, key: str, rows: list[dict[str, Any]], meta: dict[str, Any],
-        *, keyword: str = "", pending: int = 1, pages_left: int = 0,
+        *, keyword: str | tuple[str, ...] = "", pending: int = 1, pages_left: int = 0,
     ) -> dict[str, Any]:
         """Preserve positions and dates. Reserve space only if follow-up pages are possible."""
         def cost(value: Any) -> int:

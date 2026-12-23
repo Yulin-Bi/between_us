@@ -27,7 +27,8 @@ from app.auth import SupabaseBridge
 from app.config import Settings
 from app.memory.relevance import (
     agreement_bonus, lexical_relevance, lexical_topic, measurement_subjects, needs_subject,
-    ownership_bonus, rank_score, recall_topic, required_measurement, semantic_query, semantic_threshold,
+    ownership_bonus, rank_score, recall_aliases, recall_topic, required_measurement, semantic_query,
+    semantic_threshold,
 )
 from app.llm import build_embedding, build_model_configs
 from app.memory.pgvector_adapter import (
@@ -450,6 +451,7 @@ class DualDomainMemoryService:
     async def _older_candidates(
         self, query: str, qvec: list[float] | None, scopes: list[str], exclude: list[str],
         user_id: str, relationship_id: str, lease: tuple[str, str] | None, threshold: float,
+        aliases: tuple[str, ...] = (),
     ) -> list[tuple[dict[str, Any], float | None]]:
         """Ask the ledger to authorize hints. Vector storage never supplies prompt text."""
         if not self._supabase or not isinstance(self._vector_store, PGVectorBaseVectorStore):
@@ -459,6 +461,7 @@ class DualDomainMemoryService:
         try:
             hints = await self._vector_store.rank_scope_hints(
                 self._SEMANTIC_COLLECTION, qvec, scopes, exclude, threshold, keyword=query.strip(),
+                aliases=aliases,
             )
         except Exception as exc:
             logger.warning("Older memory ranking unavailable (%s)", type(exc).__name__)
@@ -514,6 +517,11 @@ class DualDomainMemoryService:
         candidates: dict[str, dict[str, Any]] = {}
         scores: dict[str, float] = {}
         decays: dict[str, float] = {}
+        # Only the chat tool propagates the caveat on an alternative match.
+        # The standalone endpoint may use a literal pipe in its search text.
+        aliases: tuple[str, ...] = ()
+        if chat_lease and len(chat_lease) == 2 and all(isinstance(p, str) and p.strip() for p in chat_lease):
+            query, aliases = recall_aliases(query)
         measurement = required_measurement(evidence_question or query)
         query = recall_topic(query)
         unbound = needs_subject(query)
@@ -598,6 +606,7 @@ class DualDomainMemoryService:
             if scopes:
                 extra = await self._older_candidates(
                     keyword, qvec or None, scopes, list(candidates), user_id, relationship_id, chat_lease, threshold,
+                    aliases=aliases,
                 )
                 for row, sim in extra:
                     mid = row["id"]
@@ -638,6 +647,19 @@ class DualDomainMemoryService:
             # measurements out of that path even for high semantic matches.
             if item.evidence_limit and evidence_question is None:
                 item.score = 0.0
+            elif aliases:
+                # Alternatives only add literal leads. They neither boost the
+                # primary vector score nor count towards rank agreement.
+                text_lower = item.content.lower()
+                if keyword.lower() not in text_lower and any(a in text_lower for a in aliases):
+                    item.score = max(0.30, item.score)
+                    if measurement:
+                        unverified_subjects.add(item.mem_id)
+                    if not item.evidence_limit:
+                        item.evidence_limit = (
+                            "仅命中其他表述，未核实是同一对象，不可直接套用数值。"
+                            if measurement else "仅命中其他表述，只作线索，需核实对象和事实。"
+                        )
         bonus = agreement_bonus(words, meanings)
 
         # Deduplicate by normalized text while keeping highest score

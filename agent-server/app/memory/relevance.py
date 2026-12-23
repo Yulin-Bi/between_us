@@ -53,6 +53,29 @@ def lexical_topic(topic: str) -> str:
     return " ".join(parts) if parts else topic
 
 
+_GENERIC_LABELS = frozenset("记录 随记 备忘 待办 记忆 内容 信息 详情 最近 之前 我们 自己".split())
+
+
+def _is_measurement(term: str) -> bool:
+    return any(q.fullmatch(term) or q.fullmatch(term + "多少") for q, _ in _MEASUREMENTS)
+
+
+def recall_aliases(query: str) -> tuple[str, tuple[str, ...]]:
+    """Only explicit alternatives can stand alone. Spaces still mean coverage."""
+    primary, sep, rest = query.partition("|")
+    if not sep:
+        return query, ()
+    primary = primary.strip()
+    phrases = [primary.lower(), *(part.strip().lower() for part in rest.split("|", 4))]
+    if len(phrases) > 5 or not all(
+        2 <= len(p) <= 32 and sum(ch.isalnum() for ch in p) >= 2 and p.isprintable()
+        and not needs_subject(p) and p not in _GENERIC_LABELS and not _is_measurement(p)
+        for p in phrases
+    ):
+        return primary, ()
+    return primary, tuple(dict.fromkeys(phrases))[1:]
+
+
 def semantic_query(topic: str) -> bool:
     """Also embed short Han topics, but not short codes, noise or bare referents."""
     compact = "".join(topic.split())
@@ -108,9 +131,7 @@ def measurement_subjects(topic: str) -> set[str]:
     terms = _query_terms(topic)
     if len(terms) < 2:
         return set()
-    attributes = {term for term in terms if any(
-        question.fullmatch(term) or question.fullmatch(term + "多少") for question, _ in _MEASUREMENTS
-    )}
+    attributes = {term for term in terms if _is_measurement(term)}
     return terms - attributes if attributes else set()
 
 

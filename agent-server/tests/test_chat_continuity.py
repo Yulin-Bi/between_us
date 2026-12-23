@@ -107,3 +107,19 @@ async def test_older_details_can_be_checked_again_without_replaying_raw_results(
 def test_followup_guidance_does_not_expose_unavailable_tools():
     assert SEARCH_RULES.strip() not in _system_prompt(False, {DRAFT})
     assert "草案" not in _system_prompt(False, {MEMOS})
+
+
+async def test_related_read_is_optional_and_stays_inside_the_leased_tool(follow_up):
+    run, read = follow_up
+    read.return_value = dict(
+        rows=[{"id": "internal", "revision": 77, "kind": "memo", "content": "旅社安排在松林路"}],
+        mode="list", limit=8, page=1, has_more=False,
+    )
+    result, wire = await run([], "住处当时在哪儿？", "在松林路。", action=(MEMOS, {"topic": "旅馆|旅社"}))
+    credential, rpc, args = read.await_args.args
+    assert credential == "synthetic" and rpc == "chat_related_items"
+    assert args["p_request"] and args["p_token"] and args["p_terms"] == ["旅馆", "旅社"]
+    assert "p_filters" not in args and args["p_tool"] == "personal_items"
+    body = wire[1]["messages"][-1]["content"]
+    assert "松林路" in body and "internal" not in body and "revision" not in body
+    assert result.tool_calls == [{"tool": MEMOS, "count": 1}]

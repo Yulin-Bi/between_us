@@ -34,7 +34,7 @@ FOLLOW_UP_RULES = (
 )
 SEARCH_RULES = """
 只在用户给定的范围内查。q 是连续字面匹配。可用名称中稳定的短词。若用户没指定字面条件，动作、类别、属性容易漏掉同一对象的其他记录。
-问变化、比较或回顾多件事时，优先考虑留空 q 读一小页，按意思辨认。用户没限定时段，别把自选日期当成全部。空结果只代表该条件未命中。确认整类为空且没限定格式时可给起步建议。
+回顾最近几件事时可留空 q 看一小页。用户没限定时段，别把自选日期当成全部。空结果只代表该条件未命中。确认整类为空且没限定格式时可给起步建议。
 日期按北京时间 YYYY-MM-DD，start_date 和 end_date 含首尾，默认创建日。对比多个时期时分别传入各段起止日。区分当日到期和此前已逾期，推算未来状态要说明仍未完成的前提。
 条数用 mode=count，去重天数用 mode=days。按口径报告 total，含零值。page_counts 的 total、done、open 仅是本页待办总数、已完成、未完成数。
 明细用 mode=list，按创建时间从新到旧。page 从 1 开始，limit 是每页条数，尽量按用户要的数量取。只展示所需条数，不提前列下一条。日期和内容逐条对应，截断处标明节选。
@@ -48,6 +48,22 @@ class RecordQuery:
     filters: dict[str, Any]
     # Hint provenance only. Never sent to the RPC or used as a search key.
     user_keyword: bool = field(default=False, compare=False, repr=False)
+    # Model-supplied search expansions stay out of public traces and page filters.
+    related: tuple[str, ...] = field(default=(), repr=False)
+    scoped_list: bool = field(default=False, compare=False, repr=False)
+
+
+def _topic_terms(value: str) -> tuple[str, ...]:
+    if not isinstance(value, str) or len(value) > 200 or "\x00" in value:
+        raise ValueError("INVALID_RELATED_SEARCH")
+    parts = [word.strip().lower() for word in value.split("|")]
+    if not 1 <= len(parts) <= 5 or not all(
+        1 <= len(word) <= 32 and any(ch.isalnum() for ch in word) for word in parts
+    ):
+        raise ValueError("INVALID_RELATED_SEARCH")
+    # One character cannot form a bigram. Use the other useful terms,
+    # or a literal lookup when that character is the only clue.
+    return tuple(dict.fromkeys(word for word in parts if len(word) >= 2))
 
 
 def record_hint(tool: str, query: RecordQuery, rows: list[dict[str, Any]]) -> str:
@@ -56,6 +72,13 @@ def record_hint(tool: str, query: RecordQuery, rows: list[dict[str, Any]]) -> st
     if filters.get("mode", "list") != "list":
         return ""
     hints = []
+    if query.scoped_list:
+        hints.append("已按指定条件返回普通列表，没有按主题过滤。请在本页辨认相关项，不确定时可继续查。")
+    if query.related:
+        if not rows:
+            return "关联检索未命中。若仅知道类别，近期原文中可能只有具体名称，可留空 topic 和 q 浏览一小页。"
+        hints.append("仅为相关候选，按相关性返回，不代表全部或时间顺序。"
+                     "不同对象也会有相同片段。核对编号、主体和日期再关联，缺少证据的属性保留未知。")
     if len(rows) > 1:
         hints.append("本页供筛选。用户要列几项就只答几项，剩下的别预告或举例。")
     if tool == AGREEMENTS and any(row.get("status") == "open" for row in rows):
@@ -104,6 +127,8 @@ class ToolSequence:
 
     def reserve_read(self, tool: str, query: RecordQuery) -> bool:
         # Changing the page size cannot turn a repeat into another page.
+        if query.related:
+            return self.reserve(tool, query.source, "related", tuple(sorted(query.related)))
         f = dict(query.filters)
         if f.get("mode") == "list":
             f.pop("mode")
@@ -141,6 +166,7 @@ def record_query(
 ) -> RecordQuery:
     source, _, maximum = SOURCES[tool]
     user_keyword = False
+    topic = None
     if resume is not None:
         # Only the server's validated preceding snapshot can advance its page.
         if (resume.get("tool") != tool or resume.get("has_more") is not True
@@ -153,6 +179,8 @@ def record_query(
             raise ValueError("INVALID_SEARCH_RESUME")
     else:
         filters = {k: v for k, v in model.items() if v not in ("", None)}
+        if tool == MEMOS:
+            topic = filters.pop("topic", None)
         if filters.get("page") == 1:
             filters.pop("page")
         if filters.get("mode") == "list":
@@ -222,6 +250,16 @@ def record_query(
             raise ValueError("INVALID_SEARCH_FILTER")
         if status or date_field != "created":
             filters["kind"] = "todo"
+        # A literal keyword or statistic always wins. Never turn a bounded
+        # date/status request into a search of the entire account.
+        if topic is not None and mode == "list" and "q" not in filters:
+            if filters.keys() - {"kind"}:
+                return RecordQuery(source, limit, filters, scoped_list=True)
+            terms = _topic_terms(topic)
+            if terms:
+                scoped = "personal_items_" + kind if kind else source
+                return RecordQuery(scoped, min(limit, 12), filters, related=terms)
+            filters["q"] = topic.split("|", 1)[0].strip()
     return RecordQuery(source, limit, filters, user_keyword=user_keyword)
 
 
@@ -242,12 +280,14 @@ def record_page(
     filters = query.filters
     mode = filters.get("mode", "list")
     meta: dict[str, Any] = {}
-    if filters:
+    if filters or query.related:
         page = filters.get("page", 1)
         if (not isinstance(payload, dict) or payload.get("mode") != mode
                 or payload.get("page") != page or payload.get("limit") != query.limit
                 or not isinstance(payload.get("has_more"), bool)):
             raise RuntimeError("Invalid chat search response")
+        if query.related and payload["has_more"]:
+            raise RuntimeError("Invalid related search response")
         rows = payload.get("rows")
         meta = {"mode": mode, "filters": {k: v for k, v in filters.items() if k not in ("mode", "page")}}
         if mode == "list":
@@ -278,7 +318,7 @@ def record_page(
     kind = query.source.removeprefix("personal_items_") if query.source.startswith("personal_items_") else filters.get("kind")
     if kind:
         rows = [r for r in rows if r.get("kind") == kind]
-        if filters:
+        if filters or query.related:
             meta["filters"]["kind"] = kind
     if rows and all(r.get("kind") == "todo" for r in rows):
         done = sum(bool(r.get("completed_at")) for r in rows)

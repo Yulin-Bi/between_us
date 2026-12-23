@@ -365,6 +365,7 @@ class PGVectorBaseVectorStore(BaseVectorStore):
     async def rank_scope_hints(
         self, collection: str, qvec: list[float] | None, scope_ids: list[str],
         exclude: list[str], min_similarity: float, keyword: str = "",
+        *, aliases: tuple[str, ...] = (),
     ) -> list[dict[str, Any]]:
         """Return opaque hints. Only a fresh authorization check can supply their text."""
         if not 1 <= len(scope_ids) <= 2:
@@ -378,14 +379,22 @@ class PGVectorBaseVectorStore(BaseVectorStore):
 
         params = {"col": collection, "scopes": scope_ids, "exclude": exclude, "projection": self._projection}
         keyword = keyword.strip()
+        primary = "strpos(lower(v.content), lower(:keyword)) > 0"
+        alternatives = []
+        if 2 <= len(keyword) <= 128 and 1 <= len(aliases) <= 4:
+            for i, alias in enumerate(aliases):
+                if 2 <= len(alias.strip()) <= 32:
+                    params[f"alias{i}"] = alias.strip()
+                    alternatives.append(f"strpos(lower(v.content), lower(:alias{i})) > 0")
         literal = "false"
         if qvec is None:
             if not 2 <= len(keyword) <= 128:
                 return []
             params["keyword"] = keyword
             metric = "null::double precision"
-            match = "and strpos(lower(v.content), lower(:keyword)) > 0"
-            order = "updated_at desc"
+            match = "and (" + " or ".join([primary, *alternatives]) + ")"
+            literal = primary if alternatives else "false"
+            order = "literal desc, updated_at desc" if alternatives else "updated_at desc"
             threshold = ""
         else:
             if not qvec or not math.isfinite(min_similarity) or not all(map(math.isfinite, qvec)):
@@ -396,13 +405,17 @@ class PGVectorBaseVectorStore(BaseVectorStore):
             metric = "(v.embedding <=> cast(:qvec as extensions.vector)) + 0.0"
             match = ""
             order = "distance"
-            threshold = "where h.literal or (h.distance between 0 and 2 and 1.0 - h.distance >= :minimum)"
+            has_literal = "h.literal > 0" if alternatives else "h.literal"
+            threshold = f"where {has_literal} or (h.distance between 0 and 2 and 1.0 - h.distance >= :minimum)"
             if 2 <= len(keyword) <= 128:
                 # Enabling vectors must not remove literal matches from older
                 # pages. Keep one scoped scan and the existing per-scope cap.
                 params["keyword"] = keyword
-                literal = "strpos(lower(v.content), lower(:keyword)) > 0"
+                literal = primary
                 order = "literal desc, distance"
+                if alternatives:
+                    # Prefer primary literals within the same 12-slot budget.
+                    literal = f"case when {primary} then 2 when {' or '.join(alternatives)} then 1 else 0 end"
 
         # Each indexable scope gets its own bounded sort. Hash only the winners.
         # Never include an unversioned legacy vector in the discovery path.

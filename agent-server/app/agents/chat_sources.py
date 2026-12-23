@@ -32,7 +32,7 @@ def record_trace(name: str, query: Any, meta: dict, result: dict) -> dict:
     if mode not in ("list", "count", "days"):
         raise ValueError("Invalid record mode")
     detail: dict[str, Any] = {"mode": mode}
-    if filters.get("q"):
+    if filters.get("q") or query.related:
         detail["keyword"] = True
     for field, label in (("start_date", "startDate"), ("end_date", "endDate")):
         if field in filters:
