@@ -176,3 +176,33 @@ async def test_provider_error_redacted_and_cancel_propagates():
     assert len(model.calls) == 1
     with pytest.raises(asyncio.CancelledError):
         await _run(_Model(asyncio.CancelledError()), "私密正文")
+
+
+@pytest.mark.parametrize("marker", ["留在咱俩之间", "只留在我俩之间", "留在我们两个之间"])
+async def test_colloquial_private_reason_is_visible_to_writer_but_not_in_draft(marker):
+    text = "我最多先出三百，差额再商量，我不想再借钱了，借钱的事" + marker
+    model = _Model({"draft": "我最多先出三百，差额再商量，因为不想借钱。", "question": None})
+    result = await _run(model, text)
+    assert model.calls and all(payload["brief"] == text for _, payload in model.calls)
+    assert "三百" in result["draft"] and "差额" in result["draft"]
+    assert "借钱" not in result["draft"]
+
+
+@pytest.mark.parametrize("text", [
+    "我现在没法讲这件事，别把我刚写的告诉她",
+    "我最多出两百。这件事留在咱俩之间",
+    "我最多出两百。前面的事和面试一起保密",
+    "我最多出两百，剩下的先商量。以上全部保密",
+    "我最多出两百，剩下的先商量。面试那件事请保密。刚才的事全部保密。",
+])
+async def test_ambiguous_or_blanket_withdrawal_never_restores_an_amount(text):
+    result = await _run(_Model(), text)
+    assert not result["draft"] and result["needsPublicRequest"]
+
+
+async def test_named_private_event_does_not_hide_separate_time_limit():
+    text = "集合时间你定，但七点半前我得回家。复诊那件事先帮我保密。"
+    model = _Model({"draft": "集合时间你定，但七点半前我得回家。", "question": None})
+    result = await _run(model, text)
+    assert "七点半" in result["draft"] and "复诊" not in result["draft"]
+    assert model.calls[0][1]["brief"] == text

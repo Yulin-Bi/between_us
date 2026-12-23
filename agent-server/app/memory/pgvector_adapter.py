@@ -377,8 +377,9 @@ class PGVectorBaseVectorStore(BaseVectorStore):
             kinds.add(kind)
 
         params = {"col": collection, "scopes": scope_ids, "exclude": exclude, "projection": self._projection}
+        keyword = keyword.strip()
+        literal = "false"
         if qvec is None:
-            keyword = keyword.strip()
             if not 2 <= len(keyword) <= 128:
                 return []
             params["keyword"] = keyword
@@ -395,7 +396,13 @@ class PGVectorBaseVectorStore(BaseVectorStore):
             metric = "(v.embedding <=> cast(:qvec as extensions.vector)) + 0.0"
             match = ""
             order = "distance"
-            threshold = "where h.distance between 0 and 2 and 1.0 - h.distance >= :minimum"
+            threshold = "where h.literal or (h.distance between 0 and 2 and 1.0 - h.distance >= :minimum)"
+            if 2 <= len(keyword) <= 128:
+                # Enabling vectors must not remove literal matches from older
+                # pages. Keep one scoped scan and the existing per-scope cap.
+                params["keyword"] = keyword
+                literal = "strpos(lower(v.content), lower(:keyword)) > 0"
+                order = "literal desc, distance"
 
         # Each indexable scope gets its own bounded sort. Hash only the winners.
         # Never include an unversioned legacy vector in the discovery path.
@@ -405,7 +412,7 @@ class PGVectorBaseVectorStore(BaseVectorStore):
               from unnest(cast(:scopes as text[])) as s(scope_id)
               cross join lateral (
                   select v.doc_id, v.content, v.updated_at, v.metadata->>'ledger_version' as ver,
-                         {metric} as distance
+                         {metric} as distance, {literal} as literal
                     from private.openjiuwen_memory_vectors v
                    where v.collection_name = :col and v.scope_id = s.scope_id
                      and (v.metadata->'agreement_projection' is null

@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 import hashlib
 import math
 import os
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -90,6 +90,7 @@ async def test_scope_hints_rank_each_domain_exactly_and_return_no_content():
                                  connect_args={"server_settings": {"search_path": "public,extensions"}})
     store = PGVectorBaseVectorStore(engine)
     query = [1.0] + [0.0] * 1023
+    collection = f"scope-hints-{uuid4()}"
     scopes = ["personal:a", "shared:r"]
     body = "  一条模拟记忆  "
 
@@ -106,29 +107,32 @@ async def test_scope_hints_rank_each_domain_exactly_and_return_no_content():
         docs += [dict(document(400, scopes[0]), id="ledger:not-a-uuid"),
                  dict(document(401, scopes[0]), id="distilled:" + str(UUID(int=401)))]
         docs += [document(i, scopes[i % 2], 0.95 - 0.01*i) for i in range(30)]
-        await store.add_docs("scope-hints", docs)
+        await store.add_docs(collection, docs)
         await store.add_docs("another-collection", [document(500, scopes[0])])
         excluded = [document(0, scopes[0])["id"]]
-        hits = await store.rank_scope_hints("scope-hints", query, scopes, excluded, 0.5)
+        hits = await store.rank_scope_hints(collection, query, scopes, excluded, 0.5)
         assert [int(UUID(h["id"])) for h in hits] == list(range(1, 25))
         for i, item in enumerate(hits, 1):
             assert item == {"id": str(UUID(int=i)), "scope_id": scopes[i % 2], "version": 3,
                             "score": pytest.approx(0.95 - 0.01*i, abs=1e-5),
                             "content_sha256": hashlib.sha256(body.encode()).hexdigest()}
-        high = await store.rank_scope_hints("scope-hints", query, scopes[:1], [], 0.915)
+        high = await store.rank_scope_hints(collection, query, scopes[:1], [], 0.915)
         assert [int(UUID(h["id"])) for h in high] == [0, 2]
-        assert not await store.rank_scope_hints("scope-hints", query, scopes, [], 0.99)
+        assert not await store.rank_scope_hints(collection, query, scopes, [], 0.99)
         # The literal fallback must not interpret wildcards or return unversioned vectors.
-        hints = await store.rank_scope_hints("scope-hints", None, scopes, excluded, 0.99, "模拟")
+        hints = await store.rank_scope_hints(collection, None, scopes, excluded, 0.99, "模拟")
         assert len(hints) == 24 and all(h["score"] is None for h in hints)
         assert all(int(UUID(h["id"])) in range(1, 30) for h in hints)
         assert all(sum(h["scope_id"] == scope for h in hints) == 12 for scope in scopes)
         literal = dict(document(501, scopes[0]), content="测试 A%_B")
-        await store.add_docs("scope-hints", [
+        await store.add_docs(collection, [
             literal, dict(document(502, scopes[0]), content="AaaB"),
             dict(document(503, scopes[0], ver=None), content="A%_B"),
         ])
-        matches = await store.rank_scope_hints("scope-hints", None, scopes, [], 0.99, "a%_b")
+        # Below the cosine cutoff the literal match must still be available.
+        mixed = await store.rank_scope_hints(collection, [-x for x in query], scopes, [], 0.99, "a%_b")
+        assert [(m["id"], m["score"]) for m in mixed] == [(str(UUID(int=501)), -1.0)]
+        matches = await store.rank_scope_hints(collection, None, scopes, [], 0.99, "a%_b")
         assert matches == [dict(id=str(UUID(int=501)), version=3, scope_id=scopes[0], score=None,
                                 content_sha256=hashlib.sha256(literal["content"].encode()).hexdigest())]
     finally:

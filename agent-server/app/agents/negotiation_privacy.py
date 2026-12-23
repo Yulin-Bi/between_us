@@ -6,8 +6,10 @@ PUBLIC_QUESTION = "请补充一句你愿意用于协商的诉求，不需要说�
 _PEER = r"(?:他|她|TA|对方|别人|伴侣|另一半|对象)"
 _PRIVATE = re.compile(
     r"保密|只(?:跟|和|对)你说|只有你(?:能看|知道)|不要外传|不想被知道"
-    rf"|(?:留|放)在(?:咱们|我们|你我)(?:俩)?之间|瞒着{_PEER}"
+    rf"|只?(?:留|放)在(?:(?:咱们|我们|你我)(?:俩|两个)?|咱俩|我俩)之间|瞒着{_PEER}"
     rf"|(?:希望|想让|最好让?){_PEER}(?:还|先|暂时)?(?:不|别)(?:会|要)?(?:知道|得知|看到|看见)"
+    rf"|(?:别|不要|不许|不能)把[^,。!?;]{{1,32}}(?:告诉|说给|发给|转给){_PEER}"
+    r"|(?:这|那)(?:个|件事|段话)(?:先|暂时)?(?:别说|别提)(?:啊|了)?(?:$|[。!,?;])"
     r"|(?:不要|不许|不能|不想|别|请勿|不用|不可以|不希望|不愿意?)(?:再|跟|向|对|直接|在建议里|在方案里|在草稿里|和)*"
     rf"(?:{_PEER}(?:说起?|提起?|知道|看到|看见)|(?:说给|告诉){_PEER}"
     rf"|让{_PEER}(?:看见|看到|知道|得知)|透露|泄露|提起|提及|公开(?:原因|这件事|我的)|写进(?:建议|方案|草稿))",
@@ -46,7 +48,8 @@ def _requests(lines: list[str], *, explicit_answer: bool = False) -> str:
     for line in lines:
         request = _CAUSE.split(line.strip(), maxsplit=1)[0]
         compact = _compact(request)
-        if not explicit_answer and not _DISCUSS.match(compact):
+        if (not explicit_answer and not _DISCUSS.match(compact)
+                and not _PLAN.fullmatch(compact.rstrip("。;!?"))):
             continue
         if any(pattern.search(compact) for pattern in _DETAILS):
             continue
@@ -67,6 +70,37 @@ def _local_secret(sentence: str) -> bool:
     return not _DISCUSS.match(subject) and any(p.search(subject) for p in _DETAILS)
 
 
+# A named restriction can follow a concrete plan in the same sentence.
+# Preserve only whole, independently actionable clauses before the private
+# explanation. Ambiguous or blanket withdrawals still discard earlier text.
+_PLAN = re.compile(
+    r"(?:(?:我(?:们)?)?(?:最多|至多|只能)(?:先)?(?:垫付?|出|付|承担)[零〇一二两三四五六七八九十百千万\d]+(?:块钱?|元)?"
+    r"|(?:剩下的?|余款|其他费用|差额|剩余费用|其余的?)(?:得|要|需要)?(?:先|再)?(?:商量|讨论|协商)"
+    r"|(?:出发|见面|回家|返程|到达|吃饭|集合|会面)时间(?:听你的|你定|都可以|再商量)"
+    r"|(?:反正|但|不过)?(?:我)?[零一二两三四五六七八九十\d]+点(?:半)?前(?:我)?(?:得|要|必须)(?:回来|回家|到家|返回|离开|走|出发|到达|赶到)"
+    r"|(?:周|星期)[一二三四五六日天](?:上午|下午|晚上|中午)?(?:能|可以)?改(?:到|成)?"
+    r"(?:周|星期)[一二三四五六日天](?:上午|下午|晚上|中午)?(?:吗|么)?)"
+)
+
+
+def _plan_before_secret(lines: list[str], marker: str) -> str:
+    match = _PRIVATE.search(marker)
+    if (not match or _PRIVATE.search(marker, match.end())
+            or re.search(r"以上|之前|这些|前面|一起|也|都|整段|上面|所有|刚才", marker)):
+        return ""
+    subject = marker[:match.start()].rsplit(",", 1)[-1]
+    detail = re.sub(r"(?:那件事|这件事|的事)?(?:先|请|帮我|要|需要|麻烦|暂时){0,4}$", "", subject)
+    if not any(pattern.fullmatch(detail) for pattern in _DETAILS):
+        return ""
+    sections = [_compact(line).rstrip("。!?;") for line in lines] + [marker]
+    plan = []
+    for part in ",".join(sections).split(","):
+        if not _PLAN.fullmatch(part):
+            break
+        plan.append(part)
+    return "，".join(plan)
+
+
 def public_intent(text: str) -> str:
     """A blanket or ambiguous restriction can still withdraw prior requests."""
     if not confidential(text):
@@ -75,15 +109,21 @@ def public_intent(text: str) -> str:
         return ""
     kept: list[str] = []
     hide_next = False
+    plan = ""
     sentences = (part.strip() for part in re.split(r"(?<=[。！？!?；;\n])", text))
     for index, line in enumerate(filter(None, sentences)):
         marker = _compact(line).rstrip("。!?;")
         if confidential(line):
             # Only preserve earlier standalone requests when the user has
             # identified a separate private fact in this very sentence.
-            if not _local_secret(marker):
+            if hide_next:
+                kept.clear()
+                plan = ""
+            elif not _local_secret(marker):
+                plan = _plan_before_secret(kept, marker)
                 kept.clear()
             else:
+                plan = _plan_before_secret([], marker)
                 kept = [s for s in kept if not re.search(r"[,，:：]|秘密|私下|不公开|原因|其实", s)]
             forward = _FORWARD.match(marker) or (not index and re.fullmatch(
                 r"(?:这件事|这段话?)?(?:请|帮我)?(?:保密|别告诉|不要告诉)(?:" + _PEER + r")?", marker
@@ -93,7 +133,7 @@ def public_intent(text: str) -> str:
             hide_next = False
         else:
             kept.append(line)
-    return _requests(kept)
+    return (plan + "。" if plan else "") + _requests(kept)
 
 
 def public_turn(brief: str, clarification: str, question: str) -> tuple[str, str]:

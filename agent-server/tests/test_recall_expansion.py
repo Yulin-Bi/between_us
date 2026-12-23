@@ -112,7 +112,7 @@ async def test_short_terms_and_embedding_outages_use_literal_fallback(query):
     store.rank_scope_hints.return_value = [hint(older, score=None)]
     db.rpc_as_admin.return_value = [older]
     assert await recall(svc, page(), query=query) == [older["id"]]
-    assert svc._embedder.embed_query.await_count == int(len(query) >= 4)
+    svc._embedder.embed_query.assert_awaited_once()
     assert store.rank_scope_hints.await_args.args[1] is None
     assert store.rank_scope_hints.await_args.kwargs["keyword"] == query
 

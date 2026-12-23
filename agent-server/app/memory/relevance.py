@@ -26,6 +26,55 @@ def required_measurement(query: str) -> re.Pattern[str] | None:
     return matches[0] if len(matches) == 1 else None
 
 
+# A bare attribute needs a subject from the conversation, not a nearest
+# neighbour chosen from the user's entire history. Qualifiers are preserved.
+_UNBOUND = frozenset("这个 那个 这件事 那件事 这个事 那个事 事情 时间 地点 地址 哪里 哪儿 位置 什么时候".split())
+_QUERY_PUNCTUATION = " \t\r\n，,。！？!?；;"
+
+
+def recall_topic(query: str) -> str:
+    """Remove conversational framing only when a substantive query remains."""
+    raw = query.strip(_QUERY_PUNCTUATION)
+    topic = re.sub(
+        r"^(?:你还记得|你记不记得|帮我回忆一下|我之前提过的|"
+        r"我(?:以前|之前)?(?:说|提|聊)过(?:几|多少)次(?:想要?)?)", "", raw,
+    )
+    topic = re.sub(r"(?:来着|吗|呢)$", "", topic).strip(_QUERY_PUNCTUATION)
+    return topic if sum(ch.isalnum() for ch in topic) >= 2 else raw
+
+
+def needs_subject(topic: str) -> bool:
+    return topic in _UNBOUND
+
+
+def lexical_topic(topic: str) -> str:
+    """An isolated attribute should not be the sole source of word overlap."""
+    parts = [word for word in topic.split() if not needs_subject(word)]
+    return " ".join(parts) if parts else topic
+
+
+def semantic_query(topic: str) -> bool:
+    """Also embed short Han topics, but not short codes, noise or bare referents."""
+    compact = "".join(topic.split())
+    return not needs_subject(topic) and (
+        (len(compact) >= 4 and sum(ch.isalnum() for ch in compact) >= 2)
+        or bool(re.fullmatch(r"[\u3400-\u9fff]{2,3}", compact))
+    )
+
+
+def agreement_bonus(lexical: dict[str, float], semantic: dict[str, float]) -> dict[str, float]:
+    """A bounded reciprocal-rank tie breaker. Never admit a row by fusion alone."""
+    def ranks(scores: dict[str, float]) -> dict[float, int]:
+        return {value: i for i, value in enumerate(sorted(set(scores.values()), reverse=True), 1)}
+
+    both = lexical.keys() & semantic.keys()
+    if not both:
+        return {}
+    words, meanings = ranks(lexical), ranks(semantic)
+    # Even agreement at rank one cannot overturn a 0.05 relevance gap.
+    return {k: 0.04 * (1 / (1 + words[lexical[k]]) + 1 / (1 + meanings[semantic[k]])) for k in both}
+
+
 def semantic_threshold(embedding_model: str) -> float:
     """Raw cosine thresholds are specific to the embedding model."""
     return 0.65 if embedding_model.strip().lower() == "text-embedding-v3" else 0.48
@@ -60,6 +109,14 @@ def lexical_relevance(query: str, content: str, overlap: float, *, has_vector: b
     # Do not give the same exception to punctuation or one-character fragments.
     phrase = query.strip().casefold()
     if len(phrase) >= 2 and phrase in content.casefold() and sum(ch.isalnum() for ch in phrase) >= 2:
+        return max(0.30, score)
+    # Tool queries often contain both a subject and an attribute. Keep
+    # literal subject hits when the attribute is implicit in the record.
+    parts = phrase.split()
+    if 2 <= len(parts) <= 5 and any(
+        re.fullmatch(r"[\u3400-\u9fff]{2,}", part) and not needs_subject(part)
+        and part in content.casefold() for part in parts
+    ):
         return max(0.30, score)
     return 0.0
 

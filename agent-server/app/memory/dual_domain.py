@@ -25,7 +25,10 @@ from openjiuwen.core.memory import LongTermMemory, MemoryEngineConfig
 
 from app.auth import SupabaseBridge
 from app.config import Settings
-from app.memory.relevance import lexical_relevance, rank_score, required_measurement, semantic_threshold
+from app.memory.relevance import (
+    agreement_bonus, lexical_relevance, lexical_topic, needs_subject, rank_score, recall_topic,
+    required_measurement, semantic_query, semantic_threshold,
+)
 from app.llm import build_embedding, build_model_configs
 from app.memory.pgvector_adapter import (
     InMemoryBaseVectorStore,
@@ -94,6 +97,7 @@ class RecalledMemory:
     source: str = "supabase"
     # Only used inside authorized model context. Deliberately omitted from to_dict().
     updated_at: datetime | None = None
+    evidence_limit: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -498,6 +502,7 @@ class DualDomainMemoryService:
         top_k: int = 6,
         chat_lease: tuple[str, str] | None = None,
         memory_scope: str | None = None,
+        evidence_question: str | None = None,
     ) -> list[RecalledMemory]:
         """Rank current authorized memories, scoped to the user and optional relationship.
 
@@ -509,8 +514,11 @@ class DualDomainMemoryService:
         candidates: dict[str, dict[str, Any]] = {}
         scores: dict[str, float] = {}
         decays: dict[str, float] = {}
-        query_terms = _char_bigrams(query)
-        measurement = required_measurement(query)
+        measurement = required_measurement(evidence_question or query)
+        query = recall_topic(query)
+        unbound = needs_subject(query)
+        keyword = lexical_topic(query)
+        query_terms = _char_bigrams(keyword)
         threshold = semantic_threshold(self._settings.embedding_model)
         # 1) Score & filter Supabase-authorized memories (guarantees user consent/revocation compliance)
         for idx, row in enumerate(confirmed_memories):
@@ -555,7 +563,7 @@ class DualDomainMemoryService:
 
             if not is_pref:
                 decays[recalled[-1].mem_id] = recency_decay(recalled[-1].updated_at or row.get("created_at"))
-            if not is_pref and row.get("id"):
+            if not is_pref and not unbound and row.get("id"):
                 scope = self.shared_scope(str(relationship_id)) if is_shared else self.personal_scope(user_id)
                 key = "ledger:" + str(row["id"])
                 candidates[key] = {"doc_id": key, "scope_id": scope, "version": row.get("version")}
@@ -563,7 +571,7 @@ class DualDomainMemoryService:
         # The ledger is the only source ingested by the worker. The SDK's second
         # search embeds again before even checking that its own collections exist.
         qvec = None
-        if (len("".join(query.split())) >= 4 and candidates and self._vector_store
+        if (candidates and semantic_query(query) and self._vector_store
                 and self._embedder and self._settings.embedding_configured):
             try:
                 qvec = await self.embed_query_scoped(
@@ -588,7 +596,7 @@ class DualDomainMemoryService:
                       if sum(c["scope_id"] == scope for c in candidates.values()) >= 32]
             if scopes:
                 extra = await self._older_candidates(
-                    query, qvec or None, scopes, list(candidates), user_id, relationship_id, chat_lease, threshold,
+                    keyword, qvec or None, scopes, list(candidates), user_id, relationship_id, chat_lease, threshold,
                 )
                 for row, sim in extra:
                     mid = row["id"]
@@ -603,18 +611,30 @@ class DualDomainMemoryService:
                     if sim is not None and math.isfinite(sim):
                         scores["ledger:" + mid] = sim
 
+        words: dict[str, float] = {}
+        meanings: dict[str, float] = {}
         for item in recalled:
-            if item.domain == "personal_preference":
-                continue
-            if measurement and not measurement.search(item.content):
+            if item.domain == "personal_preference" or unbound:
                 continue
             semantic = scores.get("ledger:" + item.mem_id)
             item.score = lexical_relevance(
-                query, item.content, _overlap(query_terms, item.content), has_vector=semantic is not None,
+                keyword, item.content, _overlap(query_terms, item.content), has_vector=semantic is not None,
             )
-            if semantic is not None and semantic >= threshold and semantic > item.score:
-                item.score = semantic
-                item.source = f"{self._vector_backend}_semantic"
+            if item.score:
+                words[item.mem_id] = item.score
+            if semantic is not None and semantic >= threshold:
+                meanings[item.mem_id] = semantic
+                if semantic > item.score:
+                    item.score = semantic
+                    item.source = f"{self._vector_backend}_semantic"
+            if measurement and not measurement.search(item.content):
+                # Only the assistant can surface partial evidence with a warning.
+                # Keep the standalone API's existing exact-measurement contract.
+                if evidence_question is None:
+                    item.score = 0.0
+                else:
+                    item.evidence_limit = "仅支持相关背景，缺少所问的明确数值，不可据此推算。"
+        bonus = agreement_bonus(words, meanings)
 
         # Deduplicate by normalized text while keeping highest score
         deduped: dict[str, RecalledMemory] = {}
@@ -628,7 +648,10 @@ class DualDomainMemoryService:
         prefs = [m for m in deduped.values() if m.domain == "personal_preference"]
         others = sorted(
             (m for m in deduped.values() if m.domain != "personal_preference"),
-            key=lambda m: rank_score(m.score, decays[m.mem_id]),
+            key=lambda m: (
+                m.score >= 0.25 and not m.evidence_limit,
+                rank_score(m.score, decays[m.mem_id]) + bonus.get(m.mem_id, 0.0),
+            ),
             reverse=True,
         )
         return prefs + others[:top_k]
