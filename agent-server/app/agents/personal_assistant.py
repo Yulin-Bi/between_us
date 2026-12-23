@@ -517,9 +517,9 @@ class PersonalAssistantEngine:
         @tool(
             name=memos_tool_name,
             description=(
-                "查本人随记和待办。按意思找、查进展或对照几条记录，宜用 topic，自动关联相同编号和片段。"
-                "topic 填 1 至 5 个可能写过的短词（每词 2 至 32 字，可含别称），用 | 分隔。只配合 kind 和 limit，最多 12 条。按先后顺序列举请用普通列表。"
-                "精确匹配原文字串用 q。按时间浏览或统计不填 topic。kind=memo 或 todo。待办 status=open 未完成、done 已完成、"
+                "查本人随记和待办。对象名很短时，q 可搜原话中的单字，找出不同全称，避免猜成某一种。按意思找或对照进展可用 topic，自动关联相同编号和片段。"
+                "topic 填 1 至 5 个短词（每词 2 至 32 字，可含别称），用 | 分隔。首词是用户说的单字时只按该字查原文。只配合 kind 和 limit，最多 12 条。按先后顺序列举请用普通列表。"
+                "q 连续字面匹配。按时间浏览或统计不填 topic。查日程冲突关注到期日和约定，创建日只表示何时记下。kind=memo 或 todo。待办 status=open 未完成、done 已完成、"
                 "overdue 仅指昨天或更早到期且未完成。今天到期未完成用 open 和今天的日期。date_field 可选 created 创建、due 截止、completed 完成。"
                 "mode=list 列表、count 总条数、days 去重天数。每页最多 15 条。"
             ),

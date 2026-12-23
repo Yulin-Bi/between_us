@@ -61,9 +61,7 @@ def _topic_terms(value: str) -> tuple[str, ...]:
         1 <= len(word) <= 32 and any(ch.isalnum() for ch in word) for word in parts
     ):
         raise ValueError("INVALID_RELATED_SEARCH")
-    # One character cannot form a bigram. Use the other useful terms,
-    # or a literal lookup when that character is the only clue.
-    return tuple(dict.fromkeys(word for word in parts if len(word) >= 2))
+    return tuple(dict.fromkeys(parts))
 
 
 def record_hint(tool: str, query: RecordQuery, rows: list[dict[str, Any]]) -> str:
@@ -77,6 +75,8 @@ def record_hint(tool: str, query: RecordQuery, rows: list[dict[str, Any]]) -> st
     if query.related:
         if not rows:
             return "关联检索未命中。若仅知道类别，近期原文中可能只有具体名称，可留空 topic 和 q 浏览一小页。"
+        if len(rows) == 1:
+            hints.append("只找到一条不代表对象唯一。若查的是推测的名称或属性，可用 q 查用户原话中的短名称，或向用户确认。")
         hints.append("仅为相关候选，按相关性返回，不代表全部或时间顺序。"
                      "不同对象也会有相同片段。核对编号、主体和日期再关联，缺少证据的属性保留未知。")
     if len(rows) > 1:
@@ -255,8 +255,13 @@ def record_query(
         if topic is not None and mode == "list" and "q" not in filters:
             if filters.keys() - {"kind"}:
                 return RecordQuery(source, limit, filters, scoped_list=True)
-            terms = _topic_terms(topic)
-            if terms:
+            parts = _topic_terms(topic)
+            # A one-character headword explicitly supplied by the model
+            # and the user is a literal clue, not an indexable bigram.
+            # Do not silently replace it with a narrower guessed name.
+            literal_head = len(parts[0]) == 1 and parts[0] in message.lower()
+            terms = tuple(word for word in parts if len(word) >= 2)
+            if terms and not literal_head:
                 scoped = "personal_items_" + kind if kind else source
                 return RecordQuery(scoped, min(limit, 12), filters, related=terms)
             filters["q"] = topic.split("|", 1)[0].strip()

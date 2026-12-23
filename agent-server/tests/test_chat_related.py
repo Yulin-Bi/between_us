@@ -60,6 +60,8 @@ def test_topic_never_drops_date_page_or_status(fields):
 def test_short_topic_uses_literal_or_other_indexable_clues():
     query = request_page(topic="帆")
     assert query.filters == {"q": "帆"} and not query.related
+    query = request_page("那张帆换好了没", topic="帆|船帆|风帆")
+    assert query.filters == {"q": "帆"} and not query.related
     query = request_page(topic="帆|风向|帆船")
     assert query.related == ("风向", "帆船") and not query.filters
 
