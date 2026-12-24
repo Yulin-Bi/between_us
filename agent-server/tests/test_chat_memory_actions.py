@@ -40,19 +40,28 @@ def test_writes_are_never_available_for_refusal_or_credentials(message):
     assert not prepare(message).available
 
 
-def test_grant_and_quote_must_belong_to_this_turn():
+def test_grant_and_content_validation():
     msg = "帮我记住，我不喜欢排队。"
     for grant in (None, False, True, 0, -1, "3"):
         assert not prepare(msg, grant).available
     assert not prepare(msg, disabled=True).available
     t = prepare(msg)
     assert t.pending is None
-    for q in ("我喜欢排队", "我从来不喜欢排队", "x", None, "x" * 301):
-        assert not t.propose("remember", q)["accepted"]
-    assert t.propose("remember", "我不喜欢排队")["accepted"]
-    assert t.pending == {"op": "remember", "quote": "我不喜欢排队", "grantVersion": 3}
+    # Empty, too-short, too-long, credential, or UUID content is rejected
+    for bad in ("", "x", None, "x" * 201, "密码是123456", "550e8400-e29b-41d4-a716-446655440000"):
+        assert not t.propose("remember", bad)["accepted"]
+    # Distilled self-contained statement (not forced verbatim substring) is accepted!
+    assert t.propose("remember", "我平时不喜欢排队")["accepted"]
+    assert t.pending == {"op": "remember", "content": "我平时不喜欢排队", "grantVersion": 3}
     # Max 1 memory mutation per turn.
     assert not t.propose("remember", msg)["accepted"]
+
+
+def test_short_multiturn_reply_can_store_complete_fact():
+    # Simulates user replying "拿铁" to "你平时喝什么咖啡？"
+    t = prepare("拿铁")
+    assert t.propose("remember", "我平时喝咖啡最喜欢拿铁")["accepted"]
+    assert t.pending == {"op": "remember", "content": "我平时喝咖啡最喜欢拿铁", "grantVersion": 3}
 
 
 def test_replacements_require_a_visible_local_reference():
@@ -69,7 +78,7 @@ def test_replacements_require_a_visible_local_reference():
         assert not t.propose("update_memory", msg, ref)["accepted"]
         assert not t.propose("forget_memory", ref=ref)["accepted"]
     assert t.propose("update_memory", msg, 1)["accepted"]
-    assert t.pending == {"op": "update", "target": "mine", "version": 8, "grantVersion": 3, "quote": msg}
+    assert t.pending == {"op": "update", "target": "mine", "version": 8, "grantVersion": 3, "content": msg}
 
 
 @pytest.mark.parametrize("msg", ["请忘掉我的口味偏好。", "把我以前的穿衣习惯删掉。", "帮我忘记我的出行偏好",
@@ -80,7 +89,7 @@ def test_deletion_requires_exposed_ref_and_records_target_version(msg):
     assert not t.propose("forget_memory", ref=1)["accepted"]
     t.expose("local")
     assert t.propose("forget_memory", ref=1)["accepted"]
-    assert t.pending == {"op": "forget", "target": "local", "version": 8, "grantVersion": 3, "quote": msg}
+    assert t.pending == {"op": "forget", "target": "local", "version": 8, "grantVersion": 3}
 
 
 @pytest.mark.asyncio
@@ -110,7 +119,7 @@ def test_memory_commit_instructions_do_not_reach_sse(revoked):
     uid, rid, req = (str(uuid4()) for _ in range(3))
     rt.supabase.verify_jwt = AsyncMock(return_value=AuthUser(user_id=uid, access_token="token", email="test@example.org"))
     rt.supabase.rpc_as_user = AsyncMock(return_value={"claimed": True, "mode": "stream", "token": str(uuid4())})
-    action = {"grantVersion": 7, "op": "remember", "quote": "我习惯早起"}
+    action = {"grantVersion": 7, "op": "remember", "content": "我习惯早起"}
     captured = []
 
     async def admin(fn, params):
@@ -137,11 +146,11 @@ def test_memory_commit_instructions_do_not_reach_sse(revoked):
     rt.personal_engine.stream_turn = stream
     with TestClient(create_app(runtime_override=rt)) as client:
         res = client.post("/v1/personal-agent", headers={"Authorization": "Bearer token"}, json={
-            "requestId": req, "relationshipId": rid, "message": action["quote"], "consent": True,
+            "requestId": req, "relationshipId": rid, "message": action["content"], "consent": True,
         })
     assert res.status_code == 200
     assert captured == [{"memoryAction": action}]
-    assert "memoryAction" not in res.text and "grantVersion" not in res.text and action["quote"] not in res.text
+    assert "memoryAction" not in res.text and "grantVersion" not in res.text and action["content"] not in res.text
     assert ("已保存" in res.text) == (not revoked)
 
 

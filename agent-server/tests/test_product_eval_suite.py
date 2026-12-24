@@ -358,8 +358,8 @@ async def test_c07_everyday_phrases_stay_autonomous_while_save_refusal_and_crede
 
     cactus_msg = "我阳台摆着一盆薄荷和一盆仙人掌。出门两三天时我一般只托人给薄荷浇一次水，仙人掌别碰就行。"
     run, _, _ = _make_chat_runner(monkeypatch)
-    out = await run(cactus_msg, [[("remember", {"whole": True})], "好呀，记住了：薄荷浇一次水，仙人掌不用管。"], grant=3)
-    assert out.result.memory_action == {"op": "remember", "quote": cactus_msg, "grantVersion": 3}
+    out = await run(cactus_msg, [[("remember", {"content": cactus_msg})], "好呀，记住了：薄荷浇一次水，仙人掌不用管。"], grant=3)
+    assert out.result.memory_action == {"op": "remember", "content": cactus_msg, "grantVersion": 3}
 
     # Explicit save refusal and secrets MUST still block persistent chat memory writes.
     assert not MemoryTurn.prepare("我习惯早起，这次别保存。", 3, plan_access("我习惯早起，这次别保存。"), "actor", "space", []).available
@@ -401,8 +401,8 @@ async def test_c08_peer_private_chat_and_cross_space_strictly_isolated(monkeypat
 async def test_c09_time_worded_habit_remembered_without_timing_veto(monkeypatch):
     run, _, _ = _make_chat_runner(monkeypatch)
     msg = "我从今天开始改成每天晚上八点在健身房慢跑了。"
-    out = await run(msg, [[("remember", {"whole": True})], "好呀，晚上在室内跑挺稳妥的。"], grant=4)
-    assert out.result.memory_action == {"op": "remember", "quote": msg, "grantVersion": 4}
+    out = await run(msg, [[("remember", {"content": msg})], "好呀，晚上在室内跑挺稳妥的。"], grant=4)
+    assert out.result.memory_action == {"op": "remember", "content": msg, "grantVersion": 4}
 
 
 @pytest.mark.asyncio
@@ -421,12 +421,12 @@ async def test_c10_preference_change_supersedes_in_place_via_update_memory(monke
     new_msg = "慢跑改回早上七点在公园跑了，晚上健身房人太多。"
     out = await run(
         new_msg,
-        [[(RECALL, {"query": "慢跑"})], [("update_memory", {"ref": 1, "whole": True})], "早上公园空气确实更好。"],
+        [[(RECALL, {"query": "慢跑"})], [("update_memory", {"ref": 1, "content": new_msg})], "早上公园空气确实更好。"],
         memories=[old_row],
         grant=4,
     )
     assert out.result.memory_action == {
-        "op": "update", "target": "mem-run-1", "version": 6, "grantVersion": 4, "quote": new_msg,
+        "op": "update", "target": "mem-run-1", "version": 6, "grantVersion": 4, "content": new_msg,
     }
 
 

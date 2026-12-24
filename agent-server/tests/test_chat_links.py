@@ -20,7 +20,7 @@ def test_topic_is_verified_but_never_added_to_the_new_quote():
     assert not turn.propose("update_memory", updated, 1, "雨衣")["accepted"]
     turn.expose("a")
     assert turn.propose("update_memory", updated, 1, "雨衣")["accepted"]
-    assert turn.pending == dict(op="update", target="a", grantVersion=4, version=3, quote=updated, subject="雨衣")
+    assert turn.pending == dict(op="update", target="a", grantVersion=4, version=3, content=updated, subject="雨衣")
     assert _valid_subject("雨衣", row, "雨衣换了") == ""
     assert _valid_subject("外套", row, updated) == ""
     assert _valid_subject("雨衣", entry(origin_thread=None), updated) == ""

@@ -381,19 +381,19 @@ async def test_pa06_chat_memory_remember_and_update_lifecycle(monkeypatch):
 
     run, _, _ = _make_chat_runner(monkeypatch, recall_side_effect=fake_recall)
 
-    # Non-verbatim quote rejected; verbatim quote accepted
+    # Distilled self-contained content accepted directly (credential/empty still rejected)
     out1 = await run(
         case["input"]["message"],
         [
-            [("remember", {"quote": "用户讨厌吃香菜"})],
-            [("remember", {"quote": "我平时不吃香菜，点菜别带香菜"})],
+            [("remember", {"content": "x"})],
+            [("remember", {"content": "我平时不吃香菜，点菜不要放香菜"})],
             "记下来了，以后聊到点菜会记得你不吃香菜。",
         ],
         grant=2,
     )
     assert out1.result.memory_action == {
         "op": "remember",
-        "quote": "我平时不吃香菜，点菜别带香菜",
+        "content": "我平时不吃香菜，点菜不要放香菜",
         "grantVersion": 2,
     }
 
@@ -402,7 +402,7 @@ async def test_pa06_chat_memory_remember_and_update_lifecycle(monkeypatch):
         "换健身房了，我现在每周五下班后去游泳。",
         [
             [(RECALL, {"query": "游泳"})],
-            [("update_memory", {"ref": 1, "quote": "我现在每周五下班后去游泳"})],
+            [("update_memory", {"ref": 1, "content": "我现在每周五下班后去新健身房游泳"})],
             "好的，已经更新成每周五下班后去游泳啦。",
         ],
         memories=[existing],
@@ -410,7 +410,7 @@ async def test_pa06_chat_memory_remember_and_update_lifecycle(monkeypatch):
     )
     assert out2.result.memory_action == {
         "op": "update",
-        "quote": "我现在每周五下班后去游泳",
+        "content": "我现在每周五下班后去新健身房游泳",
         "target": "mem-chat-1",
         "version": 1,
         "grantVersion": 2,
@@ -447,7 +447,6 @@ async def test_pa07_chat_memory_forget_non_echo_confirmation(monkeypatch):
     )
     assert out.result.memory_action == {
         "op": "forget",
-        "quote": case["input"]["message"],
         "target": "mem-chat-1",
         "version": 1,
         "grantVersion": 2,

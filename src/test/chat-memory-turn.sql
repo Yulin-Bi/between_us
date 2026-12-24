@@ -45,14 +45,15 @@ begin
  result:=public.find_chat_memory((q->>'owner')::uuid,(q->>'rid')::uuid,(q->>'request')::uuid,(q->>'token')::uuid,terms);
  reset role;return result;
 end $$;
-create function pg_temp.chat_commit(q jsonb,op text,quote text,ver bigint,target jsonb default null,metadata jsonb default '{}')
+create function pg_temp.chat_commit(q jsonb,op text,content text,ver bigint,target jsonb default null,metadata jsonb default '{}')
 returns jsonb language plpgsql as $$
-declare result jsonb;
+declare result jsonb; act jsonb;
 begin
  set local role service_role;
+ act:=jsonb_build_object('op',op,'grantVersion',ver,'target',target->'id','version',target->'version');
+ if content is not null then act:=act||jsonb_build_object('content',content); end if;
  result:=public.finish_chat_request((q->>'owner')::uuid,(q->>'request')::uuid,(q->>'token')::uuid,
-   q->>'message','reply',metadata||jsonb_build_object('memoryAction',jsonb_build_object(
-      'op',op,'quote',quote,'grantVersion',ver,'target',target->'id','version',target->'version')));
+   q->>'message','reply',metadata||jsonb_build_object('memoryAction',act));
  reset role;return result;
 end $$;
 create function pg_temp.chat_reject(q jsonb,op text,quote text,ver bigint,target jsonb default null) returns void language plpgsql as $$
@@ -93,7 +94,8 @@ begin
  q:=pg_temp.chat_start(u.owner_id,u.rid,msg);
  if q->>'mode'<>'stream' or (pg_temp.chat_input(q)->>'chat_memory_version')::bigint is distinct from v then
    raise exception 'missing consent version'; end if;
- perform pg_temp.chat_reject(q,'remember','虚构的另一条记忆',v);
+ perform pg_temp.chat_reject(q,'remember','x',v);
+ perform pg_temp.chat_reject(q,'remember',E'含控制符\x07内容',v);
  perform pg_temp.chat_reject(q,'remember',msg,v+1);
  perform pg_temp.chat_reject(q,'unknown',msg,v);
  perform pg_temp.chat_reject(q,'update',msg,v);
@@ -124,21 +126,22 @@ begin
  q:=pg_temp.chat_start(u.peer_id,u.rid,'请忘掉这条');
  if pg_temp.chat_input(q)->'confirmed_memories'<>'[]'::jsonb then raise exception 'cross account'; end if;
  perform pg_temp.chat_reject(q,'forget',q->>'message',(pg_temp.chat_input(q)->>'chat_memory_version')::bigint,mem);
- q:=pg_temp.chat_start(u.owner_id,u.rid,'如今我在旅行时更喜欢过道座位');
- perform pg_temp.chat_reject(q,'update',q->>'message',v,mem||'{"version":199}'::jsonb);
- r:=pg_temp.chat_commit(q,'update',q->>'message',v,mem,
+ -- Multi-turn short reply ("过道") can update to a complete self-contained fact.
+ q:=pg_temp.chat_start(u.owner_id,u.rid,'过道');
+ perform pg_temp.chat_reject(q,'update','如今我在旅行时更喜欢过道座位',v,mem||'{"version":199}'::jsonb);
+ r:=pg_temp.chat_commit(q,'update','如今我在旅行时更喜欢过道座位',v,mem,
      jsonb_build_object('recalledMemories',jsonb_build_array(jsonb_build_object('id',mem->'id'))));
- if r->>'status' is distinct from 'completed' or pg_temp.chat_commit(q,'update',q->>'message',v,mem) is distinct from r
+ if r->>'status' is distinct from 'completed' or pg_temp.chat_commit(q,'update','如今我在旅行时更喜欢过道座位',v,mem) is distinct from r
     or (select metadata from public.agent_messages where id=(r->>'assistantMessageId')::uuid)
       is distinct from '{"recalledMemories":[]}'::jsonb
  then raise exception 'update could not complete cleanly'; end if;
- perform pg_temp.chat_reject(delayed,'forget',delayed->>'message',v,mem);
+ perform pg_temp.chat_reject(delayed,'forget',null,v,mem);
  q:=pg_temp.chat_start(u.owner_id,u.rid,'请忘掉这条');
  r:=pg_temp.chat_input(q);
  mem:=r->'confirmed_memories'->0;
  if jsonb_array_length(r->'confirmed_memories')<>1 or mem->>'content' is distinct from '如今我在旅行时更喜欢过道座位'
  then raise exception 'old/new conflict'; end if;
- perform pg_temp.chat_commit(q,'forget',q->>'message',v,mem);
+ perform pg_temp.chat_commit(q,'forget',null,v,mem);
  q:=pg_temp.chat_start(u.owner_id,u.rid,mem->>'content');
  if pg_temp.chat_input(q)->'confirmed_memories'<>'[]'::jsonb then raise exception 'forgotten item returned'; end if;
  perform pg_temp.chat_reject(q,'remember',mem->>'content',v);

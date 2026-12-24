@@ -35,7 +35,7 @@ from app.agents.chat_search import (
 from app.agents.chat_sources import memory_trace, record_trace
 from app.agents.chat_todo_drafts import MAX_TODO_LEN, TodoDraftTracker, parse_due_date, valid_created_at
 from app.agents.chat_tool_schema import (
-    DATE_PATTERN, MEMORY_REF, MOOD_ENUM, QUOTE, integer, parameters, record_parameters, string, string_array,
+    DATE_PATTERN, MEMORY_CONTENT, MEMORY_REF, MOOD_ENUM, integer, parameters, record_parameters, string, string_array,
 )
 from app.agents.chat_transport import (
     prepare_history, prepare_model, wrap_draft_tool, wrap_read_tool, wrap_write_tool,
@@ -673,45 +673,41 @@ class PersonalAssistantEngine:
             return {"draft_created": True, "draft": draft}
 
         async def propose(
-            name: str, quote: str | None = None, ref: int | None = 0, subject: str | None = None,
+            name: str, content: str | None = None, ref: int | None = 0, subject: str | None = None,
         ) -> dict[str, Any]:
             check_access(name)
-            quote_str = "" if quote is None else quote
+            content_str = "" if content is None else content
             subject_str = "" if subject is None else subject
             ref_val = 0 if ref is None else ref
             if draft_actions:
                 return {"accepted": False, "error": "本轮已包含其他起草操作，暂不同时写入长期记忆。"}
-            if type(ref_val) is not int or not all(isinstance(s, str) for s in (quote_str, subject_str)):
+            if type(ref_val) is not int or not all(isinstance(s, str) for s in (content_str, subject_str)):
                 return {"accepted": False, "error": "参数类型无效。"}
-            if not sequence.reserve(*memory_turn.proposal_key(name, ref_val, quote_str, subject_str)):
+            if not sequence.reserve(*memory_turn.proposal_key(name, ref_val, content_str, subject_str)):
                 return {"accepted": False, "error": "未执行额外操作。"}
-            action = memory_turn.propose(name, quote_str, ref_val, subject_str)
+            action = memory_turn.propose(name, content_str, ref_val, subject_str)
             if action["accepted"]:
                 await event_queue.put(("status", "正在整理个人记忆…"))
             return action
 
         @tool(
             name="remember",
-            description="新增一条本人在当前空间的长期事实或偏好。",
-            input_params=parameters({**QUOTE}),
+            description="新增一条本人在当前空间的长期事实或偏好。请结合对话上下文提炼成完整、独立、带主语的陈述，不要只存残缺短语。",
+            input_params=parameters({**MEMORY_CONTENT}, "content"),
         )
-        async def remember(quote: str | None = None, whole: bool = False) -> dict[str, Any]:
-            return await propose("remember", message if whole is True and not quote else quote)
+        async def remember(content: str) -> dict[str, Any]:
+            return await propose("remember", content)
 
         @tool(
             name="update_memory",
-            description="用本轮新原话替换一条已失效或已变更的本人聊天记忆。",
+            description="用结合上下文整理好的完整新陈述替换一条已失效或已变更的本人聊天记忆。调用前须先通过 recall_my_memories 查得对应 ref。",
             input_params=parameters({
-                **QUOTE,
+                **MEMORY_CONTENT,
                 "ref": MEMORY_REF,
-                "subject": string("可选：新原话省略主语时，从旧原话逐字取对象名", minLength=2, maxLength=20),
-            }, "ref"),
+            }, "ref", "content"),
         )
-        async def update_memory(
-            ref: int, subject: str | None = None, quote: str | None = None, whole: bool = False,
-        ) -> dict[str, Any]:
-            text = message if whole is True and not quote else quote
-            return await propose("update_memory", text, ref, subject)
+        async def update_memory(ref: int, content: str) -> dict[str, Any]:
+            return await propose("update_memory", content, ref)
 
         @tool(
             name="forget_memory",

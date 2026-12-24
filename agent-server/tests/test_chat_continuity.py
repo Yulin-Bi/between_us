@@ -167,15 +167,18 @@ async def test_related_read_is_optional_and_stays_inside_the_leased_tool(follow_
     assert result.tool_calls == [{"tool": MEMOS, "count": 1}]
 
 
-async def test_chat_memory_rejects_paraphrase_then_accepts_source_text(follow_up):
+async def test_chat_memory_accepts_distilled_fact_from_short_reply(follow_up):
     run, read = follow_up
-    original = "我吹了六年长笛。"
-    result, wire = await run([], original, "已经记下。", grant=5,
-                             action=("remember", {"quote": "我吹了6年长笛。"}),
-                             retry=("remember", {"quote": original}))
-    assert len(wire) == 3
+    history = [
+        {"role": "user", "content": "最近学了个新乐器。"},
+        {"role": "assistant", "content": "学了什么乐器呀？"},
+    ]
+    distilled = "我吹了六年长笛。"
+    result, wire = await run(history, "长笛，吹了六年", "已经记下。", grant=5,
+                             action=("remember", {"content": distilled}))
+    assert len(wire) == 2
     assert "accepted" in wire[1]["messages"][-1]["content"]
-    assert result.memory_action == {"op": "remember", "quote": original, "grantVersion": 5}
+    assert result.memory_action == {"op": "remember", "content": distilled, "grantVersion": 5}
     assert not result.tool_calls
     read.assert_not_awaited()
 
@@ -192,12 +195,13 @@ async def test_recent_origin_is_available_without_a_read_and_no_grant_hides_reme
     read.assert_not_awaited()
 
 
-async def test_whole_user_statement_is_optional_and_respects_consent(follow_up):
+async def test_distilled_user_statement_is_optional_and_respects_consent(follow_up):
     run, _ = follow_up
     original = "我每年都带妈妈去海边。她喜欢住安静的客栈。"
-    result, wire = await run([], original, "明白。", grant=5, action=("remember", {"whole": True}))
+    summary = "我每年都会带妈妈去海边旅行。"
+    result, wire = await run([], original, "明白。", grant=5, action=("remember", {"content": summary}))
     assert wire[0]["tool_choice"] == "auto"
-    assert result.memory_action == {"op": "remember", "quote": original, "grantVersion": 5}
+    assert result.memory_action == {"op": "remember", "content": summary, "grantVersion": 5}
 
     refused, wire2 = await run([], "这次别保存，我平时喜欢喝乌龙茶。", "好的。", grant=5)
     assert not refused.memory_action

@@ -46,8 +46,8 @@ class WriteTool(LocalFunction):
     async def invoke(self, inputs, **kwargs):
         if not isinstance(inputs, dict) or type(inputs.get("ref", 0)) is not int:
             return {"accepted": False, "error": "ref 应为本轮查到的整数编号。"}
-        if type(inputs.get("whole", False)) is not bool:
-            return {"accepted": False, "error": "whole 只能填 true 或 false。"}
+        if "content" in inputs and not isinstance(inputs["content"], str):
+            return {"accepted": False, "error": "content 必须是文字。"}
         schema = self.card.input_params
         if inputs.keys() - schema["properties"].keys() or set(schema.get("required", ())) - inputs.keys():
             return {"accepted": False, "error": "仅使用工具定义中的参数。"}

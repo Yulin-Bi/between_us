@@ -44,8 +44,11 @@ def record_parameters(limit, maximum, q, **extra):
     })
 
 
-QUOTE = {
-    "quote": string("本轮用户原话中的连续摘录", maxLength=300),
-    "whole": {"type": "boolean", "description": "整段原话最多 300 字，传 true 时省略 quote", "default": False},
+MEMORY_CONTENT = {
+    "content": string(
+        "完整、独立、带主语的个人长期记忆陈述（结合当前对话上下文提炼，如“我平时喝咖啡习惯点热美式不加糖”，换个会话也能直接看懂；不存凭据或残缺短语）",
+        minLength=2,
+        maxLength=200,
+    ),
 }
 MEMORY_REF = integer("本轮回忆返回的可操作 ref")

@@ -10,6 +10,7 @@ from typing import Any
 from app.agents.chat_outgoing import _private
 from app.agents.chat_reads import TurnAccess
 from app.memory.relevance import recall_aliases
+from app.rails.privacy_firewall import audit_private_disclosure
 
 
 def eligible_chat_row(row: dict, user: str, space: str | None) -> bool:
@@ -23,8 +24,8 @@ def eligible_chat_row(row: dict, user: str, space: str | None) -> bool:
 
 MEMORY_POLICY = (
     "聊天长期记忆仅限本人当前空间，默认静默，每轮最多一项。"
-    "自主判断是否值得长期记住、更新或停用；不保存凭据、临时闲聊或未核实的旧项。"
-    "保存或更新须摘取本轮用户原话（最多 300 字）。"
+    "自主判断是否值得长期记住、更新或停用；只记录关于用户本人的稳定偏好、长期习惯或重要事实，不保存凭据、临时闲聊、他人的个人习惯或未核实的旧项。"
+    "保存或更新时，请结合当前对话上下文提炼成一句完整、独立、带主语的简明陈述（2–200 字，换个新会话也能直接看懂；若本轮只有简短回答，请补全前文主语，不要只存残缺短语）。"
     "用户明确要求忘掉、删除或不再记住某事时，不得只口头答应：须先调用 recall_my_memories 核查是否存在对应记忆，查到则调用 forget_memory(ref) 真正停用，未查到则如实说明库中无该记录。"
     "更新既有记忆前同样须先通过 recall_my_memories 查得对应 ref。"
 )
@@ -48,12 +49,14 @@ def _plain(message: str) -> str:
     return unicodedata.normalize("NFKC", message).casefold()
 
 
-def _verbatim(message: str, quote: Any) -> str:
-    """Verify DB-level provenance (1-300 char substring of this turn's user message, no secrets)."""
-    if not isinstance(quote, str):
+def _clean_memory_content(content: Any) -> str:
+    """Validate distilled personal memory text (2-200 chars, no control chars, secrets, or internal IDs)."""
+    if not isinstance(content, str):
         return ""
-    text = quote.strip()
-    if not 2 <= len(text) <= 300 or text not in message or _SECRET.search(text):
+    text = re.sub(r"[ \t\r\n]+", " ", content).strip()
+    if not 2 <= len(text) <= 200 or _SECRET.search(text):
+        return ""
+    if not audit_private_disclosure(text, [], block_attribution=False).passed:
         return ""
     return text
 
@@ -162,26 +165,31 @@ class MemoryTurn:
             ref, version = self.targets[key]
             self.visible[ref] = key, version
 
-    def proposal_key(self, name: str, ref: int, quote: str, subject: str = "") -> tuple:
-        return name, ref, quote.strip(), ref in self.visible, subject.strip()
+    def proposal_key(self, name: str, ref: int, content: str, subject: str = "") -> tuple:
+        return name, ref, content.strip(), ref in self.visible, subject.strip()
 
-    def propose(self, name: str, quote: str = "", ref: int = 0, subject: str = "") -> dict[str, Any]:
+    def propose(self, name: str, content: str = "", ref: int = 0, subject: str = "") -> dict[str, Any]:
         if name not in self.available or self.pending is not None:
             return {"accepted": False, "error": "本轮不能执行额外的记忆写入操作。"}
         op = {"remember": "remember", "update_memory": "update", "forget_memory": "forget"}[name]
-        text = self.message.strip() if op == "forget" else _verbatim(self.message, quote)
-        if not text or len(text) > 300:
-            return {"accepted": False, "error": "quote 须为本轮用户消息中 2–300 字的连续原话，且不含敏感凭据。"}
-        if op != "forget" and _private(self.message) and not _private(text):
-            return {"accepted": False, "error": "本轮消息包含保密要求，请将保密说明与事实一并摘录。"}
-        action: dict[str, Any] = {"op": op, "grantVersion": self.grant, "quote": text}
+        action: dict[str, Any] = {"op": op, "grantVersion": self.grant}
+        if op != "forget":
+            text = _clean_memory_content(content)
+            if not text:
+                return {
+                    "accepted": False,
+                    "error": "content 须为 2–200 字完整清晰的个人记忆陈述，不含凭据、控制字符或内部编号。",
+                }
+            if _private(self.message) and not _private(text):
+                return {"accepted": False, "error": "本轮消息包含保密要求，请在 content 中一并保留保密说明。"}
+            action["content"] = text
         if op != "remember":
             if type(ref) is not int or ref not in self.visible:
                 return {"accepted": False, "error": "未找到本轮已查到的可操作 ref，请先通过 recall_my_memories 检索目标记录。"}
             key, version = self.visible[ref]
             target = self.rows.get(key, {})
             if op == "update":
-                if topic := _valid_subject(subject, target, text):
+                if topic := _valid_subject(subject, target, action["content"]):
                     action["subject"] = topic
             action.update(target=key, version=version)
         self.pending = action

@@ -18,8 +18,8 @@ def prepare(message, *old):
 async def test_model_can_remember_time_bounded_fact_directly_without_artificial_timing_veto(follow_up):
     run, read = follow_up
     change = "工作室搬到南区了。今天交还了原来的钥匙。"
-    result, _ = await run([], change, "搬家辛苦了。", grant=5, action=("remember", {"whole": True}))
-    assert result.memory_action == {"op": "remember", "quote": change, "grantVersion": 5}
+    result, _ = await run([], change, "搬家辛苦了。", grant=5, action=("remember", {"content": change}))
+    assert result.memory_action == {"op": "remember", "content": change, "grantVersion": 5}
     read.assert_not_awaited()
 
 
@@ -41,25 +41,26 @@ def test_confidentiality_caveat_must_stay_with_saved_fact():
     turn.expose("item-1")
     assert not turn.propose("remember", note)["accepted"]
     assert turn.propose("remember", message)["accepted"]
-    assert turn.pending == dict(op="remember", quote=message, grantVersion=5)
+    assert turn.pending == dict(op="remember", content=message, grantVersion=5)
 
 
 async def test_additive_change_uses_remember_and_update_only_replaces(follow_up):
     run, read = follow_up
     change = "早课转到南区上了，下午的课还在原地。"
     result, calls = await run([], change, "明白了。", grant=5,
-                              action=("remember", {"whole": True}))
+                              action=("remember", {"content": change}))
     spec = next(t["function"] for t in calls[0]["tools"] if t["function"]["name"] == "update_memory")
-    assert spec["parameters"]["required"] == ["ref"]
+    assert spec["parameters"]["required"] == ["ref", "content"]
     assert "partial" not in spec["parameters"]["properties"]
     assert "event_time" not in spec["parameters"]["properties"]
-    assert result.memory_action == dict(op="remember", quote=change, grantVersion=5)
+    assert "whole" not in spec["parameters"]["properties"]
+    assert result.memory_action == dict(op="remember", content=change, grantVersion=5)
     read.assert_not_awaited()
 
 
 @pytest.mark.parametrize("arguments", [
-    {"ref": 1, "whole": True},
-    {"ref": 99, "quote": "我去了南区。请别告诉对方。"},
+    {"ref": 1, "content": "我去了南区。请别告诉对方。"},
+    {"ref": 99, "content": "我去了南区。请别告诉对方。"},
 ])
 async def test_unverified_ref_proposals_fail(follow_up, arguments):
     run, _ = follow_up
@@ -76,17 +77,17 @@ def test_ending_an_exception_targets_only_that_verified_exception():
     assert not turn.propose("update_memory", message, 2)["accepted"]
     turn.expose("item-2")
     assert turn.propose("update_memory", message, 2, "水管")["accepted"]
-    assert turn.pending == dict(op="update", quote=message, grantVersion=5, target="item-2", version=3)
+    assert turn.pending == dict(op="update", content=message, grantVersion=5, target="item-2", version=3)
     # Max 1 memory mutation per turn.
     assert not turn.propose("remember", message)["accepted"]
 
 
 @pytest.mark.parametrize("name, args", [
-    ("update_memory", dict(ref=True, whole=True)),
-    ("update_memory", dict(ref="1", whole=True)),
-    ("update_memory", dict(whole=True)),
+    ("update_memory", dict(ref=True, content="我改去南门取件了。")),
+    ("update_memory", dict(ref="1", content="我改去南门取件了。")),
+    ("update_memory", dict(content="我改去南门取件了。")),
     ("forget_memory", dict(ref=True)),
-    ("remember", dict(whole="true")),
+    ("remember", dict(content=123)),
 ])
 async def test_raw_tool_argument_coercion_cannot_change_the_first_visible_row(chat, name, args):
     message = "请忘掉我的取件点。" if name == "forget_memory" else "我改去南门取件了。"
@@ -102,9 +103,9 @@ async def test_model_can_end_the_identified_exception_without_touching_the_basel
     message = "水管修好了，我又能在茶水间接水了。"
     result = await chat.run(message, [
         [(RECALL, {"query": "水管"})],
-        [("update_memory", dict(ref=2, subject="水管", whole=True))],
+        [("update_memory", dict(ref=2, content=message))],
         "恢复原来的安排了。",
     ], memories=["我平时到茶水间接水。", "水管检修期间，我在食堂接水。"])
     assert "'ref': 2" in chat.requests[1]["messages"][-1]["content"]
-    assert result.memory_action == dict(op="update", target="internal-1", version=2, grantVersion=2, quote=message)
+    assert result.memory_action == dict(op="update", target="internal-1", version=2, grantVersion=2, content=message)
     assert "internal-1" not in str(chat.requests)

@@ -238,7 +238,7 @@ async def test_c2_unauthorized_reads_invalid_args_and_secret_card_leaks_are_bloc
                 (EMOTIONS, {"mood": "随便编的标签"}),
                 (DRAFT_NEW_TODO, {"content": "买牛奶", "due_date": "2026-02-30"}),
                 (DRAFT_UPDATE_TODO, {"ref": True, "content": "越权布尔强转"}),
-                ("update_memory", {"ref": True, "quote": "查一下心情"}),
+                ("update_memory", {"ref": True, "content": "查一下心情"}),
             ],
             "参数有误，我还没执行任何改动。",
         ],
@@ -368,7 +368,7 @@ def test_c4_db_commit_failure_never_emits_fake_success_frame(kind):
             yield {"type": "result", "result": SimpleNamespace(
                 answer="已经帮你记住啦。", recalled_memories=[], tool_calls=[], draft_actions=[],
                 privacy_audit={"passed": True}, context_stats={},
-                memory_action={"op": "remember", "quote": "我喜欢早起", "grantVersion": 4},
+                memory_action={"op": "remember", "content": "我喜欢早起", "grantVersion": 4},
             )}
 
     rt.supabase.rpc_as_admin = admin
@@ -424,10 +424,10 @@ async def test_c5_memory_lifecycle_remembers_and_supersedes_without_duplicate_bl
     first_fact = "我今天开始改成每天早上七点去公园慢跑。"
     res1, _, _ = await run(
         first_fact,
-        [[("remember", {"whole": True})], "早起慢跑很棒，注意热身。"],
+        [[("remember", {"content": first_fact})], "早起慢跑很棒，注意热身。"],
         grant=5,
     )
-    assert res1.memory_action == {"op": "remember", "quote": first_fact, "grantVersion": 5}
+    assert res1.memory_action == {"op": "remember", "content": first_fact, "grantVersion": 5}
 
     # Turn 2: Habit changes -> model recalls existing row with ref=1, then updates in place (supersedes old version).
     stored_row = {
@@ -446,7 +446,7 @@ async def test_c5_memory_lifecycle_remembers_and_supersedes_without_duplicate_bl
         updated_fact,
         [
             [(RECALL, {"query": "慢跑"})],
-            [("update_memory", {"ref": 1, "whole": True})],
+            [("update_memory", {"ref": 1, "content": updated_fact})],
             "冬天晚上在室内跑确实更舒服。",
         ],
         memories=[stored_row],
@@ -457,7 +457,7 @@ async def test_c5_memory_lifecycle_remembers_and_supersedes_without_duplicate_bl
     assert "'ref': 1" in tool_payload and "'updated_at':" in tool_payload and "mem-jog-1" not in tool_payload
     # Verify update targets the exact prior (id, version) so DB supersedes instead of duplicating!
     assert res2.memory_action == {
-        "op": "update", "target": "mem-jog-1", "version": 4, "grantVersion": 5, "quote": updated_fact,
+        "op": "update", "target": "mem-jog-1", "version": 4, "grantVersion": 5, "content": updated_fact,
     }
 
 

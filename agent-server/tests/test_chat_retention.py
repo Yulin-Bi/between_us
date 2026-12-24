@@ -56,7 +56,7 @@ def test_retention_refusal_or_credentials_block_writes(text):
 def test_user_can_state_durable_needs_or_entrust_a_future_plan(text, quote):
     t = turn(text)
     assert t.propose("remember", quote)["accepted"]
-    assert t.pending["quote"] == quote
+    assert t.pending["content"] == quote
 
 
 @pytest.mark.asyncio
@@ -80,7 +80,7 @@ def test_save_the_confidentiality_condition_alongside_the_fact(condition):
     t = turn(fact + condition)
     assert not t.propose("remember", fact)["accepted"] and t.pending is None
     assert t.propose("remember", fact + condition)["accepted"]
-    assert t.pending["quote"] == fact + condition
+    assert t.pending["content"] == fact + condition
 
 
 def test_negative_preference_and_a_separate_save_request():

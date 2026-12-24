@@ -42,8 +42,8 @@ begin
   end if;
 
   for i in 0..7 loop
-    quote_text:='每周末去社区教室练习 '||i;
-    body:='只记住这一段，'||quote_text||'。不用记后面的内容。';
+    quote_text:='每周末去社区教室练习第 '||i||' 课';
+    body:='好的，就选第 '||i||' 课';
     req:=gen_random_uuid();
     ticket:=(public.begin_chat_request(req,space,null,body)->>'token')::uuid;
     result:=public.finish_chat_request(owner,req,ticket,body,'收到。',null);
@@ -65,10 +65,14 @@ begin
       raise exception 'assistant saved as user';
     exception when others then if sqlerrm<>'STALE_CONTEXT' then raise;end if;end;
     begin
-      perform private.record_chat_memory(owner,space,msg,'并非用户原话');
-      raise exception 'invented quote accepted';
-    exception when others then if sqlerrm<>'STALE_CONTEXT' then raise;end if;end;
+      perform private.record_chat_memory(owner,space,msg,'a');
+      raise exception 'too-short content accepted';
+    exception when others then if sqlerrm<>'FORBIDDEN' then raise;end if;end;
     mid:=private.record_chat_memory(owner,space,msg,quote_text);
+    begin
+      perform private.record_chat_memory(owner,space,msg,'同消息二次写入 '||i);
+      raise exception 'duplicate source message accepted';
+    exception when others then if sqlerrm<>'STALE_CONTEXT' then raise;end if;end;
     if not private.memory_unit_valid(mid) or not private.chat_memory_allowed(mid,owner,space)
       or private.chat_memory_allowed(mid,owner,other) or private.chat_memory_allowed(mid,peer,space)
       or private.portrait_in_scope(mid,owner,space,'personal_chat')
@@ -82,9 +86,9 @@ begin
     if (public.personal_portraits(false,null,null,mid)#>>'{memories,0,content}') is distinct from quote_text
       or (public.personal_portraits(false,null,null,mid)#>>'{memories,0,chat_space}') is distinct from 'first'
       or private.personal_portrait_count(owner)<>1
-      or (public.get_memory_sources(mid)#>>'{0,content}') is distinct from quote_text
+      or (public.get_memory_sources(mid)#>>'{0,content}') is distinct from body
       or not (public.export_personal_memory_page()->'memories' @> jsonb_build_array(jsonb_build_object('id',mid)))
-    then raise exception 'missing portrait, quote or export';end if;
+    then raise exception 'missing portrait, source or export';end if;
     perform set_config('request.jwt.claim.sub',peer::text,true);
     if (public.personal_portraits(false,null,null,mid)->'memories')<>'[]'::jsonb
       or public.export_personal_memory_page()::text like '%'||mid::text||'%'
