@@ -523,6 +523,69 @@ it("uses each consenting owner's matching original only inside the active claim"
   expect(JSON.stringify(second)).not.toContain(other);
 });
 
+it("passes peer share visibility into generation claim and blocks finish if original sharing is revoked mid-flight", async () => {
+  const id = await topic();
+  await action(a, "approve", {
+    negotiationId: id,
+    version: 1,
+    consent: true,
+    brief: confirmed,
+    originalBrief: raw,
+    shareWithPeer: true,
+    shareOriginal: true,
+    referenceOriginal: true,
+  });
+  await action(b, "approve", {
+    negotiationId: id,
+    version: 1,
+    consent: true,
+    brief: confirmed,
+    shareWithPeer: false,
+  });
+  const key = crypto.randomUUID();
+  await db.exec("reset role;update private.ai_usage set last_call=now()-interval '1 minute';set role service_role");
+  const claim = await one<{
+    briefs: { approved_brief: string; original_brief?: string; share_with_peer?: boolean; share_original?: boolean }[];
+  }>("public.start_negotiation_generation($1,$2,1,$3)", [a, id, key]);
+  const shared = claim.briefs.find((p) => p.original_brief === raw);
+  const keptPrivate = claim.briefs.find((p) => !p.original_brief);
+  expect(shared?.share_with_peer).toBe(true);
+  expect(shared?.share_original).toBe(true);
+  expect(keptPrivate?.share_with_peer).toBeUndefined();
+
+  // Revoking original sharing mid-generation must fail finish with STALE_CONTEXT.
+  await db.exec("reset role");
+  await db.query(
+    "update public.negotiation_contributions set share_original = false where negotiation_id = $1 and user_id = $2",
+    [id, a],
+  );
+  const result = JSON.stringify({
+    title: "周末沟通",
+    description: "按双方约定的节奏来。",
+    rationale_public: "尊重各自边界。",
+    tasks: [],
+    privacy_risk_flag: false,
+  });
+  await db.exec("set role service_role");
+  await expect(
+    one("public.generation_action('finish',$1,$2,1,$3,$4::jsonb)", [a, id, key, result]),
+  ).rejects.toThrow("STALE_CONTEXT");
+
+  // Restoring original sharing lets finish commit cleanly.
+  await db.exec("reset role");
+  await db.query(
+    "update public.negotiation_contributions set share_original = true where negotiation_id = $1 and user_id = $2",
+    [id, a],
+  );
+  await db.exec("set role service_role");
+  const committed = await one<{ proposalId: string }>(
+    "public.generation_action('finish',$1,$2,1,$3,$4::jsonb)",
+    [a, id, key, result],
+  );
+  expect(committed.proposalId).toBeTruthy();
+  await db.exec("reset role;update private.ai_usage set last_call=now()-interval '1 minute'");
+});
+
 it("replays only the same owner's creation and never restores a deleted space", async () => {
   const requestId = crypto.randomUUID();
   const create = (id = requestId, name = "Pair") =>

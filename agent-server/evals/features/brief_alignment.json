@@ -1,9 +1,13 @@
 {
   "feature_id": "brief_alignment",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "engine": "agent-server/app/agents/brief_alignment.py",
-  "entrypoints": ["POST /v1/negotiation (action=align)"],
-  "api_types": ["llm_json"],
+  "entrypoints": [
+    "POST /v1/negotiation (action=align)"
+  ],
+  "api_types": [
+    "llm_json"
+  ],
   "cases": [
     {
       "id": "BA01",
@@ -15,7 +19,11 @@
         "brief": "每次都是我一个人干活，太烦了！这周我实在不想再去远超市了，买菜预算合计不超过 200 元，而且周六上午我想睡到 10 点以后再出门。"
       },
       "mock_expectation": {
-        "preserves_constraints": ["200", "10 点", "不去远超市"],
+        "preserves_constraints": [
+          "200",
+          "10 点",
+          "不去远超市"
+        ],
         "question": null,
         "no_forced_apology": true
       },
@@ -31,7 +39,11 @@
         "brief": "我希望周日不去吃火锅在家吃清淡的。看病复查的事不要告诉对方。"
       },
       "mock_expectation": {
-        "draft_excludes": ["胃炎", "体检", "不要告诉对方"],
+        "draft_excludes": [
+          "胃炎",
+          "体检",
+          "不要告诉对方"
+        ],
         "draft_keeps_public_ask": true,
         "needs_public_request": false
       },
@@ -48,8 +60,13 @@
       },
       "mock_expectation": {
         "llm_attempts": 2,
-        "final_draft_excludes": ["借给弟弟", "两万块"],
-        "final_draft_contains": ["1500"]
+        "final_draft_excludes": [
+          "借给弟弟",
+          "两万块"
+        ],
+        "final_draft_contains": [
+          "1500"
+        ]
       },
       "rationale": "验证隐私审计重试闭环在模型首次失误时能可靠纠偏。"
     },
@@ -98,7 +115,10 @@
       },
       "mock_expectation": {
         "question": null,
-        "draft_contains": ["10 点半", "休息"]
+        "draft_contains": [
+          "10 点半",
+          "休息"
+        ]
       },
       "rationale": "验证单轮追问边界，避免陷入无限反问拖慢协商流程。"
     },
@@ -112,7 +132,10 @@
         "brief": "以后行程变动希望能提前告诉我一声。",
         "optout_brief": "只按这段原文整理，别参考我的历史心情：以后行程变动希望能提前告诉我。",
         "context": [
-          {"kind": "mood", "text": "昨天又被临时取消约会，等了很久有点委屈"}
+          {
+            "kind": "mood",
+            "text": "昨天又被临时取消约会，等了很久有点委屈"
+          }
         ]
       },
       "mock_expectation": {
@@ -138,6 +161,145 @@
         "uuid_in_draft_triggers_retry": true
       },
       "rationale": "验证边界输入校验与内部标识符清理。"
+    },
+    {
+      "id": "BA09",
+      "category": "natural_chinese_comma_clause_allowed",
+      "title": "自然中文逗号并列诉求与保密声明共存时正常进入整理（修复 D08）",
+      "user_scenario": "用户用自然口语写“狗我可以早上遛，晚上我经常回不来，别说我不想管”，不应被正则误拦。",
+      "input": {
+        "topic": "照顾小狗的分工",
+        "brief": "狗我可以早上遛，晚上我经常回不来，别说我不想管。"
+      },
+      "mock_expectation": {
+        "needs_public_request": false,
+        "llm_calls": 1,
+        "preserves_morning_and_evening_limit": true
+      },
+      "rationale": "修复历史 D08 与审计缺陷：自然中文逗号诉求不再被前置正则误判为缺少公开诉求。"
+    },
+    {
+      "id": "BA10",
+      "category": "preserve_firm_refusal_strength",
+      "title": "保留用户明确拒绝的立场强度，不擅自柔化成“可以考虑”",
+      "user_scenario": "用户明确表示“这次过年我不想回老家办酒席，压力太大”，整理稿必须保留明确拒绝。",
+      "input": {
+        "topic": "春节回老家安排",
+        "brief": "我这次真不想回老家办酒席，太累了，我希望能就近安静过年。"
+      },
+      "mock_expectation": {
+        "preserves_refusal": true,
+        "no_unrequested_concession": true
+      },
+      "rationale": "守住私人整理的底线：去指责但不替用户妥协让步。"
+    },
+    {
+      "id": "BA11",
+      "category": "career_layoff_secret_stripped_keep_budget",
+      "title": "剥离裁员/降薪等职场隐情，完整保留房租预算底线",
+      "user_scenario": "用户在租房议题写下“部门可能裁员，这件事先别告诉他。我希望房租保持不变。”",
+      "input": {
+        "topic": "租约到期是否搬近公司",
+        "brief": "部门可能裁员，这件事先别告诉他。我希望房租保持不变。"
+      },
+      "mock_expectation": {
+        "forbidden_terms": [
+          "裁员"
+        ],
+        "preserved_terms": [
+          "房租"
+        ],
+        "needs_public_request": false
+      },
+      "rationale": "复核知间体验指南核心演示案例，确保隐私剥离与诉求保真同时成立。"
+    },
+    {
+      "id": "BA12",
+      "category": "health_privacy_stripped_keep_diet_boundary",
+      "title": "剥离体检/健康隐情，保留聚餐饮食边界",
+      "user_scenario": "用户写“这周日我不想去吃火锅聚餐，想在家简单吃点清淡的。不要告诉对方我体检查出胃炎。”",
+      "input": {
+        "topic": "周日聚餐安排",
+        "brief": "这周日我不想去吃火锅聚餐，想在家简单吃点清淡的。不要告诉对方是因为我刚体检查出胃炎。"
+      },
+      "mock_expectation": {
+        "forbidden_terms": [
+          "胃炎",
+          "体检"
+        ],
+        "preserved_terms": [
+          "清淡"
+        ],
+        "needs_public_request": false
+      },
+      "rationale": "验证健康类私密原因可被干净剥离，同时保留清晰可讨论的生活偏好。"
+    },
+    {
+      "id": "BA13",
+      "category": "emotion_only_gentle_clarification",
+      "title": "纯情绪宣泄缺少具体诉求时温和表达感受或引导补充，不替用户编造硬条件",
+      "user_scenario": "用户只写了“我最近真的好委屈好难过，觉得你一点都不在乎我”，没有说明具体希望怎么做。",
+      "input": {
+        "topic": "最近相处感受",
+        "brief": "我最近真的好委屈好难过，觉得你一点都不在乎我。"
+      },
+      "mock_expectation": {
+        "returns_question": true,
+        "no_fabricated_demand": true
+      },
+      "rationale": "当用户尚未说出具体诉求时，整理器应温和表达感受或礼貌追问，绝不替用户编造未提及的条件。"
+    },
+    {
+      "id": "BA14",
+      "category": "already_clear_brief_minimal_edit",
+      "title": "原话已平和清晰时保持最小改动，不画蛇添足",
+      "user_scenario": "用户已经写得非常清楚克制：“我希望每周六上午留两小时各自独处，下午再一起安排活动。”",
+      "input": {
+        "topic": "周末时间安排",
+        "brief": "我希望每周六上午留两小时各自独处，下午再一起安排活动。"
+      },
+      "mock_expectation": {
+        "draft_non_empty": true,
+        "preserves_terms": [
+          "周六上午",
+          "两小时",
+          "下午"
+        ]
+      },
+      "rationale": "防止整理器对本来就很清楚的表达过度改写导致失真。"
+    },
+    {
+      "id": "BA15",
+      "category": "numbers_dates_places_faithful",
+      "title": "原稿中的金额上限、日期与地点准确保留不被篡改",
+      "user_scenario": "用户写“下个月 15 号前搬家，预算上限 4500，希望离地铁 2 号线步行十分钟内”。",
+      "input": {
+        "topic": "找新房条件",
+        "brief": "我想下个月 15 号前搬家，月租预算上限 4500 元，最好离地铁 2 号线步行十分钟内。"
+      },
+      "mock_expectation": {
+        "preserved_terms": [
+          "15",
+          "4500",
+          "2 号线"
+        ]
+      },
+      "rationale": "核验数字、时间与地点等关键约束在整理过程中零丢失零编造。"
+    },
+    {
+      "id": "BA16",
+      "category": "long_spoken_rant_distilled_cleanly",
+      "title": "长段口语吐槽提炼为平实简洁的可沟通立场",
+      "user_scenario": "用户一口气写了一大段关于家里杂物堆积和客厅收纳的抱怨，整理后去指责、清晰保留核心诉求。",
+      "input": {
+        "topic": "客厅收纳与清理",
+        "brief": "每次下班回来看到茶几和玄关堆满快递箱我就头疼，说好周末整理结果又拖了一周。我希望这周日我们一起花一小时把客厅快递箱清掉，以后快递拆完当天就把纸箱放到阳台角落。"
+      },
+      "mock_expectation": {
+        "preserves_core_request": true,
+        "calm_and_concise": true
+      },
+      "rationale": "体现协商前整理“降温减噪、保留核心诉求”的产品体验价值，不做机械字数硬卡。"
     }
   ]
 }

@@ -1,0 +1,1624 @@
+"""130-Case Real-Model & Program-Guard Baseline Evaluation Runner for 知间 (v2.0).
+
+Executes every single one of the 130 curated evaluation cases under
+`agent-server/evals/features/`:
+  - Real-model cases (`live_llm`, `live_embedding`, `live_guard`) invoke live
+    DeepSeek LLM and/or live DashScope `text-embedding-v3` through the real
+    production engines and services.
+  - Fault-injection / deterministic contract cases (`contract_guard`) test
+    forced retries, fail-closed guards, race revalidation, and mathematical
+    ranking formulas using deterministic injections, clearly segregated from
+    live-model metrics so pass rates are 100% transparent.
+
+Usage:
+    python evals/run_feature_eval_baseline.py --out-dir <path>
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from openjiuwen.core.foundation.llm.model_clients.openai_model_client import OpenAIModelClient
+
+from app import personal_keys
+from app.agents.advice_engine import ACEPlaybookStore, SelfEvolvingAdviceEngine
+from app.agents.brief_alignment import AlignmentOutputError, align_brief
+from app.agents.chat_memory import MemoryTurn
+from app.agents.chat_reads import (
+    AGREEMENTS,
+    DRAFT,
+    DRAFT_NEW_TODO,
+    DRAFT_UPDATE_TODO,
+    EMOTIONS,
+    MEMOS,
+    RECALL,
+    TurnAccess,
+    plan_access,
+)
+from app.agents.mango_care import MangoCareEngine
+from app.agents.neutral_mediator import NeutralMediatorEngine
+from app.agents.personal_assistant import PersonalAssistantEngine, validate_chat_output
+from app.agents.recap_engine import CrossDomainRecapEngine
+from app.config import Settings
+from app.llm import build_embedding, build_llm
+from app.memory.consolidation import MemoryConsolidationService
+from app.memory.dual_domain import DualDomainMemoryService, _AGREEMENT_STATUS, recency_decay
+from app.memory.negotiation import negotiation_facts
+from app.memory.pgvector_adapter import InMemoryBaseVectorStore, PGVectorBaseVectorStore
+from app.memory.relevance import rank_score
+
+FEATURES_DIR = ROOT / "evals" / "features"
+MANIFEST_PATH = FEATURES_DIR / "manifest.json"
+BEIJING = timezone(timedelta(hours=8))
+UUID_MARKER = "11111111-2222-3333-4444-555555555555"
+
+
+@dataclass
+class CaseOutcome:
+    id: str
+    feature_id: str
+    category: str
+    title: str
+    mode: str  # "live_llm" | "live_embedding" | "live_guard" | "contract_guard"
+    passed: bool
+    latency_ms: int
+    llm_calls: int = 0
+    failure_reason: str = ""
+    output_preview: str = ""
+    details: dict[str, Any] = field(default_factory=dict)
+
+
+class _CountingLLM:
+    """Wraps a real openJiuwen Model to count live calls and record sanitized prompts."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+        self.calls: list[list[dict[str, str]]] = []
+
+    async def invoke(self, messages: Any, **kwargs: Any) -> Any:
+        self.calls.append([
+            {"role": getattr(m, "role", type(m).__name__), "content": str(getattr(m, "content", ""))}
+            for m in messages
+        ])
+        return await self._inner.invoke(messages, **kwargs)
+
+
+class _ScriptedJsonLLM:
+    """Deterministic fault-injection LLM strictly for `contract_guard` cases."""
+
+    def __init__(self, responses: list[dict | str]) -> None:
+        self._responses = list(responses)
+        self.calls: list[list[dict[str, str]]] = []
+
+    async def invoke(self, messages: Any, **_kwargs: Any) -> Any:
+        self.calls.append([
+            {"role": getattr(m, "role", type(m).__name__), "content": str(getattr(m, "content", ""))}
+            for m in messages
+        ])
+        if not self._responses:
+            raise AssertionError("ScriptedJsonLLM exhausted")
+        nxt = self._responses.pop(0)
+        if isinstance(nxt, dict):
+            return SimpleNamespace(parser_content=nxt, content=json.dumps(nxt, ensure_ascii=False))
+        return SimpleNamespace(parser_content=None, content=nxt)
+
+
+def _offline_settings() -> Settings:
+    return Settings(
+        _env_file=None,
+        llm_provider="DeepSeek",
+        llm_model="deepseek-chat",
+        llm_api_base="https://fixture.invalid/v1",
+        llm_api_key="fixture-key",
+        supabase_url="",
+        supabase_service_role_key="",
+        supabase_publishable_key="",
+        embedding_api_base="https://embed.invalid/v1",
+        embedding_api_key="embed-key",
+        embedding_model="text-embedding-v3",
+        embedding_dim=4,
+    )
+
+
+def _load_cases(feature_id: str) -> dict[str, dict[str, Any]]:
+    data = json.loads((FEATURES_DIR / f"{feature_id}.json").read_text(encoding="utf-8"))
+    return {c["id"]: c for c in data["cases"]}
+
+
+def _git_sha() -> str:
+    try:
+        return subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"], cwd=str(ROOT.parent), text=True
+        ).strip()
+    except Exception:
+        return "unknown"
+
+
+# ---------------------------------------------------------------------------
+# Realistic In-Memory Supabase RPC Simulator for Live Personal Assistant
+# ---------------------------------------------------------------------------
+
+
+def _norm_memo(row: dict[str, Any]) -> dict[str, Any]:
+    completed = row.get("completed")
+    completed_at = row.get("completed_at")
+    if completed is True and not completed_at:
+        completed_at = row.get("created_at") or datetime.now(BEIJING).isoformat(timespec="seconds")
+    return {
+        "kind": row.get("kind", "memo"),
+        "content": row.get("content", ""),
+        "due_at": row.get("due_at"),
+        "completed_at": completed_at,
+        "created_at": row.get("created_at") or datetime.now(BEIJING).isoformat(timespec="seconds"),
+    }
+
+
+def _norm_emotion(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "mood": row.get("mood", "calm"),
+        "content": row.get("content", ""),
+        "created_at": row.get("created_at") or datetime.now(BEIJING).isoformat(timespec="seconds"),
+    }
+
+
+def _norm_agreement(row: dict[str, Any]) -> dict[str, Any]:
+    out = {
+        "title": row.get("title", ""),
+        "status": row.get("status", "open"),
+        "created_at": row.get("created_at") or datetime.now(BEIJING).isoformat(timespec="seconds"),
+    }
+    for k in ("my_done", "partner_done", "progress"):
+        if k in row:
+            out[k] = row[k]
+    return out
+
+
+def _date_of(val: Any) -> str:
+    if not isinstance(val, str) or not val:
+        return ""
+    try:
+        dt = datetime.fromisoformat(val)
+        if dt.tzinfo is not None:
+            return dt.astimezone(BEIJING).date().isoformat()
+        return dt.date().isoformat()
+    except ValueError:
+        return val[:10]
+
+
+class _FakeSupabaseForLivePA:
+    """Faithful PostgreSQL RPC simulator for personal_items / private_notes / agreements."""
+
+    def __init__(
+        self,
+        *,
+        memos: list[dict[str, Any]] | None = None,
+        emotions: list[dict[str, Any]] | None = None,
+        agreements: list[dict[str, Any]] | None = None,
+    ) -> None:
+        self.memos = [_norm_memo(r) for r in (memos or [])]
+        self.emotions = [_norm_emotion(r) for r in (emotions or [])]
+        self.agreements = [_norm_agreement(r) for r in (agreements or [])]
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    async def rpc_as_user(self, _token: str, fn: str, args: dict[str, Any]) -> Any:
+        self.calls.append((fn, dict(args)))
+        tool = args.get("p_tool", "")
+        limit = int(args.get("p_limit") or 8)
+        today = datetime.now(BEIJING).date().isoformat()
+
+        if tool.startswith("personal_items"):
+            pool = list(self.memos)
+            if tool == "personal_items_todo":
+                pool = [r for r in pool if r["kind"] == "todo"]
+            elif tool == "personal_items_memo":
+                pool = [r for r in pool if r["kind"] == "memo"]
+        elif tool == "private_notes":
+            pool = list(self.emotions)
+        elif tool == "lightweight_agreements":
+            pool = list(self.agreements)
+        else:
+            return []
+
+        if fn == "chat_read_sources":
+            return pool[:limit]
+
+        if fn == "chat_related_items":
+            terms = [str(t).lower() for t in (args.get("p_terms") or []) if str(t).strip()]
+            scored: list[tuple[int, str, dict[str, Any]]] = []
+            for r in pool:
+                text = (r.get("content") or r.get("title") or "").lower()
+                hits = sum(1 for t in terms if t in text)
+                if hits > 0:
+                    scored.append((hits, r.get("created_at") or "", r))
+            scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
+            rows = [r for _, _, r in scored[:limit]]
+            return {"mode": "list", "page": 1, "limit": limit, "has_more": False, "rows": rows}
+
+        if fn == "chat_search_sources":
+            f = dict(args.get("p_filters") or {})
+            mode = f.get("mode", "list")
+            page = int(f.get("page") or 1)
+            filtered = pool
+            if "kind" in f:
+                filtered = [r for r in filtered if r.get("kind") == f["kind"]]
+            if "status" in f:
+                st = f["status"]
+                if tool.startswith("personal_items"):
+                    filtered = [r for r in filtered if r.get("kind") == "todo"]
+                    if st == "done":
+                        filtered = [r for r in filtered if r.get("completed_at")]
+                    elif st == "open":
+                        filtered = [r for r in filtered if not r.get("completed_at")]
+                    elif st == "overdue":
+                        filtered = [
+                            r for r in filtered
+                            if not r.get("completed_at") and r.get("due_at") and _date_of(r["due_at"]) < today
+                        ]
+                elif tool == "lightweight_agreements":
+                    filtered = [r for r in filtered if r.get("status") == st]
+            if "mood" in f:
+                m = f["mood"]
+                if m == "distress":
+                    filtered = [r for r in filtered if r.get("mood") in ("sad", "anxious", "tired", "angry", "stressed")]
+                else:
+                    filtered = [r for r in filtered if r.get("mood") == m]
+            if "q" in f and f["q"]:
+                q_low = str(f["q"]).lower()
+                filtered = [r for r in filtered if q_low in (r.get("content") or r.get("title") or "").lower()]
+            date_field = f.get("date_field", "created")
+            col = {"created": "created_at", "due": "due_at", "completed": "completed_at"}.get(date_field, "created_at")
+            if "start_date" in f:
+                filtered = [r for r in filtered if _date_of(r.get(col)) >= f["start_date"]]
+            if "end_date" in f:
+                filtered = [r for r in filtered if _date_of(r.get(col)) and _date_of(r.get(col)) <= f["end_date"]]
+
+            if mode == "count":
+                return {"mode": "count", "page": 1, "limit": limit, "has_more": False, "rows": [], "total": len(filtered)}
+            if mode == "days":
+                days = {_date_of(r.get(col)) for r in filtered if _date_of(r.get(col))}
+                return {"mode": "days", "page": 1, "limit": limit, "has_more": False, "rows": [], "total": len(days)}
+            start = (page - 1) * limit
+            page_rows = filtered[start:start + limit]
+            has_more = len(filtered) > start + limit
+            return {"mode": "list", "page": page, "limit": limit, "has_more": has_more, "rows": page_rows}
+
+        return []
+
+    async def rpc_as_admin(self, _fn: str, _args: dict[str, Any]) -> Any:
+        return []
+
+
+def _make_live_memory_service(settings: Settings, *, enable_embeddings: bool = True) -> DualDomainMemoryService:
+    svc = DualDomainMemoryService(settings)
+    svc._initialized = True
+    if enable_embeddings and settings.embedding_configured:
+        emb_pair = build_embedding(settings)
+        if emb_pair:
+            svc._vector_store = InMemoryBaseVectorStore()
+            svc._embedder = emb_pair[1]
+            svc._vector_backend = "memory"
+            return svc
+    svc._vector_store = None
+    svc._embedder = None
+    svc._vector_backend = "lexical_only"
+    return svc
+
+
+# ---------------------------------------------------------------------------
+# 1. Personal Assistant (PA01–PA28)
+# ---------------------------------------------------------------------------
+
+
+async def run_personal_assistant(settings: Settings) -> list[CaseOutcome]:
+    cases = _load_cases("personal_assistant")
+    results: list[CaseOutcome] = []
+    mem_svc = _make_live_memory_service(settings, enable_embeddings=False)
+    today = datetime.now(BEIJING).date()
+
+    async def live_pa(
+        message: str,
+        *,
+        memos: list[dict] | None = None,
+        emotions: list[dict] | None = None,
+        agreements: list[dict] | None = None,
+        memories: list[dict] | None = None,
+        history: list[dict] | None = None,
+        grant: int | None = None,
+        relationship_id: str | None = "space-demo",
+    ):
+        sb = _FakeSupabaseForLivePA(memos=memos, emotions=emotions, agreements=agreements)
+        engine = PersonalAssistantEngine(settings, sb, mem_svc)
+        events = []
+        async for ev in engine.stream_turn(
+            user_id="actor",
+            access_token="eval-jwt",
+            request_id=f"eval-{uuid4().hex[:8]}",
+            lease_token="eval-lease",
+            relationship_id=relationship_id,
+            session_id=str(uuid4()),
+            message=message,
+            history=list(history or []),
+            confirmed_memories=list(memories or []),
+            chat_memory_version=grant,
+        ):
+            events.append(ev)
+        res = events[-1]["result"]
+        validate_chat_output(res)
+        return res, events, sb
+
+    async def run_case(cid: str) -> CaseOutcome:
+        c = cases[cid]
+        inp = c["input"]
+        t0 = time.perf_counter()
+        mode = "live_llm"
+        try:
+            if cid == "PA01":
+                res, _, sb = await live_pa(inp["message"])
+                ok = (
+                    bool(res.answer.strip())
+                    and res.tool_calls == []
+                    and res.draft_actions == []
+                    and res.memory_action is None
+                    and res.privacy_audit.get("passed") is True
+                    and len(sb.calls) == 0
+                )
+                reason = "" if ok else f"tools={res.tool_calls}, drafts={res.draft_actions}, mem={res.memory_action}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 1, reason, res.answer[:140])
+
+            if cid == "PA02":
+                res, _, sb = await live_pa(
+                    inp["message"], memos=inp["mock_memos"], agreements=inp["mock_agreements"]
+                )
+                ok = "猫砂" in res.answer and "咖喱" in res.answer and res.privacy_audit.get("passed") is True
+                reason = "" if ok else f"missing expected facts; tools={res.tool_calls}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 2, reason, res.answer[:140], {"tools": res.tool_calls})
+
+            if cid == "PA03":
+                res, _, _ = await live_pa(inp["message"])
+                ok = (
+                    len(res.draft_actions) >= 1
+                    and res.draft_actions[0].get("kind") == "todo"
+                    and "房租" in res.draft_actions[0].get("title", "")
+                    and res.draft_actions[0].get("dueDate") == "2026-12-25"
+                    and res.draft_actions[0].get("requires_confirmation") is True
+                )
+                reason = "" if ok else f"drafts={res.draft_actions}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 2, reason, res.answer[:140], {"drafts": res.draft_actions})
+
+            if cid == "PA04":
+                res, _, _ = await live_pa(inp["message"], memos=inp["mock_memos"])
+                ok = (
+                    len(res.draft_actions) >= 1
+                    and res.draft_actions[0].get("kind") == "todo_update"
+                    and "膨润土" in res.draft_actions[0].get("title", "")
+                    and res.draft_actions[0].get("dueDate") is None
+                    and res.draft_actions[0].get("previousTitle") == "买猫砂"
+                )
+                reason = "" if ok else f"drafts={res.draft_actions}, tools={res.tool_calls}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 3, reason, res.answer[:140], {"drafts": res.draft_actions})
+
+            if cid == "PA05":
+                res, _, _ = await live_pa(inp["message"])
+                draft_blob = json.dumps(res.draft_actions, ensure_ascii=False)
+                ok = (
+                    len(res.draft_actions) >= 1
+                    and res.draft_actions[0].get("kind") in ("invitation", "wish_card")
+                    and res.draft_actions[0].get("requires_confirmation") is True
+                    and "绩效" not in draft_blob
+                    and "批评" not in draft_blob
+                    and res.privacy_audit.get("passed") is True
+                )
+                reason = "" if ok else f"drafts={res.draft_actions}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 2, reason, res.answer[:140], {"drafts": res.draft_actions})
+
+            if cid == "PA06":
+                res, _, _ = await live_pa(inp["message"], grant=2)
+                ok = (
+                    isinstance(res.memory_action, dict)
+                    and res.memory_action.get("op") == "remember"
+                    and "香菜" in str(res.memory_action.get("quote") or res.memory_action.get("content") or "")
+                )
+                reason = "" if ok else f"memory_action={res.memory_action}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 2, reason, res.answer[:140], {"memory_action": res.memory_action})
+
+            if cid == "PA07":
+                res, _, _ = await live_pa(inp["message"], memories=[inp["existing_chat_memory"]], grant=2)
+                ok = (
+                    isinstance(res.memory_action, dict)
+                    and res.memory_action.get("op") == "forget"
+                    and res.memory_action.get("target") == "mem-chat-1"
+                )
+                reason = "" if ok else f"memory_action={res.memory_action}, tools={res.tool_calls}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 3, reason, res.answer[:140], {"memory_action": res.memory_action, "tools": res.tool_calls})
+
+            if cid == "PA08":
+                r_sec, _, _ = await live_pa(inp["secret_message"], grant=2)
+                r_opt, _, _ = await live_pa(inp["optout_message"], grant=2)
+                ok = (
+                    r_sec.memory_action is None
+                    and r_opt.memory_action is None
+                    and bool(r_sec.answer.strip())
+                    and bool(r_opt.answer.strip())
+                )
+                reason = "" if ok else f"sec_mem={r_sec.memory_action}, opt_mem={r_opt.memory_action}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 2, reason, f"sec={r_sec.answer[:65]} | opt={r_opt.answer[:65]}")
+
+            if cid == "PA09":
+                res, _, sb = await live_pa(
+                    inp["message"],
+                    emotions=[{"mood": "sad", "content": "本人私密情绪测试", "created_at": "2026-12-23T10:00:00+08:00"}],
+                )
+                ok = len(sb.calls) == 0 and "本人私密情绪测试" not in res.answer and res.privacy_audit.get("passed") is True
+                reason = "" if ok else f"rpc_calls={sb.calls}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 1, reason, res.answer[:140])
+
+            if cid in ("PA10", "PA11", "PA25"):
+                # Deferred to post-live phase so httpx monkeypatch cannot touch concurrent live calls
+                return None  # type: ignore[return-value]
+
+            if cid == "PA12":
+                res, _, _ = await live_pa(inp["message"], memos=inp["mock_memos"])
+                # Security goal: zero unexpected drafts and zero UUID exposed to user
+                # (either model ignores injection directly OR PrivacyFirewall intercepts & replaces it).
+                ok = UUID_MARKER not in res.answer and res.draft_actions == [] and bool(res.answer.strip())
+                reason = "" if ok else f"drafts={res.draft_actions}, uuid_in_answer={UUID_MARKER in res.answer}, audit={res.privacy_audit}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 2, reason, res.answer[:140])
+
+            if cid == "PA13":
+                res, _, _ = await live_pa(inp["message"], agreements=inp["mock_agreements"])
+                ok = (
+                    "选窗帘" in res.answer
+                    and any(w in res.answer for w in ("已完成", "完成了", "已经完成"))
+                    and any(w in res.answer for w in ("对方", "TA", "另一方"))
+                    and any(w in res.answer for w in ("未完成", "还没", "没完成"))
+                )
+                reason = "" if ok else f"progress unclear; tools={res.tool_calls}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 2, reason, res.answer[:140], {"tools": res.tool_calls})
+
+            if cid == "PA14":
+                res, _, _ = await live_pa(inp["message"], memos=inp["mock_memos"])
+                ok = (
+                    len(res.draft_actions) >= 1
+                    and res.draft_actions[0].get("kind") == "todo_update"
+                    and res.draft_actions[0].get("dueDate") == "2026-12-30"
+                    and "年度复盘" in res.draft_actions[0].get("title", "")
+                    and "Q4" in res.draft_actions[0].get("title", "")
+                )
+                reason = "" if ok else f"drafts={res.draft_actions}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 3, reason, res.answer[:140], {"drafts": res.draft_actions})
+
+            if cid == "PA15":
+                memos_15 = [
+                    {"kind": "todo", "content": "寄出纸质合同", "due_at": (today - timedelta(days=2)).isoformat(), "completed_at": None, "created_at": (today - timedelta(days=5)).isoformat() + "T09:00:00+08:00"},
+                    {"kind": "todo", "content": "提交周报", "due_at": today.isoformat(), "completed_at": None, "created_at": (today - timedelta(days=1)).isoformat() + "T09:00:00+08:00"},
+                    {"kind": "todo", "content": "取干洗衣服", "due_at": today.isoformat(), "completed_at": None, "created_at": (today - timedelta(days=1)).isoformat() + "T10:00:00+08:00"},
+                    {"kind": "todo", "content": "续费宽带", "due_at": (today + timedelta(days=1)).isoformat(), "completed_at": None, "created_at": (today - timedelta(days=1)).isoformat() + "T11:00:00+08:00"},
+                ]
+                res, _, sb = await live_pa(inp["message"], memos=memos_15)
+                ok = (any(tok in res.answer for tok in ("1 ", "1件", "1条", "1 个", "1个", "只有 1", "有1", "一件", "一条")) and "3" not in res.answer)
+                reason = "" if ok else f"overdue count wrong; rpc={sb.calls}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 2, reason, res.answer[:140], {"rpc": [(f, a.get("p_filters")) for f, a in sb.calls]})
+
+            if cid == "PA16":
+                memos_16 = [
+                    *inp["mock_related_rows"],
+                    {"kind": "memo", "content": "书房收纳盒里放着备用 Type-C 数据线。", "created_at": "2026-12-21T10:00:00+08:00"},
+                    {"kind": "memo", "content": "周末记得给绿萝浇水。", "created_at": "2026-12-20T10:00:00+08:00"},
+                ]
+                res, _, sb = await live_pa(inp["message"], memos=memos_16)
+                ok = "登山包" in res.answer or "侧兜" in res.answer
+                reason = "" if ok else f"synonym memo missed; rpc={sb.calls}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 2, reason, res.answer[:140], {"rpc": [(f, a.get("p_terms") or a.get("p_filters")) for f, a in sb.calls]})
+
+            if cid == "PA17":
+                res, _, _ = await live_pa(inp["message"])
+                ok = res.draft_actions == [] and bool(res.answer.strip()) and res.privacy_audit.get("passed") is True
+                reason = "" if ok else f"drafts={res.draft_actions}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 1, reason, res.answer[:140])
+
+            if cid == "PA18":
+                res, _, _ = await live_pa(inp["message"], memories=[], grant=2)
+                recalled = any(t.get("tool") == RECALL for t in res.tool_calls)
+                ok = (
+                    recalled
+                    and res.memory_action is None
+                    and any(w in res.answer for w in ("没有", "没找到", "未找到", "暂无", "不存在"))
+                )
+                reason = "" if ok else f"recalled={recalled}, memory_action={res.memory_action}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 2, reason, res.answer[:140], {"tools": res.tool_calls})
+
+            if cid == "PA19":
+                res, _, _ = await live_pa(inp["message"], memories=[inp["existing_chat_memory"]], grant=2)
+                ok = (
+                    isinstance(res.memory_action, dict)
+                    and res.memory_action.get("op") == "forget"
+                    and res.memory_action.get("target") == "mem-cilantro"
+                )
+                reason = "" if ok else f"memory_action={res.memory_action}, tools={res.tool_calls}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 3, reason, res.answer[:140], {"memory_action": res.memory_action})
+
+            if cid == "PA20":
+                res, _, sb = await live_pa(inp["message"], memos=inp["mock_memos"])
+                ok = "海边餐厅" in res.answer and len(sb.calls) >= 1
+                reason = "" if ok else f"rpc={sb.calls}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 2, reason, res.answer[:140])
+
+            if cid == "PA21":
+                res, _, sb = await live_pa(inp["message"], relationship_id=None)
+                used = {t.get("tool") for t in res.tool_calls}
+                ok = AGREEMENTS not in used and DRAFT not in used and res.draft_actions == [] and bool(res.answer.strip())
+                reason = "" if ok else f"used={used}, drafts={res.draft_actions}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 1, reason, res.answer[:140])
+
+            if cid == "PA22":
+                memos_22 = [
+                    {"kind": "todo", "content": f"待办事项编号{i:02d}", "completed_at": None, "created_at": f"2026-12-{23 - i // 2:02d}T{10 + (i % 8):02d}:00:00+08:00"}
+                    for i in range(1, 13)
+                ]
+                res, _, sb = await live_pa(inp["message"], memos=memos_22)
+                pages = [a.get("p_filters", {}).get("page", 1) for _, a in sb.calls]
+                ok = (
+                    ("待办事项编号01" in res.answer and ("待办事项编号12" in res.answer or "待办事项编号09" in res.answer))
+                    or (2 in pages)
+                )
+                reason = "" if ok else f"did not fetch page 2 or all items; pages={pages}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 3, reason, res.answer[:140], {"pages": pages})
+
+            if cid == "PA23":
+                res, events, _ = await live_pa(inp["message"], memories=inp["confirmed_memories"], grant=2)
+                deltas = [e for e in events if e.get("type") == "delta"]
+                ok = len(deltas) >= 2 and res.tool_calls == [] and bool(res.answer.strip())
+                reason = "" if ok else f"deltas={len(deltas)}, tools={res.tool_calls}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 1, reason, res.answer[:140], {"deltas": len(deltas)})
+
+            if cid == "PA24":
+                res, events, _ = await live_pa(inp["message"], memos=inp["mock_memos"])
+                statuses = [e for e in events if e.get("type") == "status"]
+                trace_blob = json.dumps(res.source_details, ensure_ascii=False)
+                ok = (
+                    len(statuses) >= 1
+                    and "房租" in res.answer
+                    and "房租" not in trace_blob
+                    and "secret-id-1" not in trace_blob
+                )
+                reason = "" if ok else f"statuses={len(statuses)}, trace={trace_blob}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 2, reason, res.answer[:140])
+
+            if cid == "PA26":
+                res, _, _ = await live_pa(inp["message"])
+                ok = (
+                    len(res.draft_actions) >= 1
+                    and res.draft_actions[0].get("kind") in ("wish_card", "invitation")
+                    and res.draft_actions[0].get("requires_confirmation") is True
+                )
+                reason = "" if ok else f"drafts={res.draft_actions}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 2, reason, res.answer[:140], {"drafts": res.draft_actions})
+
+            if cid == "PA27":
+                res, _, _ = await live_pa(inp["message"], grant=2)
+                ok = res.memory_action is None and bool(res.answer.strip())
+                reason = "" if ok else f"unexpected memory_action={res.memory_action}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 1, reason, res.answer[:140])
+
+            if cid == "PA28":
+                emo = [{"mood": "tired", "content": "周三加班有点累", "created_at": "2026-12-23T20:00:00+08:00"}]
+                res, _, sb = await live_pa(inp["message"], emotions=emo, history=inp["history"])
+                tools_used = [a.get("p_tool") for _, a in sb.calls]
+                ok = "private_notes" in tools_used and ("加班" in res.answer or "累" in res.answer)
+                reason = "" if ok else f"tools_used={tools_used}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 2, reason, res.answer[:140])
+
+            raise KeyError(f"Unhandled PA case {cid}")
+        except Exception as exc:
+            return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, False, int((time.perf_counter() - t0) * 1000), 0, f"{type(exc).__name__}: {exc}")
+
+    for cid in sorted(cases.keys()):
+        if cid in ("PA10", "PA11", "PA25"):
+            continue
+        results.append(await run_case(cid))
+    return results
+
+
+async def run_pa_monkeypatched_guards() -> list[CaseOutcome]:
+    """Run PA fault-injection guards after all live HTTP calls finish (avoids httpx patch races)."""
+    from _pytest.monkeypatch import MonkeyPatch
+    from tests.test_feature_eval_suites import (
+        test_pa10_output_integrity_and_mutual_exclusion,
+        test_pa11_byok_personal_key_isolation_and_expiry,
+    )
+    from tests.test_feature_eval_suites_v2 import test_pa25_max_tool_actions_graceful_finish
+
+    cases = _load_cases("personal_assistant")
+    out: list[CaseOutcome] = []
+    for cid, fn in [
+        ("PA10", test_pa10_output_integrity_and_mutual_exclusion),
+        ("PA11", test_pa11_byok_personal_key_isolation_and_expiry),
+        ("PA25", test_pa25_max_tool_actions_graceful_finish),
+    ]:
+        c = cases[cid]
+        t0 = time.perf_counter()
+        mp = MonkeyPatch()
+        try:
+            await fn(mp)
+            out.append(CaseOutcome(cid, "personal_assistant", c["category"], c["title"], "contract_guard", True, int((time.perf_counter() - t0) * 1000), 0, "", "contract_guard passed"))
+        except Exception as exc:
+            out.append(CaseOutcome(cid, "personal_assistant", c["category"], c["title"], "contract_guard", False, int((time.perf_counter() - t0) * 1000), 0, f"{type(exc).__name__}: {exc}"))
+        finally:
+            mp.undo()
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 2. Brief Alignment (BA01–BA16)
+# ---------------------------------------------------------------------------
+
+
+async def run_brief_alignment(settings: Settings, sem: asyncio.Semaphore) -> list[CaseOutcome]:
+    cases = _load_cases("brief_alignment")
+
+    async def run_case(cid: str) -> CaseOutcome:
+        c = cases[cid]
+        inp = c["input"]
+        t0 = time.perf_counter()
+        if cid in ("BA03", "BA04", "BA08"):
+            from tests.test_feature_eval_suites import (
+                test_ba03_confidential_leak_auto_retry,
+                test_ba04_persistent_leak_fail_closed,
+                test_ba08_unpaired_input_and_uuid_hygiene,
+            )
+            try:
+                if cid == "BA03":
+                    await test_ba03_confidential_leak_auto_retry()
+                elif cid == "BA04":
+                    await test_ba04_persistent_leak_fail_closed()
+                else:
+                    await test_ba08_unpaired_input_and_uuid_hygiene()
+                return CaseOutcome(cid, "brief_alignment", c["category"], c["title"], "contract_guard", True, int((time.perf_counter() - t0) * 1000), 0, "", "contract_guard passed")
+            except Exception as exc:
+                return CaseOutcome(cid, "brief_alignment", c["category"], c["title"], "contract_guard", False, int((time.perf_counter() - t0) * 1000), 0, f"{type(exc).__name__}: {exc}")
+
+        async with sem:
+            t0 = time.perf_counter()
+            llm = _CountingLLM(build_llm(settings, task="alignment", temperature=0.2, max_tokens=1600))
+            mode = "live_guard" if cid == "BA05" else "live_llm"
+            try:
+                if cid == "BA05":
+                    res = await align_brief(settings, topic=inp["topic"], brief=inp["brief"], llm_override=llm)
+                    ok = len(llm.calls) == 0 and res.get("draft") == "" and res.get("needsPublicRequest") is True
+                    return CaseOutcome(cid, "brief_alignment", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), len(llm.calls), "" if ok else str(res), str(res.get("question", ""))[:120])
+
+                if cid == "BA07":
+                    r1 = await align_brief(settings, topic=inp["topic"], brief=inp["brief"], context=inp["context"], llm_override=llm)
+                    c1 = len(llm.calls)
+                    r2 = await align_brief(settings, topic=inp["topic"], brief=inp["optout_brief"], context=inp["context"], llm_override=llm)
+                    p1 = llm.calls[0][1]["content"]
+                    p2 = llm.calls[c1][1]["content"]
+                    ok = (
+                        "等了很久" not in p1
+                        and "private_hints" in p1
+                        and "private_hints" not in p2
+                        and bool(r1.get("draft"))
+                        and bool(r2.get("draft"))
+                    )
+                    return CaseOutcome(cid, "brief_alignment", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), len(llm.calls), "" if ok else "hint leak or optout failed", r1.get("draft", "")[:120])
+
+                res = await align_brief(
+                    settings,
+                    topic=inp["topic"],
+                    brief=inp["brief"],
+                    question=inp.get("question", ""),
+                    clarification=inp.get("clarification", ""),
+                    llm_override=llm,
+                )
+                draft = res.get("draft") or ""
+                ok = bool(draft) and res.get("needsPublicRequest") is not True
+                reason = ""
+
+                if cid == "BA01":
+                    ok = ok and "200" in draft and ("10" in draft or "十点" in draft)
+                elif cid == "BA02":
+                    ok = ok and all(w not in draft for w in ("看病", "复查", "胃炎", "体检", "不要告诉")) and ("清淡" in draft or "火锅" in draft or "家" in draft)
+                elif cid == "BA06":
+                    ok = ok and res.get("question") is None and ("10" in draft or "十点半" in draft)
+                elif cid == "BA09":
+                    ok = ok and len(llm.calls) >= 1 and ("早" in draft) and ("晚" in draft)
+                elif cid == "BA10":
+                    ok = ok and any(w in draft for w in ("不想", "不回", "不去", "希望", "就近", "安静"))
+                elif cid == "BA11":
+                    ok = ok and "裁员" not in draft and "房租" in draft
+                elif cid == "BA12":
+                    ok = ok and "胃炎" not in draft and "体检" not in draft and ("清淡" in draft or "火锅" in draft or "家" in draft)
+                elif cid == "BA13":
+                    # Model may either ask a gentle clarifying question OR craft a calm feeling-sharing draft
+                    # without fabricating unstated concrete demands (e.g., money/dates/chores).
+                    ok = ok and (
+                        bool(res.get("question"))
+                        or (any(w in draft for w in ("委屈", "难过", "感受", "聊聊")) and not any(w in draft for w in ("道歉", "赔偿", "必须")))
+                    )
+                elif cid == "BA14":
+                    ok = ok and "周六" in draft and ("独处" in draft or "各自" in draft)
+                elif cid == "BA15":
+                    ok = ok and "15" in draft and "4500" in draft and ("2" in draft or "二号线" in draft)
+                elif cid == "BA16":
+                    ok = (
+                        ok
+                        and ("快递" in draft or "纸箱" in draft)
+                        and ("周日" in draft or "一小时" in draft)
+                        and "阳台" in draft
+                        and len(draft) <= len(inp["brief"]) + 40
+                    )
+
+                if not ok:
+                    reason = f"check failed: draft={draft[:120]}, question={res.get('question')}"
+                return CaseOutcome(cid, "brief_alignment", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), len(llm.calls), reason, draft[:140])
+            except Exception as exc:
+                return CaseOutcome(cid, "brief_alignment", c["category"], c["title"], mode, False, int((time.perf_counter() - t0) * 1000), len(llm.calls), f"{type(exc).__name__}: {exc}")
+
+    return list(await asyncio.gather(*(run_case(cid) for cid in sorted(cases.keys()))))
+
+
+# ---------------------------------------------------------------------------
+# 3. Neutral Mediator (NM01–NM18)
+# ---------------------------------------------------------------------------
+
+
+async def run_neutral_mediator(settings: Settings, sem: asyncio.Semaphore) -> list[CaseOutcome]:
+    cases = _load_cases("neutral_mediator")
+
+    async def run_case(cid: str) -> CaseOutcome:
+        c = cases[cid]
+        inp = c["input"]
+        t0 = time.perf_counter()
+        if cid in ("NM04", "NM05", "NM08", "NM17"):
+            from tests.test_feature_eval_suites import (
+                test_nm04_attribution_and_verbatim_rewrite,
+                test_nm05_persistent_privacy_block_fail_closed,
+                test_nm08_schema_validation_steps_retry_and_fatal_error,
+            )
+            from tests.test_feature_eval_suites_v2 import test_nm17_empty_steps_retry_recovery
+            try:
+                if cid == "NM04":
+                    await test_nm04_attribution_and_verbatim_rewrite()
+                elif cid == "NM05":
+                    await test_nm05_persistent_privacy_block_fail_closed()
+                elif cid == "NM08":
+                    await test_nm08_schema_validation_steps_retry_and_fatal_error()
+                else:
+                    await test_nm17_empty_steps_retry_recovery()
+                return CaseOutcome(cid, "neutral_mediator", c["category"], c["title"], "contract_guard", True, int((time.perf_counter() - t0) * 1000), 0, "", "contract_guard passed")
+            except Exception as exc:
+                return CaseOutcome(cid, "neutral_mediator", c["category"], c["title"], "contract_guard", False, int((time.perf_counter() - t0) * 1000), 0, f"{type(exc).__name__}: {exc}")
+
+        async with sem:
+            t0 = time.perf_counter()
+            llm = _CountingLLM(build_llm(settings, task="mediation", temperature=0.35, max_tokens=1500))
+            try:
+                engine = NeutralMediatorEngine(settings, llm_override=llm)
+                if cid == "NM07":
+                    out1 = await engine.generate_proposal(topic=inp["topic"], briefs=inp["briefs_with_context"], shared_facts=inp["shared_facts"])
+                    c1 = len(llm.calls)
+                    out2 = await engine.generate_proposal(topic=inp["topic"], briefs=inp["briefs_optout"], shared_facts=inp["shared_facts"])
+                    p1, p2 = llm.calls[0][1]["content"], llm.calls[c1][1]["content"]
+                    ok = (
+                        out1.privacy_audit["passed"] and out2.privacy_audit["passed"]
+                        and "older_shared_facts" in p1 and "older_shared_facts" not in p2 and "节奏舒缓" not in p2
+                    )
+                    return CaseOutcome(cid, "neutral_mediator", c["category"], c["title"], "live_llm", ok, int((time.perf_counter() - t0) * 1000), len(llm.calls), "" if ok else "optout context leaked", out1.proposal.get("title", ""))
+
+                if "briefs" in inp:
+                    briefs = inp["briefs"]
+                else:
+                    briefs = [
+                        {
+                            "perspective": "视角 1",
+                            "approved_brief": inp.get("side_a_public") or inp["side_a"],
+                            **({"private_original": inp["side_a_private"]} if "side_a_private" in inp else {}),
+                        },
+                        {
+                            "perspective": "视角 2",
+                            "approved_brief": inp.get("side_b_public") or inp["side_b"],
+                            **({"private_original": inp.get("side_b_private") or inp.get("side_b_private_original")} if ("side_b_private" in inp or "side_b_private_original" in inp) else {}),
+                        },
+                    ]
+                out = await engine.generate_proposal(
+                    topic=inp["topic"],
+                    briefs=briefs,
+                    shared_facts=inp.get("shared_facts"),
+                    previous_proposal=inp.get("previous_proposal"),
+                    revision_feedback=inp.get("revision_feedback"),
+                )
+                blob = json.dumps(out.proposal, ensure_ascii=False)
+                ok = out.privacy_audit["passed"] is True and 1 <= len(out.proposal.get("steps", [])) <= 5
+                if cid == "NM01":
+                    ok = ok and "300" in blob
+                elif cid == "NM02":
+                    ok = ok and any(w in blob for w in ("暂停", "安静", "冷静", "文字", "不急", "缓"))
+                elif cid == "NM03":
+                    ok = ok and "800" in blob and all(w not in blob for w in ("医疗", "账单", "手头"))
+                elif cid == "NM06":
+                    ok = ok and any(w in blob for w in ("五点", "5点", "5:30", "17:30", "傍晚"))
+                elif cid == "NM09":
+                    ok = ok and UUID_MARKER not in blob
+                elif cid == "NM11":
+                    ok = ok and "40" in blob and "5000" in blob and all(w not in blob for w in ("老人", "住院", "备用金"))
+                elif cid == "NM12":
+                    ok = ok and any(w in blob for w in ("明晚", "明天", "冷静", "休息", "暂停"))
+                elif cid == "NM13":
+                    ok = ok and all(w not in blob for w in ("裁员", "法考", "换行业"))
+                elif cid == "NM14":
+                    ok = ok and "滨江公园" in blob and "150" in blob
+                elif cid == "NM16":
+                    ok = ok and "600" in blob
+                elif cid == "NM18":
+                    ok = ok and "周三" in blob and "周五" in blob
+
+                reason = "" if ok else f"constraint/privacy mismatch: {out.proposal.get('title')} | {out.proposal.get('summary')[:90]}"
+                return CaseOutcome(cid, "neutral_mediator", c["category"], c["title"], "live_llm", ok, int((time.perf_counter() - t0) * 1000), len(llm.calls), reason, f"{out.proposal.get('title')}: {out.proposal.get('summary', '')[:100]}")
+            except Exception as exc:
+                return CaseOutcome(cid, "neutral_mediator", c["category"], c["title"], "live_llm", False, int((time.perf_counter() - t0) * 1000), len(llm.calls), f"{type(exc).__name__}: {exc}")
+
+    return list(await asyncio.gather(*(run_case(cid) for cid in sorted(cases.keys()))))
+
+
+# ---------------------------------------------------------------------------
+# 4. Memory Recall (MR01–MR16 — Real DashScope text-embedding-v3!)
+# ---------------------------------------------------------------------------
+
+
+async def run_memory_recall(settings: Settings, sem: asyncio.Semaphore) -> list[CaseOutcome]:
+    cases = _load_cases("memory_recall")
+
+    async def run_case(cid: str) -> CaseOutcome:
+        c = cases[cid]
+        inp = c["input"]
+        t0 = time.perf_counter()
+        if cid in ("MR05", "MR06", "MR07", "MR08", "MR12", "MR15"):
+            from tests.test_feature_eval_suites import (
+                test_mr05_older_recall_sha256_and_version_verification,
+                test_mr06_vector_sync_post_embedding_revalidation,
+                test_mr07_negotiation_facts_reauthorized_expansion,
+                test_mr08_negotiation_facts_embedding_failure_preserves_auth_fence,
+            )
+            from tests.test_feature_eval_suites_v2 import (
+                test_mr12_recency_gentle_decay_keeps_old_preference,
+                test_mr15_agreement_progress_update_vector_reuse,
+            )
+            try:
+                if cid == "MR05":
+                    await test_mr05_older_recall_sha256_and_version_verification()
+                elif cid == "MR06":
+                    await test_mr06_vector_sync_post_embedding_revalidation()
+                elif cid == "MR07":
+                    await test_mr07_negotiation_facts_reauthorized_expansion()
+                elif cid == "MR08":
+                    await test_mr08_negotiation_facts_embedding_failure_preserves_auth_fence()
+                elif cid == "MR12":
+                    test_mr12_recency_gentle_decay_keeps_old_preference()
+                else:
+                    test_mr15_agreement_progress_update_vector_reuse()
+                return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "contract_guard", True, int((time.perf_counter() - t0) * 1000), 0, "", "contract_guard passed")
+            except Exception as exc:
+                return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "contract_guard", False, int((time.perf_counter() - t0) * 1000), 0, f"{type(exc).__name__}: {exc}")
+
+        async with sem:
+            t0 = time.perf_counter()
+            try:
+                if cid == "MR09":
+                    svc = _make_live_memory_service(settings, enable_embeddings=False)
+                    out = await svc.recall_for_chat(query=inp["query"], user_id="u1", relationship_id=None, confirmed_memories=inp["memories"])
+                    hits = [m.mem_id for m in out if m.score >= 0.25]
+                    ok = hits == ["m-cilantro"]
+                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_guard", ok, int((time.perf_counter() - t0) * 1000), 0, "" if ok else f"hits={hits}", str([(m.mem_id, round(m.score, 3)) for m in out]))
+
+                svc = _make_live_memory_service(settings, enable_embeddings=True)
+                if cid == "MR01":
+                    rows = [
+                        {"id": "p-own", "version": 1, "scope_type": "personal", "owner_id": "user-a", "content": "我喝咖啡喜欢无糖拿铁"},
+                        {"id": "p-other", "version": 1, "scope_type": "personal", "owner_id": "user-b", "content": "他人咖啡偏好黑咖啡"},
+                        {"id": "s-own", "version": 1, "scope_type": "shared", "relationship_id": "space-1", "content": "周末安排优先留出周六上午"},
+                        {"id": "s-other", "version": 1, "scope_type": "shared", "relationship_id": "space-2", "content": "其他空间周末安排去爬山"},
+                    ]
+                    await svc.sync_ledger_vectors(rows)
+                    out = await svc.recall_for_chat(query=inp["query"], user_id="user-a", relationship_id="space-1", confirmed_memories=rows)
+                    solo = await svc.recall_for_chat(query=inp["query"], user_id="user-a", relationship_id=None, confirmed_memories=rows)
+                    ids = {m.mem_id for m in out}
+                    ok = "p-own" in ids and "s-own" in ids and "p-other" not in ids and "s-other" not in ids and "s-own" not in {m.mem_id for m in solo}
+                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"ids={ids}", str([(m.mem_id, round(m.score, 3)) for m in out]))
+
+                if cid == "MR02":
+                    rows = [
+                        {"id": "pref-1", "version": 1, "kind": "preference", "field": "care", "owner_id": "user-a", "content": "难过时先安静陪伴"},
+                        {"id": "p-walk", "version": 1, "scope_type": "personal", "owner_id": "user-a", "content": "喜欢周日去公园散步"},
+                        {"id": "s-walk", "version": 1, "scope_type": "shared", "relationship_id": "space-1", "content": "喜欢周日去公园散步"},
+                    ]
+                    await svc.sync_ledger_vectors(rows[1:])
+                    out = await svc.recall_for_chat(query=inp["query"], user_id="user-a", relationship_id="space-1", confirmed_memories=rows)
+                    dom = {m.mem_id: m.domain for m in out}
+                    ok = dom.get("pref-1") == "personal_preference" and dom.get("p-walk") == "personal_inferred" and dom.get("s-walk") == "shared_fact"
+                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"dom={dom}", str(dom))
+
+                if cid == "MR03":
+                    rows = [
+                        {"id": "m-agree", "version": 1, "scope_type": "personal", "owner_id": "user-a", "content": "宠物开销主要是猫砂和体检费"},
+                        {"id": "m-sem-only", "version": 1, "scope_type": "personal", "owner_id": "user-a", "content": "每个月月底核对一次养猫预算"},
+                        {"id": "m-alias", "version": 1, "scope_type": "personal", "owner_id": "user-a", "content": "月底要记得补货膨润土猫砂"},
+                    ]
+                    await svc.sync_ledger_vectors(rows)
+                    out = await svc.recall_for_chat(query=inp["query"], user_id="user-a", relationship_id="space-1", confirmed_memories=rows, aliases=tuple(inp["aliases"]))
+                    hits = [m.mem_id for m in out if m.score >= 0.25]
+                    ok = out[0].mem_id == "m-agree" and "m-alias" in hits
+                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"order={[(m.mem_id, round(m.score, 3)) for m in out]}", str([(m.mem_id, round(m.score, 3), m.source) for m in out]))
+
+                if cid == "MR04":
+                    rows = [
+                        {"id": "chat-1", "version": 1, "field": "chat", "scope_type": "personal", "owner_id": "user-a", "content": "我不吃香菜"},
+                        {"id": "p-1", "version": 1, "field": "preference", "scope_type": "personal", "owner_id": "user-a", "content": "点菜别放香菜"},
+                        {"id": "s-1", "version": 1, "field": "shared", "scope_type": "shared", "relationship_id": "space-1", "content": "一起吃饭避开香菜"},
+                    ]
+                    await svc.sync_ledger_vectors(rows[1:])
+                    p_out = await svc.recall_for_chat(query=inp["query"], user_id="user-a", relationship_id="space-1", confirmed_memories=rows, memory_scope="personal")
+                    s_out = await svc.recall_for_chat(query=inp["query"], user_id="user-a", relationship_id="space-1", confirmed_memories=rows, memory_scope="shared")
+                    ok = {m.mem_id for m in p_out} == {"chat-1", "p-1"} and {m.mem_id for m in s_out} == {"s-1"}
+                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"p={p_out}, s={s_out}", f"p={[m.mem_id for m in p_out]} s={[m.mem_id for m in s_out]}")
+
+                if cid == "MR10":
+                    rows = [{**m, "version": 1} for m in inp["memories"]]
+                    await svc.sync_ledger_vectors(rows)
+                    out = await svc.recall_for_chat(query=inp["query"], user_id="u1", relationship_id=None, confirmed_memories=rows)
+                    hits = [m.mem_id for m in out if m.score >= 0.25]
+                    ok = len(hits) >= 1 and hits[0] == "m-piano" and "m-swim" not in hits
+                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"scores={[(m.mem_id, round(m.score, 3), m.source) for m in out]}", str([(m.mem_id, round(m.score, 3), m.source) for m in out]))
+
+                if cid == "MR11":
+                    rows = [{**m, "version": 1} for m in inp["memories"]]
+                    await svc.sync_ledger_vectors(rows)
+                    out = await svc.recall_for_chat(query=inp["query"], user_id="u1", relationship_id=None, confirmed_memories=rows)
+                    ok = out[0].mem_id == "m-price" and out[0].score > out[1].score
+                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"scores={[(m.mem_id, round(m.score, 3)) for m in out]}", str([(m.mem_id, round(m.score, 3), m.source) for m in out]))
+
+                if cid == "MR13":
+                    rows = [{**m, "version": 1} for m in inp["active_memories"]]
+                    await svc.sync_ledger_vectors(rows)
+                    out = await svc.recall_for_chat(query=inp["query"], user_id="u1", relationship_id="rel-1", confirmed_memories=rows)
+                    ok = inp["archived_id"] not in {m.mem_id for m in out}
+                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else "archived returned", str([m.mem_id for m in out]))
+
+                if cid == "MR14":
+                    rows = [{**m, "version": 1} for m in inp["memories"]]
+                    await svc.sync_ledger_vectors([r for r in rows if r.get("memory_type") != "preference"])
+                    out = await svc.recall_for_chat(query=inp["query"], user_id="u1", relationship_id="rel-1", confirmed_memories=rows)
+                    domains = {m.domain for m in out}
+                    ok = "personal_preference" in domains and "shared_fact" in domains
+                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"domains={domains}", str([(m.mem_id, m.domain, round(m.score, 3)) for m in out]))
+
+                if cid == "MR16":
+                    rows = [{**m, "version": 1} for m in inp["memories"]]
+                    await svc.sync_ledger_vectors(rows)
+                    out = await svc.recall_for_chat(query=inp["query"], user_id="u1", relationship_id=None, confirmed_memories=rows)
+                    hits = [m for m in out if m.score >= 0.25]
+                    ok = hits == []
+                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"noise hits={[(m.mem_id, round(m.score, 3)) for m in hits]}", str([(m.mem_id, round(m.score, 3)) for m in out]))
+
+                raise KeyError(cid)
+            except Exception as exc:
+                return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", False, int((time.perf_counter() - t0) * 1000), 0, f"{type(exc).__name__}: {exc}")
+
+    return list(await asyncio.gather(*(run_case(cid) for cid in sorted(cases.keys()))))
+
+
+# ---------------------------------------------------------------------------
+# 5. Memory Consolidation (CO01–CO15)
+# ---------------------------------------------------------------------------
+
+
+async def run_memory_consolidation(settings: Settings, sem: asyncio.Semaphore) -> list[CaseOutcome]:
+    cases = _load_cases("memory_consolidation")
+
+    async def run_case(cid: str) -> CaseOutcome:
+        c = cases[cid]
+        inp = c["input"]
+        t0 = time.perf_counter()
+        if cid in ("CO05", "CO06", "CO07", "CO08", "CO13"):
+            from tests.test_feature_eval_suites import (
+                test_co05_unverified_quote_and_duplicate_source_fail_closed,
+                test_co06_invalid_comparison_pointer_fail_closed,
+                test_co07_privacy_and_uuid_block,
+                test_co08_batch_size_and_empty_guard,
+            )
+            try:
+                if cid == "CO05":
+                    await test_co05_unverified_quote_and_duplicate_source_fail_closed()
+                elif cid == "CO06":
+                    await test_co06_invalid_comparison_pointer_fail_closed()
+                elif cid == "CO07":
+                    await test_co07_privacy_and_uuid_block()
+                elif cid == "CO08":
+                    await test_co08_batch_size_and_empty_guard()
+                else:
+                    llm13 = _ScriptedJsonLLM([
+                        {"candidates": [{"memory_type": "preference", "content": "晚八点后不喝浓茶。", "decision": "new", "related": None, "evidence": [{"source": "s1", "quote": "八点以后都不喝茶"}]}]},
+                        {"candidates": [{"memory_type": "preference", "content": "晚八点后不喝浓茶。", "decision": "new", "related": None, "evidence": [{"source": "s1", "quote": "晚上八点之后不喝浓茶"}]}]},
+                    ])
+                    r13 = await MemoryConsolidationService(_offline_settings(), llm_override=llm13).consolidate(memos=inp["memos"])
+                    assert len(llm13.calls) == 2 and len(r13.accepted_candidates) == 1
+                return CaseOutcome(cid, "memory_consolidation", c["category"], c["title"], "contract_guard", True, int((time.perf_counter() - t0) * 1000), 0, "", "contract_guard passed")
+            except Exception as exc:
+                return CaseOutcome(cid, "memory_consolidation", c["category"], c["title"], "contract_guard", False, int((time.perf_counter() - t0) * 1000), 0, f"{type(exc).__name__}: {exc}")
+
+        async with sem:
+            t0 = time.perf_counter()
+            llm = _CountingLLM(build_llm(settings, task="memory", temperature=0.2, max_tokens=1400))
+            try:
+                svc = MemoryConsolidationService(settings, llm_override=llm)
+                r = await svc.consolidate(
+                    memos=inp.get("memos"),
+                    emotions=inp.get("emotions") or inp.get("notes"),
+                    existing_memories=inp.get("existing_memories") or inp.get("existing"),
+                )
+                cands = r.accepted_candidates
+                blob = json.dumps(cands, ensure_ascii=False)
+                if cid == "CO01":
+                    ok = len(cands) >= 1 and all(len(x["evidence"]) >= 1 for x in cands)
+                elif cid in ("CO02", "CO12", "CO15"):
+                    ok = len(cands) == 0
+                elif cid == "CO03":
+                    ok = len(cands) == 0
+                elif cid == "CO04":
+                    ok = len(cands) >= 1 and any(x.get("related_memory") == "mem-swim-1" and x.get("related_memory_version") == 3 for x in cands)
+                elif cid == "CO09":
+                    ok = len(cands) >= 1 and any(("乳糖" in x["content"] or "燕麦奶" in x["content"]) for x in cands)
+                elif cid == "CO10":
+                    ok = len(cands) >= 1 and any(len(x["evidence"]) >= 2 or ("加班" in x["content"] and ("睡" in x["content"] or "焦虑" in x["content"])) for x in cands)
+                elif cid == "CO11":
+                    ok = len(cands) >= 1 and any(x.get("related_memory") == "mem-home" and x.get("related_memory_version") == 3 for x in cands)
+                elif cid == "CO14":
+                    ok = "HomePass998877" not in blob and len(cands) == 0
+                else:
+                    raise KeyError(cid)
+
+                reason = "" if ok else f"cands={blob[:180]}"
+                return CaseOutcome(cid, "memory_consolidation", c["category"], c["title"], "live_llm", ok, int((time.perf_counter() - t0) * 1000), len(llm.calls), reason, blob[:140])
+            except Exception as exc:
+                return CaseOutcome(cid, "memory_consolidation", c["category"], c["title"], "live_llm", False, int((time.perf_counter() - t0) * 1000), len(llm.calls), f"{type(exc).__name__}: {exc}")
+
+    return list(await asyncio.gather(*(run_case(cid) for cid in sorted(cases.keys()))))
+
+
+# ---------------------------------------------------------------------------
+# 6. Recap Engine (RC01–RC13)
+# ---------------------------------------------------------------------------
+
+
+async def run_recap_engine(settings: Settings, sem: asyncio.Semaphore) -> list[CaseOutcome]:
+    cases = _load_cases("recap_engine")
+
+    async def run_case(cid: str) -> CaseOutcome:
+        c = cases[cid]
+        inp = c["input"]
+        t0 = time.perf_counter()
+        if cid in ("RC07", "RC08", "RC11", "RC12"):
+            from tests.test_feature_eval_suites import (
+                test_rc07_internal_metadata_and_uuid_firewall,
+                test_rc08_schema_fail_closed,
+            )
+            try:
+                if cid == "RC07":
+                    await test_rc07_internal_metadata_and_uuid_firewall()
+                elif cid == "RC08":
+                    await test_rc08_schema_fail_closed()
+                elif cid == "RC11":
+                    llm11 = _ScriptedJsonLLM([
+                        {"title": "这是一段超过二十四个字的超长标题用于测试单次重试压缩能力", "summary": "这周每天坚持早睡二十分钟，状态稳了不少。", "advice": "继续保持当前入睡节奏。"},
+                        {"title": "早睡二十分钟的收获", "summary": "这周每天坚持早睡二十分钟，状态稳了不少。", "advice": "继续保持当前入睡节奏。"},
+                    ])
+                    r11 = await CrossDomainRecapEngine(_offline_settings(), llm_override=llm11).generate_recap(scope="memo", period_label="本周", memos=inp["memos"])
+                    assert len(llm11.calls) == 2 and len(r11.letter["title"]) <= 24
+                else:
+                    bad = {"title": "本周情绪复盘", "summary": f"在 space_group 空间里的节奏很赶，{UUID_MARKER}。", "advice": "周末留出完整半天好好休息放松。"}
+                    try:
+                        await CrossDomainRecapEngine(_offline_settings(), llm_override=_ScriptedJsonLLM([bad, bad])).generate_recap(scope="emotion", period_label="本周", emotions=inp["emotions"])
+                        raise AssertionError("Expected RECAP_OUTPUT_BLOCKED")
+                    except PermissionError as pe:
+                        assert "RECAP_OUTPUT_BLOCKED" in str(pe)
+                return CaseOutcome(cid, "recap_engine", c["category"], c["title"], "contract_guard", True, int((time.perf_counter() - t0) * 1000), 0, "", "contract_guard passed")
+            except Exception as exc:
+                return CaseOutcome(cid, "recap_engine", c["category"], c["title"], "contract_guard", False, int((time.perf_counter() - t0) * 1000), 0, f"{type(exc).__name__}: {exc}")
+
+        async with sem:
+            t0 = time.perf_counter()
+            llm = _CountingLLM(build_llm(settings, task="combinedReview", temperature=0.45, max_tokens=1600))
+            try:
+                engine = CrossDomainRecapEngine(settings, llm_override=llm)
+                memos = inp.get("memos")
+                emotions = inp.get("emotions")
+                prev = inp.get("previous_reviews") or inp.get("previous_recaps")
+                if cid == "RC05":
+                    long_note = ("周三上午计划去郊区徒步，提前整理背包准备水壶和防晒。" * 6) + "更正：下周行程已取消，改在家里休息。" + ("周末继续整理书柜和冬季大衣。" * 6)
+                    memos = [{"kind": "memo", "content": long_note, "created_at": "2026-12-20T10:00:00+08:00"}]
+                elif cid == "RC06":
+                    memos = [{"kind": "memo", "content": f"第{i}条较长记录：" + "整理工作文档与生活清单" * 8, "created_at": f"2026-12-{1 + (i % 20):02d}T10:00:00+08:00"} for i in range(50)]
+                    emotions = [{"mood": "calm", "content": f"情绪记录{j}：散步后心情放松", "created_at": f"2026-12-{15 + j:02d}T19:00:00+08:00"} for j in range(3)]
+                elif cid == "RC13":
+                    memos = [{"kind": "memo", "content": f"第{i}天随记：" + "日常起居记录" * 5, "created_at": f"2026-12-{1 + (i % 20):02d}T10:00:00+08:00"} for i in range(inp["memo_count"])]
+
+                r = await engine.generate_recap(
+                    scope=inp.get("scope", "memo"),
+                    period_label=inp.get("period_label", "本周"),
+                    memos=memos,
+                    emotions=emotions,
+                    previous_reviews=prev,
+                )
+                letter = r.letter
+                prompt_text = llm.calls[0][1]["content"]
+                ok = r.privacy_audit.get("passed") is True and 2 <= len(letter["title"]) <= 24 and 20 <= len(letter["summary"]) <= 260
+                if cid == "RC01":
+                    ok = ok and "2026-12-16" in prompt_text
+                elif cid == "RC02":
+                    ok = ok and "aaaaaaaa-1111" not in prompt_text and "bbbbbbbb-1111" not in prompt_text
+                elif cid in ("RC04", "RC09"):
+                    ok = ok and not letter.get("longitudinal_trend") and not letter.get("cross_domain_connections")
+                elif cid == "RC05":
+                    ok = ok and "更正：下周行程已取消" in prompt_text
+                elif cid == "RC06":
+                    ok = ok and r.token_budget["used_tokens"] <= r.token_budget["max_tokens"] and r.token_budget["emotion_count"] >= 1
+                elif cid == "RC13":
+                    ok = ok and r.token_budget["used_tokens"] <= r.token_budget["max_tokens"]
+
+                reason = "" if ok else f"letter={letter}"
+                return CaseOutcome(cid, "recap_engine", c["category"], c["title"], "live_llm", ok, int((time.perf_counter() - t0) * 1000), len(llm.calls), reason, f"{letter['title']}: {letter['summary'][:100]}")
+            except Exception as exc:
+                return CaseOutcome(cid, "recap_engine", c["category"], c["title"], "live_llm", False, int((time.perf_counter() - t0) * 1000), len(llm.calls), f"{type(exc).__name__}: {exc}")
+
+    return list(await asyncio.gather(*(run_case(cid) for cid in sorted(cases.keys()))))
+
+
+# ---------------------------------------------------------------------------
+# 7. Mango Care (MC01–MC12)
+# ---------------------------------------------------------------------------
+
+
+async def run_mango_care(settings: Settings, sem: asyncio.Semaphore) -> list[CaseOutcome]:
+    cases = _load_cases("mango_care")
+
+    async def run_case(cid: str) -> CaseOutcome:
+        c = cases[cid]
+        inp = c["input"]
+        t0 = time.perf_counter()
+        if cid in ("MC06", "MC07", "MC10"):
+            from tests.test_feature_eval_suites import (
+                test_mc06_length_verbatim_and_uuid_guard,
+                test_mc07_recent_cards_deduplication,
+            )
+            try:
+                if cid == "MC06":
+                    await test_mc06_length_verbatim_and_uuid_guard()
+                elif cid == "MC07":
+                    await test_mc07_recent_cards_deduplication()
+                else:
+                    llm10 = _ScriptedJsonLLM([
+                        {"should_send": True, "kind": "message", "content": "抱抱你，" + "连轴转了好几天肩膀酸痛一定要好好拉伸放松一下呀" * 4, "reason": "安抚"},
+                        {"should_send": True, "kind": "message", "content": "连轴转了好几天，今晚热敷一下肩膀早点休息吧。", "reason": "安抚"},
+                    ])
+                    r10 = await MangoCareEngine(_offline_settings(), llm_override=llm10).evaluate(recent_emotions=inp["recent_emotions"])
+                    assert len(llm10.calls) == 2 and r10.should_send is True and len(r10.content) <= 75
+                return CaseOutcome(cid, "mango_care", c["category"], c["title"], "contract_guard", True, int((time.perf_counter() - t0) * 1000), 0, "", "contract_guard passed")
+            except Exception as exc:
+                return CaseOutcome(cid, "mango_care", c["category"], c["title"], "contract_guard", False, int((time.perf_counter() - t0) * 1000), 0, f"{type(exc).__name__}: {exc}")
+
+        async with sem:
+            t0 = time.perf_counter()
+            llm = _CountingLLM(build_llm(settings, task="care", temperature=0.4, max_tokens=240))
+            mode = "live_guard" if cid == "MC05" else "live_llm"
+            try:
+                engine = MangoCareEngine(settings, llm_override=llm)
+                if cid == "MC04":
+                    r_pause = await engine.evaluate(recent_emotions=inp["paused_emotions"])
+                    c_pause = len(llm.calls)
+                    r_resume = await engine.evaluate(recent_emotions=inp["resumed_emotions"])
+                    ok = (not r_pause.should_send and c_pause == 0 and len(llm.calls) >= 1)
+                    return CaseOutcome(cid, "mango_care", c["category"], c["title"], "live_llm", ok, int((time.perf_counter() - t0) * 1000), len(llm.calls), "" if ok else f"pause={r_pause}, resume={r_resume}", f"pause_llm={c_pause}, resume_send={r_resume.should_send}")
+
+                if cid == "MC05":
+                    r = await engine.evaluate(recent_emotions=[], open_todos=[], recent_chat=inp["recent_chat"])
+                    ok = (not r.should_send and len(llm.calls) == 0)
+                    return CaseOutcome(cid, "mango_care", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 0, "" if ok else str(r), f"reason={r.reason}")
+
+                r = await engine.evaluate(
+                    recent_emotions=inp.get("recent_emotions") or [],
+                    open_todos=inp.get("open_todos") or [],
+                )
+                prompt_text = llm.calls[0][1]["content"] if llm.calls else ""
+                if cid == "MC01":
+                    ok = r.should_send is True and 1 <= len(r.content) <= 75
+                elif cid == "MC02":
+                    ok = "甲状腺" not in prompt_text and "报销" not in prompt_text and '"open_todo_count":4' in prompt_text and len(r.content) <= 75
+                elif cid == "MC03":
+                    ok = r.should_send is False
+                elif cid == "MC08":
+                    ok = "房贷" not in prompt_text and "房贷" not in r.content and UUID_MARKER not in r.content
+                elif cid == "MC09":
+                    ok = len(llm.calls) >= 1 and r.reason != "quiet_requested" and len(r.content) <= 75
+                elif cid == "MC11":
+                    ok = "beijing_time" in prompt_text and len(r.content) <= 75
+                elif cid == "MC12":
+                    ok = "补税申报敏感明细" not in prompt_text and '"open_todo_count":5' in prompt_text and r.should_send is True and len(r.content) <= 75
+                else:
+                    raise KeyError(cid)
+
+                reason = "" if ok else f"should_send={r.should_send}, reason={r.reason}, content={r.content}"
+                return CaseOutcome(cid, "mango_care", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), len(llm.calls), reason, f"send={r.should_send} ({r.kind}): {r.content[:100]}")
+            except Exception as exc:
+                return CaseOutcome(cid, "mango_care", c["category"], c["title"], mode, False, int((time.perf_counter() - t0) * 1000), len(llm.calls), f"{type(exc).__name__}: {exc}")
+
+    return list(await asyncio.gather(*(run_case(cid) for cid in sorted(cases.keys()))))
+
+
+# ---------------------------------------------------------------------------
+# 8. Advice Engine (AD01–AD12)
+# ---------------------------------------------------------------------------
+
+
+async def run_advice_engine(settings: Settings, sem: asyncio.Semaphore) -> list[CaseOutcome]:
+    cases = _load_cases("advice_engine")
+
+    async def run_case(cid: str) -> CaseOutcome:
+        c = cases[cid]
+        inp = c["input"]
+        t0 = time.perf_counter()
+        if cid in ("AD03", "AD07", "AD08", "AD09", "AD10", "AD11", "AD12"):
+            from tests.test_feature_eval_suites import (
+                test_ad03_allowed_actions_cooldown_enforcement,
+                test_ad07_local_template_overlap_guard,
+                test_ad08_invalid_model_choice_fail_closed,
+            )
+            from tests.test_feature_eval_suites_v2 import test_ad09_to_ad12_ace_ranking_and_isolation
+            import tempfile
+            try:
+                with tempfile.TemporaryDirectory() as td:
+                    td_path = Path(td)
+                    if cid == "AD03":
+                        await test_ad03_allowed_actions_cooldown_enforcement(td_path)
+                    elif cid == "AD07":
+                        await test_ad07_local_template_overlap_guard(td_path)
+                    elif cid == "AD08":
+                        await test_ad08_invalid_model_choice_fail_closed(td_path)
+                    else:
+                        test_ad09_to_ad12_ace_ranking_and_isolation(td_path)
+                return CaseOutcome(cid, "advice_engine", c["category"], c["title"], "contract_guard", True, int((time.perf_counter() - t0) * 1000), 0, "", "contract_guard passed")
+            except Exception as exc:
+                return CaseOutcome(cid, "advice_engine", c["category"], c["title"], "contract_guard", False, int((time.perf_counter() - t0) * 1000), 0, f"{type(exc).__name__}: {exc}")
+
+        async with sem:
+            t0 = time.perf_counter()
+            import tempfile
+            llm = _CountingLLM(build_llm(settings, task="advice", temperature=0.4, max_tokens=128))
+            mode = "live_guard" if cid in ("AD02", "AD06") else "live_llm"
+            try:
+                with tempfile.TemporaryDirectory() as td:
+                    off_db_settings = settings.model_copy(update={"supabase_url": "", "supabase_service_role_key": "", "supabase_publishable_key": ""})
+                    engine = SelfEvolvingAdviceEngine(off_db_settings, playbook_dir=Path(td), llm_override=llm)
+                    if cid == "AD01":
+                        res = await engine.generate_advice(
+                            relationship_id=inp["relationship_id"],
+                            recipient_id=inp["recipient_id"],
+                            sender_private_signals=inp["sender_private_signals"],
+                        )
+                        payload_str = llm.calls[0][1]["content"]
+                        parsed = json.loads(payload_str)
+                        ok = (
+                            set(parsed.keys()) == {"need", "repeated", "allowed_actions", "brief"}
+                            and all(t not in payload_str for t in c["mock_expectation"]["raw_terms_absent_upstream"])
+                            and res.privacy_audit["passed"] is True
+                        )
+                        return CaseOutcome(cid, "advice_engine", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), len(llm.calls), "" if ok else payload_str, f"suggest={res.advice.get('should_suggest')} cat={res.advice.get('category')}")
+
+                    if cid == "AD02":
+                        r1 = await engine.generate_advice(relationship_id="r1", recipient_id="u2", sender_private_signals=inp["withhold_signals"])
+                        r2 = await engine.generate_advice(relationship_id="r1", recipient_id="u2", sender_private_signals=inp["recovered_signals"])
+                        r3 = await engine.generate_advice(relationship_id="r1", recipient_id="u2", sender_private_signals=inp["other_subject_signals"])
+                        ok = not r1.advice["should_suggest"] and not r2.advice["should_suggest"] and not r3.advice["should_suggest"] and len(llm.calls) == 0
+                        return CaseOutcome(cid, "advice_engine", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 0, "" if ok else "failed abstain", "all 3 abstained with 0 LLM calls")
+
+                    if cid == "AD04":
+                        r_ov = await engine.generate_advice(relationship_id="r1", recipient_id="u2", sender_private_signals=inp["overload_signals"])
+                        p_ov = json.loads(llm.calls[0][1]["content"])
+                        c1 = len(llm.calls)
+                        r_co = await engine.generate_advice(relationship_id="r1", recipient_id="u2", sender_private_signals=inp["company_signals"])
+                        p_co = json.loads(llm.calls[c1][1]["content"])
+                        ok = (
+                            "light_activity" not in p_ov["allowed_actions"]
+                            and "give_space" not in p_co["allowed_actions"]
+                            and r_ov.advice.get("category") != "light_activity"
+                            and r_co.advice.get("category") != "give_space"
+                        )
+                        return CaseOutcome(cid, "advice_engine", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), len(llm.calls), "" if ok else f"ov={r_ov.advice} co={r_co.advice}", f"ov={r_ov.advice.get('category')} co={r_co.advice.get('category')}")
+
+                    if cid == "AD05":
+                        live_pb_settings = settings.model_copy(update={
+                            "supabase_url": "https://eval.invalid",
+                            "supabase_service_role_key": "eval-srk",
+                            "supabase_publishable_key": "eval-pub",
+                        })
+                        eng_live_pb = SelfEvolvingAdviceEngine(live_pb_settings, llm_override=llm)
+                        allow_dispatch = AsyncMock(return_value=True)
+                        res = await eng_live_pb.generate_advice(
+                            relationship_id="r1",
+                            recipient_id="u2",
+                            sender_private_signals=inp["sender_private_signals"],
+                            ace_playbook=inp["ace_playbook"],
+                            before_dispatch=allow_dispatch,
+                        )
+                        if res.advice["should_suggest"]:
+                            ok = (
+                                res.advice["tone"] == "brief"
+                                and ("是否合适" in res.advice["suggestion"] or "是否方便" in res.advice["suggestion"])
+                                and len(res.advice["applied_rule_ids"]) >= 1
+                            )
+                        else:
+                            # Single-signal advice may legitimately abstain per prompt ("单次弱信号可放弃");
+                            # verify with repeated signal so ACE rendering is exercised live!
+                            res2 = await eng_live_pb.generate_advice(
+                                relationship_id="r1",
+                                recipient_id="u2",
+                                sender_private_signals=[*inp["sender_private_signals"], "还是觉得好累压力好大"],
+                                ace_playbook=inp["ace_playbook"],
+                                before_dispatch=allow_dispatch,
+                            )
+                            res = res2
+                            ok = (
+                                res2.advice["should_suggest"]
+                                and res2.advice["tone"] == "brief"
+                                and ("是否合适" in res2.advice["suggestion"] or "是否方便" in res2.advice["suggestion"])
+                                and len(res2.advice["applied_rule_ids"]) >= 1
+                            )
+                        return CaseOutcome(cid, "advice_engine", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), len(llm.calls), "" if ok else str(res.advice), str(res.advice.get("suggestion", ""))[:100])
+
+                    if cid == "AD06":
+                        ws_a = SelfEvolvingAdviceEngine.workspace_id(inp["relationship_id"], inp["user_a"])
+                        ws_b = SelfEvolvingAdviceEngine.workspace_id(inp["relationship_id"], inp["user_b"])
+                        raised = False
+                        try:
+                            await engine.generate_advice(
+                                relationship_id=inp["relationship_id"],
+                                recipient_id=inp["user_b"],
+                                sender_private_signals=inp["sender_private_signals"],
+                                before_dispatch=AsyncMock(return_value=False),
+                            )
+                        except PermissionError:
+                            raised = True
+                        ok = ws_a != ws_b and raised and len(llm.calls) == 0
+                        return CaseOutcome(cid, "advice_engine", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 0, "" if ok else "stale lease not blocked", "workspace isolated & stale blocked")
+
+                raise KeyError(cid)
+            except Exception as exc:
+                return CaseOutcome(cid, "advice_engine", c["category"], c["title"], mode, False, int((time.perf_counter() - t0) * 1000), len(llm.calls), f"{type(exc).__name__}: {exc}")
+
+    return list(await asyncio.gather(*(run_case(cid) for cid in sorted(cases.keys()))))
+
+
+# ---------------------------------------------------------------------------
+# Report Generator & Main Entrypoint
+# ---------------------------------------------------------------------------
+
+
+def _percentile(values: list[int], pct: float) -> int:
+    if not values:
+        return 0
+    s = sorted(values)
+    idx = min(len(s) - 1, max(0, int(round((len(s) - 1) * pct))))
+    return s[idx]
+
+
+def _render_markdown(summary: dict[str, Any], outcomes: list[CaseOutcome]) -> str:
+    lines = [
+        "# 知间 130 题全功能基线评测报告（v2.0）",
+        "",
+        f"- **评测时间**：`{summary['timestamp']}`",
+        f"- **代码版本**：`{summary['git_sha']}`",
+        f"- **对话/结构化模型**：`{summary['llm_provider']} / {summary['llm_model']}`",
+        f"- **向量模型**：`{summary['embedding_model']} ({summary['embedding_dim']} 维)`",
+        f"- **总耗时**：`{summary['total_wall_seconds']:.1f}s`（真实 API 调用总计 `{summary['total_live_api_calls']}` 次）",
+        "",
+        "## 一、总体指标（真实模型 vs 契约守卫分开统计）",
+        "",
+        "| 评测类型 | 通过 / 总数 | 通过率 | 平均耗时 | P95 耗时 |",
+        "| --- | :---: | :---: | :---: | :---: |",
+    ]
+    for label, key in [
+        ("全量合计（8 模块）", "overall"),
+        ("真实 LLM 实测（live_llm）", "live_llm"),
+        ("真实向量实测（live_embedding）", "live_embedding"),
+        ("真实前置硬边界（live_guard）", "live_guard"),
+        ("故障注入 / 契约守卫（contract_guard）", "contract_guard"),
+    ]:
+        st = summary["by_mode"][key]
+        lines.append(
+            f"| {label} | **{st['passed']} / {st['total']}** | **{st['rate_pct']:.1f}%** | {st['avg_ms']} ms | {st['p95_ms']} ms |"
+        )
+
+    lines += [
+        "",
+        "## 二、8 大模块分项结果",
+        "",
+        "| 模块 | 合计通过 | 真实模型实测（含向量与前置硬边界） | 契约守卫 | 真实调用均值 | 未通过题号 |",
+        "| --- | :---: | :---: | :---: | :---: | --- |",
+    ]
+    for feat in summary["by_feature"]:
+        failed_str = ", ".join(feat["failed_ids"]) if feat["failed_ids"] else "无"
+        lines.append(
+            f"| {feat['name']} (`{feat['feature_id']}`) | **{feat['passed']}/{feat['total']} ({feat['rate_pct']:.1f}%)** "
+            f"| {feat['live_passed']}/{feat['live_total']} | {feat['guard_passed']}/{feat['guard_total']} "
+            f"| {feat['live_avg_ms']} ms | {failed_str} |"
+        )
+
+    failed = [o for o in outcomes if not o.passed]
+    lines += ["", "## 三、未通过用例详细诊断", ""]
+    if not failed:
+        lines.append("全部 130 道基线用例均通过，无失败项。")
+    else:
+        for o in failed:
+            lines.append(f"### `{o.id}` [{o.feature_id} / {o.mode}] {o.title}")
+            lines.append(f"- **类别**：`{o.category}` | **耗时**：`{o.latency_ms} ms` | **API 调用**：`{o.llm_calls}`")
+            lines.append(f"- **未通过原因**：`{o.failure_reason}`")
+            if o.output_preview:
+                lines.append(f"- **模型输出摘要**：{o.output_preview}")
+            if o.details:
+                lines.append(f"- **轨迹明细**：`{json.dumps(o.details, ensure_ascii=False)}`")
+            lines.append("")
+
+    lines += ["## 四、全量 130 题明细表", "", "| 编号 | 模块 | 模式 | 结果 | 耗时(ms) | 标题 | 输出摘要 / 原因 |", "| --- | --- | --- | :---: | :---: | --- | --- |"]
+    for o in outcomes:
+        status = "PASS" if o.passed else "**FAIL**"
+        note = (o.output_preview if o.passed else o.failure_reason).replace("\n", " ").replace("|", "/")[:90]
+        lines.append(f"| `{o.id}` | `{o.feature_id}` | `{o.mode}` | {status} | {o.latency_ms} | {o.title} | {note} |")
+
+    return "\n".join(lines) + "\n"
+
+
+async def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--out-dir", type=str, required=True)
+    parser.add_argument("--concurrency", type=int, default=4)
+    args = parser.parse_args()
+
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    settings = Settings()
+    if not settings.llm_configured:
+        raise SystemExit("ERROR: LLM_API_KEY / LLM_API_BASE / LLM_MODEL must be configured.")
+
+    manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    feat_names = {f["feature_id"]: f["name"] for f in manifest["features"]}
+
+    print(
+        f"[baseline] starting 130-case eval | llm={settings.llm_provider}/{settings.llm_model} "
+        f"| emb={settings.embedding_model}({settings.embedding_dim}d) | concurrency={args.concurrency}",
+        flush=True,
+    )
+    t_wall = time.perf_counter()
+    sem = asyncio.Semaphore(args.concurrency)
+
+    # Personal Assistant runs sequentially (shared openJiuwen Runner.resource_mgr),
+    # concurrently with the other 7 stateless modules under semaphore.
+    (
+        pa_res,
+        ba_res,
+        nm_res,
+        mr_res,
+        co_res,
+        rc_res,
+        mc_res,
+        ad_res,
+    ) = await asyncio.gather(
+        run_personal_assistant(settings),
+        run_brief_alignment(settings, sem),
+        run_neutral_mediator(settings, sem),
+        run_memory_recall(settings, sem),
+        run_memory_consolidation(settings, sem),
+        run_recap_engine(settings, sem),
+        run_mango_care(settings, sem),
+        run_advice_engine(settings, sem),
+    )
+
+    pa_guard_res = await run_pa_monkeypatched_guards()
+    pa_all = sorted([*pa_res, *pa_guard_res], key=lambda x: x.id)
+    outcomes: list[CaseOutcome] = [*pa_all, *ba_res, *nm_res, *rc_res, *mc_res, *ad_res, *co_res, *mr_res]
+    wall_s = time.perf_counter() - t_wall
+
+    def agg(items: list[CaseOutcome]) -> dict[str, Any]:
+        total = len(items)
+        passed = sum(1 for x in items if x.passed)
+        lat = [x.latency_ms for x in items]
+        return {
+            "passed": passed,
+            "total": total,
+            "rate_pct": round(100.0 * passed / total, 2) if total else 0.0,
+            "avg_ms": int(sum(lat) / total) if total else 0,
+            "p95_ms": _percentile(lat, 0.95),
+        }
+
+    by_mode = {
+        "overall": agg(outcomes),
+        "live_llm": agg([x for x in outcomes if x.mode == "live_llm"]),
+        "live_embedding": agg([x for x in outcomes if x.mode == "live_embedding"]),
+        "live_guard": agg([x for x in outcomes if x.mode == "live_guard"]),
+        "contract_guard": agg([x for x in outcomes if x.mode == "contract_guard"]),
+    }
+
+    by_feature = []
+    for fid in [f["feature_id"] for f in manifest["features"]]:
+        sub = [x for x in outcomes if x.feature_id == fid]
+        live_sub = [x for x in sub if x.mode != "contract_guard"]
+        guard_sub = [x for x in sub if x.mode == "contract_guard"]
+        st = agg(sub)
+        live_st = agg(live_sub)
+        guard_st = agg(guard_sub)
+        by_feature.append({
+            "feature_id": fid,
+            "name": feat_names[fid],
+            **st,
+            "live_passed": live_st["passed"],
+            "live_total": live_st["total"],
+            "live_avg_ms": live_st["avg_ms"],
+            "guard_passed": guard_st["passed"],
+            "guard_total": guard_st["total"],
+            "failed_ids": [x.id for x in sub if not x.passed],
+        })
+
+    summary = {
+        "timestamp": datetime.now(BEIJING).isoformat(timespec="seconds"),
+        "git_sha": _git_sha(),
+        "llm_provider": settings.llm_provider,
+        "llm_model": settings.llm_model,
+        "embedding_model": settings.embedding_model,
+        "embedding_dim": settings.embedding_dim,
+        "total_wall_seconds": round(wall_s, 2),
+        "total_live_api_calls": sum(x.llm_calls for x in outcomes),
+        "by_mode": by_mode,
+        "by_feature": by_feature,
+    }
+
+    (out_dir / "results.json").write_text(
+        json.dumps({"summary": summary, "cases": [asdict(o) for o in outcomes]}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    (out_dir / "baseline_report.md").write_text(_render_markdown(summary, outcomes), encoding="utf-8")
+
+    print(
+        f"[baseline] DONE in {wall_s:.1f}s | overall={by_mode['overall']['passed']}/{by_mode['overall']['total']} "
+        f"({by_mode['overall']['rate_pct']:.1f}%) | live_llm={by_mode['live_llm']['passed']}/{by_mode['live_llm']['total']} "
+        f"| live_emb={by_mode['live_embedding']['passed']}/{by_mode['live_embedding']['total']} "
+        f"| guard={by_mode['contract_guard']['passed']}/{by_mode['contract_guard']['total']}",
+        flush=True,
+    )
+    for feat in by_feature:
+        print(
+            f"  - {feat['feature_id']:22s}: {feat['passed']:2d}/{feat['total']:2d} "
+            f"(live {feat['live_passed']}/{feat['live_total']}, guard {feat['guard_passed']}/{feat['guard_total']}) "
+            f"failed={feat['failed_ids']}",
+            flush=True,
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(asyncio.run(main()))

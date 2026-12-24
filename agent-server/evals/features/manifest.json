@@ -1,144 +1,155 @@
 {
-  "version": "1.0.0",
+  "version": "2.0.0",
   "name": "zhijian_per_feature_eval_manifest",
-  "description": "知间全项目 API 驱动功能分模块评测集索引。全部用例围绕真实用户体验、隐私隔离边界、程序-模型职责分工与数据库契约设计，优先用于离线模拟模型（Mock LLM / 合成传输）验证程序逻辑，架构稳定后再复用于真实模型抽检。",
+  "description": "知间全项目 API 驱动功能分模块评测集索引（v2.0，共 130 题）。全部用例围绕真实用户体验、双域隐私隔离、程序-模型职责分工与数据库契约设计，剔除小学奥数题、一次性杂物强记忆题与吹毛求疵话术扣分；离线阶段使用确定性 Mock LLM 验证程序契约，架构稳定后可直接复用于真实模型评测。",
   "principles": [
-    "程序保证硬边界（账号/空间隔离、授权校验、防私密泄露、事务幂等与待确认卡片），模型自主决定查询、表达与记忆判断。",
-    "所有用例来自知间真实使用场景，剔除脑筋急转弯、日历算术陷阱与同质化一次性杂物题。",
-    "离线阶段全部使用确定性 Mock LLM / 合成传输运行，零实时 API 费用；每条用例包含清晰的输入场景、预期程序行为与审计标注。"
+    "程序保证硬边界（账号/空间隔离、授权校验、防私密泄露、事务幂等、待确认卡片与双方进度元数据），模型自主决定是否查询、怎么表达与哪些偏好值得长期记住。",
+    "所有 130 道用例来自知间真实使用场景，剔除多跳算术陷阱、强制记录一次性流水账、惩罚合法多查工具（如 U04）及对自然人类口吻（如 W05/W06）吹毛求疵。",
+    "明确区分两类检索路径：长期记忆召回走 pgvector + 词法 + 别名 + 时效混合召回；个人随记/待办走数据库精确条件与多词关联检索（keywords）。",
+    "离线阶段全部使用确定性 Mock LLM / 合成传输运行，零实时 API 费用；定稿对齐后可直接切换真实 DeepSeek 模型评测。"
   ],
   "features": [
     {
       "feature_id": "personal_assistant",
       "name": "私人助手 Mango（对话 + 工具 + 待办/卡片草案 + 聊天长期记忆）",
       "file": "personal_assistant.json",
-      "api_types": ["llm_chat_stream_tools", "embedding_recall"],
+      "api_types": [
+        "llm_chat_stream_tools",
+        "embedding_recall"
+      ],
       "entrypoints": [
         "POST /v1/personal-agent",
         "POST /v1/personal-agent/own"
       ],
       "engine_module": "agent-server/app/agents/personal_assistant.py",
-      "case_count": 12,
+      "case_count": 28,
       "mock_test_module": "agent-server/tests/test_feature_eval_suites.py",
       "known_audit_notes": [
-        "main.py:648 在存在 history/confirmed_memories/can_write_memory 时强制 buffered=True，真实流式输出几乎不生效。",
-        "chat_reads.py:27 的 _PEER 正则仅豁免“室友(?!有关|相关)”，对“查一下和伴侣有关的备忘”存在误拦截风险。",
-        "chat_memory.py:106 的 _REFUSE 与 forget_memory 合并表达冲突（如“不要记住这件事，把之前那条也忘掉”）。",
-        "chat_outgoing.py:107 错误检查 PRIVATE_SOURCE_ATTRIBUTION 而非 privacy_firewall.py 发出的 PRIVATE_ATTRIBUTION_LEAK。"
+        "已修复（eaac13d / 0179）：普通带记忆对话恢复真流式输出，工具轮动态切缓冲，撤权原子 reset。",
+        "已修复（eaac13d）：chat_reads 放行本人涉及伴侣/室友的备忘查询；chat_memory 拒写不再误阻断 forget_memory；chat_outgoing 对齐 PRIVATE_ATTRIBUTION_LEAK。",
+        "已修复（abfd187 / 0181）：read_shared_agreements 返回 my_done / partner_done / progress，forget_memory 要求先核查再真正停用。"
       ]
     },
     {
       "feature_id": "brief_alignment",
       "name": "协商表达整理（对齐草稿）",
       "file": "brief_alignment.json",
-      "api_types": ["llm_json"],
+      "api_types": [
+        "llm_json"
+      ],
       "entrypoints": [
         "POST /v1/negotiation (action=align)"
       ],
       "engine_module": "agent-server/app/agents/brief_alignment.py",
-      "case_count": 8,
+      "case_count": 16,
       "mock_test_module": "agent-server/tests/test_feature_eval_suites.py",
       "known_audit_notes": [
-        "negotiation_privacy.py 的正则前置切分会在不含固定诉求句式时短路返回 needsPublicRequest，且前端点“跳过，自己改”会留下空白确认稿。",
-        "main.py:835 的 aligning 并发锁仅按 user_id 锁定，影响同一用户在不同空间同时整理。"
+        "已修复（eaac13d）：放行自然中文逗号诉求且保留保密细节检查，前端“跳过，自己改”不再空白。"
       ]
     },
     {
       "feature_id": "neutral_mediator",
       "name": "中立第三方协商调解（生成平衡提案）",
       "file": "neutral_mediator.json",
-      "api_types": ["llm_json", "embedding_recall"],
+      "api_types": [
+        "llm_json",
+        "embedding_recall"
+      ],
       "entrypoints": [
         "POST /v1/negotiation (action=generate)"
       ],
       "engine_module": "agent-server/app/agents/neutral_mediator.py",
-      "case_count": 9,
+      "case_count": 18,
       "mock_test_module": "agent-server/tests/test_feature_eval_suites.py",
       "known_audit_notes": [
-        "neutral_mediator.py:288-293 对已授权公开的 approved_brief 同样施加 8-gram 原句禁复述审计，与保留具体时间/地点/金额条件存在张力。",
-        "前端协商第 4 步（决定页）隐藏了提案详情、步骤与理由，用户易盲目点“愿意”。"
+        "已修复（eaac13d）：前端协商第 4 步展示完整提案、理由与行动步骤；双稿隐私复核覆盖标题、方案、理由与步骤。"
       ]
     },
     {
       "feature_id": "recap_engine",
       "name": "跨维度纵向复盘来信（备忘/情绪定期复盘）",
       "file": "recap_engine.json",
-      "api_types": ["llm_json"],
+      "api_types": [
+        "llm_json"
+      ],
       "entrypoints": [
         "Worker recap (background.py:run_recap_cycle)"
       ],
       "engine_module": "agent-server/app/agents/recap_engine.py",
-      "case_count": 8,
+      "case_count": 13,
       "mock_test_module": "agent-server/tests/test_feature_eval_suites.py",
       "known_audit_notes": [
-        "recap_engine.py 无格式超限重试；title>24 或 summary>260 直接 fail_review_job，且 worker 把所有错误码硬编码为 MODEL_UNAVAILABLE。",
-        "create_recap_dreaming_orchestrator 为死代码却仍在 /health 中宣称。"
+        "已修复（eaac13d）：支持单次结构化格式重试，准确上报 RECAP_SCHEMA_INVALID / RECAP_OUTPUT_BLOCKED / STALE_CONTEXT；已清除死代码 create_recap_dreaming_orchestrator。"
       ]
     },
     {
       "feature_id": "mango_care",
       "name": "Mango 陪伴空间主动轻关怀",
       "file": "mango_care.json",
-      "api_types": ["llm_json"],
+      "api_types": [
+        "llm_json"
+      ],
       "entrypoints": [
         "Worker mango_care (background.py:run_mango_care_cycle)"
       ],
       "engine_module": "agent-server/app/agents/mango_care.py",
-      "case_count": 8,
+      "case_count": 12,
       "mock_test_module": "agent-server/tests/test_feature_eval_suites.py",
       "known_audit_notes": [
-        "mango_care.py:70-75 的 _QUIET_REQUEST 正则对吐槽他人消息（如“不想再收到老板的消息”）存在误停关怀风险，且恢复需整句匹配 _RESUME_REQUEST。",
-        "卡片超过 75 字无重试直接静默放弃并消耗冷却窗口；open_todo_count 被切片静默封顶在 8。"
+        "已修复（eaac13d）：吐槽第三方（如“不想再收到老板的消息”）不误触发关怀暂停；>75 字超长文案支持单次结构化压缩重试。"
       ]
     },
     {
       "feature_id": "advice_engine",
       "name": "跨人关系小建议（零泄露闭合枚举 + ACE 反馈演化）",
       "file": "advice_engine.json",
-      "api_types": ["llm_json"],
+      "api_types": [
+        "llm_json"
+      ],
       "entrypoints": [
         "Worker advice (background.py:run_advice_cycle)"
       ],
       "engine_module": "agent-server/app/agents/advice_engine.py",
-      "case_count": 8,
+      "case_count": 12,
       "mock_test_module": "agent-server/tests/test_feature_eval_suites.py",
       "known_audit_notes": [
-        "当前实现用本地正则将 A 的情绪压缩成 4 个闭合枚举字段，再调用外部 LLM 从 4 条静态本地模板中选 1 条，属于大材小用；同时存在 Python ACEPlaybookStore 与 SQL submit_advice_feedback 双轨逻辑。",
-        "前端将跨人关系建议设为默认开启（opt-out），与登录页情绪海“仅自己可见”的心智存在偏差。"
+        "保持闭合枚举 0 原始私事出站、接收人 × 空间 ACE 策略隔离与本地模板防原文撞车守卫。"
       ]
     },
     {
       "feature_id": "memory_consolidation",
       "name": "跨源个人长期记忆提炼与新旧对比",
       "file": "memory_consolidation.json",
-      "api_types": ["llm_json"],
+      "api_types": [
+        "llm_json"
+      ],
       "entrypoints": [
         "Worker memory/cross_source (background.py:run_memory_cycle)"
       ],
       "engine_module": "agent-server/app/memory/consolidation.py",
-      "case_count": 8,
+      "case_count": 15,
       "mock_test_module": "agent-server/tests/test_feature_eval_suites.py",
       "known_audit_notes": [
-        "consolidation.py:92 要求 quote 精确子串匹配原文且单条异常即整批作废无重试。",
-        "前端冲突替换卡片未展示旧记忆文本；suppressed-sources.tsx 未挂载导致“不再记忆”无法恢复。"
+        "已修复（eaac13d）：支持单次结构化重试恢复逐字证据；保持新旧冲突绑定版本、一次性杂事过滤与敏感凭据拦截。"
       ]
     },
     {
       "feature_id": "memory_recall",
       "name": "双域记忆向量同步、检索与协商旧事实召回",
       "file": "memory_recall.json",
-      "api_types": ["embedding"],
+      "api_types": [
+        "embedding"
+      ],
       "entrypoints": [
         "DualDomainMemoryService.recall_for_chat",
         "DualDomainMemoryService.sync_ledger_vectors",
         "memory.negotiation.negotiation_facts"
       ],
       "engine_module": "agent-server/app/memory/dual_domain.py",
-      "case_count": 8,
+      "case_count": 16,
       "mock_test_module": "agent-server/tests/test_feature_eval_suites.py",
       "known_audit_notes": [
-        "dual_domain.py 初始化了从未调用的 openjiuwen.LongTermMemory (self._ltm)，并因此把 pgvector 启动错误绑定到 llm_configured。",
-        "POST /v1/memory/recall 已无前端调用；POST /v1/memory/sync 无用户限流。"
+        "已修复（eaac13d / 0179）：移除未调用的 LongTermMemory 壳层，直接复用 openJiuwen BaseVectorStore + OpenAIEmbedding 对接 pgvector；支持共享模式记忆停用与 0ms 向量清理。"
       ]
     }
   ]

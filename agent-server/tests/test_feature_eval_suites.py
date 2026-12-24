@@ -1,15 +1,15 @@
 """Per-Feature Fixed Evaluation Suite (Mock Models Only — Zero Live API Cost).
 
 Validates the modular evaluation manifest and all 8 API-powered feature datasets
-under `agent-server/evals/features/` (69 curated cases total):
-  1. personal_assistant (PA01-PA12)
-  2. brief_alignment    (BA01-BA08)
-  3. neutral_mediator   (NM01-NM09)
-  4. recap_engine       (RC01-RC08)
-  5. mango_care         (MC01-MC08)
-  6. advice_engine      (AD01-AD08)
-  7. memory_consolidation (CO01-CO08)
-  8. memory_recall      (MR01-MR08)
+under `agent-server/evals/features/` (130 curated cases total across v1 + v2):
+  1. personal_assistant (PA01-PA28)
+  2. brief_alignment    (BA01-BA16)
+  3. neutral_mediator   (NM01-NM18)
+  4. recap_engine       (RC01-RC13)
+  5. mango_care         (MC01-MC12)
+  6. advice_engine      (AD01-AD12)
+  7. memory_consolidation (CO01-CO15)
+  8. memory_recall      (MR01-MR16)
 
 Every case executes against the real production engine or memory service using
 deterministic Mock LLMs / synthetic httpx transport, testing program boundaries,
@@ -239,7 +239,7 @@ def test_feature_eval_manifest_and_datasets_integrity():
             seen_case_ids.add(case["id"])
         total_cases += len(cases)
 
-    assert total_cases == 69
+    assert total_cases == 130
 
 
 # ---------------------------------------------------------------------------

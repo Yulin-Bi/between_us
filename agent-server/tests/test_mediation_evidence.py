@@ -54,13 +54,15 @@ async def test_retry_focus_never_echoes_private_strings_into_system_prompt():
     safe = dict(echo, summary="优先找一间安静的自习室。")
     model = Responses(echo, safe)
     engine = NeutralMediatorEngine(Settings(_env_file=None), llm_override=model)
-    result = await engine.generate_proposal(briefs=[{"approved_brief": phrase}, {"approved_brief": "想一起看书"}])
+    result = await engine.generate_proposal(
+        briefs=[{"approved_brief": "想找安静地方学习。", "original_brief": phrase}, {"approved_brief": "想一起看书"}]
+    )
     assert result.proposal == safe
     assert len(model.turns) == 2
     assert phrase[:8] not in model.turns[1][0]
     model = Responses(echo, echo, echo)
     with pytest.raises(PermissionError):
         await NeutralMediatorEngine(Settings(_env_file=None), llm_override=model).generate_proposal(
-            briefs=[{"approved_brief": phrase}, {"approved_brief": "想一起看书"}],
+            briefs=[{"approved_brief": "想找安静地方学习。", "original_brief": phrase}, {"approved_brief": "想一起看书"}],
         )
     assert len(model.turns) == 3

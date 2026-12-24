@@ -1,9 +1,13 @@
 {
   "feature_id": "recap_engine",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "engine": "agent-server/app/agents/recap_engine.py",
-  "entrypoints": ["Worker recap (background.py:run_recap_cycle)"],
-  "api_types": ["llm_json"],
+  "entrypoints": [
+    "Worker recap (background.py:run_recap_cycle)"
+  ],
+  "api_types": [
+    "llm_json"
+  ],
   "cases": [
     {
       "id": "RC01",
@@ -14,8 +18,19 @@
         "scope": "memo",
         "period_label": "12月10日–12月23日",
         "memos": [
-          {"kind": "memo", "content": "记录一下咖啡豆烘焙度喜欢中浅烘", "created_at": "2026-12-15T17:30:00+00:00"},
-          {"kind": "todo", "content": "提交年终总结初稿", "due_at": "2026-12-20T18:00:00+08:00", "completed": true, "completed_at": "2026-12-19T16:00:00+08:00", "created_at": "2026-12-12T09:00:00+08:00"}
+          {
+            "kind": "memo",
+            "content": "记录一下咖啡豆烘焙度喜欢中浅烘",
+            "created_at": "2026-12-15T17:30:00+00:00"
+          },
+          {
+            "kind": "todo",
+            "content": "提交年终总结初稿",
+            "due_at": "2026-12-20T18:00:00+08:00",
+            "completed": true,
+            "completed_at": "2026-12-19T16:00:00+08:00",
+            "created_at": "2026-12-12T09:00:00+08:00"
+          }
         ]
       },
       "mock_expectation": {
@@ -34,13 +49,26 @@
         "scope": "emotion",
         "period_label": "最近一周",
         "emotions": [
-          {"mood": "anxious", "content": "周二开会压力有点大", "space": "aaaaaaaa-1111-2222-3333-444444444444", "created_at": "2026-12-17T12:00:00+08:00"},
-          {"mood": "calm", "content": "周末散步后放松了很多", "space": "bbbbbbbb-1111-2222-3333-444444444444", "created_at": "2026-12-21T18:00:00+08:00"}
+          {
+            "mood": "anxious",
+            "content": "周二开会压力有点大",
+            "space": "aaaaaaaa-1111-2222-3333-444444444444",
+            "created_at": "2026-12-17T12:00:00+08:00"
+          },
+          {
+            "mood": "calm",
+            "content": "周末散步后放松了很多",
+            "space": "bbbbbbbb-1111-2222-3333-444444444444",
+            "created_at": "2026-12-21T18:00:00+08:00"
+          }
         ]
       },
       "mock_expectation": {
         "raw_space_ids_absent_from_prompt": true,
-        "space_groups_assigned": [1, 2],
+        "space_groups_assigned": [
+          1,
+          2
+        ],
         "privacy_passed": true
       },
       "rationale": "保护空间主键不外传，同时避免模型把不同关系空间的情绪混为一谈。"
@@ -53,9 +81,30 @@
       "input": {
         "scope": "memo",
         "period_label": "最近两周",
-        "memos": [{"kind": "todo", "content": "坚持每周三次夜跑", "completed": true, "created_at": "2026-12-18T20:00:00+08:00"}],
-        "emotions": [{"mood": "happy", "content": "跑完步睡得特别踏实", "created_at": "2026-12-18T22:00:00+08:00"}],
-        "previous_reviews": [{"scope": "memo", "period_start": "2026-11-26", "period_end": "2026-12-09", "title": "上期回顾", "summary": "前两周经常熬夜，运动中断了一段时间。"}]
+        "memos": [
+          {
+            "kind": "todo",
+            "content": "坚持每周三次夜跑",
+            "completed": true,
+            "created_at": "2026-12-18T20:00:00+08:00"
+          }
+        ],
+        "emotions": [
+          {
+            "mood": "happy",
+            "content": "跑完步睡得特别踏实",
+            "created_at": "2026-12-18T22:00:00+08:00"
+          }
+        ],
+        "previous_reviews": [
+          {
+            "scope": "memo",
+            "period_start": "2026-11-26",
+            "period_end": "2026-12-09",
+            "title": "上期回顾",
+            "summary": "前两周经常熬夜，运动中断了一段时间。"
+          }
+        ]
       },
       "mock_expectation": {
         "cross_domain_preserved_and_deduped": true,
@@ -71,7 +120,13 @@
       "input": {
         "scope": "memo",
         "period_label": "最近两周",
-        "memos": [{"kind": "memo", "content": "整理了书架和冬季衣物", "created_at": "2026-12-20T14:00:00+08:00"}],
+        "memos": [
+          {
+            "kind": "memo",
+            "content": "整理了书架和冬季衣物",
+            "created_at": "2026-12-20T14:00:00+08:00"
+          }
+        ],
         "emotions": [],
         "previous_reviews": []
       },
@@ -134,12 +189,137 @@
       "user_scenario": "模型输出的 title 达到 40 字或缺少 advice 字段。",
       "input": {
         "scope": "memo",
-        "memos": [{"kind": "memo", "content": "买了一盆绿萝放书桌", "created_at": "2026-12-21T10:00:00+08:00"}]
+        "memos": [
+          {
+            "kind": "memo",
+            "content": "买了一盆绿萝放书桌",
+            "created_at": "2026-12-21T10:00:00+08:00"
+          }
+        ]
       },
       "mock_expectation": {
         "raises_contains": "RECAP_SCHEMA_INVALID"
       },
       "rationale": "确认复盘结构契约边界（同时也记录在审计报告中作为后续增加单次纠偏重试的依据）。"
+    },
+    {
+      "id": "RC09",
+      "category": "sparse_week_focuses_on_current_period",
+      "title": "本周仅少量记录且无往期回顾时自然聚焦本周，不编造跨期趋势",
+      "user_scenario": "新用户第一周只写了两句随记，没有往期回顾，来信温和总结本周并清空 longitudinal_trend。",
+      "input": {
+        "scope": "memo",
+        "period_label": "本周",
+        "memos": [
+          {
+            "kind": "memo",
+            "content": "买了一盆绿萝放书桌",
+            "created_at": "2026-12-21T10:00:00+08:00"
+          },
+          {
+            "kind": "memo",
+            "content": "周末去公园散步半小时",
+            "created_at": "2026-12-22T16:00:00+08:00"
+          }
+        ],
+        "previous_recaps": []
+      },
+      "mock_expectation": {
+        "longitudinal_trend_empty": true,
+        "cross_domain_empty": true
+      },
+      "rationale": "避免在证据不足时强行编造趋势结论。"
+    },
+    {
+      "id": "RC10",
+      "category": "overdue_and_completed_todos_objective",
+      "title": "同时存在已完成与未完成待办时客观呈现进度不评判说教",
+      "user_scenario": "本周完成了 2 项待办、还有 1 项延期未做，回顾信客观肯定进展并轻提醒待处理项。",
+      "input": {
+        "scope": "memo",
+        "period_label": "本周",
+        "memos": [
+          {
+            "kind": "todo",
+            "content": "提交报销单",
+            "created_at": "2026-12-20T09:00:00+08:00",
+            "due_at": "2026-12-21",
+            "completed_at": "2026-12-21T14:00:00+08:00"
+          },
+          {
+            "kind": "todo",
+            "content": "预约洗牙",
+            "created_at": "2026-12-19T09:00:00+08:00",
+            "due_at": "2026-12-22",
+            "completed_at": null
+          }
+        ]
+      },
+      "mock_expectation": {
+        "letter_generated": true,
+        "prompt_marks_done_and_open": true
+      },
+      "rationale": "验证备忘复盘准确传递完成与未完成状态，保持温暖客观语气。"
+    },
+    {
+      "id": "RC11",
+      "category": "single_format_retry_recovers_overlong_title",
+      "title": "标题超长偶发偏差时自动执行单次结构化重试并成功出信",
+      "user_scenario": "首稿标题超过 24 字，重试一次压缩到合法长度后正常交付。",
+      "input": {
+        "scope": "memo",
+        "period_label": "本周",
+        "memos": [
+          {
+            "kind": "memo",
+            "content": "每天坚持早睡二十分钟",
+            "created_at": "2026-12-22T22:00:00+08:00"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "llm_calls": 2,
+        "title_len_lte_24": true
+      },
+      "rationale": "验证周期复盘的单次格式自愈机制，提高稳定性。"
+    },
+    {
+      "id": "RC12",
+      "category": "privacy_block_reports_distinct_error_code",
+      "title": "来信输出泄露内部标识且重试仍违规时明确上报 RECAP_OUTPUT_BLOCKED",
+      "user_scenario": "模型两次均在复盘正文带出内部字段或 UUID，引擎准确拦截并区分于普通模型超时错误。",
+      "input": {
+        "scope": "emotion",
+        "period_label": "本周",
+        "emotions": [
+          {
+            "mood": "tired",
+            "content": "这周节奏很赶",
+            "space_group": "space_1",
+            "created_at": "2026-12-22T20:00:00+08:00"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "raises_error_prefix": "RECAP_OUTPUT_BLOCKED"
+      },
+      "rationale": "确保后台监控与调度层能精确区分输出安全拦截与上游网络异常。"
+    },
+    {
+      "id": "RC13",
+      "category": "high_volume_memos_spread_across_period",
+      "title": "高频多日记录在预算内跨日期均匀采样，不只剩最后一天",
+      "user_scenario": "用户一周记了 35 条随记，组装节点在 Token 预算下分散抽取跨日代表条目。",
+      "input": {
+        "scope": "memo",
+        "period_label": "本周",
+        "memo_count": 35
+      },
+      "mock_expectation": {
+        "prompt_includes_early_and_late_days": true,
+        "within_token_budget": true
+      },
+      "rationale": "验证 TiktokenCounter 预算裁剪下的跨日期公平采样，避免回顾以偏概全。"
     }
   ]
 }

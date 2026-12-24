@@ -124,8 +124,29 @@ async def test_odd_offset_private_excerpt_blocked_on_both_attempts(overlap: int)
     fake_llm = FakeMediatorLLM([draft, draft, draft])
     engine = NeutralMediatorEngine(Settings(_env_file=None), llm_override=fake_llm)
     with pytest.raises(PermissionError, match="VERBATIM_QUOTE_LEAK"):
-        await engine.generate_proposal(briefs=[{"approved_brief": source}])
+        await engine.generate_proposal(briefs=[{"approved_brief": "周末想轻松休息。", "original_brief": source}])
     assert fake_llm.calls == 3
+
+
+@pytest.mark.asyncio
+async def test_confirmed_public_approved_and_peer_shared_original_not_blocked() -> None:
+    approved = "希望周六下午两点在滨江公园散步，人均预算不超过 150 元。"
+    shared_orig = "这周太累了只想去滨江公园吹吹风，周六下午两点见。"
+    draft = {
+        "title": "周六滨江公园轻松散步",
+        "summary": "周六下午两点在滨江公园散步并吹吹风，人均预算不超过 150 元。",
+        "reason": "直接保留双方已确认公开的具体时间、地点与预算边界。",
+        "steps": ["周六下午两点在滨江公园碰头散步。", "人均预算控制在 150 元以内。"],
+    }
+    engine = NeutralMediatorEngine(Settings(_env_file=None), llm_override=FakeMediatorLLM([draft]))
+    out = await engine.generate_proposal(
+        briefs=[
+            {"approved_brief": approved, "original_brief": shared_orig, "share_with_peer": True, "share_original": True},
+            {"approved_brief": "同意周六下午两点在滨江公园，预算 150 元内可以。"},
+        ]
+    )
+    assert out.privacy_audit["passed"] is True
+    assert "滨江公园" in out.proposal["summary"] and "150" in out.proposal["summary"]
 
 
 _EXHIBIT = {
@@ -168,7 +189,9 @@ async def test_corrected_steps_still_obey_privacy_and_total_attempt_limit():
     llm = FakeMediatorLLM([{**_EXHIBIT, "steps": []}, unsafe, unsafe, _EXHIBIT])
     with pytest.raises(PermissionError, match="VERBATIM_QUOTE_LEAK"):
         await NeutralMediatorEngine(Settings(_env_file=None), llm_override=llm).generate_proposal(
-            briefs=[{"approved_brief": private}], shared_facts=[{"content": "入场需要蓝色预约码", "older": True}])
+            briefs=[{"approved_brief": "周六一起看展。", "original_brief": private}],
+            shared_facts=[{"content": "入场需要蓝色预约码", "older": True}],
+        )
     assert llm.calls == 3
     assert all(private not in turn[0].content for turn in llm.captured_messages)
 

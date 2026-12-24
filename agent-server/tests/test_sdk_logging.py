@@ -32,7 +32,10 @@ async def test_sdk_logs_exclude_workflow_input_output_and_errors(caplog):
 
     model = Model()
     engine = NeutralMediatorEngine(Settings(_env_file=None), llm_override=model)
-    inputs = dict(briefs=[{"approved_brief": private}], shared_facts=[{"content": older, "older": True}])
+    inputs = dict(
+        briefs=[{"approved_brief": "想约周末见面。", "original_brief": private}],
+        shared_facts=[{"content": older, "older": True}],
+    )
     with caplog.at_level(logging.INFO):
         assert (await engine.generate_proposal(**inputs)).proposal["title"] == public
         model.mode = "blocked"

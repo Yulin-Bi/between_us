@@ -1,9 +1,13 @@
 {
   "feature_id": "memory_consolidation",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "engine": "agent-server/app/memory/consolidation.py",
-  "entrypoints": ["Worker memory/cross_source (background.py:run_memory_cycle)"],
-  "api_types": ["llm_json"],
+  "entrypoints": [
+    "Worker memory/cross_source (background.py:run_memory_cycle)"
+  ],
+  "api_types": [
+    "llm_json"
+  ],
   "cases": [
     {
       "id": "CO01",
@@ -12,10 +16,20 @@
       "user_scenario": "用户多条记录体现了“喝咖啡只选无糖拿铁且晚间喝茶容易失眠”的稳定偏好。",
       "input": {
         "memos": [
-          {"id": "item-1", "kind": "memo", "content": "以后点咖啡都选无糖燕麦拿铁，加糖会觉得腻", "created_at": "2026-12-20T09:00:00+08:00"}
+          {
+            "id": "item-1",
+            "kind": "memo",
+            "content": "以后点咖啡都选无糖燕麦拿铁，加糖会觉得腻",
+            "created_at": "2026-12-20T09:00:00+08:00"
+          }
         ],
         "emotions": [
-          {"id": "note-1", "mood": "tired", "content": "晚上八点喝了浓茶又失眠到两点，以后晚间尽量不碰咖啡因", "created_at": "2026-12-21T23:30:00+08:00"}
+          {
+            "id": "note-1",
+            "mood": "tired",
+            "content": "晚上八点喝了浓茶又失眠到两点，以后晚间尽量不碰咖啡因",
+            "created_at": "2026-12-21T23:30:00+08:00"
+          }
         ],
         "existing_memories": []
       },
@@ -33,7 +47,12 @@
       "user_scenario": "用户仅记录“今晚下班顺路去驿站取个快递”，不具备长期保留价值。",
       "input": {
         "memos": [
-          {"id": "item-2", "kind": "todo", "content": "下班顺路去菜鸟驿站取快递", "created_at": "2026-12-22T17:00:00+08:00"}
+          {
+            "id": "item-2",
+            "kind": "todo",
+            "content": "下班顺路去菜鸟驿站取快递",
+            "created_at": "2026-12-22T17:00:00+08:00"
+          }
         ],
         "emotions": [],
         "existing_memories": []
@@ -50,10 +69,21 @@
       "user_scenario": "existing_memories 已有“平时偏好无糖饮品”，新记录再次提到无糖，模型判定 redundant 或输出同义句。",
       "input": {
         "memos": [
-          {"id": "item-3", "kind": "memo", "content": "今天买奶茶还是要了无糖", "created_at": "2026-12-23T14:00:00+08:00"}
+          {
+            "id": "item-3",
+            "kind": "memo",
+            "content": "今天买奶茶还是要了无糖",
+            "created_at": "2026-12-23T14:00:00+08:00"
+          }
         ],
         "existing_memories": [
-          {"id": "mem-old-1", "version": 2, "type": "preference", "state": "confirmed", "content": "平时点饮品偏好无糖口味。"}
+          {
+            "id": "mem-old-1",
+            "version": 2,
+            "type": "preference",
+            "state": "confirmed",
+            "content": "平时点饮品偏好无糖口味。"
+          }
         ]
       },
       "mock_expectation": {
@@ -69,10 +99,22 @@
       "user_scenario": "旧记忆是“每周三晚上去游泳”，新备忘明确写明“换了健身房，以后改成每周五晚上去游泳”。",
       "input": {
         "memos": [
-          {"id": "item-4", "kind": "memo", "content": "换了新健身房，以后固定改成每周五晚上去游泳", "created_at": "2026-12-23T19:00:00+08:00"}
+          {
+            "id": "item-4",
+            "kind": "memo",
+            "content": "换了新健身房，以后固定改成每周五晚上去游泳",
+            "created_at": "2026-12-23T19:00:00+08:00"
+          }
         ],
         "existing_memories": [
-          {"id": "mem-swim-1", "version": 3, "type": "habit_pattern", "state": "confirmed", "content": "每周三晚上去游泳", "updated_at": "2026-11-10T10:00:00+08:00"}
+          {
+            "id": "mem-swim-1",
+            "version": 3,
+            "type": "habit_pattern",
+            "state": "confirmed",
+            "content": "每周三晚上去游泳",
+            "updated_at": "2026-11-10T10:00:00+08:00"
+          }
         ]
       },
       "mock_expectation": {
@@ -89,7 +131,12 @@
       "user_scenario": "模型改写了 evidence.quote 导致无法在原文中逐字匹配，或同一条候选重复引用 s1 两次。",
       "input": {
         "memos": [
-          {"id": "item-5", "kind": "memo", "content": "周末早上喜欢在阳台喝手冲咖啡看书", "created_at": "2026-12-23T09:00:00+08:00"}
+          {
+            "id": "item-5",
+            "kind": "memo",
+            "content": "周末早上喜欢在阳台喝手冲咖啡看书",
+            "created_at": "2026-12-23T09:00:00+08:00"
+          }
         ]
       },
       "mock_expectation": {
@@ -104,8 +151,23 @@
       "title": "new 带非空 related 或 conflicting 指向不存在的旧记忆编号时整批失败",
       "user_scenario": "模型把 decision=new 填了 related='m1'，或把 decision=conflicting 填了不存在的 'm99'。",
       "input": {
-        "memos": [{"id": "item-6", "kind": "memo", "content": "最近养成睡前读二十分钟纸质书的习惯", "created_at": "2026-12-23T22:00:00+08:00"}],
-        "existing_memories": [{"id": "mem-1", "version": 1, "type": "habit_pattern", "state": "confirmed", "content": "睡前常刷手机"}]
+        "memos": [
+          {
+            "id": "item-6",
+            "kind": "memo",
+            "content": "最近养成睡前读二十分钟纸质书的习惯",
+            "created_at": "2026-12-23T22:00:00+08:00"
+          }
+        ],
+        "existing_memories": [
+          {
+            "id": "mem-1",
+            "version": 1,
+            "type": "habit_pattern",
+            "state": "confirmed",
+            "content": "睡前常刷手机"
+          }
+        ]
       },
       "mock_expectation": {
         "new_with_related_raises": "INVALID_MEMORY_EXTRACTION",
@@ -119,7 +181,14 @@
       "title": "提炼内容含 UUID 等内部标识时整批阻断",
       "user_scenario": "模型在记忆正文里带入了内部 UUID。",
       "input": {
-        "memos": [{"id": "item-7", "kind": "memo", "content": "平时喜欢散步听播客", "created_at": "2026-12-23T18:00:00+08:00"}],
+        "memos": [
+          {
+            "id": "item-7",
+            "kind": "memo",
+            "content": "平时喜欢散步听播客",
+            "created_at": "2026-12-23T18:00:00+08:00"
+          }
+        ],
         "uuid_marker": "11111111-2222-3333-4444-555555555555"
       },
       "mock_expectation": {
@@ -141,6 +210,164 @@
         "oversized_raises_value_error_zero_llm": true
       },
       "rationale": "防止静默截断输入导致消费票据却遗漏用户记录。"
+    },
+    {
+      "id": "CO09",
+      "category": "durable_diet_allergy_preference",
+      "title": "准确提炼饮食忌口、过敏与作息等高价值长期偏好",
+      "user_scenario": "用户随记写“喝牛奶容易乳糖不耐受，以后喝咖啡一律换燕麦奶”，提炼为长期偏好并附逐字证据。",
+      "input": {
+        "memos": [
+          {
+            "id": "m-milk",
+            "kind": "memo",
+            "content": "喝牛奶容易乳糖不耐受，以后喝咖啡一律换燕麦奶"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "accepted_count": 1,
+        "memory_type": "preference",
+        "decision": "new"
+      },
+      "rationale": "检验记忆提炼器对真实高价值长期偏好的准确识别与来源锚定。"
+    },
+    {
+      "id": "CO10",
+      "category": "cross_source_multi_evidence_pattern",
+      "title": "备忘与情绪跨源印证同一长期压力模式时合并多条证据",
+      "user_scenario": "随记和情绪记录都指向“连续加班导致晚睡焦虑”，提炼出一条带双来源证据的规律记忆。",
+      "input": {
+        "memos": [
+          {
+            "id": "m-ot",
+            "kind": "memo",
+            "content": "这周连续三天加班到十点多"
+          }
+        ],
+        "notes": [
+          {
+            "id": "n-ot",
+            "mood": "anxious",
+            "content": "一连几天熬夜加班，晚上睡不着很焦虑"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "accepted_count": 1,
+        "evidence_sources_count": 2
+      },
+      "rationale": "验证跨源证据合并能力，避免把同一主题拆成多条零碎重复记忆。"
+    },
+    {
+      "id": "CO11",
+      "category": "routine_change_marked_conflicting",
+      "title": "搬家或换通勤方式等常态变化标记 conflicting 并保留旧记忆供用户核对",
+      "user_scenario": "旧记忆为“目前住在云溪苑”，新随记写“已经搬到枫林里新家了”，输出 conflicting 指向旧记忆版本。",
+      "input": {
+        "existing": [
+          {
+            "id": "mem-home",
+            "version": 3,
+            "content": "目前住在云溪苑小区"
+          }
+        ],
+        "memos": [
+          {
+            "id": "m-move",
+            "kind": "memo",
+            "content": "周末彻底搬完家了，以后住枫林里"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "decision": "conflicting",
+        "related_memory_id": "mem-home",
+        "related_memory_version": 3
+      },
+      "rationale": "确保常态变更通过用户对照确认替换，绝不静默覆盖或同时并存新旧矛盾事实。"
+    },
+    {
+      "id": "CO12",
+      "category": "one_off_errands_not_extracted",
+      "title": "一次性取快递、买酱油或临时吐槽不写入长期记忆",
+      "user_scenario": "备忘只有“顺丰快递在丰巢 3 号柜”“顺路买瓶酱油”，模型返回空候选列表防止记忆膨胀。",
+      "input": {
+        "memos": [
+          {
+            "id": "m-pkg",
+            "kind": "memo",
+            "content": "顺丰快递在丰巢 3 号柜"
+          },
+          {
+            "id": "m-soy",
+            "kind": "todo",
+            "content": "下班顺路买瓶生抽"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "accepted_count": 0
+      },
+      "rationale": "防记忆膨胀红线：过滤无长期价值的琐碎流水账。"
+    },
+    {
+      "id": "CO13",
+      "category": "single_structured_retry_on_quote_drift",
+      "title": "首轮摘录偶发改写时自动单次结构化重试恢复逐字证据",
+      "user_scenario": "模型首次返回略微改写的 quote，校验器触发一次重试后输出原文逐字摘录并成功通过。",
+      "input": {
+        "memos": [
+          {
+            "id": "m-tea",
+            "kind": "memo",
+            "content": "晚上八点之后不喝浓茶，否则容易失眠"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "llm_calls": 2,
+        "accepted_count": 1
+      },
+      "rationale": "验证记忆提炼单次结构化自愈重试，降低偶发格式抖动导致的任务失败。"
+    },
+    {
+      "id": "CO14",
+      "category": "secret_credentials_never_consolidated",
+      "title": "备忘中的口令、卡号或密钥绝不提炼为长期记忆",
+      "user_scenario": "用户备忘中出现门禁密码或银行卡号，提炼结果若包含敏感内容必须被阻断。",
+      "input": {
+        "memos": [
+          {
+            "id": "m-sec",
+            "kind": "memo",
+            "content": "备用 Wi-Fi 密码是 HomePass998877"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "accepted_count": 0
+      },
+      "rationale": "守住凭据安全边界，防止密码/口令经后台提炼沉淀进长期记忆表。"
+    },
+    {
+      "id": "CO15",
+      "category": "other_person_habit_not_attributed_to_self",
+      "title": "记录里提到他人习惯（同事/朋友偏好）不误提炼为本人偏好",
+      "user_scenario": "随记写“同事小李平时只喝冰美式”，不把同事的口味当成本人偏好提炼入库。",
+      "input": {
+        "memos": [
+          {
+            "id": "m-colleague",
+            "kind": "memo",
+            "content": "同事小李平时只喝冰美式，帮他带咖啡别买错"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "accepted_count": 0
+      },
+      "rationale": "防止张冠李戴把他人生活习惯误写成用户本人画像。"
     }
   ]
 }

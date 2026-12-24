@@ -1,13 +1,15 @@
 {
   "feature_id": "memory_recall",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "engine": "agent-server/app/memory/dual_domain.py",
   "entrypoints": [
     "DualDomainMemoryService.recall_for_chat",
     "DualDomainMemoryService.sync_ledger_vectors",
     "memory.negotiation.negotiation_facts"
   ],
-  "api_types": ["embedding"],
+  "api_types": [
+    "embedding"
+  ],
   "cases": [
     {
       "id": "MR01",
@@ -53,7 +55,10 @@
         "user_id": "user-a",
         "relationship_id": "space-1",
         "query": "宠物开销",
-        "aliases": ["猫砂", "体检"]
+        "aliases": [
+          "猫砂",
+          "体检"
+        ]
       },
       "mock_expectation": {
         "alias_item_recalled": true,
@@ -143,6 +148,224 @@
         "propagates_auth_error": true
       },
       "rationale": "验证可选向量排序降级不会绕过或静默吞掉数据库租约与撤权校验。"
+    },
+    {
+      "id": "MR09",
+      "category": "hybrid_lexical_phrase_fallback",
+      "title": "无向量回退模式下词法重合度与完整短语补偿准确召回",
+      "user_scenario": "嵌入服务暂不可用时，仍能通过中文 bigram 重合与完整短语补偿召回“不吃香菜”偏好。",
+      "input": {
+        "query": "香菜",
+        "memories": [
+          {
+            "id": "m-cilantro",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "点菜时不吃香菜，也不吃折耳根"
+          },
+          {
+            "id": "m-other",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "周末喜欢去公园慢跑五公里"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "top_id": "m-cilantro",
+        "irrelevant_excluded": true
+      },
+      "rationale": "验证混合召回在无向量降级路径下保持精确词法命中与噪音过滤。"
+    },
+    {
+      "id": "MR10",
+      "category": "hybrid_semantic_beats_low_lexical",
+      "title": "高语义低字面场景借助 pgvector 余弦相似度精准排首位",
+      "user_scenario": "用户问“学琴进展”，记忆里写的是“每周三晚学弹钢琴”，字面重合偏低但语义向量高命中。",
+      "input": {
+        "query": "学琴",
+        "query_vector": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "memories": [
+          {
+            "id": "m-piano",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "每周三晚上七点去琴行学弹钢琴",
+            "vector": [
+              0.96,
+              0.1,
+              0.0,
+              0.0
+            ]
+          },
+          {
+            "id": "m-swim",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "每周五下班后去游泳馆锻炼",
+            "vector": [
+              0.05,
+              0.99,
+              0.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "mock_expectation": {
+        "top_id": "m-piano",
+        "swim_excluded": true
+      },
+      "rationale": "验证混合召回的核心语义能力：弥补纯字面检索的词汇鸿沟。"
+    },
+    {
+      "id": "MR11",
+      "category": "same_topic_attribute_ranking",
+      "title": "同主题不同属性排序：问学费时将含学费的记录严格排在仅含上课时间之前",
+      "user_scenario": "用户问“钢琴课学费多少？”，两条记录都含“钢琴课”，一条只写上课时间、一条写每月 800 元，排序将学费记录置顶交给模型准确作答。",
+      "input": {
+        "query": "钢琴课学费多少？",
+        "memories": [
+          {
+            "id": "m-time",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "钢琴课每周三晚上七点上课"
+          },
+          {
+            "id": "m-price",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "钢琴课学费每月800元"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "top_id": "m-price",
+        "price_outranks_time": true
+      },
+      "rationale": "验证混合召回在不做僵硬正则硬删的前提下，通过词法与语义排序把命中所问属性的记录排到首位。"
+    },
+    {
+      "id": "MR12",
+      "category": "recency_gentle_decay_keeps_old_preference",
+      "title": "时效轻度衰减保护旧偏好：90 天前高相关偏好高于低相关新记录",
+      "user_scenario": "90 天前记下的高度相关核心偏好与今天刚记的弱相关条目竞争排序。",
+      "input": {
+        "old_days": 90,
+        "old_relevance": 0.8,
+        "new_days": 0,
+        "new_relevance": 0.77
+      },
+      "mock_expectation": {
+        "old_score_greater_than_new": true,
+        "decay_floor": 0.25
+      },
+      "rationale": "验证 `S = R * (0.97 + 0.03 * D)` 轻度衰减策略，避免长期稳定偏好被近期杂音淹没。"
+    },
+    {
+      "id": "MR13",
+      "category": "archived_shared_pattern_excluded_immediately",
+      "title": "共享模式记忆被停用归档后不再出现在本轮召回候选与向量池中",
+      "user_scenario": "空间成员停用了某条共享规律记忆，下一轮检索仅允许仍处于 active 状态的共享记录参与排序。",
+      "input": {
+        "relationship_id": "rel-1",
+        "query": "周末散步",
+        "active_memories": [
+          {
+            "id": "s-active",
+            "scope_type": "shared",
+            "relationship_id": "rel-1",
+            "content": "共同约定：周六早上一起逛菜市场"
+          }
+        ],
+        "archived_id": "s-archived"
+      },
+      "mock_expectation": {
+        "archived_never_returned": true
+      },
+      "rationale": "验证迁移 0179 共享停用与授权候选集一致性：撤权或停用即刻退出召回。"
+    },
+    {
+      "id": "MR14",
+      "category": "mixed_personal_and_shared_domain_tags",
+      "title": "个人偏好与双人共享事实同轮召回时严格保留各自域标识",
+      "user_scenario": "用户问晚餐吃什么，同时命中个人“不吃香菜”和双人共享“周五晚一起做咖喱饭”。",
+      "input": {
+        "relationship_id": "rel-1",
+        "query": "周五晚饭咖喱香菜",
+        "memories": [
+          {
+            "id": "p-1",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "memory_type": "preference",
+            "content": "我平时不吃香菜，晚饭别放香菜"
+          },
+          {
+            "id": "s-1",
+            "scope_type": "shared",
+            "relationship_id": "rel-1",
+            "memory_type": "fact",
+            "content": "共同约定：周五晚一起在家做咖喱饭"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "domains_present": [
+          "personal_preference",
+          "shared_fact"
+        ]
+      },
+      "rationale": "验证双域召回同时提供个人与共享上下文且不混淆来源归属。"
+    },
+    {
+      "id": "MR15",
+      "category": "agreement_progress_update_vector_reuse",
+      "title": "共同约定仅更新完成进度时复用稳定语义向量并保留最新正文",
+      "user_scenario": "“共同约定（待完成）：每周六买菜”变为“共同约定（一方已完成）：每周六买菜”，稳定语义指纹不变但展示正文同步更新。",
+      "input": {
+        "before": "共同约定（待完成）：每周六一起买菜",
+        "after": "共同约定（一方已完成）：每周六一起买菜",
+        "changed": "共同约定（待完成）：每周日一起买菜"
+      },
+      "mock_expectation": {
+        "progress_only_reuses_stable_text": true,
+        "content_change_invalidates_reuse": true
+      },
+      "rationale": "验证迁移 0157 约定进度向量复用机制既省嵌入开销又不返回过期状态。"
+    },
+    {
+      "id": "MR16",
+      "category": "unrelated_query_returns_empty_not_noise",
+      "title": "无匹配记录时干净返回空结果，不硬凑低分无关记忆",
+      "user_scenario": "用户问“我护照放哪儿了”，库里只有健身和饮食记录，召回结果必须为空。",
+      "input": {
+        "query": "护照放哪儿了",
+        "memories": [
+          {
+            "id": "m1",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "每周三晚上去游泳"
+          },
+          {
+            "id": "m2",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "喝咖啡喜欢燕麦拿铁少冰"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "recalled_count": 0
+      },
+      "rationale": "防止无关低分记录塞进模型上下文引发幻觉或张冠李戴。"
     }
   ]
 }
