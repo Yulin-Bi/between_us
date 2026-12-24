@@ -31,11 +31,15 @@ begin
   insert into public.relationship_members(relationship_id,user_id)
     values(space,owner),(space,peer),(other,owner);
   perform set_config('request.jwt.claim.sub',owner::text,true);
-  if public.chat_memory_access()<>'{"enabled":false,"version":0}'::jsonb then raise exception 'default on';end if;
+  if public.chat_memory_access()<>'{"enabled":true,"version":1}'::jsonb then raise exception 'expected default on';end if;
   begin
-    perform public.set_chat_memory_access(peer,true,0);
+    perform public.set_chat_memory_access(peer,false,1);
     raise exception 'cross account grant';
   exception when others then if sqlerrm<>'FORBIDDEN' then raise;end if;end;
+  -- Explicitly opt out first to test pre-re-enable timestamp fence in i=0.
+  if public.set_chat_memory_access(owner,false,1)<>'{"enabled":false,"version":2}'::jsonb then
+    raise exception 'opt-out failed';
+  end if;
 
   for i in 0..7 loop
     quote_text:='每周末去社区教室练习 '||i;
@@ -47,8 +51,8 @@ begin
     select id into strict msg from public.agent_messages
       where thread_id=(result->>'threadId')::uuid and role='user';
     if i=0 then
-      if public.set_chat_memory_access(owner,true,0)<>'{"enabled":true,"version":1}'::jsonb then
-        raise exception 'grant not enabled';
+      if public.set_chat_memory_access(owner,true,2)<>'{"enabled":true,"version":3}'::jsonb then
+        raise exception 'grant not re-enabled';
       end if;
       begin
         perform private.record_chat_memory(owner,space,msg,quote_text);
@@ -105,17 +109,17 @@ begin
     elsif i=4 then
       update public.agent_messages set content='已更新' where id=msg;
     elsif i=5 then
-      result:=public.set_chat_memory_access(owner,false,1);
-      if result<>'{"enabled":false,"version":2}'::jsonb
+      result:=public.set_chat_memory_access(owner,false,3);
+      if result<>'{"enabled":false,"version":4}'::jsonb
         or exists(select from private.memory_units where id in (mid,prior))
         or exists(select from private.chat_memory_keys where owner_id=owner)
         or not exists(select from public.agent_messages where id=msg and content=body)
       then raise exception 'closing did not clear memories selectively';end if;
       begin
-        perform public.set_chat_memory_access(owner,true,1);
+        perform public.set_chat_memory_access(owner,true,3);
         raise exception 'stale client re-enabled chat memory';
       exception when others then if sqlerrm<>'STALE_CONTEXT' then raise;end if;end;
-      perform public.set_chat_memory_access(owner,true,2);
+      perform public.set_chat_memory_access(owner,true,4);
       if private.memory_unit_valid(prior) then raise exception 'archive revived';end if;
     elsif i=6 then
       insert into public.deletion_requests(user_id) values(owner);

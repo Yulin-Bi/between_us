@@ -51,9 +51,9 @@ beforeEach(async () => {
       values('${space}','${owner}'),('${space}','${peer}'),('${other}','${owner}');
     set role authenticated;
     set request.jwt.claim.sub='${peer}';
-    select public.set_chat_memory_access('${peer}',true,0);
+    select public.set_chat_memory_access('${peer}',true,1);
     set request.jwt.claim.sub='${owner}';
-    select public.set_chat_memory_access('${owner}',true,0);
+    select public.set_chat_memory_access('${owner}',true,1);
     reset role;
   `);
 });

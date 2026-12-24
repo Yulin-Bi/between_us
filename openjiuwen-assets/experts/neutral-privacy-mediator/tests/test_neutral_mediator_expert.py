@@ -85,3 +85,78 @@ async def test_neutral_mediator_expert_auto_rewrites_leaked_draft() -> None:
     assert out.privacy_audit["passed"] is True
     assert out.privacy_audit["rewrote_for_privacy"] is True
     assert "灰度" in out.proposal["title"]
+
+
+@pytest.mark.asyncio
+async def test_neutral_mediator_allows_confirmed_public_and_shared_original_while_shielding_private() -> None:
+    llm = FakeLLM(
+        [
+            {
+                "title": "周六滨江公园散步与咖啡",
+                "summary": "周六下午两点在滨江公园散步吹吹风，顺路喝杯咖啡，预算按人均不超过 150 元掌握。",
+                "reason": "既照顾到轻松透气的节奏，又稳稳守住双方确认的地点与 150 元预算上限。",
+                "steps": [
+                    "周六下午两点在滨江公园入口碰面",
+                    "散步吹风后按各自状态决定是否顺路喝杯咖啡，总花销控制在人均 150 元内",
+                ],
+            }
+        ]
+    )
+    expert = NeutralPrivacyMediatorExpert(model=llm)
+    out = await expert.mediate(
+        briefs=[
+            {
+                "approved_brief": "希望周六下午两点在滨江公园散步，人均预算不超过 150 元。",
+                "original_brief": "这周加班太累只想去滨江公园吹吹风，周六下午两点见。",
+                "share_with_peer": True,
+                "share_original": True,
+            },
+            {
+                "approved_brief": "同意周六下午两点在滨江公园，想顺便喝杯咖啡，预算 150 元内可以。",
+                "private_original": "最近打算秘密报班学摄影，先别告诉对方，预算别超就行。",
+                "share_with_peer": False,
+            },
+        ],
+    )
+    assert llm.calls == 1
+    assert "shared_original" in llm.prompts[0]
+    assert "private_context_only" in llm.prompts[0]
+    assert out.privacy_audit["passed"] is True
+    assert out.privacy_audit["rewrote_for_privacy"] is False
+    assert "滨江公园" in out.proposal["summary"] and "150" in out.proposal["summary"]
+
+
+@pytest.mark.asyncio
+async def test_neutral_mediator_catches_odd_offset_private_original_and_revision_feedback_leak() -> None:
+    llm = FakeLLM(
+        [
+            {
+                "title": "周末短途放松方案",
+                "summary": "考虑到打算秘密报班学摄影的开销压力，建议本周选免费公园散步。",
+                "reason": "平衡双方预算和休息节奏。",
+                "steps": ["周六下午公园散步一小时"],
+            },
+            {
+                "title": "周末低成本轻松散步方案",
+                "summary": "双方都偏好轻松且开销透明的安排，建议周六下午选择免费公园散步并灵活安排简餐。",
+                "reason": "用低成本、可随时调整节奏的近郊安排同时照顾放松心情与预算上限。",
+                "steps": ["周六下午两点在就近公园散步", "按预算上限灵活选择简餐或饮品"],
+            },
+        ]
+    )
+    expert = NeutralPrivacyMediatorExpert(model=llm)
+    out = await expert.mediate(
+        briefs=[
+            {
+                "approved_brief": "希望控制周末花销在 150 元内。",
+                "private_original": "我打算秘密报班学摄影，这月要省钱。",
+                "share_with_peer": False,
+            },
+            {"approved_brief": "周末想出去透气放松一下。"},
+        ],
+        revision_feedback="希望下午两点后再出门，上午想多睡一会儿。",
+    )
+    assert llm.calls == 2
+    assert out.privacy_audit["passed"] is True
+    assert out.privacy_audit["rewrote_for_privacy"] is True
+    assert "摄影" not in out.proposal["summary"]

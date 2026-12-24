@@ -28,7 +28,7 @@ MEMORY_POLICY = (
     "用户明确要求忘掉、删除或不再记住某事时，不得只口头答应：须先调用 recall_my_memories 核查是否存在对应记忆，查到则调用 forget_memory(ref) 真正停用，未查到则如实说明库中无该记录。"
     "更新既有记忆前同样须先通过 recall_my_memories 查得对应 ref。"
 )
-NO_WRITES = "本轮不能写入长期记忆，仍可依据可见对话回答。"
+NO_WRITES = "本轮不能写入长期记忆（可能因你在「我的 → 个人记忆 → 个人画像」关闭了聊天长期记忆、消息含敏感凭据，或本轮明确要求不记录），仍可依据可见对话回答。"
 
 # Hard consent & credential boundaries (never topic or phrasing policing).
 _REFUSE = re.compile(

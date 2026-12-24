@@ -1,8 +1,8 @@
 ---
 name: privacy-memory-governance
-version: "1.0.0"
+version: "1.1.0"
 display_name: "双域隐私记忆治理技能"
-description: "在多主体协作 Agent 中执行个人域/共享域记忆隔离、用途级授权检查、时间衰减排序与零原文泄漏输出校验。"
+description: "在多主体协作 Agent 中执行个人域/共享域记忆隔离、用途级授权检查、时间衰减排序与全偏移零原文泄漏输出校验（区分隐私违规与格式超长兜底）。"
 author: "创意才是未来队 (Between Us / 知间)"
 tags:
   - privacy

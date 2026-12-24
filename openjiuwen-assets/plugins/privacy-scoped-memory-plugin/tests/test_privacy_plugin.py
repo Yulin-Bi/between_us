@@ -165,3 +165,38 @@ async def test_privacy_firewall_rail_force_finishes_on_uuid_leak() -> None:
     assert len(forced) == 1
     assert forced[0]["privacy_blocked"] is True
     assert "UUID_LEAK" in forced[0]["violations"]
+
+
+def test_privacy_audit_catches_odd_offset_verbatim_and_allows_neutral_mention() -> None:
+    private = ["我打算秘密报班学摄影，这月要省钱。"]
+    # Odd-offset exact 10-gram slice starting at index 1 ("打算秘密报班学摄影这")
+    odd_leaked = "建议先省点钱，因为打算秘密报班学摄影这事开销不小。"
+    res_odd = audit_private_disclosure(odd_leaked, private, window_size=10)
+    assert res_odd.passed is False
+    assert "VERBATIM_QUOTE_LEAK" in res_odd.violations
+
+    # Neutral ordinary phrasing ("对方提到") should not false-positive
+    neutral = "对方提到周末可以一起去滨江公园散步。"
+    assert audit_private_disclosure(neutral, private, block_attribution=True).passed is True
+
+
+@pytest.mark.asyncio
+async def test_privacy_firewall_rail_distinguishes_format_vs_privacy_fallback() -> None:
+    rail = PrivacyFirewallRail(private_sources=["私密备注内容"])
+    forced: list[dict] = []
+
+    from openjiuwen.core.single_agent.rail import ModelCallInputs
+
+    oversized = ModelCallInputs(
+        response=SimpleNamespace(content="平" * 8500, tool_calls=None)
+    )
+    ctx = SimpleNamespace(
+        inputs=oversized,
+        extra={},
+        request_force_finish=lambda payload: forced.append(payload),
+    )
+    await rail.after_model_call(ctx)  # type: ignore[arg-type]
+    assert len(forced) == 1
+    assert forced[0]["privacy_blocked"] is False
+    assert "OUTPUT_TOO_LONG" in forced[0]["violations"]
+    assert "过长或格式异常" in forced[0]["output"]

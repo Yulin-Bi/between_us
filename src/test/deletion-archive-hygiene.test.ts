@@ -861,7 +861,7 @@ describe("179 streaming mode, shared pattern archive, and dead function cleanup"
         `select public.relationship_action('create', '{"name":"stream-space","type":"friend"}'::jsonb) as res`,
       )
     ).rows[0].res.id;
-    await db.query("select public.set_chat_memory_access($1, true, 0)", [uid]);
+    await db.query("select public.set_chat_memory_access($1, true, 1)", [uid]);
     await db.query("select public.set_personal_preference_analysis(true)");
     await db.query("select public.save_personal_preference_answers($1, 0, true)", [
       { care: "喜欢慢慢沟通" },

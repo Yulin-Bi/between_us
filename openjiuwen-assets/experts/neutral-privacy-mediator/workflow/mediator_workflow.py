@@ -43,10 +43,11 @@ _SYSTEM_PROMPT = """你是客观中立第三方调解专家（neutral-privacy-me
 你的职责：站在双方共同目标的角度，权衡已授权的各方诉求摘要、沟通信号与共同事实，输出一份温和、可执行、双方都有回旋空间的平衡提案。
 
 【严格隐私红线】
-1. 严禁直接复述、照抄或引用任何一方原始句子（连续 8 字以上相似即视为泄漏）。
-2. 严禁出现「一方提到 / 对方抱怨 / TA 觉得你 / 甲方原话」等归因指代，必须使用共同视角表达。
-3. 严禁输出任何 UUID 或系统内部字段名。
-4. 可以使用正常的具体时间、时长或数字（如「傍晚 17:30」「散步 30 分钟」「先试行两周」）。
+1. 双方已确认的公开诉求（needs_summary）与授权对方可见的原稿（shared_original）中的具体地点、时间、预算可直接保留用于生成可执行方案。
+2. 严禁泄露、照抄或复述未授权共享的私密原稿（private_context_only）与单方修改意见（revision_feedback），连续 8 字以上相似即视为泄漏。
+3. 严禁出现「一方提到 / 对方抱怨 / TA 觉得你 / 甲方原话 / 视角 1」等逐人归因指代，必须使用共同视角表达。
+4. 严禁输出任何 UUID 或系统内部字段名。
+5. 可以使用正常的具体时间、时长、地点或预算数字（如「周六下午两点」「傍晚 17:30」「散步 30 分钟」「人均 150 元」）。
 
 【严格输出 JSON】
 {
@@ -73,22 +74,43 @@ class MediationResult:
     workflow_meta: dict[str, Any] = field(default_factory=dict)
 
 
-def _extract_private_texts(briefs: Any) -> list[str]:
+def _extract_private_texts(briefs: Any, revision_feedback: str = "") -> list[str]:
+    """Collect ONLY unshared private texts that must never be echoed verbatim.
+
+    - Confirmed public `approved_brief` and peer-shared originals (`share_with_peer=True`
+      and `share_original=True`) are intentionally shareable constraints and MUST NOT
+      trigger false-positive 8-gram verbatim blocks.
+    - Unshared `private_original` / `original_brief`, single-party `revision_feedback`,
+      and plain legacy string briefs remain strictly protected.
+    """
     texts: list[str] = []
     if isinstance(briefs, list):
         for item in briefs:
             if isinstance(item, str) and item.strip():
                 texts.append(item.strip())
             elif isinstance(item, dict):
-                for key in ("approved_brief", "brief", "content", "text", "draft"):
-                    val = item.get(key)
+                share_with_peer = bool(item.get("share_with_peer"))
+                share_original = bool(item.get("share_original"))
+                has_confirmed_public = any(
+                    isinstance(item.get(k), str) and str(item.get(k)).strip()
+                    for k in ("approved_brief", "brief", "content", "text")
+                )
+                for priv_key in ("private_original", "original_brief", "private_draft"):
+                    val = item.get(priv_key)
                     if isinstance(val, str) and val.strip():
-                        texts.append(val.strip())
+                        if not (share_with_peer and share_original):
+                            texts.append(val.strip())
+                if not has_confirmed_public:
+                    draft_val = item.get("draft")
+                    if isinstance(draft_val, str) and draft_val.strip():
+                        texts.append(draft_val.strip())
+    if isinstance(revision_feedback, str) and revision_feedback.strip():
+        texts.append(revision_feedback.strip())
     return texts
 
 
 class SanitizeBriefsComponent(WorkflowComponent):
-    """Stage 1: Anonymize and normalize multi-party inputs."""
+    """Stage 1: Anonymize and normalize multi-party inputs with explicit share visibility."""
 
     async def invoke(
         self, inputs: Input, session: NodeSession, context: ModelContext
@@ -97,23 +119,34 @@ class SanitizeBriefsComponent(WorkflowComponent):
         shared_facts = inputs.get("shared_facts") or []
         revision_feedback = str(inputs.get("revision_feedback") or "").strip()
 
-        raw_private = _extract_private_texts(briefs)
+        raw_private = _extract_private_texts(briefs, revision_feedback=revision_feedback)
         perspectives: list[dict[str, Any]] = []
         if isinstance(briefs, list):
             for idx, item in enumerate(briefs, start=1):
                 if isinstance(item, dict):
-                    perspectives.append(
-                        {
-                            "perspective": f"视角 {idx}",
-                            "needs_summary": str(
-                                item.get("approved_brief")
-                                or item.get("brief")
-                                or item.get("content")
-                                or ""
-                            ).strip(),
-                            "communication_signals": item.get("communication_signals") or [],
-                        }
-                    )
+                    entry: dict[str, Any] = {
+                        "perspective": f"视角 {idx}",
+                        "needs_summary": str(
+                            item.get("approved_brief")
+                            or item.get("brief")
+                            or item.get("content")
+                            or item.get("text")
+                            or ""
+                        ).strip(),
+                        "communication_signals": item.get("communication_signals") or [],
+                    }
+                    original_val = str(
+                        item.get("private_original")
+                        or item.get("original_brief")
+                        or item.get("private_draft")
+                        or ""
+                    ).strip()
+                    if original_val:
+                        if bool(item.get("share_with_peer")) and bool(item.get("share_original")):
+                            entry["shared_original"] = original_val
+                        else:
+                            entry["private_context_only"] = original_val
+                    perspectives.append(entry)
                 elif isinstance(item, str):
                     perspectives.append({"perspective": f"视角 {idx}", "needs_summary": item.strip()})
 
@@ -232,8 +265,8 @@ class NeutralPrivacyMediatorExpert:
             card=WorkflowCard(
                 id="neutral_privacy_mediator_v1",
                 name="neutral-privacy-mediator",
-                version="1.0.0",
-                description="客观第三方隐私守护型中立调解工作流",
+                version="1.1.0",
+                description="客观第三方隐私守护型中立调解工作流（支持公开确认稿/授权原稿与未共享私密原稿分层审计）",
             )
         )
         flow.set_start_comp(

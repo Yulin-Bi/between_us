@@ -10,8 +10,8 @@
 
 | 资产类型 | Agentic Hub 发布名称（标识） | 通用复用场景 | 源码目录 | 状态 |
 | --- | --- | --- | --- | :---: |
-| **原生插件 (`plugin`)** | 双域隐私治理与遗忘记忆插件 (`privacy-scoped-memory-plugin`, `v1.0.0`) | 多主体协作 Agent（亲密关系/家庭/医患/师生/HR/律所）的双域记忆隔离、用途授权、时间衰减与零原文泄漏防火墙 | [plugins/privacy-scoped-memory-plugin](plugins/privacy-scoped-memory-plugin/README.md) | ✅ Hub 发布成功 · 公开 |
-| **专家模板 (`agent_template`)** | 隐私守护型客观第三方调解专家 (`neutral-privacy-mediator`, `v1.0.0`) | 伴侣协商、室友公约、跨团队排期分歧调解（确定性 4 段 `Workflow` + 自动脱敏重写） | [experts/neutral-privacy-mediator](experts/neutral-privacy-mediator/README.md) | ✅ Hub 发布成功 · 公开 |
+| **原生插件 (`plugin`)** | 双域隐私治理与遗忘记忆插件 (`privacy-scoped-memory-plugin`, `v1.1.0`) | 多主体协作 Agent（亲密关系/家庭/医患/师生/HR/律所）的双域记忆隔离、用途授权、时间衰减与全偏移零原文泄漏防火墙 | [plugins/privacy-scoped-memory-plugin](plugins/privacy-scoped-memory-plugin/README.md) | ✅ v1.1.0 已构建待更新发布（v1.0.0 已公开） |
+| **专家模板 (`agent_template`)** | 隐私守护型客观第三方调解专家 (`neutral-privacy-mediator`, `v1.1.0`) | 伴侣协商、室友公约、跨团队排期分歧调解（确定性 4 段 `Workflow` + 公开确认/授权原稿与未共享私密分层审计重写） | [experts/neutral-privacy-mediator](experts/neutral-privacy-mediator/README.md) | ✅ v1.1.0 已构建待更新发布（v1.0.0 已公开） |
 | **技能 (`skill`)** | 跨维度纵向复盘与低压力行动建议 (`longitudinal-life-recap`, `v1.0.0`) | 个人成长/健康/研发日志的跨维度纵向复盘（`TiktokenCounter` 分层预算 + 反馈策略规则注入） | [skills/longitudinal-life-recap](skills/longitudinal-life-recap/README.md) | ✅ Hub 发布成功 · 公开 |
 | **专家团 (`agent_group`)** | 多主体隐私协作与自进化关怀专家团 (`privacy-care-collaboration-team`, `v1.0.0`) | 三角色协作编排（总控官 `leader` + 确认门控陪伴倾听员 + ACE 策略关怀师），实现域隔离路由与未确认草案自动作废 | [expert-groups/privacy-care-collaboration-team](expert-groups/privacy-care-collaboration-team/README.md) | ✅ Hub 发布成功 · 公开 |
 | **连接器 (`mcp`)** | PostgreSQL ACE 自进化策略库连接器 (`postgres-ace-playbook-connector`, `v1.0.0`) | 弥补 `ContextEvolver` 缺少关系型持久化连接器的空白，提供 PostgreSQL/SQLite 标准 stdio-mcp 策略排序、反馈演进与降权淘汰工具 | [connectors/postgres-ace-playbook-connector](connectors/postgres-ace-playbook-connector/README.md) | ✅ Hub 发布成功 · 公开 |
@@ -25,8 +25,8 @@ python openjiuwen-assets/scripts/validate_and_package.py --build-zips
 ```
 
 执行后会在 `.tmp-build/hub-zips/` 生成可直接上传至 openJiuwen Agentic Hub 的 7 个确定性 zip 包（均已过审公开 `v1.0.0`）：
-- `privacy-scoped-memory-plugin-1.0.0.zip`（原生插件 · 已过审公开）
-- `neutral-privacy-mediator-1.0.0.zip`（专家模板 · 已过审公开）
+- `privacy-scoped-memory-plugin-1.1.0.zip`（原生插件 · v1.1.0 升级包）
+- `neutral-privacy-mediator-1.1.0.zip`（专家模板 · v1.1.0 升级包）
 - `longitudinal-life-recap-1.0.0.zip`（技能 · 已过审公开）
 - `privacy-care-collaboration-team-1.0.0.zip`（专家团 · 已过审公开）
 - `postgres-ace-playbook-connector-1.0.0.zip`（MCP 连接器 · 已过审公开）

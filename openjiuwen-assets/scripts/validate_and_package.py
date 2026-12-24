@@ -27,22 +27,22 @@ ASSET_SPECS = [
     {
         "kind": "plugin",
         "package_name": "privacy-scoped-memory-plugin",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "source": ASSETS_ROOT / "plugins" / "privacy-scoped-memory-plugin",
         "metadata": {
             "display_name": "双域隐私治理与遗忘记忆插件 (Privacy-Scoped Memory Plugin)",
-            "description": "面向多主体协作 Agent 的双域记忆隔离、用途级授权校验、时间衰减评分与零原文泄漏隐私防火墙插件。",
+            "description": "面向多主体协作 Agent 的双域记忆隔离、用途级授权校验、时间衰减评分与零原文泄漏隐私防火墙插件（支持全偏移 n-gram 与隐私/格式双兜底分流）。",
             "tags": ["privacy", "memory", "guardrail", "multi-party", "openjiuwen"],
         },
     },
     {
         "kind": "agent_template",
         "package_name": "neutral-privacy-mediator",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "source": ASSETS_ROOT / "experts" / "neutral-privacy-mediator",
         "metadata": {
             "display_name": "隐私守护型客观第三方调解专家 (Neutral Privacy Mediator)",
-            "description": "基于 openJiuwen Workflow 的客观中立第三方调解专家，具备零原文泄漏审计与自动脱敏重写闭环。",
+            "description": "基于 openJiuwen Workflow 的客观中立第三方调解专家，支持已确认公开稿/授权原稿与未共享私密原稿分层审计及自动脱敏重写闭环。",
             "tags": ["mediation", "negotiation", "privacy", "workflow", "openjiuwen"],
         },
     },

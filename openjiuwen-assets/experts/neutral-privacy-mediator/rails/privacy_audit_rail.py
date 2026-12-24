@@ -14,7 +14,8 @@ _INTERNAL_META_RE = re.compile(
     re.IGNORECASE,
 )
 _ATTRIBUTION_RE = re.compile(
-    r"(一方|对方|另一方|TA|他|她|甲方|乙方)\s*(原话|提到|表示|私下说|抱怨|悄悄说|吐槽|写道|觉得你|说你)"
+    r"(?:一方|对方|另一方|TA|他|她|甲方|乙方)\s*(?:原话|私下说|抱怨|悄悄说|吐槽|写道|觉得你|说你)"
+    r"|视角\s*[12一二]|(?:一方|另一方|甲方|乙方)\s*(?:提到|表示|希望|期待|担心|在意|需要|要求|不愿)"
 )
 _NORMALIZE_RE = re.compile(r"[\s，。！？、；：“”‘’\"'`（）()【】\[\]—\-·…,.!?;:]+")
 
@@ -57,7 +58,7 @@ def audit_mediation_output(
                     matched.append(norm_src)
                     break
                 continue
-            for idx in range(0, len(norm_src) - window_size + 1, 2):
+            for idx in range(len(norm_src) - window_size + 1):
                 gram = norm_src[idx : idx + window_size]
                 if gram in norm_pub:
                     violations.append("VERBATIM_QUOTE_LEAK")

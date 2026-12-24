@@ -78,8 +78,13 @@ begin
    or has_function_privilege('authenticated','public.finish_chat_request(uuid,uuid,uuid,text,text,jsonb)','EXECUTE')
    or has_function_privilege('service_role','private.apply_chat_memory(private.chat_input_snapshots,text,jsonb)','EXECUTE')
  then raise exception 'action RPC permissions'; end if;
+ -- Default-on: fresh accounts immediately receive grant version 1.
+ q:=pg_temp.chat_start(u.owner_id,u.rid,msg);
+ if (pg_temp.chat_input(q)->>'chat_memory_version')::bigint is distinct from 1 then raise exception 'expected default enabled version 1'; end if;
+ -- Explicitly opting out must block chat memory on subsequent turns, and a later re-enable must not retroactively admit an opted-out turn.
+ perform pg_temp.chat_setting(u.owner_id,false);
  missed:=pg_temp.chat_start(u.owner_id,u.rid,msg);
- if pg_temp.chat_input(missed)->>'chat_memory_version' is not null then raise exception 'enabled by default'; end if;
+ if pg_temp.chat_input(missed)->>'chat_memory_version' is not null then raise exception 'still enabled after opt-out'; end if;
  v:=pg_temp.chat_setting(u.owner_id,true);
  perform pg_temp.chat_reject(missed,'remember',msg,v);
  q:=pg_temp.chat_start(u.owner_id,u.rid,msg,'{"shared":true}');

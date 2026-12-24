@@ -9,7 +9,9 @@
 1. **隐私穿帮**：AI 直接引用「一方提到你太自私 / 对方抱怨加班太多」，激化矛盾；
 2. **多 Agent 对抗死循环**：为双方各自建代理互相拉扯，既耗 Token 又容易跑偏。
 
-`neutral-privacy-mediator` 基于 `openjiuwen.core.workflow.Workflow` 实现确定性 4 段流水线：`Start -> SanitizeBriefs -> NeutralMediate -> PrivacyAudit (with Auto-Redaction Retry) -> End`，低延迟、可审计、零原文泄漏。
+`neutral-privacy-mediator`（`v1.1.0`）基于 `openjiuwen.core.workflow.Workflow` 实现确定性 4 段流水线：`Start -> SanitizeBriefs -> NeutralMediate -> PrivacyAudit (with Auto-Redaction Retry) -> End`，低延迟、可审计、零原文泄漏：
+
+- **可见性分层（`v1.1.0`）**：区分已确认公开稿（`approved_brief`）、授权对方可见原稿（`share_with_peer=True, share_original=True`）与仅供调解参考的未共享私密原稿（`private_original` / `original_brief`），既完整保留双方约定的时间/地点/预算，又对未共享私密原稿与单方 `revision_feedback` 执行全偏移（步长 1）8-gram 原文泄漏与逐人归因拦截。
 
 ## 快速运行
 
@@ -21,8 +23,17 @@ async def main():
     expert = NeutralPrivacyMediatorExpert(api_key="YOUR_DEEPSEEK_KEY")
     result = await expert.mediate(
         briefs=[
-            {"approved_brief": "这周连续加班太累，周六上午只想睡到自然醒，不想赶行程。"},
-            {"approved_brief": "好久没一起出门了，希望周六能一起散步吃顿饭。"},
+            {
+                "approved_brief": "希望周六下午两点在滨江公园散步，人均预算不超过 150 元。",
+                "original_brief": "这周加班太累只想去滨江公园吹吹风。",
+                "share_with_peer": True,
+                "share_original": True,
+            },
+            {
+                "approved_brief": "同意周六下午两点在滨江公园，预算 150 元内可以。",
+                "private_original": "最近打算秘密报班学摄影，先别告诉对方。",
+                "share_with_peer": False,
+            },
         ],
         shared_facts=["双方都偏爱低压力、不赶时间的周末安排"],
     )

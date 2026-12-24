@@ -1,9 +1,9 @@
 {
   "package_type": "agent_template",
   "name": "neutral-privacy-mediator",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "display_name": "隐私守护型客观第三方调解专家 (Neutral Privacy Mediator)",
-  "description": "面向双边/多方沟通协商的客观中立第三方调解专家：基于 openJiuwen Workflow 执行四段确定性权衡与隐私零原文泄漏校验，自动在发现归因或原文泄漏时执行脱敏重写。",
+  "description": "面向双边/多方沟通协商的客观中立第三方调解专家：基于 openJiuwen Workflow 执行四段确定性权衡，区分已确认公开稿/授权共享原稿与未共享私密原稿，执行全偏移 8-gram 原文泄漏与归因审计及自动脱敏重写。",
   "author": "创意才是未来队 (Between Us / 知间)",
   "license": "Apache-2.0",
   "tags": [

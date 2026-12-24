@@ -187,19 +187,36 @@ it("caps each domain and never returns a new dependency beyond snapshot capacity
     ...personal.slice(i, i + 12),
     ...shared.slice(i, i + 12),
   ];
-  for (const i of [32, 44, 56, 68]) {
+  for (const i of [32, 38, 44, 50, 56, 62, 68]) {
     const hits = await extend(batch(i), l);
     expect(hits.filter((x) => x.field === "inferred")).toHaveLength(6);
     expect(hits.filter((x) => x.field === "shared")).toHaveLength(6);
   }
-  expect(await extend(batch(80), l)).toHaveLength(5);
-  expect(await context(l)).toHaveLength(117);
+  expect(await extend(batch(74), l)).toHaveLength(1);
+  expect(await context(l)).toHaveLength(149);
   expect(
     (await extend([personal[32], shared[99], personal[99]], l)).map(
       (x) => x.id,
     ),
   ).toEqual([personal[32].id]);
-  expect(await context(l)).toHaveLength(117);
+  expect(await context(l)).toHaveLength(149);
+
+  await db.exec("reset role; set local role authenticated");
+  await db.query("select public.set_chat_memory_access($1,false,1)", [owner]);
+  const off = await begin();
+  for (const i of [32, 44, 56, 68]) {
+    const hits = await extend(batch(i), off);
+    expect(hits.filter((x) => x.field === "inferred")).toHaveLength(6);
+    expect(hits.filter((x) => x.field === "shared")).toHaveLength(6);
+  }
+  expect(await extend(batch(80), off)).toHaveLength(5);
+  expect(await context(off)).toHaveLength(117);
+  expect(
+    (await extend([personal[32], shared[99], personal[99]], off)).map(
+      (x) => x.id,
+    ),
+  ).toEqual([personal[32].id]);
+  expect(await context(off)).toHaveLength(117);
 }, 15000);
 it("does not include a record added or updated after the request began", async () => {
   const l = await begin();

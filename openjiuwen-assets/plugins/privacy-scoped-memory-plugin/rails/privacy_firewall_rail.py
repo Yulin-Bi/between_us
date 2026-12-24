@@ -36,10 +36,17 @@ _INTERNAL_META_RE = re.compile(
     re.IGNORECASE,
 )
 _ATTRIBUTION_RE = re.compile(
-    r"(一方|对方|另一方|TA|他|她|甲方|乙方)\s*(原话|提到|表示|私下说|抱怨|悄悄说|吐槽|写道|觉得你|说你)"
+    r"(?:一方|对方|另一方|TA|他|她|甲方|乙方)\s*(?:原话|私下说|抱怨|悄悄说|吐槽|写道|觉得你|说你)"
+    r"|视角\s*[12一二]|(?:一方|另一方|甲方|乙方)\s*(?:提到|表示|希望|期待|担心|在意|需要|要求|不愿)"
 )
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _NORMALIZE_RE = re.compile(r"[\s，。！？、；：“”‘’\"'`（）()【】\[\]—\-·…,.!?;:]+")
+_PRIVACY_VIOLATIONS = frozenset({
+    "UUID_LEAK",
+    "INTERNAL_METADATA_LEAK",
+    "PRIVATE_ATTRIBUTION_LEAK",
+    "VERBATIM_QUOTE_LEAK",
+})
 
 
 def normalize_for_leak_check(text: str) -> str:
@@ -211,7 +218,7 @@ def audit_private_disclosure(
                     break
                 continue
             found = False
-            for idx in range(0, len(norm_src) - window_size + 1, 2):
+            for idx in range(len(norm_src) - window_size + 1):
                 gram = norm_src[idx : idx + window_size]
                 if gram in norm_public:
                     violations.append("VERBATIM_QUOTE_LEAK")
@@ -240,20 +247,26 @@ class PrivacyFirewallRail(AgentRail):
         block_attribution: bool = True,
         window_size: int = 10,
         fallback_message: str = "为了保护各方隐私边界，我已拦截可能涉及未授权原文或内部标识的片段，请调整表述后继续。",
+        format_fallback_message: str = "这次回复内容过长或格式异常，请稍后重试，或告诉我你想先看哪一部分。",
     ) -> None:
         super().__init__()
         self._private_sources = list(private_sources or [])
         self._block_attribution = block_attribution
         self._window_size = window_size
         self._fallback_message = fallback_message
+        self._format_fallback_message = format_fallback_message
         self.last_audit: PrivacyAuditResult | None = None
+
+    def fallback_for(self, violations: list[str]) -> str:
+        if any(v in _PRIVACY_VIOLATIONS for v in violations):
+            return self._fallback_message
+        return self._format_fallback_message
 
     async def after_model_call(self, ctx: AgentCallbackContext) -> None:
         if not isinstance(ctx.inputs, ModelCallInputs) or ctx.inputs.response is None:
             return
         content = getattr(ctx.inputs.response, "content", "") or ""
-        tool_calls = getattr(ctx.inputs.response, "tool_calls", None)
-        if not content.strip() and tool_calls:
+        if not content.strip():
             return
 
         result = audit_private_disclosure(
@@ -268,11 +281,12 @@ class PrivacyFirewallRail(AgentRail):
             "violations": result.violations,
         }
         if not result.passed:
+            is_privacy = any(v in _PRIVACY_VIOLATIONS for v in result.violations)
             ctx.request_force_finish(
                 {
-                    "output": self._fallback_message,
+                    "output": self.fallback_for(result.violations),
                     "result_type": "answer",
-                    "privacy_blocked": True,
+                    "privacy_blocked": is_privacy,
                     "violations": result.violations,
                 }
             )
