@@ -1,0 +1,80 @@
+{
+  "version": "1.0.0",
+  "package_type": "plugin",
+  "id": "verifiable-hybrid-recall-plugin",
+  "name": "有据可查的混合检索与记忆提炼插件",
+  "description": "检索记忆时结合关键词、同义词和语义打分，没有向量也能稳稳兜底；提炼长期记忆必须附带逐字原文出处，遇到新旧冲突不乱覆盖，交给用户决定。",
+  "display_name": {
+    "en": "Verifiable Hybrid Recall & Memory",
+    "zh": "有据可查的混合检索与记忆提炼插件"
+  },
+  "display_description": {
+    "en": "Combines lexical, alias, and semantic recall with graceful fallback, while binding extracted memories to verbatim quotes.",
+    "zh": "关键词、同义词与语义混合检索，断向量也能降级；记忆提炼强制绑定原文证据，新旧冲突留给用户选。"
+  },
+  "category": "Engineering",
+  "source": "local",
+  "avatar": "",
+  "author": "创意才是未来队 (Between Us / 知间)",
+  "license": "Apache-2.0",
+  "default_init_input": {
+    "zh": "帮我从最近几条备忘里挑出和“咖啡偏好”最相关的记录，再核对提炼出来的长期记忆是不是每条都有原文依据。",
+    "en": "Rank the most relevant notes for my coffee preferences and verify every extracted long-term memory against verbatim quotes."
+  },
+  "tags": [
+    {
+      "en": "Hybrid Recall",
+      "zh": "混合检索"
+    },
+    {
+      "en": "Evidence Bound",
+      "zh": "原文可追溯"
+    },
+    {
+      "en": "Conflict Safe",
+      "zh": "冲突不乱删"
+    }
+  ],
+  "quick_inputs": [
+    {
+      "zh": "帮我从最近几条备忘里挑出和“咖啡偏好”最相关的记录，再核对提炼出来的长期记忆是不是每条都有原文依据。",
+      "en": "Rank the most relevant notes for my coffee preferences and verify every extracted long-term memory against verbatim quotes."
+    },
+    {
+      "zh": "把查询词“体检”拆出同义词别名，并判断是不是值得走语义向量检索。",
+      "en": "Expand synonyms for the query 'health checkup' and decide whether semantic embedding is worthwhile."
+    },
+    {
+      "zh": "核对这一批长期记忆候选里，哪些是重复的、哪些和旧习惯冲突、哪些编造了不存在的原文摘录。",
+      "en": "Audit this batch of candidate memories to flag duplicates, conflicts with older memories, and unverified quotes."
+    }
+  ],
+  "tools": [
+    {
+      "file": "tools/hybrid_recall_memory_tool.py",
+      "class": "HybridRecallMemoryTool",
+      "display_name": {
+        "en": "Hybrid Recall & Evidence Verifier",
+        "zh": "混合检索与证据核验工具"
+      },
+      "display_description": {
+        "en": "Expands query aliases, ranks candidates with lexical+semantic fusion, verifies verbatim quotes, and formats safe sources.",
+        "zh": "展开查询同义词、做词法与语义混合排序、逐字核验长期记忆的原文摘录，并输出脱敏来源摘要。"
+      }
+    }
+  ],
+  "rails": [
+    {
+      "file": "rails/evidence_grounding_rail.py",
+      "class": "EvidenceGroundingRail",
+      "display_name": {
+        "en": "Evidence Grounding Rail",
+        "zh": "记忆提炼有据可查监督器"
+      },
+      "display_description": {
+        "en": "Injects concise user-only memory rules and filters out ungrounded or conflicting-without-target candidates.",
+        "zh": "注入简洁的“只记本人、附带原文、冲突不静默删旧”约束，并自动过滤缺少证据的候选记忆。"
+      }
+    }
+  ]
+}

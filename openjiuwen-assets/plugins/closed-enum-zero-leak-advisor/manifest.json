@@ -1,0 +1,80 @@
+{
+  "version": "1.0.0",
+  "package_type": "plugin",
+  "id": "closed-enum-zero-leak-advisor",
+  "name": "不传原文的安全决策与本地建议插件",
+  "description": "给另一方生成贴心提醒时，只把本地提炼的状态标签发给外部大模型做选择，绝不发送私人原文；最终文案完全在本地拼装，撞上私密词自动静默。",
+  "display_name": {
+    "en": "Zero-Leak Closed-Enum Advisor",
+    "zh": "不传原文的安全决策与本地建议插件"
+  },
+  "display_description": {
+    "en": "Sends only local closed-enum signals to external LLMs, renders local safe copy, and suppresses any source-text collision.",
+    "zh": "外部模型只收状态标签不碰原文，建议文案由本地模板拼装，支持免打扰识别与原文碰撞自动静默拦截。"
+  },
+  "category": "Engineering",
+  "source": "local",
+  "avatar": "",
+  "author": "创意才是未来队 (Between Us / 知间)",
+  "license": "Apache-2.0",
+  "default_init_input": {
+    "zh": "帮我把这几条私人情绪记录在本地提炼成不含原文的状态标签，看看现在适不适合给对方发轻关怀建议。",
+    "en": "Distill these private mood notes locally into zero-text enum signals and check whether a gentle suggestion is appropriate."
+  },
+  "tags": [
+    {
+      "en": "Zero-PII Outbound",
+      "zh": "原文不出域"
+    },
+    {
+      "en": "Local Templates",
+      "zh": "本地拼文案"
+    },
+    {
+      "en": "Quiet Respect",
+      "zh": "免打扰拦截"
+    }
+  ],
+  "quick_inputs": [
+    {
+      "zh": "帮我把这几条私人情绪记录在本地提炼成不含原文的状态标签，看看现在适不适合给对方发轻关怀建议。",
+      "en": "Distill these private mood notes locally into zero-text enum signals and check whether a gentle suggestion is appropriate."
+    },
+    {
+      "zh": "检查这份准备发给外部大模型的请求 JSON，确认里面没有夹带任何自由文本或私密原文。",
+      "en": "Verify this outbound JSON payload to ensure no free-form text or private diary snippets leak to an external LLM."
+    },
+    {
+      "zh": "根据模型选出的动作和对方“简短、具体”的偏好，在本地生成一条不撞私密原文的轻建议。",
+      "en": "Render a local brief and concrete care suggestion from the selected action enum and check for any collision with private notes."
+    }
+  ],
+  "tools": [
+    {
+      "file": "tools/zero_leak_advisor_tool.py",
+      "class": "ZeroLeakAdvisorTool",
+      "display_name": {
+        "en": "Zero-Leak Enum Advisor Tool",
+        "zh": "零原文出站信号与本地建议工具"
+      },
+      "display_description": {
+        "en": "Extracts local enum signals with quiet-mode checks, validates outbound payloads, and renders collision-checked local advice.",
+        "zh": "本地提炼不含原文的状态标签、拦截夹带原文的外部请求，并按偏好渲染且校验原文碰撞的本地建议。"
+      }
+    }
+  ],
+  "rails": [
+    {
+      "file": "rails/zero_leak_outbound_rail.py",
+      "class": "ZeroLeakOutboundRail",
+      "display_name": {
+        "en": "Zero-Leak Outbound & Enum Rail",
+        "zh": "出站零原文与闭合动作守卫"
+      },
+      "display_description": {
+        "en": "Blocks raw private diary text before external model calls and rejects non-enum free-text outputs meant for another user.",
+        "zh": "外部模型调用前拦截未脱敏私密文本，调用后拒绝越出动作白名单的自由生成内容。"
+      }
+    }
+  ]
+}

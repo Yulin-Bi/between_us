@@ -1,4 +1,4 @@
-"""Validate and package all 7 Agentic Hub assets using openJiuwen JiuwenSwarm's official contract.
+"""Validate and package all 11 Agentic Hub assets using openJiuwen JiuwenSwarm's official contract.
 
 Usage:
     python openjiuwen-assets/scripts/validate_and_package.py [--build-zips]
@@ -100,6 +100,50 @@ ASSET_SPECS = [
             "display_name": "多租户会话级 BYOK 临时密钥托管插件 (Ephemeral BYOK Key Vault)",
             "description": "面向多租户 Agent 服务的用户自备密钥（BYOK）内存 AEAD 临时票据托管、出站白名单与 CredentialRedactionRail 防泄漏插件。",
             "tags": ["security", "byok", "multi-tenant", "aead", "guardrail", "openjiuwen"],
+        },
+    },
+    {
+        "kind": "plugin",
+        "package_name": "confirmable-action-draft-plugin",
+        "version": "1.0.0",
+        "source": ASSETS_ROOT / "plugins" / "confirmable-action-draft-plugin",
+        "metadata": {
+            "display_name": "先确认再执行：写操作防误改插件 (Confirm-Before-Write Action Guard)",
+            "description": "让 AI 改动数据前必须先查原记录、再生成确认卡片，用户点头后才真正保存，防止乱改、瞎编 ID 和切号误提交。",
+            "tags": ["human-in-the-loop", "write-safety", "anti-hallucination", "openjiuwen"],
+        },
+    },
+    {
+        "kind": "plugin",
+        "package_name": "adaptive-stream-fair-queue-plugin",
+        "version": "1.0.0",
+        "source": ASSETS_ROOT / "plugins" / "adaptive-stream-fair-queue-plugin",
+        "metadata": {
+            "display_name": "双通道公平排队与安全流式输出插件 (Fair Queue & Safe Streaming Guard)",
+            "description": "高峰期给平台用户和自带 Key 用户分通道公平排队，流式吐字时把截断的敏感标识暂留到下一片，一旦命中风控立刻撤回改整段输出。",
+            "tags": ["fair-queue", "safe-streaming", "backpressure", "openjiuwen"],
+        },
+    },
+    {
+        "kind": "plugin",
+        "package_name": "verifiable-hybrid-recall-plugin",
+        "version": "1.0.0",
+        "source": ASSETS_ROOT / "plugins" / "verifiable-hybrid-recall-plugin",
+        "metadata": {
+            "display_name": "有据可查的混合检索与记忆提炼插件 (Verifiable Hybrid Recall & Memory)",
+            "description": "检索记忆时结合关键词、同义词和语义打分，没有向量也能兜底；提炼长期记忆必须附带逐字原文出处，新旧冲突交给用户决定。",
+            "tags": ["hybrid-recall", "evidence-bound", "memory", "openjiuwen"],
+        },
+    },
+    {
+        "kind": "plugin",
+        "package_name": "closed-enum-zero-leak-advisor",
+        "version": "1.0.0",
+        "source": ASSETS_ROOT / "plugins" / "closed-enum-zero-leak-advisor",
+        "metadata": {
+            "display_name": "不传原文的安全决策与本地建议插件 (Zero-Leak Closed-Enum Advisor)",
+            "description": "调用外部大模型提建议时只发本地提炼的状态标签、绝不传私人原文，最终文案完全本地拼装并防原文碰撞。",
+            "tags": ["zero-pii", "local-templates", "privacy", "openjiuwen"],
         },
     },
 ]

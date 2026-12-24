@@ -1,0 +1,80 @@
+{
+  "version": "1.0.0",
+  "package_type": "plugin",
+  "id": "confirmable-action-draft-plugin",
+  "name": "先确认再执行：写操作防误改插件",
+  "description": "让 AI 改动数据前必须先查原记录、再生成确认卡片，用户点头后才真正保存，防止乱改、瞎编 ID 和切号误提交。",
+  "display_name": {
+    "en": "Confirm-Before-Write Action Guard",
+    "zh": "先确认再执行：写操作防误改插件"
+  },
+  "display_description": {
+    "en": "Requires read-before-edit handles, human confirmation cards, and session checks so agents never silently mutate data.",
+    "zh": "拦截AI未经确认的写入：强制先查后改、用临时编号代替真实ID、单轮防冲突，用户点确认才生效。"
+  },
+  "category": "Engineering",
+  "source": "local",
+  "avatar": "",
+  "author": "创意才是未来队 (Between Us / 知间)",
+  "license": "Apache-2.0",
+  "default_init_input": {
+    "zh": "帮我把明天交周报那条待办改到周五，先给我看确认卡片再改。",
+    "en": "Move my 'submit weekly report' task to Friday, and show me a confirmation card before saving."
+  },
+  "tags": [
+    {
+      "en": "Human-in-the-Loop",
+      "zh": "人工确认"
+    },
+    {
+      "en": "Write Safety",
+      "zh": "防误改保护"
+    },
+    {
+      "en": "Anti-Hallucination",
+      "zh": "防编造编号"
+    }
+  ],
+  "quick_inputs": [
+    {
+      "zh": "帮我把明天交周报那条待办改到周五，先给我看确认卡片再改。",
+      "en": "Move my 'submit weekly report' task to Friday, and show me a confirmation card before saving."
+    },
+    {
+      "zh": "帮我起草一条发给对方的提醒，注意别把我说过保密的原因写进去。",
+      "en": "Draft a reminder message to my partner while keeping the parts I marked confidential out of it."
+    },
+    {
+      "zh": "检查一下刚才生成的修改卡片在当前登录账号下还能不能安全提交。",
+      "en": "Verify whether the pending change card is still safe to commit under the current signed-in account."
+    }
+  ],
+  "tools": [
+    {
+      "file": "tools/confirmable_draft_tool.py",
+      "class": "ConfirmableWriteDraftTool",
+      "display_name": {
+        "en": "Confirmable Write Draft Tool",
+        "zh": "待确认写操作草案工具"
+      },
+      "display_description": {
+        "en": "Registers read records with short refs, builds create/update confirmation cards, filters secret clauses, and checks account epoch.",
+        "zh": "给查出的记录分配临时编号、生成新建或修改确认卡片、过滤保密片段并校验提交账号。"
+      }
+    }
+  ],
+  "rails": [
+    {
+      "file": "rails/write_confirmation_rail.py",
+      "class": "WriteConfirmationRail",
+      "display_name": {
+        "en": "Write Confirmation Guard Rail",
+        "zh": "写操作确认与防冲突拦截器"
+      },
+      "display_description": {
+        "en": "Blocks direct unconfirmed writes, invented IDs, conflicting same-turn drafts, and misleading success replies.",
+        "zh": "拦截跳过确认的直写、编造编号和单轮冲突卡片，并在失败时防止模型误报已保存。"
+      }
+    }
+  ]
+}
