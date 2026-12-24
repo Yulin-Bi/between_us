@@ -1,7 +1,8 @@
 from types import SimpleNamespace
 
+from app.agents.chat_memory import MEMORY_POLICY
 from app.agents.chat_reads import AGREEMENTS, EMOTIONS, MEMOS, RECALL
-from app.agents.chat_search import RecordQuery
+from app.agents.chat_search import RecordQuery, record_page
 from app.agents.chat_sources import memory_trace, public_traces, record_trace
 
 
@@ -33,3 +34,38 @@ def test_zero_and_truncation_have_distinct_meanings():
         agreements=[{"title": "text"}], truncated=True,
     )) == dict(mode="list", limit=2, page=2, truncated=True, hasMore=True, outcome="ok",
                dateField="created", endDate="2026-11-30")
+
+
+def test_agreement_record_page_relays_per_party_progress_and_strips_internal_fields():
+    q = RecordQuery("lightweight_agreements", 8, {"status": "open"})
+    rows, meta = record_page(AGREEMENTS, q, {
+        "mode": "list",
+        "page": 1,
+        "limit": 8,
+        "has_more": False,
+        "rows": [{
+            "id": "secret-uuid",
+            "sender_id": "u1",
+            "title": "选窗帘",
+            "status": "open",
+            "my_done": True,
+            "partner_done": False,
+            "progress": "本人已完成，对方未完成",
+            "created_at": "2026-12-18T10:00:00+00:00",
+        }],
+    })
+    assert meta["mode"] == "list"
+    assert rows == [{
+        "title": "选窗帘",
+        "status": "open",
+        "my_done": True,
+        "partner_done": False,
+        "progress": "本人已完成，对方未完成",
+        "created_at": "2026-12-18T18:00:00+08:00",
+    }]
+
+
+def test_memory_policy_requires_recall_and_forget_instead_of_verbal_agreement():
+    assert "不得只口头答应" in MEMORY_POLICY
+    assert "recall_my_memories" in MEMORY_POLICY
+    assert "forget_memory" in MEMORY_POLICY

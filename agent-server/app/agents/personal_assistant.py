@@ -543,7 +543,10 @@ class PersonalAssistantEngine:
 
         @tool(
             name=AGREEMENTS,
-            description="查当前空间的小约定（含已接受的邀请），按创建日筛选。",
+            description=(
+                "查当前空间的小约定（含已接受的邀请），按创建日筛选；"
+                "返回字段包含总体 status（open/done）及双方完成进度（my_done、partner_done、progress）。"
+            ),
             input_params=record_parameters(8, 15, "标题连续字面匹配", status=string(
                 "约定完成状态，不指定则查全部", enum=["open", "done"])),
         )
@@ -712,7 +715,11 @@ class PersonalAssistantEngine:
 
         @tool(
             name="forget_memory",
-            description="按用户要求停用一条本人在当前空间的聊天记忆。",
+            description=(
+                "按用户要求真正停用一条本人在当前空间的聊天记忆。"
+                "用户要求忘掉或删除某事时，须先调用 recall_my_memories 核查："
+                "查到对应 ref 再调用本工具停用，未查到则如实告知没有该记忆，不要只口头答应。"
+            ),
             input_params=parameters({"ref": MEMORY_REF}, "ref"),
         )
         async def forget_memory(ref: int) -> dict[str, Any]:

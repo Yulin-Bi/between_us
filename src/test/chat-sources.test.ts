@@ -815,3 +815,76 @@ it("cleans deleted graphs in bounded batches without breaking live references or
   expect(await value("select public.begin_chat_request($1,$2,null,'fixture') v", [req.id, rid]))
     .toMatchObject({ status: "unavailable", claimed: false });
 });
+
+it("exposes viewer-relative my_done, partner_done and progress on lightweight_agreements without internal IDs", async () => {
+  await as(owner);
+  const card = await value<{ id: string }>(
+    "select public.wish_card_action('send',$1) v",
+    [{ relationshipId: rid, requestId: crypto.randomUUID(), kind: "invitation", content: "选窗帘", confirm: true }],
+  );
+  await as(peer);
+  await db.query("select public.wish_card_action('reply',$1)", [
+    { cardId: card.id, decision: "accepted", expectedRevision: 1 },
+  ]);
+
+  // 1. Neither party completed yet.
+  await as(owner);
+  const r0 = await claim();
+  const rows0 = await read(r0, "lightweight_agreements");
+  const cur0 = rows0.find((row) => row.title === "选窗帘");
+  expect(cur0).toMatchObject({
+    title: "选窗帘",
+    status: "open",
+    my_done: false,
+    partner_done: false,
+    progress: "双方均未完成",
+  });
+  expect(cur0).not.toHaveProperty("id");
+  expect(cur0).not.toHaveProperty("sender_id");
+  expect(cur0).not.toHaveProperty("recipient_id");
+
+  // 2. Owner completes -> owner sees 本人已完成，对方未完成; peer sees 对方已完成，本人未完成.
+  await db.query("select public.wish_card_action('complete',$1)", [
+    { cardId: card.id, done: true },
+  ]);
+  const r1Owner = await claim();
+  const cur1Owner = (await read(r1Owner, "lightweight_agreements")).find((row) => row.title === "选窗帘");
+  expect(cur1Owner).toMatchObject({
+    status: "open",
+    my_done: true,
+    partner_done: false,
+    progress: "本人已完成，对方未完成",
+  });
+
+  await as(peer);
+  const peerReq = crypto.randomUUID();
+  const peerBegin = await value<{ token: string }>(
+    "select public.begin_chat_request($1,$2,null,'peer check') v",
+    [peerReq, rid],
+  );
+  const peerSearch = await value<{ rows: Array<Record<string, unknown>> }>(
+    "select public.chat_search_sources($1,$2,'lightweight_agreements',$3,10) v",
+    [peerReq, peerBegin.token, { status: "open" }],
+  );
+  const cur1Peer = peerSearch.rows.find((row) => row.title === "选窗帘");
+  expect(cur1Peer).toMatchObject({
+    status: "open",
+    my_done: false,
+    partner_done: true,
+    progress: "对方已完成，本人未完成",
+  });
+
+  // 3. Peer also completes -> both see done / 双方已完成.
+  await db.query("select public.wish_card_action('complete',$1)", [
+    { cardId: card.id, done: true },
+  ]);
+  await as(owner);
+  const r2Owner = await claim();
+  const cur2Owner = (await read(r2Owner, "lightweight_agreements")).find((row) => row.title === "选窗帘");
+  expect(cur2Owner).toMatchObject({
+    status: "done",
+    my_done: true,
+    partner_done: true,
+    progress: "双方已完成",
+  });
+});

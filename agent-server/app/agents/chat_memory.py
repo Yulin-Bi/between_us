@@ -24,7 +24,9 @@ def eligible_chat_row(row: dict, user: str, space: str | None) -> bool:
 MEMORY_POLICY = (
     "聊天长期记忆仅限本人当前空间，默认静默，每轮最多一项。"
     "自主判断是否值得长期记住、更新或停用；不保存凭据、临时闲聊或未核实的旧项。"
-    "保存或更新须摘取本轮用户原话（最多 300 字）；更新或停用前须先通过 recall_my_memories 查得对应 ref。"
+    "保存或更新须摘取本轮用户原话（最多 300 字）。"
+    "用户明确要求忘掉、删除或不再记住某事时，不得只口头答应：须先调用 recall_my_memories 核查是否存在对应记忆，查到则调用 forget_memory(ref) 真正停用，未查到则如实说明库中无该记录。"
+    "更新既有记忆前同样须先通过 recall_my_memories 查得对应 ref。"
 )
 NO_WRITES = "本轮不能写入长期记忆，仍可依据可见对话回答。"
 

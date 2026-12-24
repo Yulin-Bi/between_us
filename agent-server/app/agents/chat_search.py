@@ -16,7 +16,7 @@ SOURCES = {
 _FIELDS = {
     MEMOS: ("kind", "content", "created_at", "due_at", "completed_at"),
     EMOTIONS: ("content", "mood", "created_at"),
-    AGREEMENTS: ("title", "status", "created_at"),
+    AGREEMENTS: ("title", "status", "my_done", "partner_done", "progress", "created_at"),
 }
 _FILTERS = {
     MEMOS: {"kind", "status", "date_field"},
