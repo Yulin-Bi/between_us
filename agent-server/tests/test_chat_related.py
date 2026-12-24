@@ -16,9 +16,8 @@ def request_page(message="麻烦看看当时怎么说的", *, source=MEMOS, kind
     return record_query(source, message, TODAY, 15, fields, kind, resume)
 
 
-@pytest.mark.parametrize("kw_arg", [{"keywords": [" 旅店 ", "酒店", "旅店"]}, {"topic": " 旅店 |酒店|旅店 "}])
-def test_keywords_scope_and_candidate_format(kw_arg):
-    query = request_page(kind="memo", **kw_arg)
+def test_keywords_scope_and_candidate_format():
+    query = request_page(kind="memo", keywords=[" 旅店 ", "酒店", "旅店"])
     assert query.related == ("旅店", "酒店")
     assert "旅店" not in repr(query)
     assert query.limit == 12
@@ -37,18 +36,31 @@ def test_keywords_scope_and_candidate_format(kw_arg):
         record_page(MEMOS, query, {**payload, "has_more": True})
 
 
-def test_single_keyword_with_filters_falls_back_to_q_and_multi_keyword_rejects_cleanly():
-    # Single keyword with date/status filters seamlessly becomes literal q instead of being silently dropped.
+def test_keywords_with_status_and_date_filters_work_and_invalid_combos_reject():
+    # Single keyword with date/status filters seamlessly becomes exact SQL q search.
     for extra in ({"page": 2}, {"status": "open"}, {"start_date": "2026-06-19"}, {"date_field": "due"}):
         q = request_page(keywords=["停车"], **extra)
         assert not q.related and q.filters["q"] == "停车"
         assert q.filters.items() >= extra.items()
-    # Multi-keyword related search combined with q/count/dates raises a clear error rather than silently dropping keywords.
+    # Multi-keyword related search supports status & date filters on list page 1 and post-filters cleanly.
+    q_filtered = request_page(keywords=["搬家", "租房"], status="open", start_date="2026-06-01")
+    assert q_filtered.related == ("搬家", "租房")
+    assert q_filtered.source == "personal_items_todo"
+    assert q_filtered.filters["status"] == "open" and q_filtered.filters["start_date"] == "2026-06-01"
+    payload = dict(mode="list", page=1, limit=12, has_more=False, rows=[
+        {"kind": "todo", "content": "联系搬家公司", "created_at": "2026-06-10T10:00:00+08:00", "completed_at": None},
+        {"kind": "todo", "content": "已签租房合同", "created_at": "2026-06-12T10:00:00+08:00", "completed_at": "2026-06-13T09:00:00+08:00"},
+        {"kind": "todo", "content": "旧搬家清单", "created_at": "2026-05-20T10:00:00+08:00", "completed_at": None},
+    ])
+    rows, meta = record_page(MEMOS, q_filtered, payload, today=TODAY)
+    assert [r["content"] for r in rows] == ["联系搬家公司"]
+    assert meta["order"] == "relevance"
+    # Multi-keyword related search combined with q, count/days, or page > 1 raises a clear error.
     for bad in (
         {"keywords": ["旅行", "酒店"], "q": "自驾"},
         {"keywords": ["旅行", "酒店"], "mode": "count"},
-        {"keywords": ["旅行", "酒店"], "start_date": "2026-06-01"},
-        {"keywords": ["旅行"], "topic": "旅行"},
+        {"keywords": ["旅行", "酒店"], "mode": "days"},
+        {"keywords": ["旅行", "酒店"], "page": 2},
     ):
         with pytest.raises(ValueError, match="INVALID_RELATED_SEARCH"):
             request_page(**bad)

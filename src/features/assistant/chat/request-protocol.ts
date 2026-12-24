@@ -1,4 +1,5 @@
 import { parseChatInsight, type ChatInsight } from "../../../lib/agent-client";
+import { abortable, readJsonSseEvents } from "../../../lib/sse";
 export type { ChatInsight } from "../../../lib/agent-client";
 
 export type ChatRequest = {
@@ -67,17 +68,6 @@ function checkTerminal(state: RequestState) {
       true,
     );
 }
-function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const stop = () =>
-      reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
-    if (signal.aborted) stop();
-    else signal.addEventListener("abort", stop, { once: true });
-    promise
-      .then(resolve, reject)
-      .finally(() => signal.removeEventListener("abort", stop));
-  });
-}
 function forwardAbort(source: AbortSignal, target: AbortController) {
   const stop = () => target.abort(source.reason);
   if (source.aborted) stop();
@@ -121,7 +111,6 @@ export async function executeChatRequest(
   const stopForwardingLifetimeAbort = forwardAbort(lifetime, streamAbort);
   let firstTimer: ReturnType<typeof setTimeout> | undefined;
   const probe: { terminal?: RequestState } = {};
-  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   const recover = async (): Promise<ChatFinish | null> => {
     for (;;) {
       const state = await abortable(backend.status(request), lifetime);
@@ -198,76 +187,57 @@ export async function executeChatRequest(
           throw new ChatRequestError("AI 服务繁忙，请稍后重试。", true, true);
         throw new Error(body?.message ?? "发送失败，请重试");
       }
-      reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      while (true) {
-        const { done, value } = await abortable(
-          reader.read(),
-          streamAbort.signal,
-        );
-        if (done) break;
-        buffer = (buffer + decoder.decode(value, { stream: true })).replace(
-          /\r\n/g,
-          "\n",
-        );
-        let split: number;
-        while ((split = buffer.indexOf("\n\n")) >= 0) {
-          const frame = buffer.slice(0, split);
-          buffer = buffer.slice(split + 2);
-          const data = frame
-            .split("\n")
-            .filter((l) => l.startsWith("data:"))
-            .map((l) => l.slice(5).trimStart())
-            .join("\n");
-          if (!data) continue;
-          let event;
-          try {
-            event = JSON.parse(data);
-          } catch {
-            continue;
-          }
-          if (
-            event.type === "mode" &&
-            (event.mode === "buffered" || event.mode === "stream")
-          )
-            setFirstDeadline(event.mode);
-          else if (event.type === "status" && typeof event.text === "string") {
-            onStatus?.(event.text);
-          } else if (event.type === "reset") {
-            latestInsight = undefined;
-            onRestore("");
-          } else if (event.type === "insight") {
-            latestInsight = parseChatInsight(event);
-            if (latestInsight) onInsight?.(latestInsight);
-          } else if (event.type === "delta" && typeof event.text === "string") {
-            hasBody = true;
-            clearTimeout(firstTimer);
-            onStatus?.("");
-            onDelta(event.text);
-          } else if (event.type === "done") {
-            const result = completed({
-              ...event,
-              message: request.message,
-              status: "completed",
-            });
-            if (latestInsight) result.insight = latestInsight;
-            onRestore(result.answer);
-            return result;
-          } else if (event.type === "pending") {
-            clearTimeout(firstTimer);
-            onStatus?.("上一条请求仍在生成，正在同步结果…");
-            break;
-          } else if (event.type === "error" && event.code === "KEY_EXPIRED")
-            throw new ChatRequestError("个人 Key 连接已失效，请打开模型设置重新连接", true, true);
-          else if (event.type === "error" && event.code === "PERSONAL_MODEL_UNAVAILABLE")
-            throw new ChatRequestError("个人模型暂时不可用，请检查 Key、余额或稍后再试", true, true);
-          else if (event.type === "error" && event.code === "AI_TIMEOUT")
-            throw new Error("回复等待超时，正在核对结果");
-          else if (event.type === "error")
-            throw new Error("回复中断，正在恢复");
+      let doneResult: ChatFinish | undefined;
+      let streamError: Error | undefined;
+      await readJsonSseEvents(res.body, streamAbort.signal, (event) => {
+        if (
+          event.type === "mode" &&
+          (event.mode === "buffered" || event.mode === "stream")
+        ) {
+          setFirstDeadline(event.mode);
+        } else if (event.type === "status" && typeof event.text === "string") {
+          onStatus?.(event.text);
+        } else if (event.type === "reset") {
+          latestInsight = undefined;
+          onRestore("");
+        } else if (event.type === "insight") {
+          latestInsight = parseChatInsight(event);
+          if (latestInsight) onInsight?.(latestInsight);
+        } else if (event.type === "delta" && typeof event.text === "string") {
+          hasBody = true;
+          clearTimeout(firstTimer);
+          onStatus?.("");
+          onDelta(event.text);
+        } else if (event.type === "done") {
+          const result = completed({
+            ...(event as Partial<RequestState>),
+            message: request.message,
+            status: "completed",
+          });
+          if (latestInsight) result.insight = latestInsight;
+          onRestore(result.answer);
+          doneResult = result;
+          return true;
+        } else if (event.type === "pending") {
+          clearTimeout(firstTimer);
+          onStatus?.("上一条请求仍在生成，正在同步结果…");
+          return true;
+        } else if (event.type === "error" && event.code === "KEY_EXPIRED") {
+          streamError = new ChatRequestError("个人 Key 连接已失效，请打开模型设置重新连接", true, true);
+          return true;
+        } else if (event.type === "error" && event.code === "PERSONAL_MODEL_UNAVAILABLE") {
+          streamError = new ChatRequestError("个人模型暂时不可用，请检查 Key、余额或稍后再试", true, true);
+          return true;
+        } else if (event.type === "error" && event.code === "AI_TIMEOUT") {
+          streamError = new Error("回复等待超时，正在核对结果");
+          return true;
+        } else if (event.type === "error") {
+          streamError = new Error("回复中断，正在恢复");
+          return true;
         }
-      }
+      });
+      if (doneResult) return doneResult;
+      if (streamError) throw streamError;
       throw new Error("连接中断，正在恢复");
     } catch (error) {
       clearTimeout(firstTimer);
@@ -294,7 +264,6 @@ export async function executeChatRequest(
     stopForwardingUserAbort();
     stopForwardingLifetimeAbort();
     streamAbort.abort();
-    void reader?.cancel().catch(() => {});
   }
 }
 

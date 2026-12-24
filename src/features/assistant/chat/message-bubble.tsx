@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 import { Markdown } from "./markdown";
 import {
   AssistantDraftSlips,
@@ -7,7 +7,7 @@ import {
 } from "./insight-panel";
 import type { ChatInsight } from "../../../lib/agent-client";
 
-/** 单条消息：用户 = 鼠尾草绿气泡右对齐；Mango = 暖纸色气泡左对齐（左上角可折叠思考/参考来源）。 */
+/** 单条消息：用户 = 鼠尾草绿气泡右对齐；助手 = 暖纸色气泡左对齐（可附带思考溯源、草案卡或自定义内嵌卡片）。 */
 export const MessageBubble = memo(function MessageBubble({
   messageId,
   role,
@@ -16,6 +16,7 @@ export const MessageBubble = memo(function MessageBubble({
   insight,
   relationshipId,
   draftsSuperseded = false,
+  footer,
 }: {
   messageId?: string;
   role: "user" | "assistant";
@@ -24,6 +25,7 @@ export const MessageBubble = memo(function MessageBubble({
   insight?: ChatInsight;
   relationshipId?: string;
   draftsSuperseded?: boolean;
+  footer?: ReactNode;
 }) {
   const showThought = role === "assistant" && hasVisibleThought(insight);
   const showDrafts =
@@ -46,6 +48,7 @@ export const MessageBubble = memo(function MessageBubble({
             superseded={draftsSuperseded}
           />
         )}
+        {footer}
       </div>
     </article>
   );

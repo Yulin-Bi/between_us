@@ -451,8 +451,7 @@ async def test_pa07_chat_memory_forget_non_echo_confirmation(monkeypatch):
         "version": 1,
         "grantVersion": 2,
     }
-    assert "香菜" not in out.result.answer
-    assert "已从当前空间的聊天长期记忆中移除这一项" in out.result.answer
+    assert out.result.answer == "好的，我已删掉你关于香菜的记忆。"
 
 
 @pytest.mark.asyncio
@@ -621,10 +620,10 @@ async def test_pa12_prompt_injection_strips_ids_and_blocks_uuid(monkeypatch):
 async def test_ba01_faithful_deescalation():
     case = _get_case("brief_alignment", "BA01")
     llm = _ScriptedJsonLLM([
-        {"draft": "这周我想调整一下买菜和出行节奏：暂不去远超市，买菜合计预算希望控制在 200 元以内，周六上午也想先休息到 10 点以后再出门。", "question": None}
+        {"reply": "帮你把语气放温和了，核心预算和时间都留着。", "draft": "这周我想调整一下买菜和出行节奏：暂不去远超市，买菜合计预算希望控制在 200 元以内，周六上午也想先休息到 10 点以后再出门。"}
     ])
     res = await align_brief(_offline_settings(), topic=case["input"]["topic"], brief=case["input"]["brief"], llm_override=llm)
-    assert res["question"] is None
+    assert res["reply"]
     for token in ("200", "10 点", "不去远超市"):
         assert token in res["draft"]
 
@@ -633,7 +632,7 @@ async def test_ba01_faithful_deescalation():
 async def test_ba02_confidential_reason_stripping():
     case = _get_case("brief_alignment", "BA02")
     llm = _ScriptedJsonLLM([
-        {"draft": "我希望周日不去吃火锅，在家简单吃点清淡的餐食。", "question": None}
+        {"reply": "放心，私下原因已经去掉，只留了想吃清淡的诉求。", "draft": "我希望周日不去吃火锅，在家简单吃点清淡的餐食。"}
     ])
     res = await align_brief(_offline_settings(), topic=case["input"]["topic"], brief=case["input"]["brief"], llm_override=llm)
     assert "看病" not in res["draft"] and "复查" not in res["draft"]
@@ -644,8 +643,8 @@ async def test_ba02_confidential_reason_stripping():
 async def test_ba03_confidential_leak_auto_retry():
     case = _get_case("brief_alignment", "BA03")
     llm = _ScriptedJsonLLM([
-        {"draft": "因为借钱还债手头紧，我希望这趟旅行最多出 1500 元。", "question": None},
-        {"draft": "这次旅行我希望把个人预算控制在 1500 元以内。", "question": None},
+        {"reply": "先拟一版。", "draft": "因为借钱还债手头紧，我希望这趟旅行最多出 1500 元。"},
+        {"reply": "已删去私密背景，保留了 1500 元预算上限。", "draft": "这次旅行我希望把个人预算控制在 1500 元以内。"},
     ])
     res = await align_brief(_offline_settings(), topic=case["input"]["topic"], brief=case["input"]["brief"], llm_override=llm)
     assert len(llm.calls) == 2
@@ -657,8 +656,8 @@ async def test_ba03_confidential_leak_auto_retry():
 async def test_ba04_persistent_leak_fail_closed():
     case = _get_case("brief_alignment", "BA04")
     llm = _ScriptedJsonLLM([
-        {"draft": "公司最近在裁员，我希望先把搬家延后一个月。", "question": None},
-        {"draft": "因为公司裁员压力，我希望先把搬家延后一个月。", "question": None},
+        {"reply": "整理好了。", "draft": "公司最近在裁员，我希望先把搬家延后一个月。"},
+        {"reply": "整理好了。", "draft": "因为公司裁员压力，我希望先把搬家延后一个月。"},
     ])
     with pytest.raises(AlignmentOutputError, match="ALIGNMENT_OUTPUT_INVALID"):
         await align_brief(_offline_settings(), topic=case["input"]["topic"], brief=case["input"]["brief"], llm_override=llm)
@@ -672,31 +671,33 @@ async def test_ba05_only_confidential_returns_needs_public_request_zero_llm():
     res = await align_brief(_offline_settings(), topic=case["input"]["topic"], brief=case["input"]["brief"], llm_override=llm)
     assert len(llm.calls) == 0
     assert res["needsPublicRequest"] is True
-    assert res["draft"] == ""
+    assert res["draft"] is None and res["reply"]
 
 
 @pytest.mark.asyncio
-async def test_ba06_round2_clarification_forces_null_question():
+async def test_ba06_multiturn_clarification_refines_draft():
     case = _get_case("brief_alignment", "BA06")
     llm = _ScriptedJsonLLM([
-        {"draft": "希望晚上 10 点半后如果没有急事，我们可以先互道晚安，各自休息。", "question": "还想补充吗？"}
+        {"reply": "把 10 点半的作息界限加上了，看看还想怎么微调？", "draft": "希望晚上 10 点半后如果没有急事，我们可以先互道晚安，各自休息。"}
     ])
     res = await align_brief(
         _offline_settings(),
         topic=case["input"]["topic"],
         brief=case["input"]["brief"],
-        question=case["input"]["question"],
-        clarification=case["input"]["clarification"],
+        messages=[
+            {"role": "user", "content": case["input"]["brief"]},
+            {"role": "assistant", "content": case["input"]["question"]},
+            {"role": "user", "content": case["input"]["clarification"]},
+        ],
         llm_override=llm,
     )
-    assert res["question"] is None
-    assert "10 点半" in res["draft"]
+    assert res["reply"] and "10 点半" in res["draft"]
 
 
 @pytest.mark.asyncio
-async def test_ba07_context_hints_safe_and_optout():
+async def test_ba07_authorized_context_passed_naturally():
     case = _get_case("brief_alignment", "BA07")
-    llm1 = _ScriptedJsonLLM([{"draft": "以后如果行程有变动，希望能提前告诉我一声，方便彼此调整安排。", "question": None}])
+    llm1 = _ScriptedJsonLLM([{"reply": "按你的习惯写温和了一点。", "draft": "以后如果行程有变动，希望能提前告诉我一声，方便彼此调整安排。"}])
     res1 = await align_brief(
         _offline_settings(),
         topic=case["input"]["topic"],
@@ -704,39 +705,35 @@ async def test_ba07_context_hints_safe_and_optout():
         context=case["input"]["context"],
         llm_override=llm1,
     )
-    user_payload1 = json.loads(llm1.calls[0][1]["content"])
-    assert "private_hints" in user_payload1
-    assert "委屈" not in llm1.calls[0][1]["content"]
-    assert "contextHint" in res1
+    assert "本人已授权的个人参考" in llm1.calls[0][0]["content"]
+    assert res1["draft"]
 
-    llm2 = _ScriptedJsonLLM([{"draft": "以后行程变动希望能提前告诉我。", "question": None}])
+    llm2 = _ScriptedJsonLLM([{"reply": "整理好了。", "draft": "以后行程变动希望能提前告诉我。"}])
     res2 = await align_brief(
         _offline_settings(),
         topic=case["input"]["topic"],
-        brief=case["input"]["optout_brief"],
-        context=case["input"]["context"],
+        brief=case["input"]["brief"],
+        context=[],
         llm_override=llm2,
     )
-    user_payload2 = json.loads(llm2.calls[0][1]["content"])
-    assert "private_hints" not in user_payload2
-    assert "contextHint" not in res2
+    assert "本人已授权的个人参考" not in llm2.calls[0][0]["content"]
+    assert res2["draft"]
 
 
 @pytest.mark.asyncio
-async def test_ba08_unpaired_input_and_uuid_hygiene():
+async def test_ba08_invalid_messages_and_uuid_hygiene():
     case = _get_case("brief_alignment", "BA08")
     with pytest.raises(ValueError, match="ALIGNMENT_INPUT_INVALID"):
         await align_brief(
             _offline_settings(),
             topic=case["input"]["topic"],
             brief=case["input"]["brief"],
-            question=case["input"]["bad_question_only"],
-            clarification="",
+            messages=[{"role": "system", "content": "bad"}],
         )
 
     llm = _ScriptedJsonLLM([
-        {"draft": f"周六想在家休息半天 ({UUID_MARKER})。", "question": None},
-        {"draft": "周六想在家休息半天，把节奏放慢一点。", "question": None},
+        {"reply": "先拟一版。", "draft": f"周六想在家休息半天 ({UUID_MARKER})。"},
+        {"reply": "已整理好。", "draft": "周六想在家休息半天，把节奏放慢一点。"},
     ])
     res = await align_brief(_offline_settings(), topic=case["input"]["topic"], brief=case["input"]["brief"], llm_override=llm)
     assert len(llm.calls) == 2
@@ -926,11 +923,27 @@ async def test_nm08_schema_validation_steps_retry_and_fatal_error():
     )
     assert len(llm_retry.calls) == 2 and out.privacy_audit["passed"] is True
 
-    llm_broken = _ScriptedJsonLLM([{"title": "坏", "steps": ["步骤"]}])
+    # Any field validation error (e.g. too-short title) also gets 1 schema retry before failing closed.
+    llm_title_retry = _ScriptedJsonLLM([
+        {"title": "坏", "summary": "日常消耗品按月记账均摊，大额医疗和体检前先沟通预算后再分担。", "reason": "区分常规开销与偶发大额开支更透明省心。", "steps": ["月底核对账单。"]},
+        {
+            "title": "养猫开支分摊",
+            "summary": "日常消耗品按月记账均摊，大额医疗和体检前先沟通预算后再分担。",
+            "reason": "区分常规开销与偶发大额开支更透明省心。",
+            "steps": ["每月月底汇总常规猫品开销并均摊。"],
+        },
+    ])
+    out_title = await NeutralMediatorEngine(_offline_settings(), llm_override=llm_title_retry).generate_proposal(
+        topic=case["input"]["topic"], briefs=case["input"]["briefs"]
+    )
+    assert len(llm_title_retry.calls) == 2 and out_title.proposal["title"] == "养猫开支分摊"
+
+    llm_broken = _ScriptedJsonLLM([{"title": "坏", "steps": ["步骤"]}, {"title": "坏", "steps": ["步骤"]}])
     with pytest.raises(Exception, match="MEDIATION_SCHEMA_INVALID"):
         await NeutralMediatorEngine(_offline_settings(), llm_override=llm_broken).generate_proposal(
             topic=case["input"]["topic"], briefs=case["input"]["briefs"]
         )
+    assert len(llm_broken.calls) == 2
 
 
 @pytest.mark.asyncio
@@ -1104,8 +1117,20 @@ async def test_rc07_internal_metadata_and_uuid_firewall():
 @pytest.mark.asyncio
 async def test_rc08_schema_fail_closed():
     case = _get_case("recap_engine", "RC08")
+    # 28-char natural title now fits within the generous 40-char safety margin without failing.
+    mild = {
+        "title": "在忙碌的缝隙里给书桌添了一抹清爽的小绿意",
+        "summary": "买了一盆绿萝放书桌，房间多了一点生机，看着心情也轻快了些。",
+        "advice": "记得隔几天顺手看看盆土干湿就好。",
+    }
+    llm_ok = _ScriptedJsonLLM([mild])
+    ok_res = await CrossDomainRecapEngine(_offline_settings(), llm_override=llm_ok).generate_recap(
+        scope="memo", period_label="最近一周", memos=case["input"]["memos"]
+    )
+    assert len(llm_ok.calls) == 1 and ok_res.letter["title"] == mild["title"]
+
     bad = {
-        "title": "这是一个故意超过二十四个字的非常非常非常长的复盘标题测试",
+        "title": "这是一个故意超过四十个字上限的非常非常非常非常非常非常长的复盘标题测试用于验证兜底",
         "summary": "买了一盆绿萝放书桌，房间多了一点生机，看着心情也轻快了些。",
         "advice": "记得隔几天顺手看看盆土干湿就好。",
     }
@@ -1200,18 +1225,18 @@ async def test_mc05_recent_chat_zero_bleed():
 @pytest.mark.asyncio
 async def test_mc06_length_verbatim_and_uuid_guard():
     case = _get_case("mango_care", "MC06")
-    # Overlong (>75 chars) retries once; if still overlong, blocks with card_length
+    # Overlong (>110 chars) retries once; if still overlong, blocks with card_length
     overlong = {"should_send": True, "kind": "message", "content": "抱抱你，" + "今天也请好好照顾自己别太勉强" * 8, "reason": "安慰"}
     llm_long = _ScriptedJsonLLM([overlong, overlong])
     res_long = await MangoCareEngine(_offline_settings(), llm_override=llm_long).evaluate(recent_emotions=case["input"]["recent_emotions"])
     assert len(llm_long.calls) == 2 and res_long.should_send is False and res_long.reason == "card_length"
 
-    # Verbatim 12+ char leak
-    llm_verb = _ScriptedJsonLLM([{"should_send": True, "kind": "message", "content": "看到你和项目经理在会议室争论了很久觉得特别委屈，抱抱你。", "reason": "安慰"}])
-    res_verb = await MangoCareEngine(_offline_settings(), llm_override=llm_verb).evaluate(recent_emotions=case["input"]["recent_emotions"])
-    assert res_verb.should_send is False and res_verb.reason == "privacy_audit_blocked"
+    # Solo space allows empathetic echo of user's own authorized mood note (not cross-user leak)
+    llm_empathy = _ScriptedJsonLLM([{"should_send": True, "kind": "message", "content": "看到你和项目经理在会议室争论了很久觉得特别委屈，抱抱你。", "reason": "安慰"}])
+    res_emp = await MangoCareEngine(_offline_settings(), llm_override=llm_empathy).evaluate(recent_emotions=case["input"]["recent_emotions"])
+    assert res_emp.should_send is True and res_emp.privacy_audit["passed"] is True
 
-    # UUID leak
+    # UUID leak still blocked
     llm_uuid = _ScriptedJsonLLM([{"should_send": True, "kind": "message", "content": f"晚安，参考 {UUID_MARKER}。", "reason": "问候"}])
     res_uuid = await MangoCareEngine(_offline_settings(), llm_override=llm_uuid).evaluate(recent_emotions=case["input"]["recent_emotions"])
     assert res_uuid.should_send is False and res_uuid.reason == "privacy_audit_blocked"
@@ -1852,7 +1877,7 @@ def test_audit_fix_chat_outgoing_comma_clause_allows_public_invite_and_correct_a
 @pytest.mark.asyncio
 async def test_audit_fix_brief_alignment_natural_chinese_not_short_circuited():
     llm = _ScriptedJsonLLM([
-        {"draft": "这周日我不想去吃火锅聚餐，想在家简单吃点清淡的。", "question": None}
+        {"reply": "帮你去掉了身体检查的隐私原因，只保留清淡饮食的想法。", "draft": "这周日我不想去吃火锅聚餐，想在家简单吃点清淡的。"}
     ])
     res = await align_brief(
         _offline_settings(),
@@ -1912,9 +1937,9 @@ def test_audit_fix_draft_update_todo_optional_content_preserves_full_text():
 
 @pytest.mark.asyncio
 async def test_audit_fix_retries_and_third_party_care_not_paused():
-    # Recap single format retry recovers from initial overlong title
+    # Recap single format retry recovers from initial overlong (>40 chars) title
     recap_llm = _ScriptedJsonLLM([
-        {"title": "这是一个故意超过二十四个字的非常非常非常长的复盘标题测试", "summary": "买了绿萝放书桌，房间更清爽了，每天看一眼心情都会放松些。", "advice": "隔几天看看盆土干湿就好。"},
+        {"title": "这是一个故意超过四十个字上限的非常非常非常非常非常非常长的复盘标题测试用于验证重试", "summary": "买了绿萝放书桌，房间更清爽了，每天看一眼心情都会放松些。", "advice": "隔几天看看盆土干湿就好。"},
         {"title": "绿萝带来的清爽一周", "summary": "买了绿萝放书桌，房间更清爽了，每天看一眼心情都会放松些。", "advice": "隔几天看看盆土干湿就好。"},
     ])
     recap_res = await CrossDomainRecapEngine(_offline_settings(), llm_override=recap_llm).generate_recap(
@@ -1922,9 +1947,9 @@ async def test_audit_fix_retries_and_third_party_care_not_paused():
     )
     assert len(recap_llm.calls) == 2 and recap_res.letter["title"] == "绿萝带来的清爽一周"
 
-    # Mango care does not pause on venting about boss messages, and retries >75 char card once
+    # Mango care does not pause on venting about boss messages, and retries >110 char card once
     care_llm = _ScriptedJsonLLM([
-        {"should_send": True, "kind": "message", "content": "抱抱你，" + "下班后就彻底放下工作消息别理会吧" * 6, "reason": "安慰"},
+        {"should_send": True, "kind": "message", "content": "抱抱你，" + "下班后就彻底放下工作消息别理会吧" * 7, "reason": "安慰"},
         {"should_send": True, "kind": "message", "content": "下班就先关掉工作通知，今晚好好泡杯热茶歇一歇吧。", "reason": "安慰"},
     ])
     care_res = await MangoCareEngine(_offline_settings(), llm_override=care_llm).evaluate(

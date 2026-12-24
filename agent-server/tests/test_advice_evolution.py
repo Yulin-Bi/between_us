@@ -391,3 +391,21 @@ async def test_feedback_changes_the_delivered_copy_not_just_rule_ids(tmp_path: P
     assert {concrete["id"], brief["id"]} <= set(final["applied_rule_ids"])
     assert "seed_1" not in final["applied_rule_ids"]
     assert json.loads(llm.prompts[-1])["brief"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("signal", "expected_need", "action"), [
+    ("今天好心烦，头都大了", "overload", "give_space"),
+    ("一个人待着有点孤单，想抱抱", "company", "offer_company"),
+    ("最近好丧，有点emo提不起劲", "support", "gentle_check_in"),
+])
+async def test_natural_chinese_signals_map_to_expected_closed_need(
+    tmp_path: Path, signal: str, expected_need: str, action: str,
+) -> None:
+    llm = FakeAdviceLLM([{"should_suggest": True, "category": action}])
+    engine = SelfEvolvingAdviceEngine(Settings(_env_file=None), playbook_dir=tmp_path, llm_override=llm)
+    res = await engine.generate_advice(
+        relationship_id="r", recipient_id="b", sender_private_signals=[signal],
+    )
+    assert res.advice["should_suggest"] is True
+    assert json.loads(llm.prompts[0])["need"] == expected_need

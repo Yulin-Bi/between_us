@@ -160,7 +160,7 @@ async def test_c1_valid_tool_calls_preserve_model_arguments_and_standard_schemas
 
 @pytest.mark.asyncio
 async def test_c1_natural_todo_draft_cards_and_non_confidential_memo_card_are_not_blocked(monkeypatch):
-    run, read, _ = _scripted_chat_engine(monkeypatch)
+    run, read, recall = _scripted_chat_engine(monkeypatch)
     # 1. Natural phrasing creates a confirmable new-todo draft card with structured dueDate.
     res_todo, _, _ = await run(
         "下周二下午得去洗牙，先帮我列上。",
@@ -211,6 +211,42 @@ async def test_c1_natural_todo_draft_cards_and_non_confidential_memo_card_are_no
     assert len(res_card.draft_actions) == 1
     assert res_card.draft_actions[0]["requires_confirmation"] is True
     assert "桂花糕" in res_card.draft_actions[0]["detail"]
+
+    # 4. Same turn can BOTH save a durable personal memory AND draft a confirmable todo card.
+    res_both, _, _ = await run(
+        "我下个月要搬去浦东住了，顺便帮我加个周五联系搬家公司的待办。",
+        [
+            [
+                ("remember", {"content": "我下个月要搬去浦东居住"}),
+                (DRAFT_NEW_TODO, {"content": "联系搬家公司", "due_date": "2026-12-25"}),
+            ],
+            "记下你搬去浦东的事啦，也帮你起草了周五联系搬家公司的待办草案，确认一下就行。",
+        ],
+        grant=5,
+    )
+    assert res_both.memory_action == {"op": "remember", "content": "我下个月要搬去浦东居住", "grantVersion": 5}
+    assert res_both.draft_actions == [{
+        "kind": "todo", "title": "联系搬家公司", "detail": "", "dueDate": "2026-12-25", "requires_confirmation": True,
+    }]
+
+    # 5. Forgetting a memory preserves the assistant's natural multi-part reply without canned overwrite.
+    stored_row = {
+        "id": "mem-cilantro", "version": 2, "field": "chat", "scope_type": "personal",
+        "owner_id": "actor", "relationship_id": "space", "content": "我不吃香菜",
+    }
+    recall.return_value = [RecalledMemory("mem-cilantro", "personal_chat", "我不吃香菜", score=0.95)]
+    res_forget, _, _ = await run(
+        "忘掉我不吃香菜那条记忆，顺便给我推荐两个清淡晚饭。",
+        [
+            [(RECALL, {"query": "香菜"})],
+            [("forget_memory", {"ref": 1})],
+            "已经帮你移除了那条记忆。今晚清淡晚饭可以试试番茄鸡蛋汤配杂粮饭，或者清蒸鲈鱼配蒜蓉西兰花。",
+        ],
+        memories=[stored_row],
+        grant=5,
+    )
+    assert res_forget.memory_action == {"op": "forget", "target": "mem-cilantro", "version": 2, "grantVersion": 5}
+    assert "清蒸鲈鱼" in res_forget.answer
 
 
 # ---------------------------------------------------------------------------
@@ -302,16 +338,16 @@ async def test_c3_reasonable_replies_pass_verbatim_across_chat_recap_care_align_
     )
     assert care_out.should_send is True and care_out.content == care_text
 
-    # 4. Brief alignment: natural paraphrase passes on 1st call without forced question or anchor rejection.
+    # 4. Brief alignment: natural multi-turn reply + draft passes on 1st call.
     align_draft = "周六我想留给自己休息，周日可以一起吃晚饭。"
     align_llm = SimpleNamespace(invoke=AsyncMock(return_value=SimpleNamespace(parser_content={
-        "draft": align_draft, "question": None,
+        "reply": "帮你整理好了，既保留了周六休息，也把周日一起吃饭的意思说清楚了。", "draft": align_draft,
     })))
     align_out = await align_brief(
         Settings(_env_file=None), topic="周末安排", brief="周日陪你吃饭，周六我想自己在家歇着。",
         llm_override=align_llm,
     )
-    assert align_out == {"draft": align_draft, "question": None}
+    assert align_out["draft"] == align_draft and align_out["reply"]
     assert align_llm.invoke.await_count == 1
 
     # 5. Neutral mediator: balanced proposal passes on 1st call without regex math policing or canned fallback.
@@ -387,7 +423,7 @@ def test_c4_db_commit_failure_never_emits_fake_success_frame(kind):
 async def test_c4_alignment_and_mediation_persistent_failure_raises_honestly():
     # Alignment persistent confidential leak -> raises AlignmentOutputError (no silent safe_request fallback).
     bad_align = SimpleNamespace(invoke=AsyncMock(return_value=SimpleNamespace(parser_content={
-        "draft": "因为公司裁员，我希望房租别涨。", "question": None,
+        "reply": "整理好了。", "draft": "因为公司裁员，我希望房租别涨。",
     })))
     with pytest.raises(AlignmentOutputError):
         await align_brief(

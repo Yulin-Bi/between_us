@@ -374,7 +374,7 @@ class PersonalAssistantEngine:
             except ValueError as exc:
                 code = str(exc)
                 if code == "INVALID_RELATED_SEARCH":
-                    return {"error": "keywords 关联检索支持 1–5 个词（各 2–32 字），仅可配合 kind 和 limit；如需日期、状态或分页筛选，请改用 q。"}
+                    return {"error": "keywords 关联检索支持 1–5 个词（各 2–32 字），仅支持列表模式第 1 页且不可与 q 同时传入；如需统计数量/天数或翻页，请改用 q。"}
                 if code == "INVALID_SEARCH_DATE":
                     return {"error": "日期格式须为 YYYY-MM-DD，且 start_date 不能晚于 end_date。"}
                 if name in sequence.pages or search_resume is not None:
@@ -496,7 +496,7 @@ class PersonalAssistantEngine:
         item_scope = access.item_kind
         item_fields: dict[str, Any] = {
             "keywords": string_array(
-                "多词关联检索（1–5 个词，仅配合 limit" + (" 和 kind" if item_scope is None else "") + "，最多 12 条）",
+                "多词关联检索（1–5 个词，支持配合 kind、status 及日期范围筛选，最多 12 条，列表模式第 1 页）",
                 max_items=5,
             ),
         }
@@ -513,13 +513,13 @@ class PersonalAssistantEngine:
         ) + "。", input_params=record_parameters(8, 15, "正文连续字面匹配", **item_fields))
         async def read_my_memos(
             limit: int = 8, q: str | None = "", kind: str | None = "", status: str | None = "",
-            keywords: list[str] | None = None, topic: str | None = "",
+            keywords: list[str] | None = None,
             start_date: str | None = "", end_date: str | None = "", date_field: str | None = "",
             mode: str | None = "list", page: int = 1,
         ) -> dict[str, Any]:
             return await read_sources(
                 MEMOS, limit if limit is not None else 8,
-                q=q or "", kind=kind or "", keywords=keywords, topic=topic or "",
+                q=q or "", kind=kind or "", keywords=keywords,
                 status=status or "", start_date=start_date or "", end_date=end_date or "",
                 date_field=date_field or "", mode=mode or "list", page=page if page is not None else 1,
             )
@@ -571,8 +571,6 @@ class PersonalAssistantEngine:
         )
         async def draft_new_todo(content: str, due_date: str | None = None) -> dict[str, Any]:
             check_access(DRAFT_NEW_TODO)
-            if memory_turn.pending:
-                return {"draft_created": False, "error": "本轮已有记忆写入操作，暂不同时起草待办。"}
             try:
                 draft = todo_drafts.build_create(content, due_date)
             except ValueError as exc:
@@ -605,8 +603,6 @@ class PersonalAssistantEngine:
             clear_due_date: bool = False,
         ) -> dict[str, Any]:
             check_access(DRAFT_UPDATE_TODO)
-            if memory_turn.pending:
-                return {"draft_created": False, "error": "本轮已有记忆写入操作，暂不同时起草待办修改。"}
             try:
                 draft, target = todo_drafts.build_update(ref, content, due_date, clear_due_date)
             except ValueError as exc:
@@ -650,7 +646,7 @@ class PersonalAssistantEngine:
         async def draft_action_suggestion(kind: str, title: str, detail: str | None = "") -> dict[str, Any]:
             check_access(DRAFT)
             detail = "" if detail is None else detail
-            if memory_turn.pending or kind not in ("wish_card", "invitation"):
+            if kind not in ("wish_card", "invitation"):
                 return {"draft_created": False, "error": "本轮无法创建卡片草案。"}
             if not sequence.reserve(DRAFT, kind, title.strip(), detail.strip()):
                 return {"draft_created": False, "error": "草案重复或已达本轮操作上限。"}
@@ -679,8 +675,6 @@ class PersonalAssistantEngine:
             content_str = "" if content is None else content
             subject_str = "" if subject is None else subject
             ref_val = 0 if ref is None else ref
-            if draft_actions:
-                return {"accepted": False, "error": "本轮已包含其他起草操作，暂不同时写入长期记忆。"}
             if type(ref_val) is not int or not all(isinstance(s, str) for s in (content_str, subject_str)):
                 return {"accepted": False, "error": "参数类型无效。"}
             if not sequence.reserve(*memory_turn.proposal_key(name, ref_val, content_str, subject_str)):
@@ -907,14 +901,7 @@ class PersonalAssistantEngine:
         ):
             raise RuntimeError("MODEL_UNAVAILABLE: invalid assistant draft")
 
-        memory_action = memory_turn.pending if audit.passed and not protocol_error and not draft_actions else None
-        # Only use the non-echoing confirmation when a memory was actually retired, never overwrite ordinary replies.
-        if memory_action and memory_action["op"] == "forget" and audit.passed:
-            final_answer = "已从当前空间的聊天长期记忆中移除这一项。原聊天和其他记忆保留。"
-            stream_tail = ""
-            if emitted:
-                emitted = False
-                yield {"type": "reset"}
+        memory_action = memory_turn.pending if audit.passed and not protocol_error else None
 
         if audit.passed and stream_tail and final_answer.endswith(stream_tail):
             yield {"type": "delta", "text": stream_tail}

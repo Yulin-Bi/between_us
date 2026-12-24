@@ -1008,6 +1008,7 @@ function NegotiationDetail({ id, user }: { id: string; user: string | null }) {
               key={[scope, revision, conflict].join(":")}
               user={user}
               negotiationId={id}
+              topic={n.topic}
               version={n.current_version}
               revision={revision}
               text={brief}

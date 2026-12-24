@@ -95,3 +95,52 @@ async def test_no_sources_does_not_dispatch_and_oversized_batches_do_not_silentl
     with pytest.raises(ValueError):
         await service.consolidate(memos=[MEMO], existing_memories=[HISTORY] * 26)
     llm.invoke.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_punctuation_and_whitespace_tolerant_quote_maps_back_to_exact_source_slice():
+    memo = {"id": "memo-punc", "kind": "memo", "content": "平时不吃辣，喜欢清淡一点的菜，周末爱喝热拿铁。"}
+    service, llm = model_service({"candidates": [
+        row(
+            content="我平时不吃辣，偏好清淡口味",
+            decision="new",
+            related=None,
+            evidence=[{"source": "s1", "quote": "不吃辣, 喜欢清淡一点"}],
+        ),
+    ]})
+    result = await service.consolidate(memos=[memo])
+    llm.invoke.assert_awaited_once()
+    assert len(result.accepted_candidates) == 1
+    exact_quote = result.accepted_candidates[0]["evidence"][0]["quote"]
+    assert exact_quote == "不吃辣，喜欢清淡一点"
+    assert exact_quote in memo["content"]
+
+
+@pytest.mark.asyncio
+async def test_per_item_filtering_keeps_valid_candidates_and_supports_up_to_five():
+    memos = [{"id": f"m-{i}", "kind": "memo", "content": f"我习惯每周第{i}天晚上去游泳锻炼身体"} for i in range(1, 6)]
+    valid_items = [
+        row(
+            content=f"我习惯每周第{i}天晚上游泳锻炼",
+            decision="new",
+            related=None,
+            evidence=[{"source": f"s{i}", "quote": f"每周第{i}天晚上去游泳"}],
+        )
+        for i in range(1, 6)
+    ]
+    service5, _ = model_service({"candidates": valid_items})
+    res5 = await service5.consolidate(memos=memos)
+    assert len(res5.accepted_candidates) == 5
+
+    # 1 bad candidate alongside 2 valid candidates drops only the bad one instead of nuking the batch.
+    mixed = [
+        valid_items[0],
+        {"memory_type": "preference", "content": "一条瞎编的记忆内容", "decision": "new", "related": None,
+         "evidence": [{"source": "s1", "quote": "原文完全没有这段话"}]},
+        valid_items[1],
+    ]
+    service_mix, llm_mix = model_service({"candidates": mixed})
+    res_mix = await service_mix.consolidate(memos=memos)
+    llm_mix.invoke.assert_awaited_once()
+    assert len(res_mix.accepted_candidates) == 2
+    assert res_mix.meta["dropped_count"] == 1

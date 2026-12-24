@@ -22,8 +22,8 @@ LETTER = dict(
 @pytest.mark.parametrize(("key", "bad"), [
     ("title", "  "), ("summary", "\n " * 16), ("advice", " " * 40),
     ("title", "很" * 41), ("advice", "很" * 181),
-    ("cross_domain_connections", ["很" * 61]),
-    ("longitudinal_trend", "很" * 81),
+    ("cross_domain_connections", ["很" * 91]),
+    ("longitudinal_trend", "很" * 121),
 ])
 def test_malformed_letter_cannot_reach_worker_or_be_silently_truncated(key, bad):
     with pytest.raises(ValidationError) as error:

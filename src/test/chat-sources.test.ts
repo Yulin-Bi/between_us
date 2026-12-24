@@ -30,7 +30,7 @@ async function claim(thread: string | null = null) {
   return { id, token };
 }
 async function read(req: Lease, name: string) {
-  return value<{ content: string }[]>(
+  return value<{ content: string; title?: string; [key: string]: unknown }[]>(
     "select public.chat_read_sources($1,$2,$3,12) v",
     [req.id, req.token, name],
   );

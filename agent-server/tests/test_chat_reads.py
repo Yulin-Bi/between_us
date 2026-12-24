@@ -29,6 +29,10 @@ from app.memory.dual_domain import DualDomainMemoryService, RecalledMemory
     "阳台薄荷浇水，仙人掌别碰就行",
     "把“只看小约定”翻译成英文",
     "我的记忆力很差",
+    "她让我看看我这周还有哪些待办",
+    "她问我今天还有什么待办",
+    "朋友问我最近心情怎么样，帮我查查我这周的情绪记录",
+    "她刚才提醒我，帮我看看今天的待办",
 ])
 def test_ordinary_user_messages_keep_all_autonomous_tools_open(text):
     access = plan_access(text)

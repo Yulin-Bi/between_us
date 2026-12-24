@@ -58,6 +58,12 @@ def _peer_record(clause: str) -> bool:
             continue
         if between.startswith(("本人", "自己", "私人", "个人")):
             return True
+        # Subject shifted back to the caller (e.g. "她让我看看我这周的待办", "朋友问我最近心情怎么样").
+        if not _PEOPLE.search(between) and re.search(
+            r"(?:让|叫|提醒|问|催|劝)我|帮我|(?<!告诉)我(?:自己)?(?:这[周天月]|今[天日]|昨[天日]|明[天日]|上[周个]?月?|下[周个]?月?|本[周月]|最近|之前|以前|现在)?的?$",
+            between,
+        ):
+            continue
         # Caller querying their own records/memories *about* a partner/friend/roommate
         # (e.g. "查一下和伴侣有关的备忘", "回忆和老公一起出去玩的记忆").
         if re.search(r"(?:和|跟|与|关于)$", before) and (

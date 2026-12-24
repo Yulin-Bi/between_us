@@ -19,7 +19,7 @@ import openjiuwen
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from starlette.requests import ClientDisconnect
 from starlette.types import Receive
@@ -28,7 +28,7 @@ from app.admin import AdminMonitorService
 from app.personal_keys import PersonalModel, TicketStore, binding, read_secret
 
 from app.agents.advice_engine import SelfEvolvingAdviceEngine
-from app.agents.brief_alignment import AlignmentOutputError, align_brief, may_use_context
+from app.agents.brief_alignment import AlignmentOutputError, align_brief, stream_align_brief
 from app.agents.mango_care import MangoCareEngine
 from app.agents.neutral_mediator import NeutralMediatorEngine, negotiation_context_allowed
 from app.agents.chat_context import history_encoder
@@ -68,21 +68,33 @@ class PersonalKeyChat(PersonalChatRequest, ModelTicket):
     pass
 
 
+class AlignmentMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=2000, repr=False)
+
+    @model_validator(mode="after")
+    def non_blank(self):
+        if not self.content.strip():
+            raise ValueError("Empty alignment message")
+        return self
+
+
 class AlignmentRequest(BaseModel):
-    """Private, non-persistent draft. Never forward this payload to the voting RPC."""
+    """Private, non-persistent multi-turn alignment chat. Never forward to voting RPC."""
     model_config = ConfigDict(extra="forbid")
     action: Literal["align"]
     negotiationId: UUID
     version: int = Field(ge=1)
     briefRevision: UUID | None = None
     brief: str = Field(min_length=1, max_length=2000, repr=False)
-    question: str = Field(default="", max_length=250, repr=False)
-    clarification: str = Field(default="", max_length=600, repr=False)
+    messages: list[AlignmentMessage] = Field(default_factory=list, max_length=24, repr=False)
     referenceContext: bool = Field(default=True, strict=True)
+    stream: bool = Field(default=False, strict=True)
 
     @model_validator(mode="after")
     def valid_turn(self):
-        if not self.brief.strip() or bool(self.question.strip()) != bool(self.clarification.strip()):
+        if not self.brief.strip():
             raise ValueError("Invalid alignment turn")
         return self
 
@@ -823,7 +835,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
     async def negotiation(
         body: Annotated[Union[NegotiationRequest, AlignmentRequest], Field(discriminator="action")],
         request: Request,
-    ) -> JSONResponse:
+    ) -> Response:
         rt: AppRuntime = request.app.state.runtime
         token = extract_bearer_token(request)
         user = await rt.supabase.verify_jwt(token, fresh=body.action in ("generate", "align"))
@@ -833,6 +845,12 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             if align_key in aligning:
                 raise HTTPException(status_code=409, detail={"code": "ALIGN_IN_PROGRESS", "message": "正在整理，请稍等。"})
             aligning.add(align_key)
+            if body.stream:
+                try:
+                    return await _align_stream(rt, body, token, request, align_key)
+                except BaseException:
+                    aligning.discard(align_key)
+                    raise
             try:
                 async with _json_ai(request):
                     return await _align(rt, body, token)
@@ -848,9 +866,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
 
         payload = body.model_dump(mode="json", exclude_none=True)
         if body.action == "approve":
-            payload["referenceContext"] = body.referenceContext is not False and may_use_context(
-                body.originalBrief or "", body.brief or "",
-            )
+            payload["referenceContext"] = body.referenceContext is not False
         if body.action != "generate":
             data = await rt.supabase.rpc_as_user(
                 token,
@@ -869,7 +885,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             return await _generate_proposal(rt, body, user.user_id)
 
     async def _align(rt: AppRuntime, body: AlignmentRequest, token: str) -> JSONResponse:
-        include = body.referenceContext and may_use_context(body.brief, body.clarification)
+        include = body.referenceContext
         params = {
             "p_negotiation_id": str(body.negotiationId), "p_version": body.version,
             "p_revision": str(body.briefRevision) if body.briefRevision else None, "p_context": include,
@@ -878,8 +894,10 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         rows = snapshot.get("items", []) if include else []
         try:
             result = await align_brief(
-                rt.settings, topic=snapshot["topic"], brief=body.brief,
-                question=body.question.strip(), clarification=body.clarification.strip(),
+                rt.settings,
+                topic=snapshot["topic"],
+                brief=body.brief,
+                messages=[{"role": m.role, "content": m.content.strip()} for m in body.messages],
                 context=[{"kind": item["kind"], "text": item["text"]} for item in rows],
             )
         except AlignmentOutputError:
@@ -897,6 +915,129 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             result["referenceContext"] = False
         return JSONResponse(content=result, headers={"Cache-Control": "no-store"})
 
+    async def _align_stream(
+        rt: AppRuntime,
+        body: AlignmentRequest,
+        token: str,
+        request: Request,
+        align_key: tuple[str, str],
+    ) -> _ChatResponse:
+        include = body.referenceContext
+        params = {
+            "p_negotiation_id": str(body.negotiationId), "p_version": body.version,
+            "p_revision": str(body.briefRevision) if body.briefRevision else None, "p_context": include,
+        }
+        release_slot = await _admit(request)
+        released = False
+
+        async def release_all() -> None:
+            nonlocal released
+            if released:
+                return
+            released = True
+            aligning.discard(align_key)
+            release_slot()
+
+        try:
+            snapshot = await rt.supabase.rpc_as_user(token, "negotiation_alignment_input", params)
+        except BaseException:
+            await release_all()
+            raise
+
+        rows = snapshot.get("items", []) if include else []
+        wire_messages = [{"role": m.role, "content": m.content.strip()} for m in body.messages]
+        context_items = [{"kind": item["kind"], "text": item["text"]} for item in rows]
+
+        async def event_stream() -> AsyncIterator[str]:
+            streamed_any = False
+            deadline = asyncio.get_running_loop().time() + _AI_JSON_BUDGET_SECONDS
+            try:
+                async with aclosing(
+                    stream_align_brief(
+                        rt.settings,
+                        topic=snapshot["topic"],
+                        brief=body.brief,
+                        messages=wire_messages,
+                        context=context_items,
+                    )
+                ) as events:
+                    while True:
+                        async with asyncio.timeout_at(deadline):
+                            event = await anext(events, None)
+                        if event is None:
+                            break
+                        kind = event.get("type")
+                        if kind == "delta":
+                            streamed_any = True
+                            yield _sse_frame(event)
+                        elif kind == "reset":
+                            streamed_any = False
+                            yield _sse_frame(event)
+                        elif kind == "done":
+                            async with asyncio.timeout_at(deadline):
+                                latest = await rt.supabase.rpc_as_user(
+                                    token, "negotiation_alignment_input", params
+                                )
+                            if latest != snapshot:
+                                if streamed_any:
+                                    yield _sse_frame({"type": "reset"})
+                                yield _sse_frame({
+                                    "type": "error",
+                                    "code": "STALE_CONTEXT",
+                                    "message": "想法或参考资料已变，请重新整理。",
+                                })
+                                return
+                            payload = dict(event)
+                            if not include:
+                                payload["referenceContext"] = False
+                            yield _sse_frame(payload)
+                            return
+            except SupabaseRpcError as exc:
+                if streamed_any:
+                    yield _sse_frame({"type": "reset"})
+                yield _sse_frame({
+                    "type": "error",
+                    "code": exc.code,
+                    "message": "想法或参考资料已变，请重新整理。",
+                })
+            except AlignmentOutputError:
+                if streamed_any:
+                    yield _sse_frame({"type": "reset"})
+                yield _sse_frame({
+                    "type": "error",
+                    "code": "ALIGNMENT_OUTPUT_INVALID",
+                    "message": "整理稿没有通过核对，原稿仍在，可自行调整或重试。",
+                })
+            except TimeoutError:
+                if streamed_any:
+                    yield _sse_frame({"type": "reset"})
+                yield _sse_frame({
+                    "type": "error",
+                    "code": "AI_TIMEOUT",
+                    "message": "生成超时，请重试。",
+                })
+            except Exception:
+                if streamed_any:
+                    yield _sse_frame({"type": "reset"})
+                yield _sse_frame({
+                    "type": "error",
+                    "code": "ALIGNMENT_FAILED",
+                    "message": "暂时没能整理好，原文仍在，可以自己修改或直接提交。",
+                })
+            finally:
+                await release_all()
+
+        return _ChatResponse(
+            event_stream(),
+            release=release_all,
+            media_type="text/event-stream; charset=utf-8",
+            headers={
+                "Cache-Control": "no-cache, no-transform",
+                "X-Accel-Buffering": "no",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
     async def _generate_proposal(rt: AppRuntime, body: NegotiationRequest, actor: str) -> JSONResponse:
         params = {
             "actor": actor,
@@ -911,7 +1052,6 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                     "start_negotiation_generation", {
                         **params,
                         "expected_attempts": body.expectedAttempts,
-                        **({} if may_use_context(body.revisionFeedback or "", "") else {"reference_context": False}),
                     },
                 )
         if not isinstance(claim, dict):

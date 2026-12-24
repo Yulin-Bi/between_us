@@ -863,6 +863,15 @@
   line-height: 1.66;
 }
 
+.d1-assistant-page .chat-bubble p.chat-draft-body {
+  margin: 2px 0 0;
+  font-size: var(--text-14);
+  line-height: 1.64;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .d1-assistant-page .chat-user .chat-bubble {
   padding: 11px 15px;
   background: var(--d1-btn-bg-flat);

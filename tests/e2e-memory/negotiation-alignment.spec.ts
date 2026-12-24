@@ -12,8 +12,25 @@ const endpoint = "**/v1/negotiation";
 const path = "/negotiations/" + source;
 const original = "周末先别跟我说工作的事";
 const draft = "周末我想先静一静，再聊工作。";
-const question = "你希望什么时候再聊？";
+const reply1 = "我先帮你拟了一版更温和的表达，如果你想约好具体再聊的时间，直接告诉我。";
 const clarified = "周末先不聊工作，周一午休时再谈。";
+const reply2 = "把周一午休再谈的时间加上了，看看顺不顺口？";
+const polished = "周末先彻底放松一下，工作我们留到周一午休再聊。";
+const reply3 = "语气再放柔和了一点，直接点下方按钮就可以采用。";
+
+const sseHeaders = {
+  ...headers,
+  "content-type": "text/event-stream; charset=utf-8",
+};
+function sseReply(reply: string, draft: string | null, extra: Record<string, unknown> = {}) {
+  const half = Math.max(1, Math.floor(reply.length / 2));
+  const frames = [
+    { type: "delta", text: reply.slice(0, half) },
+    { type: "delta", text: reply.slice(half) },
+    { type: "done", reply, draft, ...extra },
+  ];
+  return frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join("");
+}
 
 async function setup(page: Page, approved = false) {
   await fixture(page);
@@ -67,37 +84,76 @@ async function setup(page: Page, approved = false) {
     if (route.request().method() !== "POST") return route.fallback();
     const request = route.request().postDataJSON();
     requests.push(request);
-    return route.fulfill({
-      headers,
-      json:
-        request.action === "align"
-          ? request.clarification
-            ? { draft: clarified, question: null, contextUsed: false, referenceContext: false }
-            : {
-                question,
-                draft,
-                contextUsed: true,
-                contextHint: "仅自己知道的细节",
-              }
-          : {},
-    });
+    if (request.action !== "align") return route.fulfill({ headers, json: {} });
+    const msgs = Array.isArray(request.messages) ? request.messages : [];
+    const lastUser = [...msgs].reverse().find((m) => m.role === "user")?.content ?? "";
+    if (msgs.length === 0) {
+      return route.fulfill({ headers: sseHeaders, body: sseReply(reply1, draft) });
+    }
+    if (String(lastUser).includes("温和")) {
+      return route.fulfill({ headers: sseHeaders, body: sseReply(reply3, polished) });
+    }
+    return route.fulfill({ headers: sseHeaders, body: sseReply(reply2, clarified) });
   });
   return { requests, c, n };
 }
 
-test("补充里的拒查在编辑确认稿后仍随审批提交", async ({ page }) => {
+test("点润色打开底部多轮弹窗，可多轮对齐并一键采用，对话不随提交保存", async ({ page }) => {
   const { requests } = await setup(page);
   await page.goto(path);
   await page.getByRole("button", { name: "让 Mango 帮我整理" }).click();
-  await page.getByLabel("补充我的想法").fill("这次别参考我的近况");
-  await page.getByRole("button", { name: "根据补充再整理" }).click();
+
+  const dialog = page.getByRole("dialog", { name: "整理表达" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText(reply1)).toBeVisible();
+  await expect(dialog.getByText(draft)).toBeVisible();
+
+  // Turn 2: user refines via composer
+  await dialog.getByLabel("说说想怎么调整").fill("周一午休时再谈");
+  await dialog.getByRole("button", { name: "发送" }).click();
+  await expect(dialog.getByText(reply2)).toBeVisible();
+  await expect(dialog.getByText(clarified)).toBeVisible();
+
+  // Turn 3: user taps quick polish chip
+  await dialog.getByRole("button", { name: "语气更温和" }).click();
+  await expect(dialog.getByText(reply3)).toBeVisible();
+  await expect(dialog.getByText(polished)).toBeVisible();
+
+  // Adopt the latest polished version
+  await dialog.getByRole("button", { name: "采用这版表达" }).last().click();
+  await expect(dialog).toHaveCount(0);
+
   const editor = page.getByLabel("我的确认稿", { exact: true });
-  await expect(editor).toHaveValue(clarified);
-  await editor.fill("我们先商量一个时间。");
+  await expect(editor).toHaveValue(polished);
+
+  // Re-opening keeps ongoing dialogue history without re-calling turn 1
+  await page.getByRole("button", { name: "继续让 Mango 调整" }).click();
+  await expect(page.getByRole("dialog", { name: "整理表达" })).toBeVisible();
+  await expect(page.getByText("已采用")).toBeVisible();
+  await page.getByRole("button", { name: "关闭" }).click();
+
+  await page.getByRole("switch").click();
+  await page.getByRole("button", { name: "分享原稿" }).click();
   await page.getByRole("button", { name: "确认并提交" }).click();
-  await expect.poll(() => requests.length).toBe(3);
-  expect(requests[2]).toMatchObject({ action: "approve", referenceContext: false });
-  expect(requests[2]).not.toHaveProperty("clarification");
+  await expect.poll(() => requests.length).toBe(4);
+  expect(requests[0]).toMatchObject({
+    action: "align",
+    brief: original,
+    briefRevision: source,
+    version: 3,
+    messages: [],
+    stream: true,
+  });
+  expect(Array.isArray(requests[1].messages)).toBe(true);
+  expect(Array.isArray(requests[2].messages)).toBe(true);
+  expect(requests[3]).toMatchObject({
+    action: "approve",
+    brief: polished,
+    originalBrief: original,
+    shareWithPeer: true,
+    shareOriginal: true,
+  });
+  expect(requests[3]).not.toHaveProperty("messages");
 });
 
 test("改原稿或确认稿后重新选择分享，手动梳理无需模型", async ({ page }) => {
@@ -129,111 +185,49 @@ test("改原稿或确认稿后重新选择分享，手动梳理无需模型", as
   });
 });
 
-test("Mango 只追问一轮，不自动提交，问答不随双稿保存", async ({ page }) => {
-  const { requests } = await setup(page);
-  await page.goto(path);
-  await page.getByRole("button", { name: "让 Mango 帮我整理" }).click();
-  await expect(page.getByText(question)).toBeVisible();
-  await expect(page.getByLabel("仅给我的提示")).toContainText(
-    "仅自己知道的细节",
-  );
-  await expect(page.getByLabel("我的确认稿")).toHaveValue(draft);
-  await expect(page.getByRole("checkbox")).toHaveCount(0);
-  await expect(page.getByRole("switch", { name: /近况/ })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "确认并提交" })).toBeDisabled();
-  const clarification = "下周一午休后";
-  await page.getByLabel("补充我的想法").fill(clarification);
-  await page.getByRole("button", { name: "根据补充再整理" }).click();
-  await expect(page.getByLabel("我的确认稿")).toHaveValue(clarified);
-  await expect(page.getByLabel("补充我的想法")).toHaveCount(0);
-  await expect(page.getByLabel("仅给我的提示")).toHaveCount(0);
-  expect(requests).toHaveLength(2);
-  expect(requests[0]).toMatchObject({
-    action: "align",
-    brief: original,
-    briefRevision: source,
-    version: 3,
-  });
-  expect(requests[1]).toMatchObject({
-    action: "align",
-    brief: original,
-    question,
-    clarification,
-  });
-  await page.getByRole("switch").click();
-  await page.getByRole("button", { name: "分享原稿" }).click();
-  await page.getByRole("button", { name: "确认并提交" }).click();
-  await expect.poll(() => requests.length).toBe(3);
-  expect(requests[2]).toMatchObject({
-    action: "approve",
-    brief: clarified,
-    originalBrief: original,
-    shareWithPeer: true,
-    shareOriginal: true,
-  });
-  expect(requests[2]).not.toHaveProperty("question");
-  expect(requests[2]).not.toHaveProperty("clarification");
-  for (const req of requests) {
-    expect(req).not.toHaveProperty("useContext");
-    expect(JSON.stringify(req)).not.toContain("仅自己知道的细节");
-  }
-});
-
-const privateQuestion =
-  "请补充一句你愿意用于协商的诉求，不需要说明私下的原因。";
+const privateReply =
+  "放心，你不想公开的部分我会帮你保密，不会写进表达稿里。可以告诉我一句你愿意和对方商量的诉求或安排。";
 const secret = "周五我要复诊，这件事请保密。";
 const requestOnly = "我希望把聚会改到周六。";
 
-async function askForPublicRequest(page: Page) {
+test("仅含保密原因时弹窗先温和追问，补充公开诉求后成稿并默认不分享", async ({ page }) => {
   const { requests } = await setup(page);
   await page.route(endpoint, (route) => {
     if (route.request().method() !== "POST") return route.fallback();
     const body = route.request().postDataJSON();
     if (body.action !== "align") return route.fallback();
     requests.push(body);
+    const msgs = Array.isArray(body.messages)
+      ? (body.messages as Array<{ role?: string; content?: string }>)
+      : [];
+    const hasPublic = msgs.some((m) => m.role === "user" && m.content === requestOnly);
     return route.fulfill({
       headers,
-      json:
-        body.clarification === requestOnly
-          ? { draft: requestOnly, question: null }
-          : { draft: "", question: privateQuestion, needsPublicRequest: true },
+      json: hasPublic
+        ? { reply: "好的，已整理成不含隐私原因的表达稿。", draft: requestOnly }
+        : { reply: privateReply, draft: null, needsPublicRequest: true },
     });
   });
   await page.goto(path);
   await page.getByLabel("我的想法", { exact: true }).fill(secret);
   await page.getByRole("button", { name: "让 Mango 帮我整理" }).click();
-  await expect(page.getByText(privateQuestion)).toBeVisible();
-  await expect(page.getByRole("button", { name: "确认并提交" })).toBeDisabled();
-  await expect(page.getByRole("switch")).toHaveCount(0);
-  await expect(page.getByLabel("我的确认稿", { exact: true })).toHaveCount(0);
-  return requests;
-}
 
-test("保密范围不明时可再次补充，保留原稿且不默认分享", async ({ page }) => {
-  const requests = await askForPublicRequest(page);
-  const input = page.getByLabel("补充我的想法");
-  await input.fill("先别告诉他。");
-  await page.getByRole("button", { name: "根据补充再整理" }).click();
-  await expect(input).toHaveValue("");
-  await expect(page.getByRole("button", { name: "确认并提交" })).toBeDisabled();
-  await input.fill(requestOnly);
-  await page.getByRole("button", { name: "根据补充再整理" }).click();
-  await expect(page.getByLabel("我的确认稿", { exact: true })).toHaveValue(
-    requestOnly,
-  );
-  await expect(page.getByRole("switch")).toHaveAttribute(
-    "aria-checked",
-    "false",
-  );
-  expect(requests).toHaveLength(3);
-  expect(requests[2]).toMatchObject({
-    brief: secret,
-    question: privateQuestion,
-    clarification: requestOnly,
-  });
+  const dialog = page.getByRole("dialog", { name: "整理表达" });
+  await expect(dialog.getByText(privateReply)).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "采用这版表达" })).toHaveCount(0);
+
+  await dialog.getByLabel("说说想怎么调整").fill(requestOnly);
+  await dialog.getByRole("button", { name: "发送" }).click();
+  await expect(dialog.getByText(requestOnly).last()).toBeVisible();
+  await dialog.getByRole("button", { name: "采用这版表达" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await expect(page.getByLabel("我的确认稿", { exact: true })).toHaveValue(requestOnly);
+  await expect(page.getByRole("switch")).toHaveAttribute("aria-checked", "false");
+
   await page.getByRole("button", { name: "确认并提交" }).click();
-  await expect.poll(() => requests.length).toBe(4);
-  expect(requests[3]).toMatchObject({
+  await expect.poll(() => requests.length).toBe(3);
+  expect(requests[2]).toMatchObject({
     action: "approve",
     brief: requestOnly,
     originalBrief: secret,
@@ -241,49 +235,9 @@ test("保密范围不明时可再次补充，保留原稿且不默认分享", as
     shareOriginal: false,
     shareWithPeer: false,
   });
-  expect(requests[3]).not.toHaveProperty("clarification");
-  expect(requests[3]).not.toHaveProperty("question");
 });
 
-test("保密追问可以改为手写，空稿不可提交，也可返回原稿", async ({ page }) => {
-  const requests = await askForPublicRequest(page);
-  await page.getByRole("button", { name: "跳过，自己改" }).click();
-  const confirmed = page.getByLabel("我的确认稿", { exact: true });
-  await expect(confirmed).toHaveValue("");
-  await expect(page.getByRole("button", { name: "确认并提交" })).toBeDisabled();
-  await confirmed.fill(requestOnly);
-  await expect(page.getByRole("button", { name: "确认并提交" })).toBeEnabled();
-  await page.getByRole("button", { name: "改用原稿" }).click();
-  await expect(page.getByLabel("我的想法", { exact: true })).toHaveValue(
-    secret,
-  );
-  expect(requests).toHaveLength(1);
-});
-
-test("跳过追问后可以编辑并仅分享确认稿", async ({ page }) => {
-  const { requests } = await setup(page);
-  await page.goto(path);
-  await page.getByRole("button", { name: "让 Mango 帮我整理" }).click();
-  await page.getByRole("button", { name: "跳过，自己改" }).click();
-  await page.getByLabel("我的确认稿").fill(clarified);
-  await page.getByRole("switch").click();
-  await expect(page.locator(".brief-preview")).toContainText(clarified);
-  await expect(page.locator(".brief-preview")).not.toContainText(original);
-  await expect(page.locator(".brief-preview")).not.toContainText(
-    "仅自己知道的细节",
-  );
-  await page.getByRole("button", { name: "确认并提交" }).click();
-  await expect.poll(() => requests.length).toBe(2);
-  expect(requests[1]).toMatchObject({
-    action: "approve",
-    brief: clarified,
-    originalBrief: original,
-    shareWithPeer: true,
-    shareOriginal: false,
-  });
-});
-
-test("跨端修改后，旧版整理结果不能写入新草稿", async ({ page }) => {
+test("跨端修改后，旧版整理弹窗自动关闭且不能写入新草稿", async ({ page }) => {
   const { c } = await setup(page);
   let release!: () => void;
   const waiting = new Promise<void>((resolve) => {
@@ -292,36 +246,39 @@ test("跨端修改后，旧版整理结果不能写入新草稿", async ({ page 
   await page.route(endpoint, async (route) => {
     if (route.request().method() !== "POST") return route.fallback();
     await waiting;
-    await route.fulfill({ headers, json: { draft, question } });
+    await route
+      .fulfill({ headers: sseHeaders, body: sseReply(reply1, draft) })
+      .catch(() => {});
   });
   await page.goto(path);
+  const aborted = page.waitForEvent("requestfailed", (req) =>
+    req.url().includes("/v1/negotiation"),
+  );
   await page.getByRole("button", { name: "让 Mango 帮我整理" }).click();
-  await expect(page.getByText("停止等待")).toBeVisible();
+  await expect(page.getByRole("button", { name: "停止生成" })).toBeVisible();
   c.private_draft = "另一处变动";
   c.brief_revision = crypto.randomUUID();
   await page.evaluate(() =>
     document.dispatchEvent(new Event("visibilitychange")),
   );
   await expect(page.getByText(/另一处更新了草稿/)).toBeVisible();
-  const done = page.waitForResponse(endpoint);
+  await expect(page.getByRole("dialog", { name: "整理表达" })).toHaveCount(0);
+  await aborted;
   release();
-  await done;
   await page.getByRole("button", { name: "使用另一处草稿" }).click();
-  await expect(page.getByLabel("我的想法", { exact: true })).toHaveValue(
-    "另一处变动",
-  );
+  await expect(page.getByLabel("我的想法", { exact: true })).toHaveValue("另一处变动");
   await expect(page.getByLabel("我的确认稿")).toHaveCount(0);
 });
 
-test("私人整理失败时可保留原稿，直接提交不申请近况", async ({ page }) => {
+test("整理失败时在弹窗内可重试或收起自己改，原稿保留且可直接提交", async ({ page }) => {
   const { requests } = await setup(page);
-  await page.route(endpoint, async (route) => {
+  await page.route(endpoint, (route) => {
     if (
       route.request().method() !== "POST" ||
       route.request().postDataJSON().action !== "align"
     )
       return route.fallback();
-    await route.fulfill({
+    return route.fulfill({
       headers,
       status: 502,
       json: { message: "不可显示的服务详情" },
@@ -329,10 +286,11 @@ test("私人整理失败时可保留原稿，直接提交不申请近况", async
   });
   await page.goto(path);
   await page.getByRole("button", { name: "让 Mango 帮我整理" }).click();
-  await expect(page.getByRole("alert")).toContainText("自己整理后提交");
-  await expect(page.getByLabel("我的想法", { exact: true })).toHaveValue(
-    original,
-  );
+  const dialog = page.getByRole("dialog", { name: "整理表达" });
+  await expect(dialog.getByRole("alert")).toContainText("自己整理后提交");
+  await dialog.getByRole("button", { name: "收起，自己改" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByLabel("我的想法", { exact: true })).toHaveValue(original);
   await page.getByRole("button", { name: "提交想法" }).click();
   await expect.poll(() => requests.length).toBe(1);
   expect(requests[0]).toMatchObject({
@@ -342,7 +300,6 @@ test("私人整理失败时可保留原稿，直接提交不申请近况", async
     shareWithPeer: false,
     shareOriginal: false,
   });
-  expect(requests[0]).not.toHaveProperty("useContext");
 });
 
 test("回看不同版本的双稿，确认后才切换分享，随时收回", async ({ page }) => {

@@ -7,10 +7,11 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.agents.chat_outgoing import _private
+from app.agents.chat_outgoing import _confidential_fragments, _private
 from app.agents.chat_reads import TurnAccess
+from app.agents.negotiation_privacy import _DETAILS
 from app.memory.relevance import recall_aliases
-from app.rails.privacy_firewall import audit_private_disclosure
+from app.rails.privacy_firewall import audit_private_disclosure, normalize_for_leak_check
 
 
 def eligible_chat_row(row: dict, user: str, space: str | None) -> bool:
@@ -59,6 +60,31 @@ def _clean_memory_content(content: Any) -> str:
     if not audit_private_disclosure(text, [], block_attribution=False).passed:
         return ""
     return text
+
+
+def _touches_confidential(message: str, content: str) -> bool:
+    """True only when the distilled memory actually derives from a confidential clause."""
+    if not _private(message):
+        return False
+    fragments = _confidential_fragments(message)
+    if not fragments:
+        return True
+    norm_content = normalize_for_leak_check(content)
+    secret_blob = "\n".join(fragments)
+    if any(p.search(secret_blob) and p.search(content) for p in _DETAILS):
+        return True
+    for frag in fragments:
+        norm_frag = normalize_for_leak_check(frag)
+        if not norm_frag:
+            continue
+        if len(norm_frag) < 4:
+            if norm_frag in norm_content:
+                return True
+            continue
+        for idx in range(len(norm_frag) - 3):
+            if norm_frag[idx:idx + 4] in norm_content:
+                return True
+    return False
 
 
 def _valid_subject(subject: Any, target: dict, quote: str) -> str:
@@ -180,7 +206,7 @@ class MemoryTurn:
                     "accepted": False,
                     "error": "content 须为 2–200 字完整清晰的个人记忆陈述，不含凭据、控制字符或内部编号。",
                 }
-            if _private(self.message) and not _private(text):
+            if _touches_confidential(self.message, text) and not _private(text):
                 return {"accepted": False, "error": "本轮消息包含保密要求，请在 content 中一并保留保密说明。"}
             action["content"] = text
         if op != "remember":

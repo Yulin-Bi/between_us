@@ -64,11 +64,13 @@ _RECAP_SYSTEM_PROMPT = """你是「知间（between us）」里的个人复盘�
 
 class RecapLetter(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, hide_input_in_errors=True)
-    title: str = Field(..., min_length=2, max_length=24)
-    summary: str = Field(..., min_length=20, max_length=260)
-    advice: str = Field(..., min_length=8, max_length=120)
-    cross_domain_connections: list[Annotated[str, Field(max_length=60)]] = Field(default_factory=list, max_length=2)
-    longitudinal_trend: str = Field(default="", max_length=80)
+    # Keep generous safety margins beyond prompt targets so concise-prose variance
+    # never causes unnecessary retries or hard job failures.
+    title: str = Field(..., min_length=2, max_length=40)
+    summary: str = Field(..., min_length=15, max_length=420)
+    advice: str = Field(..., min_length=6, max_length=180)
+    cross_domain_connections: list[Annotated[str, Field(max_length=90)]] = Field(default_factory=list, max_length=2)
+    longitudinal_trend: str = Field(default="", max_length=120)
 
 
 @dataclass
@@ -298,8 +300,8 @@ class SynthesizeRecapComponent(WorkflowComponent):
                     raise RuntimeError(f"RECAP_SCHEMA_INVALID: {exc}") from exc
                 correction = (
                     "\n\n【格式修正】上一版未满足字数或 JSON 结构要求。"
-                    "请严格保证 title 2~24 字、summary 20~260 字、advice 8~120 字、"
-                    "cross_domain_connections 最多 2 条且每条 <= 60 字、longitudinal_trend <= 80 字，只返回合法 JSON。"
+                    "请保证 title 2~40 字、summary 15~420 字、advice 6~180 字、"
+                    "cross_domain_connections 最多 2 条且每条 <= 90 字、longitudinal_trend <= 120 字，只返回合法 JSON。"
                 )
         assert letter is not None
 

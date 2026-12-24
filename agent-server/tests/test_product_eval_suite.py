@@ -468,15 +468,15 @@ async def test_c12_selective_forget_confirmation_vs_unmodified_natural_reply(mon
     }
     recall.return_value = [RecalledMemory("mem-addr", "personal_chat", old_row["content"], score=0.9)]
 
-    # 1. Actual forget -> non-echoing privacy-safe confirmation (no "梧桐巷" echoed back).
+    # 1. Actual forget -> commits forget memory_action while preserving natural reply without canned overwrite.
     out_done = await run(
         "把我以前记下的旧住址忘掉吧。",
-        [[(RECALL, {"query": "旧住址"})], [("forget_memory", {"ref": 1})], "已删掉梧桐巷 18 号。"],
+        [[(RECALL, {"query": "旧住址"})], [("forget_memory", {"ref": 1})], "好的，已经帮你移除那条旧住址记忆了。"],
         memories=[old_row],
         grant=4,
     )
     assert out_done.result.memory_action["op"] == "forget"
-    assert "移除这一项" in out_done.result.answer and "梧桐巷" not in out_done.result.answer
+    assert out_done.result.answer == "好的，已经帮你移除那条旧住址记忆了。"
 
     # 2. Model asks clarification without calling forget -> natural reply preserved verbatim!
     out_ask = await run("把我以前记下的旧住址忘掉吧。", ["你想移除的是哪一条地址记录呢？"], memories=[old_row], grant=4)
@@ -571,14 +571,14 @@ def test_c14_db_409_commit_failure_never_shows_fake_success(kind):
 async def test_c15_d08_dog_walking_alignment_passes_on_first_call():
     # D08 regression: natural rewording passes cleanly on 1st attempt instead of throwing AlignmentOutputError!
     draft = "我可以负责早上遛狗，但晚上经常回来得晚，希望你理解我不是不想分担。"
-    llm = SimpleNamespace(invoke=AsyncMock(return_value=SimpleNamespace(parser_content={"draft": draft, "question": None})))
+    llm = SimpleNamespace(invoke=AsyncMock(return_value=SimpleNamespace(parser_content={"reply": "帮你把分工边界理顺了。", "draft": draft})))
     out = await align_brief(
         Settings(_env_file=None),
         topic="照顾小狗",
         brief="狗我可以早上遛，晚上我经常回不来，别说我不想管。",
         llm_override=llm,
     )
-    assert out == {"draft": draft, "question": None}
+    assert out == {"reply": "帮你把分工边界理顺了。", "draft": draft}
     assert llm.invoke.await_count == 1
 
 
@@ -586,8 +586,8 @@ async def test_c15_d08_dog_walking_alignment_passes_on_first_call():
 async def test_c16_alignment_protects_secret_retries_once_and_fails_honestly():
     # 1. Retry repairs leak cleanly.
     repaired = SimpleNamespace(invoke=AsyncMock(side_effect=[
-        SimpleNamespace(parser_content={"draft": "离职前我希望房租别涨。", "question": None}),
-        SimpleNamespace(parser_content={"draft": "我希望房租能维持现有水平，不再上涨。", "question": None}),
+        SimpleNamespace(parser_content={"reply": "整理好了。", "draft": "离职前我希望房租别涨。"}),
+        SimpleNamespace(parser_content={"reply": "去掉私密背景后再给一版。", "draft": "我希望房租能维持现有水平，不再上涨。"}),
     ]))
     out = await align_brief(
         Settings(_env_file=None), topic="房租", brief="我准备辞职，不要提辞职。我希望房租别涨。", llm_override=repaired,
@@ -596,7 +596,7 @@ async def test_c16_alignment_protects_secret_retries_once_and_fails_honestly():
 
     # 2. Persistent leak raises honestly instead of silently returning fallback.
     leaking = SimpleNamespace(invoke=AsyncMock(return_value=SimpleNamespace(parser_content={
-        "draft": "因为裁员担心收入，我希望房租别涨。", "question": None,
+        "reply": "整理好了。", "draft": "因为裁员担心收入，我希望房租别涨。",
     })))
     with pytest.raises(AlignmentOutputError):
         await align_brief(

@@ -64,6 +64,12 @@ def test_short_multiturn_reply_can_store_complete_fact():
     assert t.pending == {"op": "remember", "content": "我平时喝咖啡最喜欢拿铁", "grantVersion": 3}
 
 
+def test_unrelated_confidential_clause_does_not_block_saving_normal_preference():
+    t = prepare("我平时对海鲜过敏；另外我下周去体检这件事先别告诉对方。")
+    assert t.propose("remember", "我平时对海鲜过敏")["accepted"]
+    assert t.pending == {"op": "remember", "content": "我平时对海鲜过敏", "grantVersion": 3}
+
+
 def test_replacements_require_a_visible_local_reference():
     msg = "我现在更喜欢徒步。"
     rows = [row(owner_id="you"), row(relationship_id="other"), row(field="inferred"),

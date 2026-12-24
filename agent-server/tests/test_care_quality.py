@@ -42,11 +42,32 @@ async def test_model_receives_authorized_emotion_notes_and_can_decide_not_to_sen
     assert data["recent_emotions"][0]["mood"] == "平静"
 
 
-@pytest.mark.parametrize("text", ["   ", "来试试吧，" * 20])
+@pytest.mark.parametrize("text", ["   ", "来试试吧，" * 24])
 async def test_blank_or_overlong_cards_are_dropped(text):
     engine, _ = _engine(text)
     result = await engine.evaluate(recent_emotions=[{"mood": "生气"}])
     assert not result.should_send and not result.content and result.reason == "card_length"
+
+
+async def test_moderately_longer_warm_card_and_own_note_empathy_pass_in_solo_space():
+    note = "今天在会议室改了一整天方案实在太累了，脑子都转不动了。"
+    warm = "今天在会议室改了一整天方案确实辛苦了，现在就先合上电脑，给自己倒杯温水慢悠悠歇一会儿吧，洗个热水澡把紧绷的肩膀放松下来，今晚什么都不用急着想，按自己的节奏早点休息。"
+    assert 75 < len(warm) <= 110
+    engine, _ = _engine(warm)
+    result = await engine.evaluate(recent_emotions=[{"mood": "疲倦", "content": note}], now=_EVENING)
+    assert result.should_send and result.content == warm
+
+
+@pytest.mark.parametrize("note", [
+    "今天太累了，下班真不想看手机消息。",
+    "加班完脑子发胀，不想回微信消息。",
+    "实在不想看工作群消息了，只想躺着发呆。",
+])
+async def test_phone_or_im_notification_venting_does_not_pause_mango_care(note):
+    engine, invoke = _engine()
+    result = await engine.evaluate(recent_emotions=[{"mood": "疲倦", "content": note}], now=_EVENING)
+    assert result.should_send
+    invoke.assert_awaited_once()
 
 
 @pytest.mark.parametrize("text", [

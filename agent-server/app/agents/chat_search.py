@@ -87,8 +87,6 @@ class ToolSequence:
         return True
 
     def reserve_read(self, tool: str, query: RecordQuery) -> bool:
-        if query.related:
-            return self.reserve(tool, query.source, "related", tuple(sorted(query.related)))
         f = dict(query.filters)
         if f.get("mode") == "list":
             f.pop("mode")
@@ -100,6 +98,8 @@ class ToolSequence:
             f["q"] = f["q"].lower()
         if query.source.startswith("personal_items_"):
             f.pop("kind", None)
+        if query.related:
+            return self.reserve(tool, query.source, "related", tuple(sorted(query.related)), tuple(sorted(f.items())))
         return self.reserve(tool, query.source, tuple(sorted(f.items())))
 
     def remember(self, tool: str, query: RecordQuery, result: dict) -> None:
@@ -138,11 +138,7 @@ def record_query(
     else:
         filters = {k: v for k, v in model.items() if v not in ("", None, [])}
         if tool == MEMOS:
-            kw = filters.pop("keywords", None)
-            topic = filters.pop("topic", None)
-            if kw is not None and topic is not None:
-                raise ValueError("INVALID_RELATED_SEARCH")
-            raw_keywords = kw if kw is not None else topic
+            raw_keywords = filters.pop("keywords", None)
         if filters.get("page") == 1:
             filters.pop("page")
         if filters.get("mode") == "list":
@@ -196,16 +192,19 @@ def record_query(
             raise ValueError("INVALID_SEARCH_FILTER")
         if status or date_field != "created":
             filters["kind"] = "todo"
+            kind = "todo"
         if raw_keywords is not None:
             parts = _normalize_keywords(raw_keywords)
             has_other_filters = bool(filters.keys() - {"kind"})
-            if mode != "list" or "q" in filters or has_other_filters:
-                # If a single keyword was passed alongside date/status filters without q,
-                # seamlessly execute it as a literal q filter instead of silently dropping it.
+            if mode != "list" or page != 1 or "q" in filters:
+                # Single keyword alongside count/days/pagination becomes literal q cleanly.
                 if "q" not in filters and len(parts) == 1:
                     filters["q"] = parts[0]
                 else:
                     raise ValueError("INVALID_RELATED_SEARCH")
+            elif len(parts) == 1 and has_other_filters:
+                # Single keyword with date/status filters uses exact full-table SQL q search.
+                filters["q"] = parts[0]
             else:
                 terms = tuple(word for word in parts if len(word) >= 2)
                 if terms:
@@ -213,6 +212,45 @@ def record_query(
                     return RecordQuery(scoped, min(limit, 12), filters, related=terms)
                 filters["q"] = parts[0]
     return RecordQuery(source, limit, filters, resumed=resume is not None)
+
+
+def _row_day(value: Any) -> date | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    raw = value.strip()
+    try:
+        if len(raw) == 10:
+            return date.fromisoformat(raw)
+        stamp = datetime.fromisoformat(raw)
+        if stamp.tzinfo is not None:
+            stamp = stamp.astimezone(BEIJING)
+        return stamp.date()
+    except ValueError:
+        return None
+
+
+def _matches_related_filters(row: dict[str, Any], filters: dict[str, Any], today: date) -> bool:
+    status = filters.get("status")
+    if status == "open" and row.get("completed_at"):
+        return False
+    if status == "done" and not row.get("completed_at"):
+        return False
+    if status == "overdue":
+        due_day = _row_day(row.get("due_at"))
+        if row.get("completed_at") or due_day is None or due_day >= today:
+            return False
+    start_str, end_str = filters.get("start_date"), filters.get("end_date")
+    date_field = filters.get("date_field", "created")
+    if start_str or end_str or date_field != "created":
+        field_key = {"created": "created_at", "due": "due_at", "completed": "completed_at"}[date_field]
+        day = _row_day(row.get(field_key))
+        if day is None:
+            return False
+        if start_str and day < date.fromisoformat(start_str):
+            return False
+        if end_str and day > date.fromisoformat(end_str):
+            return False
+    return True
 
 
 def _local(value: Any) -> Any:
@@ -265,6 +303,9 @@ def record_page(
         rows = [r for r in rows if r.get("kind") == kind]
         if filters or query.related:
             meta["filters"]["kind"] = kind
+    if query.related and (filters.keys() - {"kind"}):
+        ref_today = today or datetime.now(BEIJING).date()
+        rows = [r for r in rows if _matches_related_filters(r, filters, ref_today)]
     if rows and all(r.get("kind") == "todo" for r in rows):
         done = sum(bool(r.get("completed_at")) for r in rows)
         meta["page_counts"] = {"total": len(rows), "done": done, "open": len(rows) - done}

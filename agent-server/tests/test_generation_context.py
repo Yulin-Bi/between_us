@@ -24,25 +24,46 @@ class Responses:
 
 
 @pytest.mark.asyncio
-async def test_mediator_only_passes_public_revision_and_rewrites_without_promoting_raw_feedback():
-    feedback = "先去小河边的便利店买好蓝色雨衣"
-    ok = dict(title="周末安排", summary="周末先确认天气，再商量出发时间。",
-              reason="给计划留出缓冲，天气变化也能灵活调整。", steps=["下午确认。"])
-    llm = Responses({**ok, "summary": feedback}, {**ok, "summary": "一方需要有人陪伴，另一方期待自由。"}, ok)
-    result = await NeutralMediatorEngine(Settings(), llm_override=llm).generate_proposal(
+async def test_mediator_honors_public_revision_feedback_while_blocking_confidential_and_attribution_leaks():
+    public_fb = "周日下午三点在中山公园南门见面，顺便买好蓝色雨衣"
+    public_ok = dict(
+        title="周日中山公园见面",
+        summary=f"方案调整为{public_fb}，节奏更从容。",
+        reason="结合具体时间地点建议，让周末安排更明确轻松。",
+        steps=["周日下午三点在中山公园南门碰头。"],
+    )
+    llm_pub = Responses(public_ok)
+    res_pub = await NeutralMediatorEngine(Settings(), llm_override=llm_pub).generate_proposal(
         topic="雨天出行", previous_proposal={"title": "周日", "description": "上午集合", "owner_id": "hidden"},
         briefs=[{"approved_brief": "先确认", "communication_signals": ["write_first", "write_first", "unknown"]},
                 {"approved_brief": "晚些再说"}],
         shared_facts=[{"content": " 上午有雨 "}, {"content": "上午有雨"}, {}],
-        revision_feedback=feedback,
+        revision_feedback=public_fb,
     )
-    assert result.proposal == ok and result.privacy_audit["rewrote_for_privacy"]
-    assert len(llm.inputs) == 3 and all(feedback not in s for s in llm.systems)
-    data = llm.inputs[0]
+    assert res_pub.proposal == public_ok and not res_pub.privacy_audit["rewrote_for_privacy"]
+    assert len(llm_pub.inputs) == 1
+    data = llm_pub.inputs[0]
     assert data["topic"] == "雨天出行"
     assert data["previous_proposal"] == {"title": "周日", "description": "上午集合"}
     assert data["shared_facts"] == ["上午有雨"]
     assert data["perspectives"][0]["communication_signals"] == ["先用文字沟通"]
+
+    # Confidential clauses inside revision_feedback and attribution leaks still rewrite & block.
+    secret_fb = "周六要去医院复诊请保密。我希望改到周日下午三点在中山公园见面。"
+    clean_ok = dict(title="周末安排", summary="把见面改到周日下午三点在中山公园，节奏更轻松。",
+                    reason="给计划留出缓冲，天气变化也能灵活调整。", steps=["周日下午三点在中山公园见面。"])
+    llm_sec = Responses(
+        {**clean_ok, "summary": "考虑到周六要去医院复诊，建议周日下午三点见面。"},
+        {**clean_ok, "summary": "一方需要有人陪伴，另一方期待自由。"},
+        clean_ok,
+    )
+    res_sec = await NeutralMediatorEngine(Settings(), llm_override=llm_sec).generate_proposal(
+        topic="雨天出行",
+        briefs=[{"approved_brief": "先确认"}, {"approved_brief": "晚些再说"}],
+        revision_feedback=secret_fb,
+    )
+    assert res_sec.proposal == clean_ok and res_sec.privacy_audit["rewrote_for_privacy"]
+    assert len(llm_sec.inputs) == 3 and all("医院复诊" not in s for s in llm_sec.systems)
 
 
 @pytest.mark.asyncio

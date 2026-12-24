@@ -1,4 +1,4 @@
-"""Only a confirmed edition may cross from the private editor to the negotiation."""
+"""Only a confirmed edition may cross from the private alignment drawer to the negotiation."""
 import asyncio
 import json
 from types import SimpleNamespace
@@ -59,18 +59,24 @@ async def setup_editor():
 
 
 @pytest.mark.asyncio
-async def test_private_alignment_does_not_submit_or_read_history(setup_editor, monkeypatch):
+async def test_private_multiturn_alignment_does_not_submit_or_write_history(setup_editor, monkeypatch):
     sb, post = setup_editor
     seen = []
 
     async def fake(_settings, **args):
         seen.append(args)
-        return {"draft": "周末想在家。", "question": None}
+        return {"reply": "已按你的意思整理成温和版本。", "draft": "周末想在家休息。"}
 
     monkeypatch.setattr("app.main.align_brief", fake)
-    r = await post(question="只是这周吗？", clarification="是的")
+    turns = [
+        {"role": "user", "content": "这周我不想出门"},
+        {"role": "assistant", "content": "你是只想这周末在家休息吗？"},
+        {"role": "user", "content": "是的，语气柔和一点"},
+    ]
+    r = await post(messages=turns)
     assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
-    assert seen == [dict(topic="见面", brief="这周我不想出门", question="只是这周吗？", clarification="是的", context=[])]
+    assert r.json() == {"reply": "已按你的意思整理成温和版本。", "draft": "周末想在家休息。"}
+    assert seen == [dict(topic="见面", brief="这周我不想出门", messages=turns, context=[])]
     assert sb.fresh == [True]
     assert [x[0] for x in sb.calls] == ["negotiation_alignment_input"] * 2
     assert all(p["p_context"] for _, p in sb.calls)
@@ -88,7 +94,7 @@ async def test_only_private_reason_uses_snapshot_without_model_or_writes(setup_e
     r = await post(brief="周五我得去复诊，请保密。")
     assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
     data = r.json()
-    assert data["needsPublicRequest"] and data["draft"] == "" and data["question"]
+    assert data["needsPublicRequest"] and data["draft"] is None and data["reply"]
     assert "复诊" not in r.text
     assert [c[0] for c in sb.calls] == ["negotiation_alignment_input"] * 2
     assert all(p["p_context"] for _, p in sb.calls)
@@ -110,7 +116,6 @@ async def test_private_original_reaches_mediator_but_never_shared_response_or_rp
     class DB(Identity):
         async def rpc_as_admin(self, name, params):
             if name == "start_negotiation_generation":
-                assert params.get("reference_context", True) is (scenario != "repair")
                 assert "revisionFeedback" not in params
                 return {"topic": "租房", "briefs": [
                     {"approved_brief": approved, "original_brief": original},
@@ -139,7 +144,6 @@ async def test_private_original_reaches_mediator_but_never_shared_response_or_rp
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             r = await client.post("/v1/negotiation", headers={"Authorization": "Bearer test"}, json={
                 "action": "generate", "negotiationId": sb.nid, "version": 1, "requestId": str(uuid4()),
-                **({"revisionFeedback": "本轮不要参考近况。"} if scenario == "repair" else {}),
             })
     assert r.status_code == status and len(calls) == (3 if scenario == "leak" else 2)
     assert all(original in call and approved in call and "复诊" in call for call in calls)
@@ -159,7 +163,7 @@ async def test_private_alignment_stale_or_revoked_is_never_returned(setup_editor
             sb.current = str(uuid4())
         else:
             sb.denied = True
-        return {"draft": "过期答复", "question": None}
+        return {"reply": "过期答复", "draft": "过期答复"}
 
     monkeypatch.setattr("app.main.align_brief", fake)
     assert (await post(version=1)).status_code == 409 and not calls
@@ -181,8 +185,14 @@ async def test_private_alignment_duplicate_failures_and_validation(setup_editor,
         raise ValueError("隐私供应商错误")
 
     monkeypatch.setattr("app.main.align_brief", fail)
-    for extra in [dict(brief=" "), dict(brief="字"*2001), dict(clarification="未被询问"),
-                  dict(question="问", clarification="长"*601), dict(shareWithPeer=True), dict(originalBrief="x")]:
+    for extra in [
+        dict(brief=" "),
+        dict(brief="字" * 2001),
+        dict(messages=[{"role": "system", "content": "bad"}]),
+        dict(messages=[{"role": "user", "content": "   "}]),
+        dict(shareWithPeer=True),
+        dict(originalBrief="x"),
+    ]:
         assert (await post(**extra)).status_code == 422
     assert (await post(action="approve", consent=True, shareOriginal=True)).status_code == 400
     assert not sb.calls
@@ -198,7 +208,7 @@ async def test_private_alignment_duplicate_failures_and_validation(setup_editor,
 
 
 @pytest.mark.asyncio
-async def test_context_default_denial_and_revoked_during_inference(setup_editor, monkeypatch):
+async def test_explicit_reference_context_setting_and_revocation_during_inference(setup_editor, monkeypatch):
     sb, post = setup_editor
     sb.items = [{"kind": "life", "id": str(uuid4()), "version": 1, "text": "临时加班"}]
     seen = []
@@ -207,10 +217,10 @@ async def test_context_default_denial_and_revoked_during_inference(setup_editor,
         seen.append(args["context"])
         if args["context"]:
             sb.items.clear()
-        return {"draft": "周末在家", "question": None}
+        return {"reply": "好的。", "draft": "周末在家"}
 
     monkeypatch.setattr("app.main.align_brief", fake)
-    r = await post(brief="请别参考我最近的生活记录，只看这句话。")
+    r = await post(referenceContext=False)
     assert r.status_code == 200 and seen == [[]]
     assert r.json()["referenceContext"] is False
     assert not any(p["p_context"] for _, p in sb.calls)
@@ -221,11 +231,81 @@ async def test_context_default_denial_and_revoked_during_inference(setup_editor,
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("extra,expected", [
-    ({"originalBrief": "不参考我的画像和记忆。周末休息。", "referenceContext": True}, False),
     ({"originalBrief": "我想周末休息。", "referenceContext": False}, False),
     ({"originalBrief": "我去复诊，请保密。我希望周末休息。"}, True),
 ])
-async def test_approval_does_not_undo_an_earlier_refusal(setup_editor, extra, expected):
+async def test_approval_preserves_explicit_reference_context_flag(setup_editor, extra, expected):
     sb, post = setup_editor
     assert (await post(action="approve", consent=True, brief="我希望周末休息。", **extra)).status_code == 200
     assert sb.calls[-1][1]["payload"]["referenceContext"] is expected
+
+
+def _parse_sse(text: str) -> list[dict]:
+    events = []
+    for block in text.strip().split("\n\n"):
+        lines = [line[5:].lstrip() for line in block.splitlines() if line.startswith("data:")]
+        if lines:
+            events.append(json.loads("\n".join(lines)))
+    return events
+
+
+@pytest.mark.asyncio
+async def test_streaming_alignment_sse_emits_deltas_done_and_aborts_on_stale_snapshot(
+    setup_editor, monkeypatch
+):
+    sb, post = setup_editor
+    stale = False
+
+    async def fake_stream(_settings, **args):
+        yield {"type": "delta", "text": "我先帮你"}
+        yield {"type": "delta", "text": "整理一下。"}
+        if stale:
+            sb.current = str(uuid4())
+        yield {"type": "done", "reply": "我先帮你整理一下。", "draft": "周末想在家休息。"}
+
+    monkeypatch.setattr("app.main.stream_align_brief", fake_stream)
+    r = await post(stream=True)
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/event-stream")
+    assert "no-cache" in r.headers["cache-control"]
+    events = _parse_sse(r.text)
+    assert events == [
+        {"type": "delta", "text": "我先帮你"},
+        {"type": "delta", "text": "整理一下。"},
+        {"type": "done", "reply": "我先帮你整理一下。", "draft": "周末想在家休息。"},
+    ]
+
+    stale = True
+    r_stale = await post(stream=True)
+    assert r_stale.status_code == 200
+    stale_events = _parse_sse(r_stale.text)
+    assert stale_events[-2] == {"type": "reset"}
+    assert stale_events[-1]["type"] == "error"
+    assert stale_events[-1]["code"] == "CONFLICT"
+    assert "周末想在家休息" not in r_stale.text
+
+    # Snapshot items mutating during stream must emit STALE_CONTEXT without leaking draft.
+    sb.current = sb.rev
+    sb.items = [{"kind": "life", "id": str(uuid4()), "version": 1, "text": "临时加班"}]
+
+    async def fake_stream_items(_settings, **args):
+        yield {"type": "delta", "text": "我先帮你整理一下。"}
+        sb.items.clear()
+        yield {"type": "done", "reply": "我先帮你整理一下。", "draft": "周末想在家休息。"}
+
+    monkeypatch.setattr("app.main.stream_align_brief", fake_stream_items)
+    r_items = await post(stream=True)
+    assert r_items.status_code == 200
+    item_events = _parse_sse(r_items.text)
+    assert item_events[-2] == {"type": "reset"}
+    assert item_events[-1]["type"] == "error"
+    assert item_events[-1]["code"] == "STALE_CONTEXT"
+    assert "周末想在家休息" not in r_items.text
+
+    # Lock must be cleanly released after streaming completes or errors.
+    monkeypatch.setattr("app.main.stream_align_brief", fake_stream)
+    stale = False
+    sb.current = sb.rev
+    r_again = await post(stream=True)
+    assert r_again.status_code == 200
+    assert _parse_sse(r_again.text)[-1]["type"] == "done"

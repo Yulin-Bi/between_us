@@ -13,6 +13,9 @@ def pytest_configure(config: pytest.Config) -> None:
     patch = pytest.MonkeyPatch()
     config.add_cleanup(patch.undo)
     patch.setitem(Settings.model_config, "env_file", None)
+    # Prevent third-party SDK imports (e.g. openjiuwen.extensions.context_evolver)
+    # from re-injecting developer .env credentials into os.environ during collection.
+    patch.setattr("dotenv.load_dotenv", lambda *a, **kw: False)
     for name in list(os.environ):
         if name.lower() in Settings.model_fields:
             patch.delenv(name)

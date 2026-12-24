@@ -63,8 +63,7 @@ async def run_batch(reply, *, stale=False, revoke=False):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("reply", [
     [], {}, "bad", {"candidates": {}}, {"candidates": [{"content": "invalid"}]},
-    {"candidates": [verdict(), {"decision": "new"}]},
-    {"candidates": [verdict()] * 4},
+    {"candidates": [verdict()] * 6},
     {"candidates": [verdict("delete")]},
     {"candidates": [verdict(related="m1")]},
     {"candidates": [verdict("conflicting", related="old")]},
@@ -79,6 +78,13 @@ async def test_invalid_output_defers_entire_batch_instead_of_acknowledging_ticke
     db, stats = await run_batch(reply)
     assert db.submitted is None
     assert db.deferred and stats["errors"] == ["consolidate:ValueError"]
+
+
+@pytest.mark.asyncio
+async def test_partial_malformed_candidate_is_dropped_while_valid_candidate_commits():
+    db, stats = await run_batch({"candidates": [verdict(), {"decision": "new"}]})
+    assert stats["batches_completed"] == 1 and not db.deferred
+    assert [c["content"] for c in db.submitted] == [TEXT]
 
 
 @pytest.mark.asyncio

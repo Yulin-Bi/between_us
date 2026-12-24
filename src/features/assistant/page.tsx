@@ -682,7 +682,7 @@ export function Assistant() {
         pendingText={stream.pendingText}
         streamText={stream.streamText}
         streamFinalized={stream.streamFinalized}
-        streamKey={`${activeThreadId ?? "new"}-${streamSessionSeq}`}
+        streamKey={`${activeThreadId ?? "new"}-${streamSessionSeq}-${stream.streamKey}`}
         onStreamRevealDone={stream.completeReveal}
         notice={notice}
         empty={empty}

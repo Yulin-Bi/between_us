@@ -40,6 +40,9 @@ export function ChatComposer({
   onStop,
   busy,
   disabled = false,
+  ariaLabel = "给私人助手的话",
+  placeholder,
+  maxLength = 2000,
   statusKind = "idle",
   statusLabel = "",
   statusOpen = false,
@@ -51,6 +54,9 @@ export function ChatComposer({
   onStop: () => void;
   busy: boolean;
   disabled?: boolean;
+  ariaLabel?: string;
+  placeholder?: string;
+  maxLength?: number;
   statusKind?: PromptStatusKind;
   statusLabel?: string;
   statusOpen?: boolean;
@@ -213,10 +219,12 @@ export function ChatComposer({
           ref={textareaRef}
           className="d1-pb-field"
           rows={1}
-          aria-label="给私人助手的话"
-          placeholder={disabled ? "正在恢复私人会话……" : "想聊点什么……"}
+          aria-label={ariaLabel}
+          placeholder={
+            placeholder ?? (disabled ? "正在恢复私人会话……" : "想聊点什么……")
+          }
           enterKeyHint="send"
-          maxLength={2000}
+          maxLength={maxLength}
           disabled={disabled}
           value={value}
           onChange={(e) => onChange(e.target.value)}

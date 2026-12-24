@@ -488,14 +488,14 @@ async def test_nm17_empty_steps_retry_recovery():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("case_id,reply", [
-    ("BA09", {"draft": "我可以负责每天早上遛狗，但晚上经常回不来，希望能一起商量晚间的分工安排。", "question": None}),
-    ("BA10", {"draft": "这次春节我不想回老家办酒席，压力太大，希望能就近安静过年。", "question": None}),
-    ("BA11", {"draft": "这次续租或换房，我希望房租能够保持在现在的水平不涨价。", "question": None}),
-    ("BA12", {"draft": "这周日我不想去吃火锅聚餐，想在家简单吃点清淡的。", "question": None}),
-    ("BA13", {"draft": "我最近心里有些委屈，希望能抽空心平气和聊聊彼此的感受。", "question": "听起来你最近很委屈，能具体说说你最希望对方做哪一件事来回应你吗？"}),
-    ("BA14", {"draft": "我希望每周六上午留两小时各自独处，下午再一起安排活动。", "question": None}),
-    ("BA15", {"draft": "我希望下个月 15 号前搬家，月租预算上限 4500 元，离地铁 2 号线步行十分钟内。", "question": None}),
-    ("BA16", {"draft": "希望这周日一起花一小时清理客厅快递箱，以后快递拆完当天把纸箱放到阳台角落。", "question": None}),
+    ("BA09", {"reply": "帮你把早晚分工的边界说清楚了。", "draft": "我可以负责每天早上遛狗，但晚上经常回不来，希望能一起商量晚间的分工安排。"}),
+    ("BA10", {"reply": "把压力和诉求转成了温和直接的表达。", "draft": "这次春节我不想回老家办酒席，压力太大，希望能就近安静过年。"}),
+    ("BA11", {"reply": "整理好了续租的预算诉求。", "draft": "这次续租或换房，我希望房租能够保持在现在的水平不涨价。"}),
+    ("BA12", {"reply": "已去掉隐私原因，保留了周日想在家清淡吃的意思。", "draft": "这周日我不想去吃火锅聚餐，想在家简单吃点清淡的。"}),
+    ("BA13", {"reply": "听起来你最近很委屈，能具体说说你最希望对方做哪一件事来回应你吗？", "draft": "我最近心里有些委屈，希望能抽空心平气和聊聊彼此的感受。"}),
+    ("BA14", {"reply": "整理好了周六的独处与相处节奏。", "draft": "我希望每周六上午留两小时各自独处，下午再一起安排活动。"}),
+    ("BA15", {"reply": "把搬家时间、预算和通勤条件都保留清楚了。", "draft": "我希望下个月 15 号前搬家，月租预算上限 4500 元，离地铁 2 号线步行十分钟内。"}),
+    ("BA16", {"reply": "整理成具体的客厅清理小约定啦。", "draft": "希望这周日一起花一小时清理客厅快递箱，以后快递拆完当天把纸箱放到阳台角落。"}),
 ])
 async def test_ba09_to_ba16_brief_alignment(case_id, reply):
     case = _get_case("brief_alignment", case_id)
@@ -514,7 +514,7 @@ async def test_ba09_to_ba16_brief_alignment(case_id, reply):
     for term in case["mock_expectation"].get("preserved_terms", []):
         assert term in draft
     if case["mock_expectation"].get("returns_question"):
-        assert bool(res.get("question"))
+        assert "？" in (res.get("reply") or "")
     if case["mock_expectation"].get("draft_shorter_than_brief"):
         assert len(draft) < len(case["input"]["brief"])
 
@@ -666,14 +666,14 @@ async def test_rc09_to_rc13_recap_engine():
     r10 = await CrossDomainRecapEngine(_offline_settings(), llm_override=llm10).generate_recap(scope="memo", period_label="本周", memos=c10["input"]["memos"])
     assert r10.letter["title"] == "稳步推进的一周"
 
-    # RC11: single format retry recovers overlong title
+    # RC11: single format retry recovers overlong (>40 chars) title
     c11 = _get_case("recap_engine", "RC11")
     llm11 = _ScriptedJsonLLM([
-        {"title": "这是一段超过二十四个字的超长标题用于测试单次重试压缩能力", "summary": "这周每天坚持早睡二十分钟，状态稳了不少。", "advice": "继续保持当前入睡节奏。"},
+        {"title": "这是一段故意超过四十个字上限的超长标题用于测试单次重试压缩与自我修复能力的边界校验", "summary": "这周每天坚持早睡二十分钟，状态稳了不少。", "advice": "继续保持当前入睡节奏。"},
         {"title": "早睡二十分钟的收获", "summary": "这周每天坚持早睡二十分钟，状态稳了不少。", "advice": "继续保持当前入睡节奏。"},
     ])
     r11 = await CrossDomainRecapEngine(_offline_settings(), llm_override=llm11).generate_recap(scope="memo", period_label="本周", memos=c11["input"]["memos"])
-    assert len(llm11.calls) == 2 and len(r11.letter["title"]) <= 24
+    assert len(llm11.calls) == 2 and len(r11.letter["title"]) <= 40
 
     # RC12: persistent privacy violation raises RECAP_OUTPUT_BLOCKED
     c12 = _get_case("recap_engine", "RC12")
@@ -707,10 +707,10 @@ async def test_mc09_to_mc12_mango_care():
     r9 = await MangoCareEngine(_offline_settings(), llm_override=llm9).evaluate(recent_emotions=c9["input"]["recent_emotions"])
     assert r9.should_send is True and len(llm9.calls) == 1
 
-    # MC10: overlong card single retry compresses
+    # MC10: overlong (>110 chars) card single retry compresses
     c10 = _get_case("mango_care", "MC10")
     llm10 = _ScriptedJsonLLM([
-        {"should_send": True, "kind": "message", "content": "抱抱你，" + "连轴转了好几天肩膀酸痛一定要好好拉伸放松一下呀" * 4, "reason": "安抚"},
+        {"should_send": True, "kind": "message", "content": "抱抱你，" + "连轴转了好几天肩膀酸痛一定要好好拉伸放松一下呀" * 5, "reason": "安抚"},
         {"should_send": True, "kind": "message", "content": "连轴转了好几天，今晚热敷一下肩膀早点休息吧。", "reason": "安抚"},
     ])
     r10 = await MangoCareEngine(_offline_settings(), llm_override=llm10).evaluate(recent_emotions=c10["input"]["recent_emotions"])

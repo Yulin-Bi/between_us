@@ -76,8 +76,12 @@ _QUIET_REQUEST = re.compile(
 
 
 _THIRD_PARTY_MSG = re.compile(
-    r"(?:老板|领导|主管|同事|客户|甲方|中介|推销|广告|营销|商家|物业|快递|外卖|前任|他|她)的?(?:消息|提醒|推送|私信|打扰|联系)"
+    r"(?:老板|领导|主管|同事|客户|甲方|中介|推销|广告|营销|商家|物业|快递|外卖|前任|他|她"
+    r"|手机|微信|qq|钉钉|飞书|群里?|工作|公司|邮箱|邮件|短信|电话|闹钟|app|系统)的?(?:消息|提醒|推送|私信|打扰|联系)"
+    r"|(?:看|回|回复|点开|理|接)(?:手机|微信|群里?|工作|任何)?(?:消息|私信|提醒|电话)",
+    re.I,
 )
+_MAX_CARD_CHARS = 110
 
 
 def _care_paused(rows: list[dict[str, Any]]) -> bool:
@@ -200,18 +204,19 @@ class MangoCareEngine:
                     privacy_audit={"passed": True, "violations": []},
                 )
             content = decision.content.strip()
-            if content and len(content) <= 75:
+            if content and len(content) <= _MAX_CARD_CHARS:
                 break
             if attempt == 1:
                 return MangoCareResult(False, decision.kind, "", "card_length",
                                        {"passed": True, "violations": []})
-            correction = "\n\n【字数修正】上一版卡片超过 75 字或为空。请精简为一句不超过 75 字的自然温暖文案，只返回合法 JSON。"
+            correction = "\n\n【字数修正】上一版卡片过长或为空。请精简为一句不超过 75 字的自然温暖文案，只返回合法 JSON。"
         assert decision is not None
         content = decision.content.strip()
 
-        # Keep verbatim leak check on todo titles (never sent to model) & long note copying, plus UUIDs/internal fields.
+        # Solo space: guard unshared todo titles (never sent to model) plus UUIDs/internal fields,
+        # without blocking Mango from naturally echoing authorized emotion context back to the owner.
         audit = audit_private_disclosure(
-            content, [v["content"] for v in notes + todos],
+            content, [v["content"] for v in todos],
             block_attribution=False, window_size=12,
         )
         if not audit.passed:

@@ -1,22 +1,23 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { Button } from "../../components/ui/button";
 import { Icon } from "../../components/ui/icons";
-import { InlineSpinner } from "../../components/ui/loading";
-import { invoke } from "../../lib/api";
+import { invokeStream } from "../../lib/api";
 import { sessionGuard } from "../../lib/session-boundary";
+import { useStreamingReveal } from "../assistant/chat/use-streaming-reveal";
+import { BriefAlignSheet, type AlignChatTurn } from "./brief-align-sheet";
 import { DraftSharing, type ShareKind } from "./brief-sharing";
 
-const alignmentResult = z
-  .object({
-    draft: z.string().trim().max(2000),
-    needsPublicRequest: z.boolean().optional(),
-    question: z.string().trim().min(1).max(250).nullable(),
-    contextUsed: z.boolean().optional(),
-    referenceContext: z.boolean().optional(),
-    contextHint: z.string().trim().nullish(),
-  })
-  .refine((r) => (r.needsPublicRequest ? !!r.question && !r.draft : !!r.draft));
+const alignmentResult = z.object({
+  reply: z.string().trim().min(1).max(1200),
+  draft: z.string().trim().max(2000).nullable().optional(),
+  needsPublicRequest: z.boolean().optional(),
+  referenceContext: z.boolean().optional(),
+});
+
+type AlignmentResult = z.infer<typeof alignmentResult>;
+
+const MAX_ALIGN_MESSAGES = 24;
 
 export type DraftEdit = {
   referenceContext?: boolean;
@@ -28,6 +29,7 @@ export type DraftEdit = {
 type EditorProps = DraftEdit & {
   user: string | null;
   negotiationId: string;
+  topic?: string;
   version: number;
   revision?: string;
   name: string;
@@ -40,11 +42,22 @@ type EditorProps = DraftEdit & {
   run: (action: string, body: Record<string, unknown>) => Promise<void>;
 };
 
+function toWireMessages(turns: AlignChatTurn[]) {
+  return turns.slice(-MAX_ALIGN_MESSAGES).map((t) => {
+    const content =
+      t.role === "assistant" && t.draft?.trim()
+        ? `${t.content}\n\n建议表达稿：${t.draft.trim()}`.slice(0, 2000)
+        : t.content.slice(0, 2000);
+    return { role: t.role, content };
+  });
+}
+
 // The parent keys this component by account, topic, version and draft revision.
-// Questions and answers live only in this editor, never in a saved contribution.
+// Ephemeral alignment turns live only in this editor, never in space chat or DB.
 export function BriefEditor({
   user,
   negotiationId,
+  topic,
   version,
   revision,
   referenceContext,
@@ -61,42 +74,62 @@ export function BriefEditor({
   run,
 }: EditorProps) {
   const pending = useRef(0);
-  const [hint, setHint] = useState("");
+  const abortRef = useRef<AbortController | null>(null);
+  const alignedBriefRef = useRef("");
+  const lastRequestTurnsRef = useRef<AlignChatTurn[] | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [turns, setTurns] = useState<AlignChatTurn[]>([]);
   const [waiting, setWaiting] = useState(false);
-  const [message, setMessage] = useState("");
-  const [question, setQuestion] = useState<string | null>(null);
-  const [answer, setAnswer] = useState("");
+  const [sheetError, setSheetError] = useState("");
+  const reveal = useStreamingReveal<AlignmentResult>();
+  const { clear: clearReveal, detach: detachReveal } = reveal;
   const reviewing = confirmed !== undefined;
   const disabled = busy || conflict || waiting;
   const brief = (confirmed ?? text).trim();
   const original = text.trim();
-  const canSubmit = !!brief && !!original && !disabled && !question;
+  const canSubmit = !!brief && !!original && !disabled;
   const kind = shareable && !conflict ? share : "private";
+
   const change = (next: string, revised?: string, allowed = referenceContext) => {
-    setMessage("");
-    if (revised === undefined) setHint("");
     onEdit({ text: next, confirmed: revised, share: "private", referenceContext: allowed });
   };
-  const clearQuestion = () => {
-    setQuestion(null);
-    setAnswer("");
-  };
+
   useLayoutEffect(
     () => () => {
       pending.current++;
+      abortRef.current?.abort();
+      abortRef.current = null;
+      detachReveal();
     },
-    [],
+    [detachReveal],
   );
 
-  async function align() {
-    if (disabled || !original || (question && !answer.trim())) return;
+  // Close drawer and discard in-flight requests if a competing draft conflict appears.
+  useEffect(() => {
+    if (conflict) {
+      pending.current++;
+      abortRef.current?.abort();
+      abortRef.current = null;
+      clearReveal();
+      setWaiting(false);
+      setSheetOpen(false);
+    }
+  }, [conflict, clearReveal]);
+
+  async function requestAlign(requestTurns: AlignChatTurn[], isInitial: boolean) {
+    if (busy || conflict || waiting || !original) return;
     const current = sessionGuard(user);
     const attempt = ++pending.current;
-    change(text, confirmed);
-    setHint("");
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    lastRequestTurnsRef.current = requestTurns;
+    setSheetError("");
+    reveal.begin();
     setWaiting(true);
+    let animatingTail = false;
     try {
-      const raw = await invoke<unknown>(
+      const raw = await invokeStream<unknown>(
         "negotiation",
         {
           action: "align",
@@ -104,30 +137,104 @@ export function BriefEditor({
           version,
           briefRevision: revision ?? null,
           brief: original,
-          referenceContext,
-          ...(question ? { question, clarification: answer.trim() } : {}),
+          messages: isInitial ? [] : toWireMessages(requestTurns),
+          referenceContext: referenceContext ?? true,
+          stream: true,
         },
         user,
+        {
+          signal: controller.signal,
+          onDelta: (chunk) => {
+            if (!current() || attempt !== pending.current) return;
+            reveal.appendDelta(chunk);
+          },
+          onReset: () => {
+            if (!current() || attempt !== pending.current) return;
+            reveal.replaceText("");
+          },
+        },
       );
       if (!current() || attempt !== pending.current) return;
       const result = alignmentResult.parse(raw);
-      change(text, result.draft, result.referenceContext === false ? false : referenceContext);
-      // Private prompts never enter draft state, revision requests or sharing.
-      setHint(
-        result.needsPublicRequest || result.contextUsed === false
-          ? ""
-          : (result.contextHint ?? ""),
-      );
-      setQuestion(
-        question && !result.needsPublicRequest ? null : result.question,
-      );
-      setAnswer("");
+      const commitTurn = (parsed: AlignmentResult) => {
+        if (!current() || attempt !== pending.current) return;
+        if (parsed.referenceContext === false && referenceContext !== false) {
+          change(text, confirmed, false);
+        }
+        setTurns((prev) => [
+          ...prev,
+          {
+            id: crypto.randomUUID(),
+            role: "assistant",
+            content: parsed.reply,
+            draft: parsed.draft?.trim() || null,
+          },
+        ]);
+        setWaiting(false);
+      };
+      animatingTail = reveal.finalize(result, result.reply, commitTurn);
     } catch {
-      if (current() && attempt === pending.current)
-        setMessage("这次没能整理好，可重试或自己整理后提交。");
+      if (current() && attempt === pending.current) {
+        reveal.clear();
+        setWaiting(false);
+        if (!controller.signal.aborted) {
+          setSheetError("这次没能整理好，可以重试，也可以收起弹窗自己整理后提交。");
+        }
+      }
     } finally {
-      if (current() && attempt === pending.current) setWaiting(false);
+      if (abortRef.current === controller) abortRef.current = null;
+      if (current() && attempt === pending.current && !animatingTail) {
+        setWaiting(false);
+      }
     }
+  }
+
+  function openAlignSheet() {
+    if (disabled || !original) return;
+    // Pin the active local revision in the parent so cross-device updates raise a conflict cleanly.
+    change(text, confirmed);
+    setSheetOpen(true);
+    setSheetError("");
+    if (turns.length === 0 || alignedBriefRef.current !== original) {
+      alignedBriefRef.current = original;
+      const opening: AlignChatTurn[] = [
+        { id: crypto.randomUUID(), role: "user", content: original },
+      ];
+      setTurns(opening);
+      void requestAlign(opening, true);
+    }
+  }
+
+  function sendFollowup(followup: string) {
+    if (busy || conflict || waiting || !original) return;
+    const nextTurns: AlignChatTurn[] = [
+      ...turns,
+      { id: crypto.randomUUID(), role: "user", content: followup },
+    ];
+    setTurns(nextTurns);
+    void requestAlign(nextTurns, false);
+  }
+
+  function retryLast() {
+    const last = lastRequestTurnsRef.current;
+    if (!last || waiting) return;
+    const isInitial =
+      last.length === 1 && last[0].role === "user" && last[0].content === original;
+    void requestAlign(last, isInitial);
+  }
+
+  function stopWaiting() {
+    if (reveal.flushPending()) return;
+    pending.current++;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    reveal.clear();
+    setWaiting(false);
+  }
+
+  function adoptDraft(draftText: string) {
+    change(text, draftText);
+    setSheetOpen(false);
   }
 
   return (
@@ -161,7 +268,7 @@ export function BriefEditor({
               type="button"
               className="d1-brief-ai-btn"
               disabled={disabled || !original}
-              onClick={() => void align()}
+              onClick={openAlignSheet}
             >
               <Icon name="agent" size={14} weight="duotone" />
               <span>让 Mango 帮我整理</span>
@@ -177,100 +284,34 @@ export function BriefEditor({
           </div>
         </div>
       ) : (
-        <>
-          {hint && (
-            <aside className="d1-brief-hint" aria-label="仅给我的提示">
-              <div className="d1-brief-hint-head">
-                <Icon name="agent" size={13} weight="duotone" />
-                <strong>只给你的小提示</strong>
-              </div>
-              <p>{hint}</p>
-            </aside>
-          )}
-          {question && (
-            <div className="d1-brief-followup">
-              <div className="d1-brief-followup-head">
-                <Icon name="chat" size={14} weight="duotone" />
-                <strong>Mango 想确认一下</strong>
-              </div>
-              <p className="d1-brief-followup-q">{question}</p>
-              <textarea
-                aria-label="补充我的想法"
-                rows={2}
-                maxLength={600}
-                value={answer}
-                disabled={disabled}
-                onChange={(e) => setAnswer(e.target.value)}
-                placeholder="补充一句你的想法……"
-              />
-              <div className="d1-brief-followup-actions">
-                <button
-                  type="button"
-                  className="d1-brief-ghost-btn"
-                  disabled={disabled}
-                  onClick={() => {
-                    clearQuestion();
-                    setMessage("");
-                    if (!confirmed.trim() && text.trim()) change(text, text);
-                  }}
-                >
-                  跳过，自己改
-                </button>
-                <button
-                  type="button"
-                  className="d1-brief-ai-btn"
-                  disabled={disabled || !answer.trim()}
-                  onClick={() => void align()}
-                >
-                  根据补充再整理
-                </button>
-              </div>
-            </div>
-          )}
-          {(!question || confirmed) && (
-            <div
-              className={`d1-brief-composer is-confirmed${question ? " is-paused" : ""}`}
+        <div className="d1-brief-composer is-confirmed">
+          <div className="d1-brief-field-head d1-brief-field-head-row">
+            <span className="d1-brief-field-head-left">
+              <span className="d1-brief-field-dot" aria-hidden="true" />
+              <span>我的确认稿</span>
+            </span>
+            <button
+              type="button"
+              className="d1-brief-switch-chip"
+              disabled={disabled || !original}
+              onClick={openAlignSheet}
             >
-              <div className="d1-brief-field-head">
-                <span className="d1-brief-field-dot" aria-hidden="true" />
-                <span>{question ? "暂拟的表达" : "我的确认稿"}</span>
-              </div>
-              <textarea
-                aria-label="我的确认稿"
-                rows={question ? 2 : 4}
-                maxLength={2000}
-                value={confirmed}
-                disabled={busy || waiting}
-                readOnly={conflict || !!question}
-                onChange={(e) => change(text, e.target.value)}
-              />
-            </div>
-          )}
-        </>
-      )}
-      {waiting && (
-        <div className="d1-brief-waiting">
-          <span className="d1-brief-waiting-status" role="status">
-            <InlineSpinner size="sm" />
-            <span>Mango 正在整理…</span>
-          </span>
-          <button
-            type="button"
-            className="d1-brief-ghost-btn"
-            onClick={() => {
-              pending.current++;
-              setWaiting(false);
-            }}
-          >
-            停止等待
-          </button>
+              <Icon name="agent" size={12} weight="duotone" />
+              <span>继续让 Mango 调整</span>
+            </button>
+          </div>
+          <textarea
+            aria-label="我的确认稿"
+            rows={4}
+            maxLength={2000}
+            value={confirmed}
+            disabled={busy || waiting}
+            readOnly={conflict}
+            onChange={(e) => change(text, e.target.value)}
+          />
         </div>
       )}
-      {message && (
-        <p className="d1-brief-alert" role="alert">
-          {message}
-        </p>
-      )}
+
       {conflict && (
         <div className="d1-brief-conflict">
           <p className="d1-brief-conflict-title" role="alert">
@@ -305,20 +346,19 @@ export function BriefEditor({
           </div>
         </div>
       )}
-      {!question && (
-        <p className="d1-brief-followup-q">
-          Mango 会参考本轮原稿和确认稿生成建议。对方只看到你主动分享的稿件。
-        </p>
-      )}
-      {!question && (
-        <DraftSharing
-          name={name}
-          kind={kind}
-          disabled={!canSubmit || !shareable}
-          texts={{ confirmed: brief, original }}
-          choose={(next) => onEdit({ text, confirmed, share: next, referenceContext })}
-        />
-      )}
+
+      <p className="d1-brief-followup-q">
+        Mango 会参考本轮原稿和确认稿生成建议。对方只看到你主动分享的稿件。
+      </p>
+
+      <DraftSharing
+        name={name}
+        kind={kind}
+        disabled={!canSubmit || !shareable}
+        texts={{ confirmed: brief, original }}
+        choose={(next) => onEdit({ text, confirmed, share: next, referenceContext })}
+      />
+
       <div className="d1-step-btn-row">
         {reviewing ? (
           <Button
@@ -326,10 +366,7 @@ export function BriefEditor({
             variant="outline"
             className="d1-step-outline-btn"
             disabled={disabled}
-            onClick={() => {
-              clearQuestion();
-              change(text);
-            }}
+            onClick={() => change(text)}
           >
             改用原稿
           </Button>
@@ -363,6 +400,29 @@ export function BriefEditor({
           {reviewing ? "确认并提交" : "提交想法"}
         </Button>
       </div>
+
+      <BriefAlignSheet
+        open={sheetOpen}
+        topic={topic}
+        brief={original}
+        adoptedDraft={confirmed}
+        turns={turns}
+        waiting={waiting}
+        streamText={reveal.streamText}
+        streamFinalized={reveal.streamFinalized}
+        streamKey={`align-${reveal.streamKey}`}
+        onRevealDone={reveal.completeReveal}
+        error={sheetError}
+        canSendMore={turns.length < MAX_ALIGN_MESSAGES}
+        onClose={() => {
+          if (waiting) stopWaiting();
+          setSheetOpen(false);
+        }}
+        onSend={sendFollowup}
+        onRetry={retryLast}
+        onStop={stopWaiting}
+        onAdopt={adoptDraft}
+      />
     </div>
   );
 }

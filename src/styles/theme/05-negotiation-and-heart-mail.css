@@ -1520,3 +1520,144 @@ details[open] > summary .d1-brief-chevron {
   stroke: #0f1c29;
 }
 
+/* =====================================================================
+ * Multi-turn Negotiation Expression Alignment Bottom Sheet
+ * ===================================================================== */
+
+.d1-brief-field-head-row {
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.d1-brief-field-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.negotiation-page button.d1-brief-switch-chip {
+  gap: 4px;
+}
+
+.d1-sheet-panel.d1-align-sheet {
+  width: min(540px, 94vw);
+  height: min(660px, 86dvh);
+  max-height: 88dvh;
+  background: var(--bg);
+}
+
+@media (max-width: 700px) {
+  .d1-sheet-panel.is-sheet.d1-align-sheet {
+    width: 100%;
+    height: 86dvh;
+    max-height: calc(100dvh - max(24px, var(--safe-top, 0px) + 10px));
+  }
+}
+
+.d1-align-sheet .d1-sheet-close {
+  background: var(--surface);
+  border: 0.5px solid var(--art-hairline);
+}
+
+:root[data-theme="dark"] .d1-align-sheet .d1-sheet-close {
+  background: rgba(214, 234, 252, 0.08);
+  border-color: rgba(214, 234, 252, 0.12);
+}
+
+.d1-align-sheet .d1-sheet-footer {
+  margin-top: 8px;
+}
+
+.d1-align-sheet-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 4px;
+}
+
+.d1-align-privacy-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--secondary);
+}
+
+.d1-align-privacy-note svg {
+  color: var(--accent);
+  opacity: 0.72;
+  flex: 0 0 auto;
+}
+
+.d1-align-orig-ref {
+  flex: 0 0 auto;
+  background: var(--surface);
+}
+
+.d1-align-chat {
+  flex: 0 0 auto;
+  height: auto;
+}
+
+.d1-align-sheet .d1-align-history {
+  flex: 0 0 auto;
+  overflow: visible;
+  padding: 6px 0 10px;
+}
+
+.d1-align-sheet .d1-align-history::before {
+  display: none;
+}
+
+.d1-align-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.d1-align-footer .d1-prompt-box {
+  margin-top: 0;
+}
+
+.d1-align-chips {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 1px;
+}
+
+.d1-align-chips::-webkit-scrollbar {
+  display: none;
+}
+
+button.d1-align-chip {
+  appearance: none;
+  flex: 0 0 auto;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 0.5px solid var(--art-hairline);
+  background: var(--surface);
+  color: var(--secondary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms ease, color 140ms ease, transform 110ms ease-out;
+}
+
+button.d1-align-chip:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+button.d1-align-chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+

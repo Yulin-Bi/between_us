@@ -349,3 +349,51 @@ export function AssistantDraftSlips({
     </div>
   );
 }
+
+/** 复用助手气泡内嵌便签式确认卡（支持自定义文案、采用回调与已采用回执态）。 */
+export function ChatDraftCard({
+  tag,
+  savedTag = "已采用",
+  body,
+  confirmLabel,
+  saved = false,
+  ariaLabel = "行动草案",
+  onConfirm,
+}: {
+  tag: string;
+  savedTag?: string;
+  body: string;
+  confirmLabel: string;
+  saved?: boolean;
+  ariaLabel?: string;
+  onConfirm: () => void;
+}) {
+  return (
+    <div className="chat-draft-list">
+      {saved ? (
+        <div className="chat-draft-slip is-saved is-multiline" role="status">
+          <span className="chat-draft-tag">
+            <Icon name="check" size={14} /> {savedTag}
+          </span>
+          <p className="chat-draft-body">{body}</p>
+        </div>
+      ) : (
+        <div className="chat-draft-slip" role="region" aria-label={ariaLabel}>
+          <div className="chat-draft-head">
+            <span className="chat-draft-tag">{tag}</span>
+          </div>
+          <p className="chat-draft-body">{body}</p>
+          <div className="chat-draft-footer">
+            <button
+              type="button"
+              className="chat-draft-confirm"
+              onClick={onConfirm}
+            >
+              {confirmLabel}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

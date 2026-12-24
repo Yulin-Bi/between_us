@@ -32,7 +32,6 @@ from openjiuwen.core.workflow import (
 )
 
 from app.config import Settings
-from app.agents.brief_alignment import may_use_context
 from app.agents.negotiation_privacy import _DETAILS, confidential, public_intent, withheld_clauses
 from app.llm import build_llm
 from app.rails.privacy_firewall import audit_private_disclosure, normalize_for_leak_check
@@ -147,13 +146,12 @@ def _extract_private_texts(briefs: Any) -> list[str]:
 
 
 def negotiation_context_allowed(briefs: Any, feedback: str = "") -> bool:
-    """A round-level restriction applies to derived facts and older proposals too."""
-    if not isinstance(briefs, list) or not may_use_context(feedback, ""):
+    """Respect explicit user-level reference_context opt-out without regex-policing free text."""
+    del feedback
+    if not isinstance(briefs, list):
         return False
     for item in briefs:
         if isinstance(item, dict) and item.get("reference_context") is False:
-            return False
-        if any(not may_use_context(text, "") for text in _extract_all_texts([item])):
             return False
     return True
 
@@ -183,9 +181,9 @@ class SanitizeBriefsComponent(WorkflowComponent):
         if not include_context:
             shared_facts = []
 
+        # Only unshared private drafts enter the verbatim blocklist; confidential
+        # clauses inside `revision_feedback` are still audited via `secret_fragments`.
         raw_private_texts = _extract_private_texts(briefs)
-        if revision_feedback:
-            raw_private_texts.append(revision_feedback)
         anonymized_needs: list[dict[str, Any]] = []
         if isinstance(briefs, list):
             for idx, item in enumerate(briefs, start=1):
@@ -306,20 +304,25 @@ class NeutralMediateComponent(WorkflowComponent):
         if isinstance(feedback_text, str) and confidential(feedback_text):
             secret_fragments.extend(withheld_clauses(feedback_text, public_intent(feedback_text)))
 
-        step_fix = ""
+        schema_fix = ""
         privacy_fix = ""
         proposal: dict[str, Any] = {}
         audit = None
 
         for attempt in range(3):
-            draft = await self._call_mediator(prompt_json, privacy_fix + step_fix)
+            draft = await self._call_mediator(prompt_json, privacy_fix + schema_fix)
             try:
                 proposal = MediationProposal.model_validate(draft).model_dump()
             except ValidationError as exc:
-                steps_only = all(e["loc"][:1] == ("steps",) for e in exc.errors(include_input=False))
-                if not steps_only or step_fix or attempt == 2:
+                if schema_fix or attempt == 2:
                     raise RuntimeError("MEDIATION_SCHEMA_INVALID") from None
-                step_fix = "请把执行要点整理为 1 到 5 条非空步骤，每条不超过 120 字。"
+                steps_only = all(e["loc"][:1] == ("steps",) for e in exc.errors(include_input=False))
+                schema_fix = (
+                    "请把执行要点整理为 1 到 5 条非空步骤，每条不超过 120 字。"
+                    if steps_only
+                    else "请严格返回合法 JSON，确保 title 为 2 到 60 字、summary 为 10 到 400 字、"
+                         "reason 为 10 到 400 字，steps 为 1 到 5 条非空步骤且每条不超过 120 字。"
+                )
                 continue
 
             public_blob = "\n".join(
