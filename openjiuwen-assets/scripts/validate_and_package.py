@@ -108,7 +108,7 @@ ASSET_SPECS = [
         "version": "1.0.0",
         "source": ASSETS_ROOT / "plugins" / "confirmable-action-draft-plugin",
         "metadata": {
-            "display_name": "先确认再执行：写操作防误改插件 (Confirm-Before-Write Action Guard)",
+            "display_name": "人工确认写操作与防误改插件 (Confirm-Before-Write Action Guard)",
             "description": "让 AI 改动数据前必须先查原记录、再生成确认卡片，用户点头后才真正保存，防止乱改、瞎编 ID 和切号误提交。",
             "tags": ["human-in-the-loop", "write-safety", "anti-hallucination", "openjiuwen"],
         },
@@ -130,7 +130,7 @@ ASSET_SPECS = [
         "version": "1.0.0",
         "source": ASSETS_ROOT / "plugins" / "verifiable-hybrid-recall-plugin",
         "metadata": {
-            "display_name": "有据可查的混合检索与记忆提炼插件 (Verifiable Hybrid Recall & Memory)",
+            "display_name": "可追溯混合检索与记忆提炼插件 (Verifiable Hybrid Recall & Memory)",
             "description": "检索记忆时结合关键词、同义词和语义打分，没有向量也能兜底；提炼长期记忆必须附带逐字原文出处，新旧冲突交给用户决定。",
             "tags": ["hybrid-recall", "evidence-bound", "memory", "openjiuwen"],
         },
@@ -141,7 +141,7 @@ ASSET_SPECS = [
         "version": "1.0.0",
         "source": ASSETS_ROOT / "plugins" / "closed-enum-zero-leak-advisor",
         "metadata": {
-            "display_name": "不传原文的安全决策与本地建议插件 (Zero-Leak Closed-Enum Advisor)",
+            "display_name": "零原文出站决策与本地建议插件 (Zero-Leak Closed-Enum Advisor)",
             "description": "调用外部大模型提建议时只发本地提炼的状态标签、绝不传私人原文，最终文案完全本地拼装并防原文碰撞。",
             "tags": ["zero-pii", "local-templates", "privacy", "openjiuwen"],
         },

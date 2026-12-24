@@ -2,11 +2,11 @@
   "version": "1.0.0",
   "package_type": "plugin",
   "id": "closed-enum-zero-leak-advisor",
-  "name": "不传原文的安全决策与本地建议插件",
+  "name": "零原文出站决策与本地建议插件",
   "description": "给另一方生成贴心提醒时，只把本地提炼的状态标签发给外部大模型做选择，绝不发送私人原文；最终文案完全在本地拼装，撞上私密词自动静默。",
   "display_name": {
     "en": "Zero-Leak Closed-Enum Advisor",
-    "zh": "不传原文的安全决策与本地建议插件"
+    "zh": "零原文出站决策与本地建议插件"
   },
   "display_description": {
     "en": "Sends only local closed-enum signals to external LLMs, renders local safe copy, and suppresses any source-text collision.",

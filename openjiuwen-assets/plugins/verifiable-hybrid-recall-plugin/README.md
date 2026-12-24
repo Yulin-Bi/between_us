@@ -1,4 +1,4 @@
-# 有据可查的混合检索与记忆提炼插件 (`verifiable-hybrid-recall-plugin`)
+# 可追溯混合检索与记忆提炼插件 (`verifiable-hybrid-recall-plugin`)
 
 > **资产类型**：`plugin`（openJiuwen 原生插件） ｜ **版本**：`1.0.0`
 

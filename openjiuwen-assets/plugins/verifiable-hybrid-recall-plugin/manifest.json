@@ -2,11 +2,11 @@
   "version": "1.0.0",
   "package_type": "plugin",
   "id": "verifiable-hybrid-recall-plugin",
-  "name": "有据可查的混合检索与记忆提炼插件",
+  "name": "可追溯混合检索与记忆提炼插件",
   "description": "检索记忆时结合关键词、同义词和语义打分，没有向量也能稳稳兜底；提炼长期记忆必须附带逐字原文出处，遇到新旧冲突不乱覆盖，交给用户决定。",
   "display_name": {
     "en": "Verifiable Hybrid Recall & Memory",
-    "zh": "有据可查的混合检索与记忆提炼插件"
+    "zh": "可追溯混合检索与记忆提炼插件"
   },
   "display_description": {
     "en": "Combines lexical, alias, and semantic recall with graceful fallback, while binding extracted memories to verbatim quotes.",

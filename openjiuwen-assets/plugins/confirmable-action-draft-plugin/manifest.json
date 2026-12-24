@@ -2,11 +2,11 @@
   "version": "1.0.0",
   "package_type": "plugin",
   "id": "confirmable-action-draft-plugin",
-  "name": "先确认再执行：写操作防误改插件",
+  "name": "人工确认写操作与防误改插件",
   "description": "让 AI 改动数据前必须先查原记录、再生成确认卡片，用户点头后才真正保存，防止乱改、瞎编 ID 和切号误提交。",
   "display_name": {
     "en": "Confirm-Before-Write Action Guard",
-    "zh": "先确认再执行：写操作防误改插件"
+    "zh": "人工确认写操作与防误改插件"
   },
   "display_description": {
     "en": "Requires read-before-edit handles, human confirmation cards, and session checks so agents never silently mutate data.",

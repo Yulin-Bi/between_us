@@ -1,4 +1,4 @@
-# 先确认再执行：写操作防误改插件 (`confirmable-action-draft-plugin`)
+# 人工确认写操作与防误改插件 (`confirmable-action-draft-plugin`)
 
 > **资产类型**：`plugin`（openJiuwen 原生插件） ｜ **版本**：`1.0.0`
 

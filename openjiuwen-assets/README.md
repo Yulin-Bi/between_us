@@ -17,10 +17,10 @@
 | **连接器 (`mcp`)** | PostgreSQL ACE 自进化策略库连接器 (`postgres-ace-playbook-connector`, `v1.0.0`) | 弥补 `ContextEvolver` 缺少关系型持久化连接器的空白，提供 PostgreSQL/SQLite 标准 stdio-mcp 策略排序、反馈演进与降权淘汰工具 | [connectors/postgres-ace-playbook-connector](connectors/postgres-ace-playbook-connector/README.md) | ✅ Hub 发布成功 · 公开 |
 | **蜂群技能 (`SwarmSkill`)** | 低打扰主动关怀与防疲惫门禁蜂群技能 (`proactive-low-pressure-care-swarm`, `v1.0.0`) | 信号观察员 + 防疲惫门禁治理员 + 低压关怀撰写员三角色协同，强制执行多条跨日、时间窗、冷却期与暂停门禁及反说教审计 | [swarm-skills/proactive-low-pressure-care-swarm](swarm-skills/proactive-low-pressure-care-swarm/README.md) | ✅ Hub 发布成功 · 公开 |
 | **原生插件 (`plugin`)** | 多租户会话级 BYOK 临时密钥托管插件 (`ephemeral-byok-key-vault`, `v1.0.0`) | 用户自带 API Key 的内存 AES-256-GCM 分片票据、会话 AAD 绑定、出站白名单与 `CredentialRedactionRail` 防泄漏清洗 | [plugins/ephemeral-byok-key-vault](plugins/ephemeral-byok-key-vault/README.md) | ✅ Hub 发布成功 · 公开 |
-| **原生插件 (`plugin`)** | 先确认再执行：写操作防误改插件 (`confirmable-action-draft-plugin`, `v1.0.0`) | 让 AI 改数据前先查原记录、用临时编号代替真实 ID、生成待确认卡片，用户点头才生效，防乱改和切号误提交 | [plugins/confirmable-action-draft-plugin](plugins/confirmable-action-draft-plugin/README.md) | 🆕 v1.0.0 已构建待发布 |
+| **原生插件 (`plugin`)** | 人工确认写操作与防误改插件 (`confirmable-action-draft-plugin`, `v1.0.0`) | 让 AI 改数据前先查原记录、用临时编号代替真实 ID、生成待确认卡片，用户点头才生效，防乱改和切号误提交 | [plugins/confirmable-action-draft-plugin](plugins/confirmable-action-draft-plugin/README.md) | 🆕 v1.0.0 已构建待发布 |
 | **原生插件 (`plugin`)** | 双通道公平排队与安全流式输出插件 (`adaptive-stream-fair-queue-plugin`, `v1.0.0`) | 平台用户与自带 Key 用户双通道公平排队防饿死，流式吐字暂留边界敏感词，命中风控立刻发撤回并切整段缓冲 | [plugins/adaptive-stream-fair-queue-plugin](plugins/adaptive-stream-fair-queue-plugin/README.md) | 🆕 v1.0.0 已构建待发布 |
-| **原生插件 (`plugin`)** | 有据可查的混合检索与记忆提炼插件 (`verifiable-hybrid-recall-plugin`, `v1.0.0`) | 关键词、同义词与语义混合排序（无向量自动降级），提炼长期记忆必须附带逐字原文出处，冲突留给用户决定 | [plugins/verifiable-hybrid-recall-plugin](plugins/verifiable-hybrid-recall-plugin/README.md) | 🆕 v1.0.0 已构建待发布 |
-| **原生插件 (`plugin`)** | 不传原文的安全决策与本地建议插件 (`closed-enum-zero-leak-advisor`, `v1.0.0`) | 调外部大模型提建议时只发本地提炼的状态标签、绝不传私人原文，最终文案本地拼装并防原文碰撞静默拦截 | [plugins/closed-enum-zero-leak-advisor](plugins/closed-enum-zero-leak-advisor/README.md) | 🆕 v1.0.0 已构建待发布 |
+| **原生插件 (`plugin`)** | 可追溯混合检索与记忆提炼插件 (`verifiable-hybrid-recall-plugin`, `v1.0.0`) | 关键词、同义词与语义混合排序（无向量自动降级），提炼长期记忆必须附带逐字原文出处，冲突留给用户决定 | [plugins/verifiable-hybrid-recall-plugin](plugins/verifiable-hybrid-recall-plugin/README.md) | 🆕 v1.0.0 已构建待发布 |
+| **原生插件 (`plugin`)** | 零原文出站决策与本地建议插件 (`closed-enum-zero-leak-advisor`, `v1.0.0`) | 调外部大模型提建议时只发本地提炼的状态标签、绝不传私人原文，最终文案本地拼装并防原文碰撞静默拦截 | [plugins/closed-enum-zero-leak-advisor](plugins/closed-enum-zero-leak-advisor/README.md) | 🆕 v1.0.0 已构建待发布 |
 
 ### 一键校验并生成 Hub 上传包（`.zip`）
 

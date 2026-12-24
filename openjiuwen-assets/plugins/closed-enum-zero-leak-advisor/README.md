@@ -1,4 +1,4 @@
-# 不传原文的安全决策与本地建议插件 (`closed-enum-zero-leak-advisor`)
+# 零原文出站决策与本地建议插件 (`closed-enum-zero-leak-advisor`)
 
 > **资产类型**：`plugin`（openJiuwen 原生插件） ｜ **版本**：`1.0.0`
 
