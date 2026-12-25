@@ -39,6 +39,7 @@ from openjiuwen.core.workflow import (
 
 from app.config import Settings
 from app.llm import build_llm
+from app.memory.layer_summary import annotate_l0_l1, pack_layered_items
 from app.rails.privacy_firewall import PrivacyAuditResult, audit_private_disclosure
 
 _RECAP_SYSTEM_PROMPT = """你是「知间（between us）」里的个人复盘写信伙伴 Mango。
@@ -83,7 +84,7 @@ class RecapResult:
 
 _RECAP_FIELDS = re.compile(
     r"space_group|updated_at|completed_at|due_at|created_at|period_(?:start|end|label)|"
-    r"personal_memories|previous_reviews|cross_domain_connections|longitudinal_trend",
+    r"personal_memories|previous_reviews|cross_domain_connections|longitudinal_trend|summary_l[01]",
     re.IGNORECASE,
 )
 
@@ -154,7 +155,7 @@ def _excerpt(text: str, max_chars: int) -> str:
     return text[:(max_chars - 1) // 2] + "…" + text[-(max_chars // 2):]
 
 
-def _records(rows, fields, limit, *, max_chars=240) -> list[dict]:
+def _records(rows, fields, limit, *, max_chars=240, carry_layers: bool = False) -> list[dict]:
     # The primary RPC and companion RPC return opposite orders. Use the same
     # timeline for both, and never send snapshot IDs, versions or raw space IDs.
     clean = []
@@ -173,6 +174,11 @@ def _records(rows, fields, limit, *, max_chars=240) -> list[dict]:
                 item[key] = value
         if not any(item.get(k) for k in ("content", "summary", "title", "mood")):
             continue
+        if carry_layers:
+            for layer_key in ("summary_l0", "summary_l1"):
+                layer_val = row.get(layer_key)
+                if isinstance(layer_val, str) and layer_val.strip():
+                    item[layer_key] = layer_val.strip()
         space = row.get("space")
         if isinstance(space, str) and space and "mood" in fields:
             item["space_group"] = spaces.setdefault(space, len(spaces) + 1)
@@ -186,8 +192,19 @@ def _records(rows, fields, limit, *, max_chars=240) -> list[dict]:
     return [item for _, item in _spread(clean, limit)]
 
 
+def _strip_layer_hints(row: dict[str, Any]) -> dict[str, Any]:
+    if "summary_l0" not in row and "summary_l1" not in row:
+        return row
+    return {k: v for k, v in row.items() if k not in ("summary_l0", "summary_l1")}
+
+
 class AssembleLongitudinalContextComponent(WorkflowComponent):
-    """Budget the entire serialized payload, transferring unused capacity to the main scope."""
+    """Budget the entire serialized payload, transferring unused capacity to the main scope.
+
+    Uses `annotate_l0_l1` + `pack_layered_items` (`L2 -> L1 -> L0` graceful degradation) for
+    `personal_memories` and `previous_reviews` so longitudinal context scales well beyond the
+    legacy 8x96 / 4x100 hard caps while preserving all privacy and per-record disclosure bounds.
+    """
 
     def __init__(self, max_input_tokens: int = 9600) -> None:
         super().__init__()
@@ -201,17 +218,28 @@ class AssembleLongitudinalContextComponent(WorkflowComponent):
         scope = inputs.get("scope") or "combined"
         # The enrichment RPC returns both themes. Its primary-only fallback
         # (previous_review) has no scope field and is already scoped by SQL.
-        history = [r for r in (inputs.get("previous_reviews") or [])[:4]
-                   if isinstance(r, dict) and (scope == "combined" or r.get("scope", scope) == scope)]
+        history = [
+            r for r in (inputs.get("previous_reviews") or [])[:16]
+            if isinstance(r, dict) and (scope == "combined" or r.get("scope", scope) == scope)
+        ]
         groups = {
             "memos": _records(inputs.get("memos"), ("created_at", "updated_at", "kind", "title", "content",
                                                     "due_at", "completed", "completed_at"), 60),
             "emotions": _records(inputs.get("emotions"), ("created_at", "updated_at", "mood", "content"), 60),
-            "previous_reviews": _records(history,
-                                         ("period_start", "period_end", "period", "scope", "title", "summary"), 4,
-                                         max_chars=100),
-            "personal_memories": _records((inputs.get("confirmed_memories") or [])[:8],
-                                          ("field", "content"), 8, max_chars=96),
+            "previous_reviews": _records(
+                history,
+                ("period_start", "period_end", "period", "scope", "title", "summary"),
+                16,
+                max_chars=360,
+                carry_layers=True,
+            ),
+            "personal_memories": _records(
+                (inputs.get("confirmed_memories") or [])[:48],
+                ("field", "content"),
+                48,
+                max_chars=300,
+                carry_layers=True,
+            ),
         }
         payload = {
             "scope": scope,
@@ -220,27 +248,58 @@ class AssembleLongitudinalContextComponent(WorkflowComponent):
         }
         count = self._counter.count
         remaining = self._max_input_tokens - count(_compact(payload))
-        weights = dict(memos=4, emotions=4, previous_reviews=2, personal_memories=1)
+        weights = dict(memos=4, emotions=4, previous_reviews=2, personal_memories=2)
         if scope in ("memo", "emotion"):
             weights["memos" if scope == "memo" else "emotions"] = 8
         # Fit short groups first so unused shares go back to the remaining groups.
-        costs = {key: [count(_compact(row)) + 1 for row in rows] for key, rows in groups.items() if rows}
+        costs = {
+            key: [count(_compact(_strip_layer_hints(row))) + 1 for row in rows]
+            for key, rows in groups.items()
+            if rows
+        }
         total = sum(weights[k] for k in costs)
+        layered_groups = {
+            "previous_reviews": ("summary", 64, 150, 180),
+            "personal_memories": ("content", 56, 128, 160),
+        }
+        layered_stats: dict[str, dict[str, int]] = {}
         for key in sorted(costs, key=lambda k: sum(costs[k]) / weights[k]):
             rows = groups[key]
             allowance = max(0, remaining * weights[key] // total)
-            take = len(rows)
-            while take and sum(_spread(costs[key], take)) > allowance:
-                take -= 1
-            selected = _spread(rows, take)
-            if not selected and allowance > 0:
-                # A single very long note should not crowd out the other domain.
-                latest = dict(rows[-1])
-                for field in ("content", "summary"):
-                    while (len(latest.get(field, "")) > 10 and count(_compact(latest)) + 1 > allowance):
-                        latest[field] = _excerpt(latest[field], len(latest[field]) // 2)
-                if count(_compact(latest)) + 1 <= allowance:
-                    selected = [latest]
+            if key in layered_groups:
+                text_key, l0_max, l1_max, min_src = layered_groups[key]
+                packed = pack_layered_items(
+                    rows,
+                    max_tokens=allowance,
+                    count_tokens=count,
+                    text_key=text_key,
+                    l0_max=l0_max,
+                    l1_max=l1_max,
+                    min_source_chars=min_src,
+                    preserve_newest_last=True,
+                )
+                selected = packed.items
+                layered_stats[key] = dict(packed.layer_counts)
+            else:
+                take = len(rows)
+                while take and sum(_spread(costs[key], take)) > allowance:
+                    take -= 1
+                selected = _spread(rows, take)
+                if not selected and allowance > 0:
+                    # A single very long note should not crowd out the other domain.
+                    latest = dict(rows[-1])
+                    for field_name in ("content", "summary"):
+                        raw_val = latest.get(field_name, "")
+                        if isinstance(raw_val, str) and len(raw_val) > 10 and count(_compact(latest)) + 1 > allowance:
+                            layered = annotate_l0_l1(raw_val, l0_max=64, l1_max=160, min_source_chars=180)
+                            for cand_text in (layered.l1, layered.l0):
+                                if cand_text and count(_compact({**latest, field_name: cand_text})) + 1 <= allowance:
+                                    latest[field_name] = cand_text
+                                    break
+                        while (len(latest.get(field_name, "")) > 10 and count(_compact(latest)) + 1 > allowance):
+                            latest[field_name] = _excerpt(latest[field_name], len(latest[field_name]) // 2)
+                    if count(_compact(latest)) + 1 <= allowance:
+                        selected = [latest]
             payload[key] = selected
             remaining -= sum(count(_compact(row)) + 1 for row in selected)
             total -= weights[key]
@@ -256,6 +315,7 @@ class AssembleLongitudinalContextComponent(WorkflowComponent):
                 "memo_count": len(payload["memos"]), "emotion_count": len(payload["emotions"]),
                 "previous_review_count": len(payload["previous_reviews"]),
                 "memory_count": len(payload["personal_memories"]),
+                "layered_degradation": layered_stats,
             },
         }
 

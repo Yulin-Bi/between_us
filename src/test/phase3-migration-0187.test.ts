@@ -484,7 +484,8 @@ it("chat update sets old memory to superseded + valid_until and stamps supersede
     confirmed_memories: { id: string; version: number; memory_tier: string; importance_category: string }[];
   }>("select public.chat_request_context($1, $2, $3) v", [owner, t2.req, t2.token]);
   const oldChat = ctx2.confirmed_memories[0];
-  expect(oldChat.memory_tier).toBe("episodic");
+  // Phase 4 (0188): omitted/long_term horizon maps to memory_tier='semantic' (recent -> 'episodic').
+  expect(oldChat.memory_tier).toBe("semantic");
   expect(oldChat.importance_category).toBe("default");
 
   await db.query("select public.finish_chat_request($1, $2, $3, $4, '已更新', $5::jsonb)", [

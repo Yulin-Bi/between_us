@@ -35,8 +35,8 @@ from app.agents.chat_search import (
 from app.agents.chat_sources import memory_trace, record_trace
 from app.agents.chat_todo_drafts import MAX_TODO_LEN, TodoDraftTracker, parse_due_date, valid_created_at
 from app.agents.chat_tool_schema import (
-    DATE_PATTERN, MEMORY_CONTENT, MEMORY_REF, MEMORY_REFS, MOOD_ENUM, integer, parameters, record_parameters, string,
-    string_array,
+    DATE_PATTERN, MEMORY_CONTENT, MEMORY_HORIZON, MEMORY_REF, MEMORY_REFS, MOOD_ENUM, integer, parameters,
+    record_parameters, string, string_array,
 )
 from app.agents.chat_transport import (
     prepare_history, prepare_model, wrap_draft_tool, wrap_read_tool, wrap_write_tool,
@@ -683,6 +683,7 @@ class PersonalAssistantEngine:
             ref: int | None = 0,
             subject: str | None = None,
             refs: list[int] | None = None,
+            horizon: str | None = None,
         ) -> dict[str, Any]:
             check_access(name)
             content_str = "" if content is None else content
@@ -699,20 +700,28 @@ class PersonalAssistantEngine:
                     return {"accepted": False, "error": "参数类型无效。"}
             elif type(ref_val) is not int or not all(isinstance(s, str) for s in (content_str, subject_str)):
                 return {"accepted": False, "error": "参数类型无效。"}
-            if not sequence.reserve(*memory_turn.proposal_key(name, ref_val, content_str, subject_str, refs=refs)):
+            if horizon is not None and not isinstance(horizon, str):
+                return {"accepted": False, "error": "参数类型无效。"}
+            if not sequence.reserve(*memory_turn.proposal_key(
+                name, ref_val, content_str, subject_str, refs=refs, horizon=horizon,
+            )):
                 return {"accepted": False, "error": "未执行额外操作。"}
-            action = memory_turn.propose(name, content_str, ref_val, subject_str, refs=refs)
+            action = memory_turn.propose(name, content_str, ref_val, subject_str, refs=refs, horizon=horizon)
             if action["accepted"]:
                 await event_queue.put(("status", "正在整理个人记忆…"))
             return action
 
         @tool(
             name="remember",
-            description="新增一条本人在当前空间的长期事实或偏好。请结合对话上下文提炼成完整、独立、带主语的陈述，不要只存残缺短语。",
-            input_params=parameters({**MEMORY_CONTENT}, "content"),
+            description=(
+                "新增一条本人在当前空间的个人记忆：稳定偏好、长期习惯或持久事实用 horizon='long_term'（默认）；"
+                "近期阶段性安排或短期状态（如“这周在准备答辩”“最近在忌口养胃”）用 horizon='recent'（21 天近期缓冲）。"
+                "请结合对话上下文提炼成完整、独立、带主语的陈述，绝不保存任何凭据。"
+            ),
+            input_params=parameters({**MEMORY_CONTENT, "horizon": MEMORY_HORIZON}, "content"),
         )
-        async def remember(content: str) -> dict[str, Any]:
-            return await propose("remember", content)
+        async def remember(content: str, horizon: str | None = None) -> dict[str, Any]:
+            return await propose("remember", content, horizon=horizon)
 
         @tool(
             name="update_memory",

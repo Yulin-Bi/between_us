@@ -403,12 +403,21 @@ class BackgroundWorkerOrchestrator:
                                 continue
                             memos = user_bundle.get("memos") or []
                             emotions = user_bundle.get("emotions") or []
+                            chat_messages = [
+                                item
+                                for item in (user_bundle.get("chat_messages") or [])
+                                if isinstance(item, dict)
+                                and item.get("id")
+                                and str(item.get("content") or "").strip()
+                            ][:6]
                             existing_memories = user_bundle.get("existing_memories") or []
                             consolidate_kwargs: dict[str, Any] = {
                                 "memos": memos,
                                 "emotions": emotions,
                                 "existing_memories": existing_memories,
                             }
+                            if chat_messages:
+                                consolidate_kwargs["chat_messages"] = chat_messages
                             # When the 25-row SQL window is full, expand with up to 8 hybrid-retrieved
                             # verified personal memories so older habits can still be compared cleanly.
                             if len(existing_memories) >= 25 and hasattr(
@@ -416,7 +425,7 @@ class BackgroundWorkerOrchestrator:
                             ):
                                 query_parts = [
                                     str(item.get("content") or "").strip()[:80]
-                                    for item in (*memos, *emotions)
+                                    for item in (*memos, *emotions, *chat_messages)
                                     if isinstance(item, dict) and str(item.get("content") or "").strip()
                                 ]
                                 expansion_query = " ".join(query_parts)[:320]
@@ -547,7 +556,7 @@ class BackgroundWorkerOrchestrator:
                         memos = comp_records
                 multi_prev = enrich.get("previous_reviews") or []
                 if isinstance(multi_prev, list) and multi_prev:
-                    prev_list = multi_prev[:4]
+                    prev_list = multi_prev[:12]
 
                 recap_res = await self._recap.generate_recap(
                     scope=scope,

@@ -22,6 +22,19 @@ from openjiuwen.extensions.context_evolver import ACEMemory, JSONFileConnector
 
 from app.config import Settings
 from app.llm import build_llm
+from app.memory.ace_utility import (
+    ATTRIBUTION_WINDOW_DAYS,
+    DEFAULT_BASELINE,
+    EVIDENCE_USER_FEEDBACK,
+    EXPLORATION_QUOTA,
+    FRESHNESS_HALF_LIFE_DAYS,
+    apply_weighted_feedback,
+    bayesian_validity,
+    compute_category_baseline,
+    freshness_decay,
+    quality_score,
+    select_with_exploration,
+)
 from app.rails.privacy_firewall import audit_private_disclosure, normalize_for_leak_check
 
 FeedbackVote = Literal["helpful", "not_helpful", "not_now"]
@@ -253,6 +266,18 @@ class AdviceGenerationResult:
     evolution_meta: dict[str, Any] = field(default_factory=dict)
 
 
+# Explicit recipient-confirmed feedback contents bypass the 7-day isolation window
+# so explicit votes like "too_generic" / "offensive" take effect immediately.
+_EXPLICIT_FEEDBACK_CONTENTS = frozenset(content for _, content in _FEEDBACK_RULES.values())
+
+
+def _is_isolation_exempt_rule(rule: ACEMemory) -> bool:
+    return (
+        rule.id.startswith("seed_")
+        or rule.content.strip() in _EXPLICIT_FEEDBACK_CONTENTS
+    )
+
+
 class ACEPlaybookStore:
     """Persists offline per-recipient `openjiuwen` `ACEMemory` rules via `JSONFileConnector`."""
 
@@ -265,32 +290,71 @@ class ACEPlaybookStore:
         safe = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in workspace_id)
         return str(self._dir / f"{safe}.json")
 
-    def load(self, workspace_id: str) -> list[ACEMemory]:
+    def load_with_meta(self, workspace_id: str) -> tuple[list[ACEMemory], dict[str, dict[str, Any]]]:
         path = self._path(workspace_id)
         if not self._connector.exists(path):
             seeded = self._seed_defaults(workspace_id)
             self.save(workspace_id, seeded)
-            return seeded
+            return seeded, {}
         raw = self._connector.load_from_file(path)
         items = raw.get("rules", []) if isinstance(raw, dict) else []
+        raw_meta = raw.get("utility_meta", {}) if isinstance(raw, dict) else {}
+        utility_meta: dict[str, dict[str, Any]] = (
+            {str(k): dict(v) for k, v in raw_meta.items() if isinstance(v, dict)}
+            if isinstance(raw_meta, dict)
+            else {}
+        )
         rules: list[ACEMemory] = []
         for entry in items:
             try:
-                rules.append(ACEMemory.model_validate(entry))
+                rule = ACEMemory.model_validate(entry)
+                rules.append(rule)
+                if isinstance(entry, dict) and isinstance(entry.get("utility_meta"), dict):
+                    utility_meta.setdefault(rule.id, dict(entry["utility_meta"]))
             except Exception:
                 continue
         if not rules:
             rules = self._seed_defaults(workspace_id)
             self.save(workspace_id, rules)
+            return rules, {}
+        return rules, utility_meta
+
+    def load(self, workspace_id: str) -> list[ACEMemory]:
+        rules, _ = self.load_with_meta(workspace_id)
         return rules
 
-    def save(self, workspace_id: str, rules: list[ACEMemory]) -> None:
-        payload = {
+    def save(
+        self,
+        workspace_id: str,
+        rules: list[ACEMemory],
+        *,
+        utility_meta: dict[str, dict[str, Any]] | None = None,
+    ) -> None:
+        payload: dict[str, Any] = {
             "workspace_id": workspace_id,
             "updated_at": datetime.now(timezone.utc).isoformat(),
             "rules": [r.model_dump(mode="json") for r in rules],
         }
+        if utility_meta:
+            active_ids = {r.id for r in rules}
+            payload["utility_meta"] = {
+                rid: dict(meta)
+                for rid, meta in utility_meta.items()
+                if rid in active_ids and isinstance(meta, dict)
+            }
         self._connector.save_to_file(self._path(workspace_id), payload)
+
+    def erase(self, workspace_id: str) -> bool:
+        """Delete a recipient's local playbook & utility metadata on space exit / erasure."""
+        target = Path(self._path(workspace_id))
+        if target.exists():
+            target.unlink()
+            return True
+        return False
+
+    def make_erasure_callback(self) -> Callable[[str], bool]:
+        """Return an erasure callback aligned with `construction/experience.py`."""
+        return self.erase
 
     @staticmethod
     def _seed_defaults(workspace_id: str) -> list[ACEMemory]:
@@ -311,14 +375,77 @@ class ACEPlaybookStore:
         ]
 
     @staticmethod
-    def rank_rules(rules: list[ACEMemory], limit: int = 8) -> list[ACEMemory]:
-        # Higher net helpfulness (helpful - 1.5*harmful) ranks first; heavily harmful rules demoted
-        scored = [r for r in rules if (r.harmful - r.helpful) < 3]
-        scored.sort(
-            key=lambda r: (r.helpful - 1.5 * r.harmful, r.updated_at.timestamp()),
+    def rank_rules(
+        rules: list[ACEMemory],
+        limit: int = 8,
+        *,
+        now: datetime | None = None,
+        utility_meta_by_id: dict[str, dict[str, Any]] | None = None,
+        exploration_quota: int = EXPLORATION_QUOTA,
+    ) -> list[ACEMemory]:
+        """Rank rules by Bayesian prior-smoothed validity + 30d freshness + exploration quota."""
+        # Heavily harmful rules remain demoted outright.
+        eligible = [r for r in rules if (r.harmful - r.helpful) < 3]
+        if not eligible:
+            return []
+
+        ref_now = now or datetime.now(timezone.utc)
+        meta_map = utility_meta_by_id or {}
+
+        def _pos_neg(rule: ACEMemory) -> tuple[float, float]:
+            meta = meta_map.get(rule.id)
+            if isinstance(meta, dict) and ("weighted_pos" in meta or "weighted_neg" in meta):
+                pos = float(meta.get("weighted_pos", rule.helpful) or 0.0)
+                neg = float(meta.get("weighted_neg", rule.harmful) or 0.0)
+                return max(0.0, pos), max(0.0, neg)
+            return float(max(0, rule.helpful)), float(max(0, rule.harmful))
+
+        # Step 1: Compute per-section median validity baselines.
+        raw_by_section: dict[str, list[float]] = {}
+        for rule in eligible:
+            pos, neg = _pos_neg(rule)
+            sec = str(getattr(rule, "section", "action_strategy") or "action_strategy")
+            raw_by_section.setdefault(sec, []).append(
+                bayesian_validity(pos, neg, baseline=DEFAULT_BASELINE)
+            )
+        baselines = {
+            section: compute_category_baseline(vals, default=DEFAULT_BASELINE)
+            for section, vals in raw_by_section.items()
+        }
+
+        # Step 2: Score each rule with Bayesian validity + 30-day exponential freshness.
+        scores: dict[str, float] = {}
+        for rule in eligible:
+            pos, neg = _pos_neg(rule)
+            sec = str(getattr(rule, "section", "action_strategy") or "action_strategy")
+            base = baselines.get(sec, DEFAULT_BASELINE)
+            val = bayesian_validity(pos, neg, baseline=base)
+            meta = meta_map.get(rule.id) or {}
+            fresh_ref = meta.get("last_positive_at") or getattr(rule, "updated_at", None)
+            fresh = freshness_decay(fresh_ref, now=ref_now, half_life_days=FRESHNESS_HALF_LIFE_DAYS)
+            scores[rule.id] = quality_score(val, fresh)
+
+        eligible.sort(
+            key=lambda r: (
+                scores[r.id],
+                r.updated_at.timestamp() if getattr(r, "updated_at", None) else 0.0,
+                r.id,
+            ),
             reverse=True,
         )
-        return scored[:limit]
+
+        # Step 3: Apply 7-day isolation + exploration quota for experimental new rules.
+        return select_with_exploration(
+            eligible,
+            limit=limit,
+            now=ref_now,
+            exploration_quota=exploration_quota,
+            get_created_at=lambda r: getattr(r, "created_at", None),
+            get_covered=lambda r: int(
+                (meta_map.get(r.id) or {}).get("covered", r.helpful + r.harmful)
+            ),
+            is_exempt_from_isolation=_is_isolation_exempt_rule,
+        )
 
 
 class SelfEvolvingAdviceEngine:
@@ -347,19 +474,33 @@ class SelfEvolvingAdviceEngine:
         scope = json.dumps([relationship_id, recipient_id])
         return f"recipient_{uuid.uuid5(uuid.NAMESPACE_URL, scope).hex}"
 
-    def _rules(self, ws: str, ace_playbook: list[dict[str, Any]] | None) -> list[ACEMemory]:
+    def _rules_and_meta(
+        self, ws: str, ace_playbook: list[dict[str, Any]] | None
+    ) -> tuple[list[ACEMemory], dict[str, dict[str, Any]]]:
         if self._store is not None:
-            return self._store.load(ws)
+            return self._store.load_with_meta(ws)
         if not isinstance(ace_playbook, list) or len(ace_playbook) > 20:
             raise ValueError("INVALID_PLAYBOOK_SNAPSHOT")
         if not ace_playbook:
-            return ACEPlaybookStore._seed_defaults(ws)
-        return [ACEMemory.model_validate({**entry, "workspace_id": ws}) for entry in ace_playbook]
+            return ACEPlaybookStore._seed_defaults(ws), {}
+        rules: list[ACEMemory] = []
+        meta_by_id: dict[str, dict[str, Any]] = {}
+        for entry in ace_playbook:
+            rule = ACEMemory.model_validate({**entry, "workspace_id": ws})
+            rules.append(rule)
+            if isinstance(entry, dict) and isinstance(entry.get("utility_meta"), dict):
+                meta_by_id[rule.id] = dict(entry["utility_meta"])
+        return rules, meta_by_id
+
+    def _rules(self, ws: str, ace_playbook: list[dict[str, Any]] | None) -> list[ACEMemory]:
+        rules, _ = self._rules_and_meta(ws, ace_playbook)
+        return rules
 
     def get_playbook(self, relationship_id: str, *, recipient_id: str) -> list[dict[str, Any]]:
         """Read the local demo recipient's rules. Live reads use get_my_ace_playbook."""
         ws = self.workspace_id(relationship_id, recipient_id)
-        rules = ACEPlaybookStore.rank_rules(self._rules(ws, None), limit=12)
+        raw_rules, meta_by_id = self._rules_and_meta(ws, None)
+        rules = ACEPlaybookStore.rank_rules(raw_rules, limit=12, utility_meta_by_id=meta_by_id)
         return [r.model_dump(mode="json") for r in rules]
 
     async def get_playbook_async(self, relationship_id: str, *, recipient_id: str) -> list[dict[str, Any]]:
@@ -395,7 +536,8 @@ class SelfEvolvingAdviceEngine:
                 or any(not isinstance(s, str) or not s.strip() for s in sender_private_signals)):
             raise ValueError("INVALID_ADVICE_BATCH")
         ws = self.workspace_id(relationship_id, recipient_id)
-        active_rules = ACEPlaybookStore.rank_rules(self._rules(ws, ace_playbook), limit=8)
+        raw_rules, meta_by_id = self._rules_and_meta(ws, ace_playbook)
+        active_rules = ACEPlaybookStore.rank_rules(raw_rules, limit=8, utility_meta_by_id=meta_by_id)
 
         def result(advice: dict[str, Any] | None = None) -> AdviceGenerationResult:
             return AdviceGenerationResult(
@@ -483,27 +625,50 @@ class SelfEvolvingAdviceEngine:
         applied_rule_ids: list[str] | None = None,
         suggestion_text: str = "",
         reason: str = "",
+        evidence: str = EVIDENCE_USER_FEEDBACK,
+        now: datetime | None = None,
+        window_days: float = ATTRIBUTION_WINDOW_DAYS,
         commit: Callable[[list[ACEMemory]], Awaitable[None]] | None = None,
     ) -> dict[str, Any]:
         """Evolve only the recipient's own rules for this relationship."""
         ws = self.workspace_id(relationship_id, recipient_id)
         if self._store is None and commit is None:
             raise ValueError("MISSING_FEEDBACK_LEASE")
-        rules = self._rules(ws, ace_playbook)
-        now = datetime.now(timezone.utc)
+        rules, meta_by_id = self._rules_and_meta(ws, ace_playbook)
+        ref_now = now or datetime.now(timezone.utc)
         target_ids = set(applied_rule_ids or [])
+        outcome_map: dict[FeedbackVote, Literal["helpful", "harmful", "neutral"]] = {
+            "helpful": "helpful",
+            "not_helpful": "harmful",
+            "not_now": "neutral",
+        }
+        outcome = outcome_map[vote]
 
-        # 1) Update helpful / harmful / neutral counters on applied rules
+        # 1) Apply debounced, evidence-weighted Bayesian utility updates & counters.
         updated_ids: list[str] = []
+        debounced_ids: list[str] = []
         for rule in rules:
             if rule.id in target_ids:
+                next_meta, counted = apply_weighted_feedback(
+                    meta_by_id.get(rule.id),
+                    outcome=outcome,
+                    evidence=evidence,
+                    now=ref_now,
+                    window_days=window_days,
+                    base_pos=float(rule.helpful),
+                    base_neg=float(rule.harmful),
+                )
+                if not counted:
+                    debounced_ids.append(rule.id)
+                    continue
+                meta_by_id[rule.id] = next_meta
                 if vote == "helpful":
                     rule.helpful += 1
                 elif vote == "not_helpful":
                     rule.harmful += 1
                 else:
                     rule.neutral += 1
-                rule.updated_at = now
+                rule.updated_at = ref_now
                 updated_ids.append(rule.id)
 
         # Feedback is a small fixed vocabulary. Replaying an older suggestion
@@ -514,22 +679,34 @@ class SelfEvolvingAdviceEngine:
             section, content = rule
             distilled = ACEMemory(
                 workspace_id=ws, id=f"ace_{uuid.uuid4().hex[:8]}", section=section, content=content,
-                helpful=1, harmful=0, neutral=0, created_at=now, updated_at=now,
+                helpful=1, harmful=0, neutral=0, created_at=ref_now, updated_at=ref_now,
             )
+            meta_by_id[distilled.id] = {
+                "weighted_pos": 1.0,
+                "weighted_neg": 0.0,
+                "covered": 1,
+                "neutral": 0,
+                "last_positive_at": ref_now.isoformat(),
+                "last_attributed_at": ref_now.isoformat(),
+                "last_evidence": evidence,
+            }
             rules.append(distilled)
 
         # Cap playbook size cleanly by keeping top 20 rules
         if len(rules) > 20:
-            rules = ACEPlaybookStore.rank_rules(rules, limit=20)
+            rules = ACEPlaybookStore.rank_rules(
+                rules, limit=20, now=ref_now, utility_meta_by_id=meta_by_id
+            )
         if commit is not None:
             await commit(rules)
         elif self._store is not None:
-            self._store.save(ws, rules)
+            self._store.save(ws, rules, utility_meta=meta_by_id)
 
         return {
             "workspace_id": ws,
             "vote": vote,
             "updated_rule_ids": updated_ids,
+            "debounced_rule_ids": debounced_ids,
             "distilled_rule": distilled.model_dump(mode="json") if distilled else None,
             "total_rules": len(rules),
         }

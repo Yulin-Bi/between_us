@@ -51,6 +51,13 @@ MEMORY_CONTENT = {
         maxLength=200,
     ),
 }
+MEMORY_HORIZON = string(
+    "记忆时效层级：'long_term'（默认）用于稳定偏好、长期习惯或持久事实；"
+    "'recent' 用于近期阶段性安排或短期状态（如“这周在准备答辩”“最近在忌口养胃”，自动设 21 天有效期，避免挤占长期画像）。"
+    "严禁保存任何密码、密钥、Token、银行卡号或身份证号等凭据。",
+    enum=["long_term", "recent"],
+    default="long_term",
+)
 MEMORY_REF = integer("本轮回忆返回的可操作 ref")
 MEMORY_REFS = {
     "type": "array",

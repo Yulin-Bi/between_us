@@ -20,6 +20,7 @@ from app.rails.credential_guard import has_credentials, scan_credentials
 from app.rails.privacy_firewall import audit_private_disclosure, normalize_for_leak_check
 
 MAX_FORGET_BATCH = 6
+VALID_MEMORY_HORIZONS = frozenset({"long_term", "recent"})
 
 
 def eligible_chat_row(row: dict, user: str, space: str | None) -> bool:
@@ -58,7 +59,8 @@ def eligible_forget_row(row: dict, user: str, space: str | None) -> bool:
 MEMORY_POLICY = (
     "聊天长期记忆默认静默，每轮最多执行一次写入或停用。"
     "新增（remember）与改写（update_memory）仅限本人在当前空间的聊天记忆（can_update=true）；"
-    "只记录关于用户本人的稳定偏好、长期习惯或重要事实，不保存凭据、临时闲聊、他人的个人习惯或未核实的旧项。"
+    "稳定偏好、长期习惯或持久事实使用 horizon=\"long_term\"（默认），近期阶段性安排或短期状态（如“这周在准备答辩”“最近在忌口养胃”）使用 horizon=\"recent\"（21 天近期缓冲，不撑胖长期画像）；"
+    "严禁保存任何凭据（密码、密钥、Token、银行卡号、身份证号等），不保存临时闲聊、他人的个人习惯或未核实的旧项。"
     "保存或更新时，请结合当前对话上下文提炼成一句完整、独立、带主语的简明陈述（2–200 字，换个新会话也能直接看懂；若本轮只有简短回答，请补全前文主语，不要只存残缺短语）。"
     "停用/遗忘（forget_memory）可作用于本人全部在范围的个人记忆（含聊天记忆与离线个人画像，即 can_forget=true），绝不操作共同事实（shared_fact）或他人记录。"
     "当用户明确要求忘掉、删除或不再记住某事时，先区分真实遗忘意图与引用、假设或提问，并先调用 recall_my_memories 核查："
@@ -419,6 +421,7 @@ class MemoryTurn:
         content: str = "",
         subject: str = "",
         refs: list[int] | tuple[int, ...] | None = None,
+        horizon: str | None = None,
     ) -> tuple:
         if name == "forget_memory" and refs is not None:
             norm_refs = (
@@ -428,6 +431,9 @@ class MemoryTurn:
             )
             vis_flags = tuple(r in self.visible for r in norm_refs)
             return name, ref, norm_refs, vis_flags
+        if name == "remember" and horizon is not None:
+            norm_horizon = horizon.strip() if isinstance(horizon, str) else ""
+            return name, ref, content.strip(), ref in self.visible, subject.strip(), norm_horizon
         return name, ref, content.strip(), ref in self.visible, subject.strip()
 
     def propose(
@@ -437,11 +443,14 @@ class MemoryTurn:
         ref: int = 0,
         subject: str = "",
         refs: list[int] | None = None,
+        horizon: str | None = None,
     ) -> dict[str, Any]:
         if name not in self.available or self.pending is not None:
             return {"accepted": False, "error": "本轮不能执行额外的记忆写入操作。"}
 
         if name == "forget_memory":
+            if horizon is not None:
+                return {"accepted": False, "error": "forget_memory 不支持 horizon 参数。"}
             forget_refs = _normalize_forget_refs(ref, refs)
             if forget_refs is None:
                 return {
@@ -493,6 +502,13 @@ class MemoryTurn:
             }
 
         op = {"remember": "remember", "update_memory": "update"}[name]
+        norm_horizon: str | None = None
+        if horizon is not None:
+            if op != "remember":
+                return {"accepted": False, "error": "仅 remember 支持 horizon 参数。"}
+            if not isinstance(horizon, str) or horizon.strip() not in VALID_MEMORY_HORIZONS:
+                return {"accepted": False, "error": "horizon 仅支持 long_term 或 recent。"}
+            norm_horizon = horizon.strip()
         action = {"op": op, "grantVersion": self.grant}
         text = _clean_memory_content(content)
         if not text or _leaks_turn_credential(self.message, text):
@@ -510,6 +526,10 @@ class MemoryTurn:
             self.blocked_attempt = True
             return {"accepted": False, "error": "本轮消息包含保密要求，请在 content 中一并保留保密说明。"}
         action["content"] = text
+        # SQL defaults omitted horizon to 'long_term'; only emit explicit 'recent' so
+        # long_term payloads stay wire-identical to legacy remember actions.
+        if op == "remember" and norm_horizon == "recent":
+            action["horizon"] = "recent"
 
         if op == "update":
             if type(ref) is not int or ref not in self.visible:
@@ -527,4 +547,7 @@ class MemoryTurn:
 
         self.pending = action
         self.blocked_attempt = False
-        return {"accepted": True, "operation": op, "scope": "personal_chat"}
+        reply: dict[str, Any] = {"accepted": True, "operation": op, "scope": "personal_chat"}
+        if op == "remember" and norm_horizon is not None:
+            reply["horizon"] = norm_horizon
+        return reply
