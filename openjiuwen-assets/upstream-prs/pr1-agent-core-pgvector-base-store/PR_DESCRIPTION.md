@@ -18,12 +18,12 @@ In `openJiuwen/agent-memory` (`mem2.0`, `jiuwen_memory/storage/vector_impl/pgvec
 This PR enhances `PgVectorStore` and `PgStoreBase._require_vector_extension` (100% backward compatible):
 1. Adds optional `extension_schema: str | None = None` (`None` keeps existing SQL byte-for-byte unchanged; when set, emits quoted `"extensions".vector`, `OPERATOR("extensions".<op>)`, `"extensions".vector_*_ops`, `CREATE EXTENSION IF NOT EXISTS vector SCHEMA ...`, and verifies `pg_namespace` on pool init);
 2. Implements native atomic `PgVectorStore.upsert()` via single-statement `INSERT ... ON CONFLICT (scope_org, scope_space, scope_user, scope_agent, scope_session, id) DO UPDATE` with pre-connect dimension validation and last-write-wins same-batch deduplication;
-3. Adds `index_type="ivfflat"` (`ivfflat_lists`, `ivfflat_probes`, `ivfflat_max_probes`, `ivfflat.iterative_scan = strict_order`) and isolates `_apply_knn_settings()` per index mode (`hnsw` / `ivfflat` / `none`);
-4. Adds 10 fast offline unit tests (`tests/unit/storage/test_pgvector_store.py`), updates factory/integration tests, and synchronizes `AGENTS.md`, `F02-postgres-backend.md`, and bilingual `storage.md` docs.
+3. Adds `index_type="ivfflat"` (`ivfflat_lists`, `ivfflat_probes`, `ivfflat_max_probes`, `ivfflat.iterative_scan = relaxed_order` with `WITH relaxed_results AS MATERIALIZED (...) ORDER BY _dist + 0` explicit re-ordering, empty-table auto-index deferral, and post-load `PgVectorStore.build_index(rebuild=...)`) and isolates `_apply_knn_settings()` per index mode (`hnsw` / `ivfflat` / `none`);
+4. Adds offline unit tests (`tests/unit/storage/test_pgvector_store.py`), updates factory and real-PostgreSQL integration tests (`test_pgvector_ivfflat_post_load_index_search_and_recall` verifying `pg_indexes`, `EXPLAIN` index scan + outer sort, `search()`, `recall()`, and `build_index(rebuild=True)`), and synchronizes `AGENTS.md`, `F02-postgres-backend.md`, and bilingual `storage.md` docs.
 
 ## Real-World Validation
 
-Derived from the **知间（Between Us）** openJiuwen Innovation Competition finalist project (`创意才是未来队`) running live PostgreSQL 17 + `pgvector` HNSW (Supabase `extensions.vector` schema) with 1024-dim DashScope `text-embedding-v3` embeddings.
+Derived from the **知间（Between Us）** openJiuwen Innovation Competition finalist project (`创意才是未来队`) running live PostgreSQL + `pgvector 0.8.0` HNSW (Supabase `extensions.vector` schema) with 1024-dim DashScope `text-embedding-v3` embeddings and `gte-rerank-v2` reranking.
 
 ## Verification
 
@@ -33,5 +33,5 @@ pytest -m unit -vv --durations=20 tests/unit/storage/test_pgvector_store.py
 ```
 
 - `ruff==0.16.8`: `All checks passed!`
-- `test_pgvector_store.py`: `10 passed in 0.14s` (each test <= `0.01s`)
-- Related storage & PostgreSQL profile unit regression: `111 passed, 2 skipped`
+- `test_pgvector_store.py`: `10 passed` (offline unit suite, including empty-table IVFFlat deferral, `build_index(rebuild=True)`, `relaxed_order`, and `MATERIALIZED` CTE re-ordering)
+- Real PostgreSQL 15 + `pgvector 0.8.0` integration verification: `test_pgvector_ivfflat_post_load_index_search_and_recall` and `test_pgvector_upsert_inserts_updates_and_preserves_scope_isolation` passed across both `public` and custom `extensions` (`search_path=public`) schemas and all 3 metrics (`COSINE`, `L2`, `IP`)
