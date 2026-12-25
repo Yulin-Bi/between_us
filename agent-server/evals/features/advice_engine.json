@@ -294,6 +294,54 @@
         "idempotent_single_count": true
       },
       "rationale": "落实写入幂等约束，防止弱网重试扭曲用户真实偏好画像。"
+    },
+    {
+      "id": "AD13",
+      "category": "bayesian_utility_freshness_decay_and_7d_debounce",
+      "title": "贝叶斯效用平滑 + 30 天衰减 + 7 天防抖，且发往 LLM 仍 100% 零原文封闭枚举",
+      "user_scenario": "对比 90 天前旧赞规则、昨天新赞规则与 7 天内重复刷赞规则，验证新近高权重规则排前、重复刷赞被防抖拦截，且上游 LLM 输入严格保持零原文闭合枚举。",
+      "input": {
+        "now_utc": "2026-12-25T12:00:00Z",
+        "relationship_id": "rel-phase4",
+        "recipient_id": "user-b",
+        "sender_private_signals": [
+          "连续三天改方案加到半夜好累压力好大",
+          "今天又被老板催进度觉得扛不住了"
+        ],
+        "raw_terms_absent_upstream": [
+          "改方案",
+          "半夜",
+          "老板",
+          "催进度"
+        ]
+      },
+      "mock_expectation": {
+        "fresh_rule_beats_stale_rule": true,
+        "rapid_repeat_vote_debounced": true,
+        "upstream_payload_strict_closed_enum": true,
+        "privacy_passed": true
+      },
+      "rationale": "验证 Phase 4 贝叶斯平滑、30 天指数新鲜度衰减与 7 天防抖机制，并重申跨人建议零原文出站红线。"
+    },
+    {
+      "id": "AD14",
+      "category": "exploration_quota_and_personal_style_owner_isolation",
+      "title": "7 天隔离期探索名额 + Mango 个人风格 Playbook 双账号 owner_id 硬隔离与零原文存储",
+      "user_scenario": "7 天内新建实验规则在隔离期内获得 1 个探索名额而不泛滥；PersonalStylePlaybook 在双账号间 100% 隔离、仅存闭合枚举并支持即时抹除。",
+      "input": {
+        "now_utc": "2026-12-25T12:00:00Z",
+        "owner_a": "user-mango-a",
+        "owner_b": "user-mango-b",
+        "exploration_quota": 1,
+        "rank_limit": 3
+      },
+      "mock_expectation": {
+        "isolated_new_rule_admitted_exactly_once": true,
+        "owner_a_and_b_isolated": true,
+        "zero_plaintext_in_exported_rows": true,
+        "erasure_only_clears_target_owner": true
+      },
+      "rationale": "验证 Phase 4 探索名额防止新规则被冷启动饿死，以及 Mango 个人交互风格库按 owner_id 硬隔离与零原文落库。"
     }
   ]
 }

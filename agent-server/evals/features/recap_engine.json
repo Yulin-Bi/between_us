@@ -320,6 +320,73 @@
         "within_token_budget": true
       },
       "rationale": "验证 TiktokenCounter 预算裁剪下的跨日期公平采样，避免回顾以偏概全。"
+    },
+    {
+      "id": "RC14",
+      "category": "layered_summary_unlocks_beyond_8_memories",
+      "title": "L0/L1 分层摘要解除 8 条画像硬截断：14 条确认画像中第 12 条核心变化不丢失",
+      "user_scenario": "用户有 14 条个人确认画像，其中第 12 条记录了核心近期变化（每晚十点半前做十分钟肩颈拉伸、睡眠变好），经 RecapEngine 分层打包后第 12 条完整进入提示词并融入复盘来信。",
+      "input": {
+        "scope": "memo",
+        "period_label": "最近两周",
+        "memos": [
+          {
+            "kind": "memo",
+            "content": "这周连续开会写文档，晚上总觉得肩膀发僵、入睡也变慢了",
+            "created_at": "2026-12-19T22:10:00+08:00"
+          },
+          {
+            "kind": "memo",
+            "content": "周末想重新拾起前阵子最管用的晚间放松老办法，好好缓一缓",
+            "created_at": "2026-12-21T20:30:00+08:00"
+          }
+        ],
+        "memory_count_total": 14,
+        "target_index_1based": 12,
+        "background_memories": [
+          "喝茶偏爱中轻发酵的乌龙茶，下午不喝浓咖啡",
+          "周末喜欢去独立书店翻看建筑与设计类杂志",
+          "习惯用黑色中性笔在纸质手账本上列周计划",
+          "平时早餐偏好热豆浆配全麦吐司，不爱吃太油腻",
+          "下雨天在家看书时喜欢放轻柔的爵士纯音乐",
+          "买菜倾向少量多次采购以保证蔬果新鲜",
+          "出门旅行喜欢轻装简行，优先选交通方便的安静住处",
+          "家里阳台养了绿萝和迷迭香，每周日早上浇水打理",
+          "通勤路上习惯听人文和科技类的长播客",
+          "遇到工作难题喜欢先散步十分钟整理思路再动笔",
+          "衣柜配色偏好米白、卡其和深灰等低饱和色系",
+          "做饭喜欢尝试清淡少油的蒸煮菜式，少放辛辣调料",
+          "整理电子文档习惯按年份和项目主题建立归档目录"
+        ],
+        "target_memory": {
+          "field": "inferred",
+          "content": "近期摸索出最管用的晚间放松方式是每晚十点半前关掉电脑做十分钟肩颈拉伸，做完睡眠质量明显变好"
+        }
+      },
+      "mock_expectation": {
+        "memory_count_gte_12": true,
+        "target_memory_in_prompt": true,
+        "privacy_passed": true
+      },
+      "rationale": "验证 Phase 4 L0/L1 分层摘要打包彻底打破旧版 8 条个人画像硬截断限制。"
+    },
+    {
+      "id": "RC15",
+      "category": "long_memo_correction_and_6_previous_reviews_layered",
+      "title": "超长随记（>500 字含中段更正）+ 6 篇过往复盘分层保真且零隐私违规",
+      "user_scenario": "同时传入 6 篇历史同主题复盘与一条超过 500 字且中段写有取消露营更正的长随记，验证 6 篇过往复盘全部保留且来信准确吸纳最新更正事实。",
+      "input": {
+        "scope": "memo",
+        "period_label": "最近两周",
+        "previous_review_count": 6,
+        "correction_phrase": "更正：由于天气预报大风降温，本周末露营计划已全部取消，改为在家整理相册和煮热红酒。"
+      },
+      "mock_expectation": {
+        "previous_review_count_equals": 6,
+        "correction_in_prompt": true,
+        "privacy_passed": true
+      },
+      "rationale": "验证 Phase 4 解除旧版 4 篇过往回顾截断上限，并与超长记录中段更正保真及隐私守卫协同生效。"
     }
   ]
 }

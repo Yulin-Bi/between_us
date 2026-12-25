@@ -50,9 +50,17 @@ _SPEAKER_LABEL_PREFIX_RE = re.compile(
 _WHITESPACE_RE = re.compile(r"\s+")
 
 # Attribute-query gate: suppresses time window so "我今年爱好/生日是什么" is not treated as an event window.
-_ATTRIBUTE_QUERY_RE = re.compile(
+_STRONG_ATTRIBUTE_QUERY_RE = re.compile(
     r"多大|几岁|多少岁|多大了|爱好|是谁|叫什么|名字|住址|住哪|住在哪|地址|"
-    r"生日|年龄|岁数|偏好|习惯|喜欢|忌口|过敏|雷区|纪念日|性格|怕什么"
+    r"生日|年龄|岁数|偏好|习惯|忌口|过敏|雷区|纪念日|性格|怕什么"
+)
+_SOFT_LIKE_ATTRIBUTE_RE = re.compile(r"喜欢")
+_PAST_EVENT_CUE_RE = re.compile(
+    r"去过|住过|吃过|玩过|看过|买过|待过|遇到过|聊过|发生|旅行|出差|那次|当时"
+)
+_EXPLICIT_PAST_TIME_RE = re.compile(
+    r"去年\s*(?:\d{1,2}|十[一二]?|[一二三四五六七八九])\s*月|"
+    r"\d{4}\s*年\s*\d{1,2}\s*月|上个月|上月|上周|上星期|昨天|昨日|前天"
 )
 
 YEAR_MONTH_SEPARATORS = "的，,：:（(【[「『"
@@ -216,10 +224,20 @@ def sanitize_query(raw: str | None) -> str:
 
 
 def is_attribute_query(text: str) -> bool:
-    """Return True when the query asks for a durable personal attribute rather than an event time."""
+    """Return True when the query asks for a durable personal attribute rather than an event time.
+
+    Allows explicit past-event queries that happen to contain "喜欢" as a modifier
+    (e.g. "去年12月旅行住过什么喜欢的酒店？") to keep their event time window.
+    """
     if not text:
         return False
-    return bool(_ATTRIBUTE_QUERY_RE.search(text))
+    if _STRONG_ATTRIBUTE_QUERY_RE.search(text):
+        return True
+    if _SOFT_LIKE_ATTRIBUTE_RE.search(text):
+        if _PAST_EVENT_CUE_RE.search(text) and _EXPLICIT_PAST_TIME_RE.search(text):
+            return False
+        return True
+    return False
 
 
 def _first_absolute_window(text: str, bj_now: datetime) -> TimeWindow | None:

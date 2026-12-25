@@ -129,3 +129,27 @@ def test_best_multi_keyword_snippet_and_chat_context_upgrade():
     assert "膨润土猫砂团购" in ctx_snip
     assert "更正：改成买豆腐混合猫砂。" in ctx_snip
     assert all(piece in text_with_edit for piece in ctx_snip.split("…"))
+
+
+def test_dedup_never_merges_chat_memory_and_offline_inferred_portrait() -> None:
+    chat_item = RecalledMemory(
+        mem_id="mem-chat-run",
+        domain="personal_inferred",
+        content="每晚九点去河边夜跑",
+        score=0.82,
+        memory_type="chat",
+        field_name="chat",
+        can_draft=True,
+    )
+    inferred_item = RecalledMemory(
+        mem_id="mem-inf-run",
+        domain="personal_inferred",
+        content="习惯每晚九点去河边夜跑",
+        score=0.79,
+        memory_type="inferred",
+        field_name="inferred",
+        can_draft=False,
+    )
+    kept, dropped = deduplicate_near_duplicates([chat_item, inferred_item])
+    assert dropped == 0
+    assert {m.mem_id for m in kept} == {"mem-chat-run", "mem-inf-run"}

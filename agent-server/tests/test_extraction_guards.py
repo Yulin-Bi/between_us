@@ -300,3 +300,11 @@ async def test_consolidation_lossless_chunking_shell_refs_temporal_and_third_par
     )
     assert stale_res.accepted_candidates == []
     assert stale_res.meta["stale_conflict_blocked"] == 1
+
+
+def test_third_party_habit_catches_named_colleague_and_routine_verbs() -> None:
+    assert is_third_party_habit("同事老陈每天雷打不动喝三杯浓缩咖啡") is True
+    assert is_third_party_habit("同事每天喝三杯美式") is True
+    assert is_third_party_habit("朋友小王平时喜欢吃辣") is True
+    assert is_third_party_habit("我希望和对方沟通时先冷静") is False
+    assert is_third_party_habit("伴侣最近提醒我早点睡，让我很感动") is False

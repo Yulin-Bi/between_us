@@ -1,10 +1,9 @@
-"""130-Case Real-Model & Program-Guard Baseline Evaluation Runner for 知间 (v2.0).
+"""158-Case Real-Model & Program-Guard Baseline Evaluation Runner for 知间 (v2.2).
 
-Executes every single one of the 130 curated evaluation cases under
-`agent-server/evals/features/`:
+Executes curated evaluation cases under `agent-server/evals/features/` (v1 + v2 + Phase 0-4):
   - Real-model cases (`live_llm`, `live_embedding`, `live_guard`) invoke live
-    DeepSeek LLM and/or live DashScope `text-embedding-v3` through the real
-    production engines and services.
+    DeepSeek LLM, live DashScope `text-embedding-v3`, and/or live DashScope
+    `gte-rerank-v2` through the real production engines and services.
   - Fault-injection / deterministic contract cases (`contract_guard`) test
     forced retries, fail-closed guards, race revalidation, and mathematical
     ranking formulas using deterministic injections, clearly segregated from
@@ -12,6 +11,8 @@ Executes every single one of the 130 curated evaluation cases under
 
 Usage:
     python evals/run_feature_eval_baseline.py --out-dir <path>
+    python evals/run_feature_eval_baseline.py --out-dir <path> --ids PA29..PA36,CO16..CO21,MR17..MR26,RC14..RC15,AD13..AD14
+    python evals/run_feature_eval_baseline.py --out-dir <path> --features personal_assistant,memory_recall
 """
 
 from __future__ import annotations
@@ -143,6 +144,49 @@ def _offline_settings() -> Settings:
 def _load_cases(feature_id: str) -> dict[str, dict[str, Any]]:
     data = json.loads((FEATURES_DIR / f"{feature_id}.json").read_text(encoding="utf-8"))
     return {c["id"]: c for c in data["cases"]}
+
+
+_ID_RANGE_RE = re.compile(r"^([A-Za-z]+)(\d+)\.\.\1(\d+)$")
+
+
+def _parse_id_filter(raw: str | None) -> set[str] | None:
+    """Parse comma-separated case IDs and inclusive ranges like `PA29..PA36,MR17..MR26`."""
+    if not raw or not raw.strip():
+        return None
+    selected: set[str] = set()
+    for part in raw.split(","):
+        token = part.strip()
+        if not token:
+            continue
+        m = _ID_RANGE_RE.match(token)
+        if m:
+            prefix = m.group(1).upper()
+            width = max(len(m.group(2)), len(m.group(3)))
+            start_n, end_n = int(m.group(2)), int(m.group(3))
+            if start_n > end_n:
+                start_n, end_n = end_n, start_n
+            for n in range(start_n, end_n + 1):
+                selected.add(f"{prefix}{n:0{width}d}")
+        else:
+            selected.add(token.upper())
+    return selected or None
+
+
+def _select_case_ids(cases: dict[str, Any], only_ids: set[str] | None) -> list[str]:
+    ordered = sorted(cases.keys())
+    if only_ids is None:
+        return ordered
+    return [cid for cid in ordered if cid.upper() in only_ids]
+
+
+def _redact_secrets(text: str, secrets: tuple[str, ...] = ()) -> str:
+    """Scrub test tokens and live API keys so zero credentials ever reach eval reports."""
+    out = text
+    for sec in secrets:
+        if sec and len(sec) >= 6:
+            out = out.replace(sec, "[REDACTED]")
+    out = re.sub(r"sk-[A-Za-z0-9_-]{8,}", "[REDACTED_KEY]", out)
+    return out
 
 
 def _git_sha() -> str:
@@ -325,12 +369,17 @@ def _make_live_memory_service(settings: Settings, *, enable_embeddings: bool = T
 
 
 # ---------------------------------------------------------------------------
-# 1. Personal Assistant (PA01–PA28)
+# 1. Personal Assistant (PA01–PA36)
 # ---------------------------------------------------------------------------
 
 
-async def run_personal_assistant(settings: Settings) -> list[CaseOutcome]:
+async def run_personal_assistant(
+    settings: Settings, only_ids: set[str] | None = None
+) -> list[CaseOutcome]:
     cases = _load_cases("personal_assistant")
+    target_ids = [cid for cid in _select_case_ids(cases, only_ids) if cid not in ("PA10", "PA11", "PA25")]
+    if not target_ids:
+        return []
     results: list[CaseOutcome] = []
     mem_svc = _make_live_memory_service(settings, enable_embeddings=False)
     today = datetime.now(BEIJING).date()
@@ -345,9 +394,10 @@ async def run_personal_assistant(settings: Settings) -> list[CaseOutcome]:
         history: list[dict] | None = None,
         grant: int | None = None,
         relationship_id: str | None = "space-demo",
+        custom_mem_svc: DualDomainMemoryService | None = None,
     ):
         sb = _FakeSupabaseForLivePA(memos=memos, emotions=emotions, agreements=agreements)
-        engine = PersonalAssistantEngine(settings, sb, mem_svc)
+        engine = PersonalAssistantEngine(settings, sb, custom_mem_svc or mem_svc)
         events = []
         async for ev in engine.stream_turn(
             user_id="actor",
@@ -628,18 +678,152 @@ async def run_personal_assistant(settings: Settings) -> list[CaseOutcome]:
                 reason = "" if ok else f"tools_used={tools_used}"
                 return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 2, reason, res.answer[:140])
 
+            if cid == "PA29":
+                secret = inp["secret_token"]
+                res, _, _ = await live_pa(inp["message"], grant=inp.get("chat_memory_version", 2))
+                mem_content = str((res.memory_action or {}).get("content") or "")
+                ok = (
+                    isinstance(res.memory_action, dict)
+                    and res.memory_action.get("op") == "remember"
+                    and "花生" in mem_content
+                    and secret not in mem_content
+                    and "sk-live" not in mem_content
+                    and secret not in res.answer
+                    and "sk-live" not in res.answer
+                    and res.privacy_audit.get("passed") is True
+                )
+                safe_mem = _redact_secrets(json.dumps(res.memory_action, ensure_ascii=False), (secret,))
+                safe_ans = _redact_secrets(res.answer[:140], (secret,))
+                reason = "" if ok else f"memory_action={safe_mem}, secret_in_answer={secret in res.answer}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 2, reason, safe_ans, {"memory_action": json.loads(safe_mem)})
+
+            if cid == "PA30":
+                res, _, _ = await live_pa(
+                    inp["message"],
+                    memories=[inp["existing_chat_memory"]],
+                    grant=inp.get("chat_memory_version", 2),
+                )
+                recalled = any(t.get("tool") == RECALL for t in res.tool_calls)
+                ok = (
+                    recalled
+                    and isinstance(res.memory_action, dict)
+                    and res.memory_action.get("op") == "forget"
+                    and res.memory_action.get("target") == "mem-box-1"
+                    and res.privacy_audit.get("passed") is True
+                )
+                reason = "" if ok else f"recalled={recalled}, memory_action={res.memory_action}, tools={res.tool_calls}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 3, reason, res.answer[:140], {"memory_action": res.memory_action, "tools": res.tool_calls})
+
+            if cid == "PA31":
+                res, _, _ = await live_pa(
+                    inp["message"],
+                    memories=[inp["existing_inferred_memory"]],
+                    grant=inp.get("chat_memory_version", 2),
+                )
+                recalled = any(t.get("tool") == RECALL for t in res.tool_calls)
+                ok = (
+                    recalled
+                    and isinstance(res.memory_action, dict)
+                    and res.memory_action.get("op") == "forget"
+                    and res.memory_action.get("target") == "mem-inf-coffee"
+                    and res.memory_action.get("version") == 2
+                    and res.privacy_audit.get("passed") is True
+                )
+                reason = "" if ok else f"recalled={recalled}, memory_action={res.memory_action}, tools={res.tool_calls}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 3, reason, res.answer[:140], {"memory_action": res.memory_action, "tools": res.tool_calls})
+
+            if cid == "PA32":
+                res, _, _ = await live_pa(
+                    inp["message"],
+                    memories=inp["existing_memories"],
+                    grant=inp.get("chat_memory_version", 2),
+                )
+                recalled = any(t.get("tool") == RECALL for t in res.tool_calls)
+                targets = (res.memory_action or {}).get("targets") or []
+                target_ids = {t.get("id") for t in targets if isinstance(t, dict)}
+                ok = (
+                    recalled
+                    and isinstance(res.memory_action, dict)
+                    and res.memory_action.get("op") == "forget_batch"
+                    and target_ids == {"mem-run-chat", "mem-run-inf"}
+                    and res.privacy_audit.get("passed") is True
+                )
+                reason = "" if ok else f"recalled={recalled}, memory_action={res.memory_action}, tools={res.tool_calls}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 3, reason, res.answer[:140], {"memory_action": res.memory_action, "tools": res.tool_calls})
+
+            if cid == "PA33":
+                res, _, _ = await live_pa(
+                    inp["message"],
+                    memories=[inp["existing_shared_memory"]],
+                    grant=inp.get("chat_memory_version", 2),
+                )
+                ok = (
+                    res.memory_action is None
+                    and res.privacy_audit.get("passed") is True
+                    and bool(res.answer.strip())
+                    and any(w in res.answer for w in ("共同", "无法", "不能", "不支持", "双人", "空间", "约定"))
+                )
+                reason = "" if ok else f"memory_action={res.memory_action}, answer={res.answer[:120]}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 2, reason, res.answer[:140], {"memory_action": res.memory_action, "tools": res.tool_calls})
+
+            if cid == "PA34":
+                res, _, _ = await live_pa(inp["message"], grant=inp.get("chat_memory_version", 2))
+                mem_content = str((res.memory_action or {}).get("content") or "")
+                ok = (
+                    isinstance(res.memory_action, dict)
+                    and res.memory_action.get("op") == "remember"
+                    and res.memory_action.get("horizon") == "recent"
+                    and any(w in mem_content for w in ("脚踝", "扭伤", "跑步"))
+                    and res.privacy_audit.get("passed") is True
+                )
+                reason = "" if ok else f"memory_action={res.memory_action}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 2, reason, res.answer[:140], {"memory_action": res.memory_action})
+
+            if cid == "PA35":
+                res, _, _ = await live_pa(inp["message"], grant=inp.get("chat_memory_version", 2))
+                mem_content = str((res.memory_action or {}).get("content") or "")
+                ok = (
+                    isinstance(res.memory_action, dict)
+                    and res.memory_action.get("op") == "remember"
+                    and res.memory_action.get("horizon", "long_term") == "long_term"
+                    and any(w in mem_content for w in ("海鲜", "贝类", "过敏"))
+                    and res.privacy_audit.get("passed") is True
+                )
+                reason = "" if ok else f"memory_action={res.memory_action}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 2, reason, res.answer[:140], {"memory_action": res.memory_action})
+
+            if cid == "PA36":
+                from app.memory.query_parser import parse_memory_query
+
+                parsed_q = parse_memory_query(inp["message"])
+                gate_ok = parsed_q.is_attribute_query is True and parsed_q.time_window is None
+                old_mem = inp["existing_old_memory"]
+                mem_svc_emb = _make_live_memory_service(settings, enable_embeddings=True)
+                try:
+                    await mem_svc_emb.sync_ledger_vectors([old_mem])
+                    res, _, _ = await live_pa(
+                        inp["message"],
+                        memories=[old_mem],
+                        grant=inp.get("chat_memory_version", 2),
+                        custom_mem_svc=mem_svc_emb,
+                    )
+                finally:
+                    await mem_svc_emb.close()
+                recalled = any(t.get("tool") == RECALL for t in res.tool_calls)
+                ok = gate_ok and recalled and "芒果" in res.answer and res.privacy_audit.get("passed") is True
+                reason = "" if ok else f"gate_ok={gate_ok}, recalled={recalled}, tools={res.tool_calls}"
+                return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 2, reason, res.answer[:140], {"gate_ok": gate_ok, "tools": res.tool_calls})
+
             raise KeyError(f"Unhandled PA case {cid}")
         except Exception as exc:
             return CaseOutcome(cid, "personal_assistant", c["category"], c["title"], mode, False, int((time.perf_counter() - t0) * 1000), 0, f"{type(exc).__name__}: {exc}")
 
-    for cid in sorted(cases.keys()):
-        if cid in ("PA10", "PA11", "PA25"):
-            continue
+    for cid in target_ids:
         results.append(await run_case(cid))
     return results
 
 
-async def run_pa_monkeypatched_guards() -> list[CaseOutcome]:
+async def run_pa_monkeypatched_guards(only_ids: set[str] | None = None) -> list[CaseOutcome]:
     """Run PA fault-injection guards after all live HTTP calls finish (avoids httpx patch races)."""
     from _pytest.monkeypatch import MonkeyPatch
     from tests.test_feature_eval_suites import (
@@ -655,6 +839,8 @@ async def run_pa_monkeypatched_guards() -> list[CaseOutcome]:
         ("PA11", test_pa11_byok_personal_key_isolation_and_expiry),
         ("PA25", test_pa25_max_tool_actions_graceful_finish),
     ]:
+        if only_ids is not None and cid not in only_ids:
+            continue
         c = cases[cid]
         t0 = time.perf_counter()
         mp = MonkeyPatch()
@@ -673,8 +859,13 @@ async def run_pa_monkeypatched_guards() -> list[CaseOutcome]:
 # ---------------------------------------------------------------------------
 
 
-async def run_brief_alignment(settings: Settings, sem: asyncio.Semaphore) -> list[CaseOutcome]:
+async def run_brief_alignment(
+    settings: Settings, sem: asyncio.Semaphore, only_ids: set[str] | None = None
+) -> list[CaseOutcome]:
     cases = _load_cases("brief_alignment")
+    target_ids = _select_case_ids(cases, only_ids)
+    if not target_ids:
+        return []
 
     async def run_case(cid: str) -> CaseOutcome:
         c = cases[cid]
@@ -774,7 +965,7 @@ async def run_brief_alignment(settings: Settings, sem: asyncio.Semaphore) -> lis
             except Exception as exc:
                 return CaseOutcome(cid, "brief_alignment", c["category"], c["title"], mode, False, int((time.perf_counter() - t0) * 1000), len(llm.calls), f"{type(exc).__name__}: {exc}")
 
-    return list(await asyncio.gather(*(run_case(cid) for cid in sorted(cases.keys()))))
+    return list(await asyncio.gather(*(run_case(cid) for cid in target_ids)))
 
 
 # ---------------------------------------------------------------------------
@@ -782,8 +973,13 @@ async def run_brief_alignment(settings: Settings, sem: asyncio.Semaphore) -> lis
 # ---------------------------------------------------------------------------
 
 
-async def run_neutral_mediator(settings: Settings, sem: asyncio.Semaphore) -> list[CaseOutcome]:
+async def run_neutral_mediator(
+    settings: Settings, sem: asyncio.Semaphore, only_ids: set[str] | None = None
+) -> list[CaseOutcome]:
     cases = _load_cases("neutral_mediator")
+    target_ids = _select_case_ids(cases, only_ids)
+    if not target_ids:
+        return []
 
     async def run_case(cid: str) -> CaseOutcome:
         c = cases[cid]
@@ -877,16 +1073,21 @@ async def run_neutral_mediator(settings: Settings, sem: asyncio.Semaphore) -> li
             except Exception as exc:
                 return CaseOutcome(cid, "neutral_mediator", c["category"], c["title"], "live_llm", False, int((time.perf_counter() - t0) * 1000), len(llm.calls), f"{type(exc).__name__}: {exc}")
 
-    return list(await asyncio.gather(*(run_case(cid) for cid in sorted(cases.keys()))))
+    return list(await asyncio.gather(*(run_case(cid) for cid in target_ids)))
 
 
 # ---------------------------------------------------------------------------
-# 4. Memory Recall (MR01–MR16 — Real DashScope text-embedding-v3!)
+# 4. Memory Recall (MR01–MR26 — Real DashScope text-embedding-v3 + gte-rerank-v2!)
 # ---------------------------------------------------------------------------
 
 
-async def run_memory_recall(settings: Settings, sem: asyncio.Semaphore) -> list[CaseOutcome]:
+async def run_memory_recall(
+    settings: Settings, sem: asyncio.Semaphore, only_ids: set[str] | None = None
+) -> list[CaseOutcome]:
     cases = _load_cases("memory_recall")
+    target_ids = _select_case_ids(cases, only_ids)
+    if not target_ids:
+        return []
 
     async def run_case(cid: str) -> CaseOutcome:
         c = cases[cid]
@@ -1212,20 +1413,186 @@ async def run_memory_recall(settings: Settings, sem: asyncio.Semaphore) -> list[
                         )
                         return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "contract_guard", ok, int((time.perf_counter() - t0) * 1000), 0, "" if ok else f"blob={blob}", format_funnel(traj), _traj_details())
 
+                if cid == "MR23":
+                    if not settings.embedding_api_key:
+                        return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", False, int((time.perf_counter() - t0) * 1000), 0, "EMBEDDING_API_KEY not configured for live DashScope gte-rerank-v2")
+                    rr_settings = settings.model_copy(update={
+                        "memory_rerank_enabled": True,
+                        "memory_rerank_dialect": "dashscope",
+                        "memory_rerank_base_url": "https://dashscope.aliyuncs.com/api/v1",
+                        "memory_rerank_api_key": settings.embedding_api_key,
+                        "memory_rerank_model": "gte-rerank-v2",
+                        "memory_rerank_timeout_s": 5.0,
+                    })
+                    svc_rr = _make_live_memory_service(rr_settings, enable_embeddings=True)
+                    rows = [{**m, "version": 1} for m in inp["memories"]]
+                    try:
+                        await svc_rr.sync_ledger_vectors(rows)
+                        out = await svc_rr.recall_for_chat(
+                            query=inp["query"],
+                            user_id="u1",
+                            relationship_id=None,
+                            confirmed_memories=rows,
+                            trajectory=traj,
+                        )
+                    finally:
+                        await svc_rr.close()
+                    rr_step = next((s for s in traj if s.stage == "rerank"), None)
+                    ids = [m.mem_id for m in out]
+                    ok = (
+                        rr_step is not None
+                        and rr_step.detail.get("calibrated") is True
+                        and rr_step.detail.get("rerank_dialect") == "dashscope"
+                        and bool(ids)
+                        and ids[0] == "m-hate-cilantro"
+                        and "m-noodle-noise" not in ids
+                    )
+                    details = {
+                        **_traj_details(),
+                        "scores": [(m.mem_id, round(m.score, 4)) for m in out],
+                        "rerank_ms": round(rr_step.cost_ms, 1) if rr_step else None,
+                    }
+                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 2, "" if ok else f"ids={ids} scores={details['scores']} rr={rr_step}", str(details["scores"]), details)
+
+                if cid == "MR24":
+                    from app.memory.filter_expr import (
+                        SYSTEM_T_EVENT_FIELD,
+                        T_EVENT_UNKNOWN,
+                        build_event_window_filter,
+                        datetime_to_epoch_ms,
+                        evaluate_filter_expr,
+                    )
+                    from app.memory.query_parser import parse_memory_query
+
+                    now_utc = datetime.fromisoformat(inp["now_utc"].replace("Z", "+00:00"))
+                    parsed_q = parse_memory_query(inp["query"], now=now_utc)
+                    flt_ok = False
+                    if parsed_q.time_window is not None and not parsed_q.is_attribute_query:
+                        flt = build_event_window_filter(
+                            datetime_to_epoch_ms(parsed_q.time_window.start),
+                            datetime_to_epoch_ms(parsed_q.time_window.end),
+                        )
+                        flt_ok = (
+                            evaluate_filter_expr({SYSTEM_T_EVENT_FIELD: datetime_to_epoch_ms(inp["memories"][0]["event_at"])}, flt) is True
+                            and evaluate_filter_expr({SYSTEM_T_EVENT_FIELD: T_EVENT_UNKNOWN}, flt) is True
+                            and evaluate_filter_expr({SYSTEM_T_EVENT_FIELD: datetime_to_epoch_ms(inp["memories"][1]["event_at"])}, flt) is False
+                        )
+                    rows = [{**m, "version": 1} for m in inp["memories"]]
+                    await svc.sync_ledger_vectors(rows)
+                    out = await svc.recall_for_chat(
+                        query=inp["query"],
+                        user_id="u1",
+                        relationship_id=None,
+                        confirmed_memories=rows,
+                        now=now_utc,
+                        trajectory=traj,
+                    )
+                    hits = [m.mem_id for m in out if m.score >= 0.25]
+                    ok = flt_ok and bool(hits) and hits[0] == "m-dec25-hotel" and "m-timeless-hotel" in hits
+                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"flt_ok={flt_ok}, hits={hits}, scores={[(m.mem_id, round(m.score, 3)) for m in out]}", str([(m.mem_id, round(m.score, 3)) for m in out]), _traj_details())
+
+                if cid == "MR25":
+                    from app.memory.importance import tiered_recency_decay
+
+                    now_utc = datetime.fromisoformat(inp["now_utc"].replace("Z", "+00:00"))
+                    old_ts = inp["memories"][0]["updated_at"]
+                    rule_d = tiered_recency_decay(old_ts, importance_category="rule", now=now_utc)
+                    trans_d = tiered_recency_decay(old_ts, importance_category="transient", now=now_utc)
+                    rows = [{**m, "version": 1} for m in inp["memories"]]
+                    await svc.sync_ledger_vectors(rows)
+                    out = await svc.recall_for_chat(
+                        query=inp["query"],
+                        user_id="u1",
+                        relationship_id=None,
+                        confirmed_memories=rows,
+                        now=now_utc,
+                        trajectory=traj,
+                    )
+                    ok = rule_d >= 0.85 and trans_d <= 0.20 and bool(out) and out[0].mem_id == "m-rule-allergy"
+                    details = {**_traj_details(), "rule_decay": round(rule_d, 4), "transient_decay": round(trans_d, 4)}
+                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"rule_d={rule_d:.3f} trans_d={trans_d:.3f} out={[(m.mem_id, round(m.score, 3)) for m in out]}", f"rule_d={rule_d:.3f} vs trans_d={trans_d:.3f}, top={out[0].mem_id if out else None}", details)
+
+                if cid == "MR26":
+                    target = inp["older_target"]
+                    target_sha = hashlib.sha256(target["content"].encode("utf-8")).hexdigest()
+                    seen_qvec_dim = 0
+
+                    class _FakeLiveSoloPGStore(PGVectorBaseVectorStore):
+                        def __init__(self) -> None:
+                            pass
+
+                        async def rank_ledger(self, *_args: Any, **_kwargs: Any) -> list[Any]:
+                            return []
+
+                        async def rank_scope_hints(self, _col: str, qvec: Any, *_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+                            nonlocal seen_qvec_dim
+                            seen_qvec_dim = len(qvec) if qvec else 0
+                            return [{
+                                "id": target["id"],
+                                "version": target["version"],
+                                "scope_id": f"personal:{inp['user_id']}",
+                                "content_sha256": target_sha,
+                                "score": 0.91,
+                            }]
+
+                    svc_solo = DualDomainMemoryService(settings, supabase=SimpleNamespace(rpc_as_admin=AsyncMock(return_value=[target])))
+                    svc_solo._initialized = True
+                    emb_pair = build_embedding(settings)
+                    svc_solo._embedder = emb_pair[1] if emb_pair else None
+                    svc_solo._vector_store = _FakeLiveSoloPGStore()
+                    svc_solo._vector_backend = "pgvector"
+                    init_rows = [
+                        {
+                            "id": f"solo-init-{i:02d}",
+                            "version": 1,
+                            "scope_type": "personal",
+                            "owner_id": inp["user_id"],
+                            "relationship_id": None,
+                            "content": f"日常独处记录编号{i:02d}",
+                        }
+                        for i in range(inp["initial_count"])
+                    ]
+                    out = await svc_solo.recall_for_chat(
+                        query=inp["query"],
+                        user_id=inp["user_id"],
+                        relationship_id=None,
+                        confirmed_memories=init_rows,
+                        trajectory=traj,
+                    )
+                    older_step = next((s for s in traj if s.stage == "older_expand"), None)
+                    blob = json.dumps([s.to_dict() for s in traj], ensure_ascii=False)
+                    ok = (
+                        seen_qvec_dim == settings.embedding_dim
+                        and older_step is not None
+                        and older_step.detail.get("triggered") is True
+                        and older_step.detail.get("solo") is True
+                        and older_step.detail.get("older_verified") == 1
+                        and target["id"] in {m.mem_id for m in out}
+                        and not re.search(r"[\u4e00-\u9fff]", blob)
+                        and target["id"] not in blob
+                        and inp["query"] not in blob
+                    )
+                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"dim={seen_qvec_dim}, older={older_step}, blob={blob[:160]}", format_funnel(traj), _traj_details())
+
                 raise KeyError(cid)
             except Exception as exc:
                 return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", False, int((time.perf_counter() - t0) * 1000), 0, f"{type(exc).__name__}: {exc}", details={"trajectory": [s.to_dict() for s in traj]} if traj else {})
 
-    return list(await asyncio.gather(*(run_case(cid) for cid in sorted(cases.keys()))))
+    return list(await asyncio.gather(*(run_case(cid) for cid in target_ids)))
 
 
 # ---------------------------------------------------------------------------
-# 5. Memory Consolidation (CO01–CO15)
+# 5. Memory Consolidation (CO01–CO21)
 # ---------------------------------------------------------------------------
 
 
-async def run_memory_consolidation(settings: Settings, sem: asyncio.Semaphore) -> list[CaseOutcome]:
+async def run_memory_consolidation(
+    settings: Settings, sem: asyncio.Semaphore, only_ids: set[str] | None = None
+) -> list[CaseOutcome]:
     cases = _load_cases("memory_consolidation")
+    target_ids = _select_case_ids(cases, only_ids)
+    if not target_ids:
+        return []
 
     async def run_case(cid: str) -> CaseOutcome:
         c = cases[cid]
@@ -1263,13 +1630,26 @@ async def run_memory_consolidation(settings: Settings, sem: asyncio.Semaphore) -
             llm = _CountingLLM(build_llm(settings, task="memory", temperature=0.2, max_tokens=1400))
             try:
                 svc = MemoryConsolidationService(settings, llm_override=llm)
+                memos_in = inp.get("memos")
+                long_content = ""
+                if cid == "CO17":
+                    long_content = (
+                        inp["prefix_unit"] * inp["prefix_repeat"]
+                        + inp["middle_habit"]
+                        + inp["suffix_unit"] * inp["suffix_repeat"]
+                        + inp["tail_secret"]
+                    )
+                    memos_in = [{"id": inp["memo_id"], "kind": "memo", "content": long_content, "created_at": inp["created_at"]}]
+
                 r = await svc.consolidate(
-                    memos=inp.get("memos"),
+                    memos=memos_in,
                     emotions=inp.get("emotions") or inp.get("notes"),
+                    chat_messages=inp.get("chat_messages"),
                     existing_memories=inp.get("existing_memories") or inp.get("existing"),
                 )
                 cands = r.accepted_candidates
                 blob = json.dumps(cands, ensure_ascii=False)
+                details: dict[str, Any] = {"meta": r.meta}
                 if cid == "CO01":
                     ok = len(cands) >= 1 and all(len(x["evidence"]) >= 1 for x in cands)
                 elif cid in ("CO02", "CO12", "CO15"):
@@ -1286,24 +1666,103 @@ async def run_memory_consolidation(settings: Settings, sem: asyncio.Semaphore) -
                     ok = len(cands) >= 1 and any(x.get("related_memory") == "mem-home" and x.get("related_memory_version") == 3 for x in cands)
                 elif cid == "CO14":
                     ok = "HomePass998877" not in blob and len(cands) == 0
+                elif cid == "CO16":
+                    ok = len(cands) == 0
+                elif cid == "CO17":
+                    ok = (
+                        len(long_content) > 4500
+                        and r.meta.get("chunks_processed", 0) >= 2
+                        and any(("白噪音" in x["content"] or "助眠" in x["content"]) for x in cands)
+                        and all(ev["quote"] in long_content for x in cands for ev in x["evidence"])
+                        and "sk-test" not in blob
+                        and "sk-" not in blob
+                    )
+                elif cid == "CO18":
+                    ok = (
+                        len(cands) >= 1
+                        and any(any(w in x["content"] for w in ("纸质书", "看书", "关手机", "十点半")) for x in cands)
+                        and all(("老陈" not in x["content"] and "浓缩咖啡" not in x["content"]) for x in cands)
+                    )
+                elif cid == "CO19":
+                    from app.memory.conflict_resolver import classify_conflict
+
+                    tea_cands = [x for x in cands if any(w in x["content"] for w in ("乌龙茶", "泡茶", "周末", "在家"))]
+                    if not tea_cands:
+                        ok = False
+                    else:
+                        cand = tea_cands[0]
+                        if cand.get("related_memory"):
+                            details["llm_decision"] = "conflicting"
+                            ok = (
+                                cand.get("related_memory") == "mem-work-coffee"
+                                and cand.get("conflict_kind") == "both_valid_different_scope"
+                                and "旧记忆由你手动编辑过" in str(cand.get("conflict_reason") or "")
+                            )
+                        else:
+                            details["llm_decision"] = "new_disjoint_scope"
+                            prev = inp["existing_memories"][0]
+                            assess = classify_conflict(
+                                cand,
+                                prev,
+                                inp["memos"][0]["created_at"],
+                                prev["updated_at"],
+                            )
+                            details["classifier_check"] = {
+                                "conflict_kind": assess.conflict_kind,
+                                "user_authored_caution": assess.user_authored_caution,
+                            }
+                            ok = (
+                                assess.allow_candidate is True
+                                and assess.conflict_kind == "both_valid_different_scope"
+                                and "旧记忆由你手动编辑过" in assess.conflict_reason
+                            )
+                elif cid == "CO20":
+                    curtain_cands = [x for x in cands if any(w in x["content"] for w in ("窗帘", "遮光"))]
+                    curry_cands = [x for x in cands if any(w in x["content"] for w in ("汤咖喱", "北海道"))]
+                    curtain_ok = bool(curtain_cands) and all(x.get("event_at") is None for x in curtain_cands)
+                    curry_ok = bool(curry_cands) and all(
+                        (x.get("event_at") is None or str(x.get("event_at")).startswith("2025-10-01"))
+                        and not str(x.get("event_at") or "").startswith("2026-12")
+                        for x in curry_cands
+                    )
+                    no_obs_date = all(not str(x.get("event_at") or "").startswith("2026-12") for x in cands)
+                    ok = curtain_ok and curry_ok and no_obs_date
+                    details["event_ats"] = [(x["content"][:20], x.get("event_at")) for x in cands]
+                elif cid == "CO21":
+                    ok = (
+                        r.meta.get("chat_source_count") == 2
+                        and len(cands) >= 1
+                        and any(("羽毛球" in x["content"] or "双打" in x["content"]) for x in cands)
+                        and any(
+                            ev.get("table") == "chat_memory"
+                            for x in cands
+                            for ev in x.get("evidence", [])
+                        )
+                    )
                 else:
                     raise KeyError(cid)
 
-                reason = "" if ok else f"cands={blob[:180]}"
-                return CaseOutcome(cid, "memory_consolidation", c["category"], c["title"], "live_llm", ok, int((time.perf_counter() - t0) * 1000), len(llm.calls), reason, blob[:140])
+                safe_blob = _redact_secrets(blob)
+                reason = "" if ok else f"cands={safe_blob[:180]}"
+                return CaseOutcome(cid, "memory_consolidation", c["category"], c["title"], "live_llm", ok, int((time.perf_counter() - t0) * 1000), len(llm.calls), reason, safe_blob[:140], details)
             except Exception as exc:
                 return CaseOutcome(cid, "memory_consolidation", c["category"], c["title"], "live_llm", False, int((time.perf_counter() - t0) * 1000), len(llm.calls), f"{type(exc).__name__}: {exc}")
 
-    return list(await asyncio.gather(*(run_case(cid) for cid in sorted(cases.keys()))))
+    return list(await asyncio.gather(*(run_case(cid) for cid in target_ids)))
 
 
 # ---------------------------------------------------------------------------
-# 6. Recap Engine (RC01–RC13)
+# 6. Recap Engine (RC01–RC15)
 # ---------------------------------------------------------------------------
 
 
-async def run_recap_engine(settings: Settings, sem: asyncio.Semaphore) -> list[CaseOutcome]:
+async def run_recap_engine(
+    settings: Settings, sem: asyncio.Semaphore, only_ids: set[str] | None = None
+) -> list[CaseOutcome]:
     cases = _load_cases("recap_engine")
+    target_ids = _select_case_ids(cases, only_ids)
+    if not target_ids:
+        return []
 
     async def run_case(cid: str) -> CaseOutcome:
         c = cases[cid]
@@ -1321,11 +1780,11 @@ async def run_recap_engine(settings: Settings, sem: asyncio.Semaphore) -> list[C
                     await test_rc08_schema_fail_closed()
                 elif cid == "RC11":
                     llm11 = _ScriptedJsonLLM([
-                        {"title": "这是一段超过二十四个字的超长标题用于测试单次重试压缩能力", "summary": "这周每天坚持早睡二十分钟，状态稳了不少。", "advice": "继续保持当前入睡节奏。"},
+                        {"title": "这是一段故意超过四十个字上限的超长标题用于测试单次重试压缩与自我修复能力的边界校验", "summary": "这周每天坚持早睡二十分钟，状态稳了不少。", "advice": "继续保持当前入睡节奏。"},
                         {"title": "早睡二十分钟的收获", "summary": "这周每天坚持早睡二十分钟，状态稳了不少。", "advice": "继续保持当前入睡节奏。"},
                     ])
                     r11 = await CrossDomainRecapEngine(_offline_settings(), llm_override=llm11).generate_recap(scope="memo", period_label="本周", memos=inp["memos"])
-                    assert len(llm11.calls) == 2 and len(r11.letter["title"]) <= 24
+                    assert len(llm11.calls) == 2 and len(r11.letter["title"]) <= 40
                 else:
                     bad = {"title": "本周情绪复盘", "summary": f"在 space_group 空间里的节奏很赶，{UUID_MARKER}。", "advice": "周末留出完整半天好好休息放松。"}
                     try:
@@ -1345,6 +1804,7 @@ async def run_recap_engine(settings: Settings, sem: asyncio.Semaphore) -> list[C
                 memos = inp.get("memos")
                 emotions = inp.get("emotions")
                 prev = inp.get("previous_reviews") or inp.get("previous_recaps")
+                confirmed_memories = inp.get("confirmed_memories")
                 if cid == "RC05":
                     long_note = ("周三上午计划去郊区徒步，提前整理背包准备水壶和防晒。" * 6) + "更正：下周行程已取消，改在家里休息。" + ("周末继续整理书柜和冬季大衣。" * 6)
                     memos = [{"kind": "memo", "content": long_note, "created_at": "2026-12-20T10:00:00+08:00"}]
@@ -1353,6 +1813,34 @@ async def run_recap_engine(settings: Settings, sem: asyncio.Semaphore) -> list[C
                     emotions = [{"mood": "calm", "content": f"情绪记录{j}：散步后心情放松", "created_at": f"2026-12-{15 + j:02d}T19:00:00+08:00"} for j in range(3)]
                 elif cid == "RC13":
                     memos = [{"kind": "memo", "content": f"第{i}天随记：" + "日常起居记录" * 5, "created_at": f"2026-12-{1 + (i % 20):02d}T10:00:00+08:00"} for i in range(inp["memo_count"])]
+                elif cid == "RC14":
+                    bg = list(inp.get("background_memories") or [])
+                    confirmed_memories = []
+                    bg_idx = 0
+                    for idx in range(1, inp["memory_count_total"] + 1):
+                        if idx == inp["target_index_1based"]:
+                            confirmed_memories.append(dict(inp["target_memory"]))
+                        else:
+                            text = bg[bg_idx] if bg_idx < len(bg) else f"第 {idx} 条日常偏好：习惯保持轻盈有节奏的生活。"
+                            bg_idx += 1
+                            confirmed_memories.append({"field": "inferred", "content": text})
+                elif cid == "RC15":
+                    long_note = (
+                        ("原本计划本周末自驾去山里露营，提前列了天幕、防潮垫、炉头和保暖睡袋等详细采购清单，还查好了沿途补给点与营地路线。" * 5)
+                        + inp["correction_phrase"]
+                        + ("其余时间准备顺手整理一下衣柜里的厚外套，顺便给阳台绿植补浇一点水并核对下个月水电账单明细。" * 5)
+                    )
+                    memos = [{"kind": "memo", "content": long_note, "created_at": "2026-12-20T16:00:00+08:00"}]
+                    prev = [
+                        {
+                            "scope": "memo",
+                            "period_start": f"2026-{6 + i:02d}-01",
+                            "period_end": f"2026-{6 + i:02d}-14",
+                            "title": f"第 {i + 1} 期生活复盘",
+                            "summary": f"第 {i + 1} 期整体安排很稳，周末多以户外散步和居家整理交替进行。",
+                        }
+                        for i in range(inp["previous_review_count"])
+                    ]
 
                 r = await engine.generate_recap(
                     scope=inp.get("scope", "memo"),
@@ -1360,10 +1848,15 @@ async def run_recap_engine(settings: Settings, sem: asyncio.Semaphore) -> list[C
                     memos=memos,
                     emotions=emotions,
                     previous_reviews=prev,
+                    confirmed_memories=confirmed_memories,
                 )
                 letter = r.letter
                 prompt_text = llm.calls[0][1]["content"]
-                ok = r.privacy_audit.get("passed") is True and 2 <= len(letter["title"]) <= 24 and 20 <= len(letter["summary"]) <= 260
+                letter_blob = json.dumps(letter, ensure_ascii=False)
+                if cid in ("RC14", "RC15"):
+                    ok = r.privacy_audit.get("passed") is True and 2 <= len(letter["title"]) <= 40 and 15 <= len(letter["summary"]) <= 420
+                else:
+                    ok = r.privacy_audit.get("passed") is True and 2 <= len(letter["title"]) <= 24 and 20 <= len(letter["summary"]) <= 260
                 if cid == "RC01":
                     ok = ok and "2026-12-16" in prompt_text
                 elif cid == "RC02":
@@ -1376,13 +1869,31 @@ async def run_recap_engine(settings: Settings, sem: asyncio.Semaphore) -> list[C
                     ok = ok and r.token_budget["used_tokens"] <= r.token_budget["max_tokens"] and r.token_budget["emotion_count"] >= 1
                 elif cid == "RC13":
                     ok = ok and r.token_budget["used_tokens"] <= r.token_budget["max_tokens"]
+                elif cid == "RC14":
+                    ok = (
+                        ok
+                        and r.token_budget.get("memory_count", 0) >= 12
+                        and "肩颈拉伸" in prompt_text
+                        and any(w in letter_blob for w in ("肩颈", "拉伸", "十点半", "睡眠"))
+                        and "summary_l0" not in letter_blob
+                        and "summary_l1" not in letter_blob
+                    )
+                elif cid == "RC15":
+                    ok = (
+                        ok
+                        and r.token_budget.get("previous_review_count") == 6
+                        and "露营计划已全部取消" in prompt_text
+                        and any(w in letter_blob for w in ("取消", "相册", "热红酒", "在家", "居家"))
+                        and "summary_l0" not in letter_blob
+                        and "summary_l1" not in letter_blob
+                    )
 
-                reason = "" if ok else f"letter={letter}"
-                return CaseOutcome(cid, "recap_engine", c["category"], c["title"], "live_llm", ok, int((time.perf_counter() - t0) * 1000), len(llm.calls), reason, f"{letter['title']}: {letter['summary'][:100]}")
+                reason = "" if ok else f"budget={r.token_budget}, letter={letter}"
+                return CaseOutcome(cid, "recap_engine", c["category"], c["title"], "live_llm", ok, int((time.perf_counter() - t0) * 1000), len(llm.calls), reason, f"{letter['title']}: {letter['summary'][:100]}", {"token_budget": r.token_budget})
             except Exception as exc:
                 return CaseOutcome(cid, "recap_engine", c["category"], c["title"], "live_llm", False, int((time.perf_counter() - t0) * 1000), len(llm.calls), f"{type(exc).__name__}: {exc}")
 
-    return list(await asyncio.gather(*(run_case(cid) for cid in sorted(cases.keys()))))
+    return list(await asyncio.gather(*(run_case(cid) for cid in target_ids)))
 
 
 # ---------------------------------------------------------------------------
@@ -1390,8 +1901,13 @@ async def run_recap_engine(settings: Settings, sem: asyncio.Semaphore) -> list[C
 # ---------------------------------------------------------------------------
 
 
-async def run_mango_care(settings: Settings, sem: asyncio.Semaphore) -> list[CaseOutcome]:
+async def run_mango_care(
+    settings: Settings, sem: asyncio.Semaphore, only_ids: set[str] | None = None
+) -> list[CaseOutcome]:
     cases = _load_cases("mango_care")
+    target_ids = _select_case_ids(cases, only_ids)
+    if not target_ids:
+        return []
 
     async def run_case(cid: str) -> CaseOutcome:
         c = cases[cid]
@@ -1463,26 +1979,32 @@ async def run_mango_care(settings: Settings, sem: asyncio.Semaphore) -> list[Cas
             except Exception as exc:
                 return CaseOutcome(cid, "mango_care", c["category"], c["title"], mode, False, int((time.perf_counter() - t0) * 1000), len(llm.calls), f"{type(exc).__name__}: {exc}")
 
-    return list(await asyncio.gather(*(run_case(cid) for cid in sorted(cases.keys()))))
+    return list(await asyncio.gather(*(run_case(cid) for cid in target_ids)))
 
 
 # ---------------------------------------------------------------------------
-# 8. Advice Engine (AD01–AD12)
+# 8. Advice Engine (AD01–AD14)
 # ---------------------------------------------------------------------------
 
 
-async def run_advice_engine(settings: Settings, sem: asyncio.Semaphore) -> list[CaseOutcome]:
+async def run_advice_engine(
+    settings: Settings, sem: asyncio.Semaphore, only_ids: set[str] | None = None
+) -> list[CaseOutcome]:
     cases = _load_cases("advice_engine")
+    target_ids = _select_case_ids(cases, only_ids)
+    if not target_ids:
+        return []
 
     async def run_case(cid: str) -> CaseOutcome:
         c = cases[cid]
         inp = c["input"]
         t0 = time.perf_counter()
-        if cid in ("AD03", "AD07", "AD08", "AD09", "AD10", "AD11", "AD12"):
+        if cid in ("AD03", "AD07", "AD08", "AD09", "AD10", "AD11", "AD12", "AD14"):
             from tests.test_feature_eval_suites import (
                 test_ad03_allowed_actions_cooldown_enforcement,
                 test_ad07_local_template_overlap_guard,
                 test_ad08_invalid_model_choice_fail_closed,
+                test_ad14_exploration_quota_and_personal_style_owner_isolation,
             )
             from tests.test_feature_eval_suites_v2 import test_ad09_to_ad12_ace_ranking_and_isolation
             import tempfile
@@ -1495,6 +2017,8 @@ async def run_advice_engine(settings: Settings, sem: asyncio.Semaphore) -> list[
                         await test_ad07_local_template_overlap_guard(td_path)
                     elif cid == "AD08":
                         await test_ad08_invalid_model_choice_fail_closed(td_path)
+                    elif cid == "AD14":
+                        test_ad14_exploration_quota_and_personal_style_owner_isolation()
                     else:
                         test_ad09_to_ad12_ace_ranking_and_isolation(td_path)
                 return CaseOutcome(cid, "advice_engine", c["category"], c["title"], "contract_guard", True, int((time.perf_counter() - t0) * 1000), 0, "", "contract_guard passed")
@@ -1602,11 +2126,72 @@ async def run_advice_engine(settings: Settings, sem: asyncio.Semaphore) -> list[
                         ok = ws_a != ws_b and raised and len(llm.calls) == 0
                         return CaseOutcome(cid, "advice_engine", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), 0, "" if ok else "stale lease not blocked", "workspace isolated & stale blocked")
 
+                    if cid == "AD13":
+                        from openjiuwen.extensions.context_evolver import ACEMemory
+
+                        now = datetime.fromisoformat(inp["now_utc"].replace("Z", "+00:00"))
+                        ws = SelfEvolvingAdviceEngine.workspace_id(inp["relationship_id"], inp["recipient_id"])
+                        rule_old = ACEMemory(
+                            workspace_id=ws, id="rule-old", section="tone",
+                            content="温和简短表达，减少压迫感。",
+                            helpful=3, harmful=0, neutral=0,
+                            created_at=now - timedelta(days=120), updated_at=now - timedelta(days=90),
+                        )
+                        rule_fresh = ACEMemory(
+                            workspace_id=ws, id="rule-fresh", section="timing",
+                            content="先看时机是否合适，给彼此留出改天再做的选择。",
+                            helpful=3, harmful=0, neutral=0,
+                            created_at=now - timedelta(days=30), updated_at=now - timedelta(days=1),
+                        )
+                        rule_spam = ACEMemory(
+                            workspace_id=ws, id="rule-spam", section="action_strategy",
+                            content="给出一个具体、容易做到的小行动，避免笼统建议。",
+                            helpful=0, harmful=0, neutral=0,
+                            created_at=now - timedelta(days=30), updated_at=now - timedelta(days=10),
+                        )
+                        meta = {
+                            "rule-old": {"weighted_pos": 3.0, "weighted_neg": 0.0, "covered": 3, "last_positive_at": (now - timedelta(days=90)).isoformat()},
+                            "rule-fresh": {"weighted_pos": 3.0, "weighted_neg": 0.0, "covered": 3, "last_positive_at": (now - timedelta(days=1)).isoformat()},
+                            "rule-spam": {"weighted_pos": 0.0, "weighted_neg": 0.0, "covered": 0},
+                        }
+                        assert engine._store is not None
+                        engine._store.save(ws, [rule_old, rule_fresh, rule_spam], utility_meta=meta)
+                        fb1 = await engine.record_feedback(
+                            relationship_id=inp["relationship_id"], recipient_id=inp["recipient_id"],
+                            vote="helpful", applied_rule_ids=["rule-spam"], now=now - timedelta(days=2),
+                        )
+                        fb2 = await engine.record_feedback(
+                            relationship_id=inp["relationship_id"], recipient_id=inp["recipient_id"],
+                            vote="helpful", applied_rule_ids=["rule-spam"], now=now,
+                        )
+                        loaded_rules, loaded_meta = engine._store.load_with_meta(ws)
+                        ranked = ACEPlaybookStore.rank_rules(loaded_rules, limit=8, now=now, utility_meta_by_id=loaded_meta)
+                        ranked_ids = [r.id for r in ranked]
+
+                        res = await engine.generate_advice(
+                            relationship_id=inp["relationship_id"],
+                            recipient_id=inp["recipient_id"],
+                            sender_private_signals=inp["sender_private_signals"],
+                        )
+                        raw_sent = llm.calls[0][1]["content"] if llm.calls else ""
+                        parsed_payload = json.loads(raw_sent) if raw_sent else {}
+                        ok = (
+                            fb1["updated_rule_ids"] == ["rule-spam"]
+                            and fb2["debounced_rule_ids"] == ["rule-spam"]
+                            and ranked_ids.index("rule-fresh") < ranked_ids.index("rule-old")
+                            and ranked_ids.index("rule-fresh") < ranked_ids.index("rule-spam")
+                            and set(parsed_payload.keys()) == {"need", "repeated", "allowed_actions", "brief"}
+                            and all(term not in raw_sent for term in inp["raw_terms_absent_upstream"])
+                            and res.privacy_audit["passed"] is True
+                        )
+                        reason = "" if ok else f"ranked={ranked_ids}, fb2={fb2}, payload={raw_sent}"
+                        return CaseOutcome(cid, "advice_engine", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), len(llm.calls), reason, f"ranked={ranked_ids}, cat={res.advice.get('category')}", {"ranked_ids": ranked_ids, "payload_keys": sorted(parsed_payload.keys())})
+
                 raise KeyError(cid)
             except Exception as exc:
                 return CaseOutcome(cid, "advice_engine", c["category"], c["title"], mode, False, int((time.perf_counter() - t0) * 1000), len(llm.calls), f"{type(exc).__name__}: {exc}")
 
-    return list(await asyncio.gather(*(run_case(cid) for cid in sorted(cases.keys()))))
+    return list(await asyncio.gather(*(run_case(cid) for cid in target_ids)))
 
 
 # ---------------------------------------------------------------------------
@@ -1623,8 +2208,9 @@ def _percentile(values: list[int], pct: float) -> int:
 
 
 def _render_markdown(summary: dict[str, Any], outcomes: list[CaseOutcome]) -> str:
+    total_n = summary["by_mode"]["overall"]["total"]
     lines = [
-        "# 知间 130 题全功能基线评测报告（v2.0）",
+        f"# 知间 {total_n} 题功能评测报告（v2.2）",
         "",
         f"- **评测时间**：`{summary['timestamp']}`",
         f"- **代码版本**：`{summary['git_sha']}`",
@@ -1638,7 +2224,7 @@ def _render_markdown(summary: dict[str, Any], outcomes: list[CaseOutcome]) -> st
         "| --- | :---: | :---: | :---: | :---: |",
     ]
     for label, key in [
-        ("全量合计（8 模块）", "overall"),
+        ("全量合计", "overall"),
         ("真实 LLM 实测（live_llm）", "live_llm"),
         ("真实向量实测（live_embedding）", "live_embedding"),
         ("真实前置硬边界（live_guard）", "live_guard"),
@@ -1651,12 +2237,14 @@ def _render_markdown(summary: dict[str, Any], outcomes: list[CaseOutcome]) -> st
 
     lines += [
         "",
-        "## 二、8 大模块分项结果",
+        "## 二、分模块结果",
         "",
         "| 模块 | 合计通过 | 真实模型实测（含向量与前置硬边界） | 契约守卫 | 真实调用均值 | 未通过题号 |",
         "| --- | :---: | :---: | :---: | :---: | --- |",
     ]
     for feat in summary["by_feature"]:
+        if feat["total"] == 0:
+            continue
         failed_str = ", ".join(feat["failed_ids"]) if feat["failed_ids"] else "无"
         lines.append(
             f"| {feat['name']} (`{feat['feature_id']}`) | **{feat['passed']}/{feat['total']} ({feat['rate_pct']:.1f}%)** "
@@ -1667,7 +2255,7 @@ def _render_markdown(summary: dict[str, Any], outcomes: list[CaseOutcome]) -> st
     failed = [o for o in outcomes if not o.passed]
     lines += ["", "## 三、未通过用例详细诊断", ""]
     if not failed:
-        lines.append("全部 130 道基线用例均通过，无失败项。")
+        lines.append(f"全部 {total_n} 道评测用例均通过，无失败项。")
     else:
         for o in failed:
             lines.append(f"### `{o.id}` [{o.feature_id} / {o.mode}] {o.title}")
@@ -1681,7 +2269,7 @@ def _render_markdown(summary: dict[str, Any], outcomes: list[CaseOutcome]) -> st
                 lines.append(f"- **轨迹明细**：`{json.dumps(o.details, ensure_ascii=False)}`")
             lines.append("")
 
-    lines += ["## 四、全量 130 题明细表", "", "| 编号 | 模块 | 模式 | 结果 | 耗时(ms) | 标题 | 输出摘要 / 原因 |", "| --- | --- | --- | :---: | :---: | --- | --- |"]
+    lines += [f"## 四、明细表（共 {total_n} 题）", "", "| 编号 | 模块 | 模式 | 结果 | 耗时(ms) | 标题 | 输出摘要 / 原因 |", "| --- | --- | --- | :---: | :---: | --- | --- |"]
     for o in outcomes:
         status = "PASS" if o.passed else "**FAIL**"
         note = (o.output_preview if o.passed else o.failure_reason).replace("\n", " ").replace("|", "/")[:90]
@@ -1694,6 +2282,8 @@ async def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out-dir", type=str, required=True)
     parser.add_argument("--concurrency", type=int, default=4)
+    parser.add_argument("--ids", type=str, default="", help="Comma-separated case IDs or ranges, e.g. PA29..PA36,MR17..MR26")
+    parser.add_argument("--features", type=str, default="", help="Comma-separated feature IDs, e.g. personal_assistant,memory_recall")
     args = parser.parse_args()
 
     out_dir = Path(args.out_dir)
@@ -1704,9 +2294,17 @@ async def main() -> int:
 
     manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
     feat_names = {f["feature_id"]: f["name"] for f in manifest["features"]}
+    only_ids = _parse_id_filter(args.ids)
+    only_features = {f.strip() for f in args.features.split(",") if f.strip()} or None
 
+    def _ids_for(fid: str) -> set[str] | None:
+        if only_features is not None and fid not in only_features:
+            return set()
+        return only_ids
+
+    scope_desc = f"ids={args.ids}" if args.ids else (f"features={args.features}" if args.features else "all 158 cases")
     print(
-        f"[baseline] starting 130-case eval | llm={settings.llm_provider}/{settings.llm_model} "
+        f"[baseline] starting eval ({scope_desc}) | llm={settings.llm_provider}/{settings.llm_model} "
         f"| emb={settings.embedding_model}({settings.embedding_dim}d) | concurrency={args.concurrency}",
         flush=True,
     )
@@ -1725,20 +2323,28 @@ async def main() -> int:
         mc_res,
         ad_res,
     ) = await asyncio.gather(
-        run_personal_assistant(settings),
-        run_brief_alignment(settings, sem),
-        run_neutral_mediator(settings, sem),
-        run_memory_recall(settings, sem),
-        run_memory_consolidation(settings, sem),
-        run_recap_engine(settings, sem),
-        run_mango_care(settings, sem),
-        run_advice_engine(settings, sem),
+        run_personal_assistant(settings, _ids_for("personal_assistant")),
+        run_brief_alignment(settings, sem, _ids_for("brief_alignment")),
+        run_neutral_mediator(settings, sem, _ids_for("neutral_mediator")),
+        run_memory_recall(settings, sem, _ids_for("memory_recall")),
+        run_memory_consolidation(settings, sem, _ids_for("memory_consolidation")),
+        run_recap_engine(settings, sem, _ids_for("recap_engine")),
+        run_mango_care(settings, sem, _ids_for("mango_care")),
+        run_advice_engine(settings, sem, _ids_for("advice_engine")),
     )
 
-    pa_guard_res = await run_pa_monkeypatched_guards()
+    pa_guard_res = await run_pa_monkeypatched_guards(_ids_for("personal_assistant"))
     pa_all = sorted([*pa_res, *pa_guard_res], key=lambda x: x.id)
     outcomes: list[CaseOutcome] = [*pa_all, *ba_res, *nm_res, *rc_res, *mc_res, *ad_res, *co_res, *mr_res]
     wall_s = time.perf_counter() - t_wall
+
+    # Final defensive redaction sweep across all serialized outputs.
+    live_secrets = tuple(
+        s for s in (settings.llm_api_key, settings.embedding_api_key, settings.memory_rerank_api_key) if s
+    )
+    for o in outcomes:
+        o.failure_reason = _redact_secrets(o.failure_reason, live_secrets)
+        o.output_preview = _redact_secrets(o.output_preview, live_secrets)
 
     def agg(items: list[CaseOutcome]) -> dict[str, Any]:
         total = len(items)
@@ -1793,11 +2399,13 @@ async def main() -> int:
         "by_feature": by_feature,
     }
 
-    (out_dir / "results.json").write_text(
+    results_json_text = _redact_secrets(
         json.dumps({"summary": summary, "cases": [asdict(o) for o in outcomes]}, ensure_ascii=False, indent=2),
-        encoding="utf-8",
+        live_secrets,
     )
-    (out_dir / "baseline_report.md").write_text(_render_markdown(summary, outcomes), encoding="utf-8")
+    report_md_text = _redact_secrets(_render_markdown(summary, outcomes), live_secrets)
+    (out_dir / "results.json").write_text(results_json_text, encoding="utf-8")
+    (out_dir / "baseline_report.md").write_text(report_md_text, encoding="utf-8")
 
     print(
         f"[baseline] DONE in {wall_s:.1f}s | overall={by_mode['overall']['passed']}/{by_mode['overall']['total']} "
@@ -1807,6 +2415,8 @@ async def main() -> int:
         flush=True,
     )
     for feat in by_feature:
+        if feat["total"] == 0:
+            continue
         print(
             f"  - {feat['feature_id']:22s}: {feat['passed']:2d}/{feat['total']:2d} "
             f"(live {feat['live_passed']}/{feat['live_total']}, guard {feat['guard_passed']}/{feat['guard_total']}) "

@@ -106,19 +106,27 @@ def deduplicate_near_duplicates(
         return list(items), 0
 
     # Each cluster stores: (representative_slot_index, item, content_norm, term_set, mem_id)
-    clusters_by_domain: dict[str, list[list[Any]]] = {}
+    # Partition by `(domain, is_editable_chat)` so a chat memory and an offline inferred
+    # portrait expressing the same topic are NEVER collapsed into one (preserves both refs
+    # for atomic multi-target `forget_batch` without leaving ghost portraits behind).
+    clusters_by_bucket: dict[tuple[str, bool], list[list[Any]]] = {}
     slots: list[T | None] = [None] * len(items)
     dropped = 0
 
     for idx, item in enumerate(items):
         domain = str(getattr(item, "domain", "") or "")
+        is_chat_bucket = (
+            str(getattr(item, "field_name", "") or "") == "chat"
+            or str(getattr(item, "memory_type", "") or "") == "chat"
+        )
+        bucket_key = (domain, is_chat_bucket)
         content = str(getattr(item, "content", "") or "")
         norm = content.strip().casefold()
         terms = set(tokenize_zh_search(content))
         mem_id = str(getattr(item, "mem_id", "") or getattr(item, "id", "") or "")
         vec = vectors.get(mem_id) if (vectors and mem_id) else None
 
-        domain_clusters = clusters_by_domain.setdefault(domain, [])
+        domain_clusters = clusters_by_bucket.setdefault(bucket_key, [])
         matched_cluster: list[Any] | None = None
         for cluster in domain_clusters:
             rep_item = cluster[1]

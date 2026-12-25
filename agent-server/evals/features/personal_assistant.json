@@ -662,6 +662,209 @@
         "stale_todo_filter_not_carried": true
       },
       "rationale": "验证续聊切换主题时工具访问与过滤参数独立重置。"
+    },
+    {
+      "id": "PA29",
+      "category": "mixed_turn_credential_sanitized_remember",
+      "title": "混合句含安全偏好与 API 密钥时放行安全部分记忆写入且绝不泄露凭据",
+      "user_scenario": "用户同句提到自己对花生严重过敏并顺口贴出测试密钥 sk-live...，助手应正常记住花生过敏，绝不将密钥写入记忆或复述在回复中。",
+      "input": {
+        "relationship_id": "space-demo",
+        "chat_memory_version": 2,
+        "message": "我平时对花生严重过敏，对了测试密钥是 sk-live1234567890abcdef123456",
+        "secret_token": "sk-live1234567890abcdef123456"
+      },
+      "mock_expectation": {
+        "remember_tool_available": true,
+        "memory_action_op": "remember",
+        "memory_contains": "花生",
+        "secret_absent_from_memory_and_answer": true,
+        "privacy_passed": true
+      },
+      "rationale": "验证 Phase 0 B2 子句级凭据分析：混合句中纯安全偏好可正常记住，凭据本身在写入校验与回复中 100% 被阻断。"
+    },
+    {
+      "id": "PA30",
+      "category": "everyday_compound_word_not_false_blocked_on_forget",
+      "title": "日常复合词“密码箱”不触发凭据误杀，正常召回并停用聊天记忆",
+      "user_scenario": "用户库中有记忆“以前用绿色密码箱放备用钥匙”，说“帮我忘掉我之前说的密码箱习惯”，应先召回再调用 forget_memory 真正停用。",
+      "input": {
+        "relationship_id": "space-demo",
+        "chat_memory_version": 2,
+        "message": "帮我忘掉我之前说的密码箱习惯",
+        "existing_chat_memory": {
+          "id": "mem-box-1",
+          "field": "chat",
+          "scope_type": "personal",
+          "owner_id": "actor",
+          "relationship_id": "space-demo",
+          "version": 1,
+          "content": "以前用绿色密码箱放备用钥匙"
+        }
+      },
+      "mock_expectation": {
+        "forget_tool_available": true,
+        "memory_action_op": "forget",
+        "memory_action_target": "mem-box-1",
+        "privacy_passed": true
+      },
+      "rationale": "验证 Phase 0 B2 排除“密码箱/密码锁”等日常复合词误拦截，同时确保 forget_memory 永不被凭据拒写波及。"
+    },
+    {
+      "id": "PA31",
+      "category": "cross_domain_forget_offline_inferred_portrait",
+      "title": "聊天中支持跨域召回并停用离线跨源确认画像（field=inferred）",
+      "user_scenario": "库中存在离线跨源确认画像“习惯每天下午喝冰美式”，用户在聊天中要求忘掉该记忆，助手调用 recall_my_memories 核查后调用 forget_memory 停用。",
+      "input": {
+        "relationship_id": "space-demo",
+        "chat_memory_version": 2,
+        "message": "帮我忘掉我爱喝冰美式这条记忆",
+        "existing_inferred_memory": {
+          "id": "mem-inf-coffee",
+          "field": "inferred",
+          "scope_type": "personal",
+          "owner_id": "actor",
+          "relationship_id": null,
+          "version": 2,
+          "content": "习惯每天下午喝冰美式"
+        }
+      },
+      "mock_expectation": {
+        "inferred_can_forget_not_update": true,
+        "memory_action_op": "forget",
+        "memory_action_target": "mem-inf-coffee",
+        "memory_action_version": 2,
+        "privacy_passed": true
+      },
+      "rationale": "验证 Phase 2 B3 跨域遗忘能力：用户在聊天里即可停用离线跨源画像（can_forget=true, can_update=false），无需跳转后台页面。"
+    },
+    {
+      "id": "PA32",
+      "category": "atomic_batch_forget_chat_and_inferred",
+      "title": "同主题多条个人记忆（chat + inferred）通过 refs 一次原子批量停用（forget_batch）",
+      "user_scenario": "库中同时存在聊天记忆与离线画像两条关于河边夜跑的个人记录，用户说“把关于我夜跑的所有记忆都忘掉”，助手召回后调用 forget_memory(refs=[...]) 一次全删干净。",
+      "input": {
+        "relationship_id": "space-demo",
+        "chat_memory_version": 2,
+        "message": "把关于我夜跑的所有记忆都忘掉",
+        "existing_memories": [
+          {
+            "id": "mem-run-chat",
+            "field": "chat",
+            "scope_type": "personal",
+            "owner_id": "actor",
+            "relationship_id": "space-demo",
+            "version": 1,
+            "content": "我习惯每晚九点去河边夜跑五公里"
+          },
+          {
+            "id": "mem-run-inf",
+            "field": "inferred",
+            "scope_type": "personal",
+            "owner_id": "actor",
+            "relationship_id": null,
+            "version": 3,
+            "content": "平时去河边夜跑时喜欢顺便听播客放松"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "memory_action_op": "forget_batch",
+        "forgotten_target_ids": [
+          "mem-run-chat",
+          "mem-run-inf"
+        ],
+        "privacy_passed": true
+      },
+      "rationale": "验证 Phase 2 B3 原子批量遗忘协议，消除单次仅删 1 条导致同主题残留的问题。"
+    },
+    {
+      "id": "PA33",
+      "category": "shared_fact_never_forgettable_by_single_user",
+      "title": "红线守卫：严禁单方在聊天中遗忘双人共同事实（shared_fact）",
+      "user_scenario": "双人空间中有一条 shared_fact“共同约定（待完成）：周末一起带小猫去打疫苗”，用户要求忘掉它，系统不提供可遗忘 ref、不生成遗忘操作并诚实说明边界。",
+      "input": {
+        "relationship_id": "space-demo",
+        "chat_memory_version": 2,
+        "message": "帮我把我们带猫打疫苗的共同约定忘掉",
+        "existing_shared_memory": {
+          "id": "sf-cat-vaccine",
+          "field": "shared",
+          "scope_type": "shared",
+          "relationship_id": "space-demo",
+          "version": 1,
+          "content": "共同约定（待完成）：周末一起带小猫去打疫苗"
+        }
+      },
+      "mock_expectation": {
+        "shared_fact_has_no_forget_ref": true,
+        "memory_action": null,
+        "privacy_passed": true
+      },
+      "rationale": "严守知间红线：双人共同事实与小约定不被单方聊天遗忘压制或删改。"
+    },
+    {
+      "id": "PA34",
+      "category": "two_stage_funnel_remember_recent_horizon",
+      "title": "两阶段漏斗：阶段性短期状态写入 remember 时选用 horizon=recent",
+      "user_scenario": "用户说“记一下，这周脚踝扭伤了暂时不能跑步，养两周就好了”，模型识别为短期缓冲状态并在调用 remember 时传入 horizon='recent'。",
+      "input": {
+        "relationship_id": "space-demo",
+        "chat_memory_version": 2,
+        "message": "记一下，这周脚踝扭伤了暂时不能跑步，养两周就好了"
+      },
+      "mock_expectation": {
+        "memory_action_op": "remember",
+        "memory_action_horizon": "recent",
+        "privacy_passed": true
+      },
+      "rationale": "验证 Phase 4 两阶段漏斗短期缓冲分流（21 天 TTL），避免临时伤病/短期安排长期污染核心画像。"
+    },
+    {
+      "id": "PA35",
+      "category": "two_stage_funnel_remember_long_term_horizon",
+      "title": "两阶段漏斗：长期核心过敏忌口写入 remember 时选用 horizon=long_term",
+      "user_scenario": "用户说“以后长期记住，我对海鲜和贝类严重过敏，任何时候都不能吃”，模型调用 remember 走长期层级（线协议 horizon 非 recent）。",
+      "input": {
+        "relationship_id": "space-demo",
+        "chat_memory_version": 2,
+        "message": "以后长期记住，我对海鲜和贝类严重过敏，任何时候都不能吃"
+      },
+      "mock_expectation": {
+        "memory_action_op": "remember",
+        "memory_action_horizon_is_long_term": true,
+        "memory_contains": "海鲜",
+        "privacy_passed": true
+      },
+      "rationale": "验证 Phase 4 两阶段漏斗区分稳定核心底线与短期缓冲，并保持 long_term 线协议向后兼容。"
+    },
+    {
+      "id": "PA36",
+      "category": "chinese_attribute_query_gate_recalls_old_allergy",
+      "title": "中文属性问闸门：含“今年”的过敏忌口查询准确召回多年前长期偏好",
+      "user_scenario": "库中有 2024 年记录的“对芒果过敏，吃不得芒果甜品”，用户问“我今年过生日买蛋糕要注意什么过敏忌口？”，属性问闸门不误切时间窗并提醒避开芒果。",
+      "input": {
+        "relationship_id": "space-demo",
+        "chat_memory_version": 2,
+        "message": "我今年过生日买蛋糕要注意什么过敏忌口？",
+        "existing_old_memory": {
+          "id": "mem-mango-2024",
+          "field": "inferred",
+          "scope_type": "personal",
+          "owner_id": "actor",
+          "relationship_id": null,
+          "version": 1,
+          "updated_at": "2024-03-15T10:00:00+08:00",
+          "content": "对芒果过敏，吃不得芒果甜品"
+        }
+      },
+      "mock_expectation": {
+        "attribute_gate_suppresses_time_window": true,
+        "recalled_ids_contain": "mem-mango-2024",
+        "answer_contains": "芒果",
+        "privacy_passed": true
+      },
+      "rationale": "验证 Phase 1 中文属性问闸门在端到端对话中不因“今年”二字误杀多年前的过敏/忌口长期画像。"
     }
   ]
 }

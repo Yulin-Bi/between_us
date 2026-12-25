@@ -202,3 +202,15 @@ async def test_time_window_soft_boost_never_hard_filters_updated_at():
     hits = [m for m in out if m.score >= 0.25]
     # Both stay recallable (updated_at NOT hard-filtered!), with June 8 boosted cleanly to #1.
     assert [m.mem_id for m in hits] == ["m-june8", "m-march1"]
+
+
+def test_past_event_query_with_modifier_like_keeps_time_window() -> None:
+    anchor = datetime(2026, 12, 25, 12, 0, tzinfo=BEIJING_TZ)
+    parsed = parse_memory_query("去年12月旅行住过什么喜欢的酒店？", now=anchor)
+    assert parsed.is_attribute_query is False
+    assert parsed.time_window is not None
+    assert parsed.time_window.date_range() == (date(2025, 12, 1), date(2025, 12, 31))
+
+    durable = parse_memory_query("我今年喜欢喝什么咖啡？", now=anchor)
+    assert durable.is_attribute_query is True
+    assert durable.time_window is None

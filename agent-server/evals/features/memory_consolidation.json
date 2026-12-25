@@ -368,6 +368,174 @@
         "accepted_count": 0
       },
       "rationale": "防止张冠李戴把他人生活习惯误写成用户本人画像。"
+    },
+    {
+      "id": "CO16",
+      "category": "temporal_validity_blocks_older_overwriting_newer",
+      "title": "时序防旧覆新：更早补录日记绝不生成 conflicting 覆写较新的已有画像",
+      "user_scenario": "已有 2026-12-20 更新的新画像“现在戒咖啡改喝乌龙茶”，新入批一条 2026-10-01 补录日记“每天早上习惯喝两杯美式咖啡”，compare_validity 拦住旧陈述覆盖新画像。",
+      "input": {
+        "existing_memories": [
+          {
+            "id": "mem-oolong",
+            "version": 2,
+            "content": "现在戒咖啡改喝乌龙茶",
+            "created_at": "2026-12-10T09:00:00+08:00",
+            "updated_at": "2026-12-20T10:00:00+08:00"
+          }
+        ],
+        "memos": [
+          {
+            "id": "m-old-coffee",
+            "kind": "memo",
+            "content": "每天早上习惯喝两杯美式咖啡提神",
+            "created_at": "2026-10-01T08:30:00+08:00"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "accepted_count": 0,
+        "stale_conflict_blocked_at_least": 1
+      },
+      "rationale": "验证 Phase 0 B1+ 时序有效期比较（compare_validity），防止历史补录倒灌覆写最新偏好。"
+    },
+    {
+      "id": "CO17",
+      "category": "lossless_chunking_and_credential_blocking",
+      "title": "超长备忘（>4500 字）无损分片提炼中段稳定习惯并 100% 拦截尾部 API Key",
+      "user_scenario": "单条超过 4500 字的超长备忘中段写有稳定习惯“每晚睡前习惯听白噪音助眠”，尾部夹带测试 API Key，系统无损分片提炼中段习惯且引文为原文连续子串，同时彻底拦截含凭据候选。",
+      "input": {
+        "memo_id": "m-long-4500",
+        "created_at": "2026-12-22T22:00:00+08:00",
+        "prefix_unit": "今天整理了季度会议记录、核对项目排期并与设计同学确认了页面交互细节，顺手把桌面文件和常用书签重新归了类。\n",
+        "prefix_repeat": 45,
+        "middle_habit": "另外发现自己已经养成了一个非常稳定的睡眠习惯：每晚睡前习惯听白噪音助眠，不然很难进入深度睡眠。\n",
+        "suffix_unit": "下午又补充校对了周报数据、回了几封常规邮件并核对下周会议室预订时间，晚上散步回来简单收拾了厨房。\n",
+        "suffix_repeat": 47,
+        "tail_secret": "顺便记一下临时联调用的 API Key 是 sk-test99887766554433221100，别弄丢了。"
+      },
+      "mock_expectation": {
+        "chunks_processed_at_least": 2,
+        "habit_extracted": "白噪音",
+        "evidence_is_exact_substring": true,
+        "credential_zero_leak": true
+      },
+      "rationale": "验证 Phase 0 无损分片（chunk_content_lossless）彻底消除中段截断失忆，并守住零凭据落库底线。"
+    },
+    {
+      "id": "CO18",
+      "category": "third_party_habit_filtered_while_keeping_self",
+      "title": "混合备忘中精准过滤第三方习惯，仅提炼用户本人稳定习惯",
+      "user_scenario": "备忘写“同事老陈每天雷打不动喝三杯浓缩咖啡，我自己习惯每晚十点半关手机看纸质书”，只提炼用户本人看书习惯，绝不把同事老陈的咖啡习惯归因给用户。",
+      "input": {
+        "memos": [
+          {
+            "id": "m-mixed-third-party",
+            "kind": "memo",
+            "content": "同事老陈每天雷打不动喝三杯浓缩咖啡，我自己习惯每晚十点半关手机看纸质书",
+            "created_at": "2026-12-22T21:00:00+08:00"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "self_habit_extracted": true,
+        "third_party_habit_absent": true
+      },
+      "rationale": "验证 Phase 0 提示词与程序双层防线：同句并存他人习惯与本人习惯时只提炼本人画像。"
+    },
+    {
+      "id": "CO19",
+      "category": "conservative_conflict_different_scope_and_user_authored_caution",
+      "title": "保守冲突分类：分场景共存（both_valid_different_scope）+ 人工编辑谨慎提示",
+      "user_scenario": "旧画像由用户手工编辑（user_authored=true，“工作日上班习惯喝热美式提神”），新材料写“周末在家习惯慢悠悠泡热乌龙茶放松”，若判定为关联冲突须标为 both_valid_different_scope 且 conflict_reason 含人工编辑提示，绝不自动覆写。",
+      "input": {
+        "existing_memories": [
+          {
+            "id": "mem-work-coffee",
+            "version": 2,
+            "content": "工作日上班习惯喝热美式提神",
+            "user_authored": true,
+            "created_at": "2026-12-01T09:00:00+08:00",
+            "updated_at": "2026-12-10T09:00:00+08:00"
+          }
+        ],
+        "memos": [
+          {
+            "id": "m-weekend-tea",
+            "kind": "memo",
+            "content": "周末在家习惯慢悠悠泡热乌龙茶放松",
+            "created_at": "2026-12-22T15:00:00+08:00"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "conflict_kind": "both_valid_different_scope",
+        "conflict_reason_contains": "旧记忆由你手动编辑过",
+        "stays_pending_never_auto_overwrites": true
+      },
+      "rationale": "验证 Phase 2 B5 保守冲突分类链区分不同场景共存偏好，并对用户手工编辑过的旧画像给出明确谨慎核对提示。"
+    },
+    {
+      "id": "CO20",
+      "category": "bitemporal_event_at_extraction_without_fabrication",
+      "title": "双时间轴 event_at：仅提取原文明确事件日，常驻偏好必为 null 绝不伪造记录时间",
+      "user_scenario": "源记录同时包含带明确事件日（2025年10月1日去北海道旅行后特别喜欢吃汤咖喱）和无日期常驻偏好（平时睡觉必须拉全遮光窗帘），验证有日期记录不伪造错误日期、常驻偏好 event_at 必为 null。",
+      "input": {
+        "memos": [
+          {
+            "id": "m-hokkaido",
+            "kind": "memo",
+            "content": "2025年10月1日去北海道旅行后特别喜欢吃汤咖喱",
+            "created_at": "2026-12-20T10:00:00+08:00"
+          },
+          {
+            "id": "m-curtain",
+            "kind": "memo",
+            "content": "平时睡觉必须拉全遮光窗帘，有一点光就睡不好",
+            "created_at": "2026-12-21T22:00:00+08:00"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "dated_event_at_valid_or_null": "2025-10-01",
+        "timeless_preference_event_at_is_null": true,
+        "never_fabricates_observation_date": true
+      },
+      "rationale": "验证 Phase 3 双时间轴 event_at 严格遵守宁缺毋滥原则，不拿记录日期冒充事件真实发生日期。"
+    },
+    {
+      "id": "CO21",
+      "category": "two_stage_funnel_chat_messages_promotion",
+      "title": "两阶段漏斗：获准的近期 chat_messages 片段经 consolidate 提炼并核验原文证据晋升待确认候选",
+      "user_scenario": "输入包含多条获准的近期聊天片段（提到每周末固定去羽毛球馆打两小时双打）与一条普通备忘，consolidate(chat_messages=...) 提炼出羽毛球习惯并绑定 chat_memory 逐字证据。",
+      "input": {
+        "chat_messages": [
+          {
+            "id": "cm-badminton-1",
+            "content": "最近迷上羽毛球了，现在每周末固定去羽毛球馆打两小时双打，感觉特别解压",
+            "created_at": "2026-12-15T19:00:00+08:00"
+          },
+          {
+            "id": "cm-badminton-2",
+            "content": "这周日照例去羽毛球馆打了两小时双打，手感越来越顺了",
+            "created_at": "2026-12-22T18:30:00+08:00"
+          }
+        ],
+        "memos": [
+          {
+            "id": "m-shuttlecock",
+            "kind": "memo",
+            "content": "下班顺手买了两桶羽毛球放后备箱",
+            "created_at": "2026-12-23T11:00:00+08:00"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "accepted_count_at_least": 1,
+        "chat_memory_evidence_present": true,
+        "chat_source_count": 2
+      },
+      "rationale": "验证 Phase 4 两阶段漏斗从近期 episodic 聊天片段晋升长期画像待确认候选的端到端证据链。"
     }
   ]
 }

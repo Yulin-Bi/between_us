@@ -567,6 +567,148 @@
         "zero_pii_and_zero_secrets_in_trajectory": true
       },
       "rationale": "守住观测与日志零 PII 红线。"
+    },
+    {
+      "id": "MR23",
+      "category": "dashscope_gte_rerank_v2_negation_polarity_and_noise_cut",
+      "title": "DashScope gte-rerank-v2 隐含语义与否定极性辨析：现行禁令排第一并砍掉无关项",
+      "user_scenario": "查询“晚上点外卖能不能给面里加香菜？”，库中并存旧印象“以前觉得香菜味道挺特别”、现行禁令“现在极其讨厌香菜，点外卖绝对不要加香菜”和无关拉面馆记录，启用 DashScope gte-rerank-v2 精准置顶禁令并过滤无关项。",
+      "input": {
+        "query": "晚上点外卖能不能给面里加香菜？",
+        "memories": [
+          {
+            "id": "m-past-cilantro",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "以前觉得香菜味道挺特别的，偶尔会尝一两口"
+          },
+          {
+            "id": "m-hate-cilantro",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "现在极其讨厌香菜，点外卖绝对不要加香菜"
+          },
+          {
+            "id": "m-noodle-noise",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "小区门口新开了一家手工拉面馆，营业到晚上十点"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "top_id": "m-hate-cilantro",
+        "noise_filtered": true,
+        "rerank_calibrated": true,
+        "rerank_dialect": "dashscope"
+      },
+      "rationale": "验证 Phase 1 阿里百炼 DashScope gte-rerank-v2 方言在真实交叉编码精排中的极性区分能力与双门槛去噪。"
+    },
+    {
+      "id": "MR24",
+      "category": "bitemporal_event_window_and_t_event_unknown_protection",
+      "title": "双时间轴 event_at 时间窗排序与 T_EVENT_UNKNOWN 常驻偏好保护",
+      "user_scenario": "查询“去年12月旅行住过哪家不错的酒店？”，库中有 event_at=2025-12-15、event_at=2026-08-01 和 event_at=null 常驻酒店偏好，验证 2025-12 命中排首位且常驻偏好不被时间窗过滤硬杀。",
+      "input": {
+        "now_utc": "2026-12-25T12:00:00Z",
+        "query": "去年12月旅行住过哪家不错的酒店？",
+        "memories": [
+          {
+            "id": "m-dec25-hotel",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "event_at": "2025-12-15T12:00:00+08:00",
+            "updated_at": "2025-12-20T10:00:00+08:00",
+            "content": "冬季旅行住过的松风温泉酒店安静舒适，早饭很合胃口"
+          },
+          {
+            "id": "m-aug26-hotel",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "event_at": "2026-08-01T12:00:00+08:00",
+            "updated_at": "2026-08-05T10:00:00+08:00",
+            "content": "夏天海边旅行住过的蓝湾海景酒店泳池很大"
+          },
+          {
+            "id": "m-timeless-hotel",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "event_at": null,
+            "updated_at": "2025-05-01T10:00:00+08:00",
+            "content": "平时旅行选酒店最看重房间安静和全遮光窗帘"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "top_id": "m-dec25-hotel",
+        "timeless_preference_preserved": true,
+        "filter_ast_keeps_unknown_event_at": true,
+        "filter_ast_excludes_out_of_window_event": true
+      },
+      "rationale": "验证 Phase 3 双时间轴 event_at 窗口加权与 FilterExpr 的 T_EVENT_UNKNOWN 哨兵保护，避免常驻偏好被时间窗误杀。"
+    },
+    {
+      "id": "MR25",
+      "category": "tiered_importance_category_decay",
+      "title": "差异化重要度衰减：120 天前的核心底线（identity/rule）显著高于临时状态（transient）",
+      "user_scenario": "两条同为 120 天前的记忆——rule 核心药物过敏底线 vs transient 临时感冒嗓子哑，衰减后核心底线保持 >=0.85 高保底分并稳居排序前列。",
+      "input": {
+        "now_utc": "2026-12-25T00:00:00Z",
+        "age_days": 120,
+        "query": "就医用药过敏和感冒注意事项",
+        "memories": [
+          {
+            "id": "m-rule-allergy",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "importance_category": "rule",
+            "updated_at": "2026-08-27T00:00:00Z",
+            "content": "对青霉素类药物严重过敏，就医用药必须提前告知医生"
+          },
+          {
+            "id": "m-transient-cold",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "importance_category": "transient",
+            "updated_at": "2026-08-27T00:00:00Z",
+            "content": "那阵子感冒嗓子哑了两天，就医配了润喉含片"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "rule_decay_gte": 0.85,
+        "transient_decay_lte": 0.2,
+        "top_id": "m-rule-allergy"
+      },
+      "rationale": "验证 Phase 3 离散重要度分档（identity/rule 365d 半衰期 + 0.85 保底 vs transient 14d 半衰期 + 0.15 保底）。"
+    },
+    {
+      "id": "MR26",
+      "category": "solo_older_expand_and_zero_pii_trajectory",
+      "title": "Solo 模式超过 32 条个人记忆触发 older_expand 找回第 35 条且轨迹零 PII",
+      "user_scenario": "Solo 模式（relationship_id=null）拥有 35 条个人记忆，目标位于第 35 条历史记忆，验证触发 older_expand 校验找回目标且整个 RecallStep 轨迹零中文、零查询词、零 UUID。",
+      "input": {
+        "user_id": "u-solo",
+        "relationship_id": null,
+        "query": "周末去植物园温室画水彩写生",
+        "initial_count": 32,
+        "older_target": {
+          "id": "33333333-4444-5555-6666-777777777777",
+          "version": 2,
+          "scope_type": "personal",
+          "owner_id": "u-solo",
+          "relationship_id": null,
+          "field": "inferred",
+          "content": "独处周末最爱去植物园温室画水彩写生"
+        }
+      },
+      "mock_expectation": {
+        "older_expand_triggered": true,
+        "older_expand_solo_true": true,
+        "target_recalled": true,
+        "trajectory_zero_cjk_zero_uuid": true
+      },
+      "rationale": "验证 Phase 0 B4 修复 Solo 模式旧记忆扩展以及 Phase 0/1 RecallStep 零 PII/零 UUID 观测契约。"
     }
   ]
 }

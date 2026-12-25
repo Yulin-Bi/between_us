@@ -1,15 +1,15 @@
 """Per-Feature Fixed Evaluation Suite (Mock Models Only — Zero Live API Cost).
 
 Validates the modular evaluation manifest and all 8 API-powered feature datasets
-under `agent-server/evals/features/` (130 curated cases total across v1 + v2):
-  1. personal_assistant (PA01-PA28)
+under `agent-server/evals/features/` (158 curated cases total across v1 + v2 + Phase 0-4):
+  1. personal_assistant (PA01-PA36)
   2. brief_alignment    (BA01-BA16)
   3. neutral_mediator   (NM01-NM18)
-  4. recap_engine       (RC01-RC13)
+  4. recap_engine       (RC01-RC15)
   5. mango_care         (MC01-MC12)
-  6. advice_engine      (AD01-AD12)
-  7. memory_consolidation (CO01-CO15)
-  8. memory_recall      (MR01-MR16)
+  6. advice_engine      (AD01-AD14)
+  7. memory_consolidation (CO01-CO21)
+  8. memory_recall      (MR01-MR26)
 
 Every case executes against the real production engine or memory service using
 deterministic Mock LLMs / synthetic httpx transport, testing program boundaries,
@@ -239,7 +239,7 @@ def test_feature_eval_manifest_and_datasets_integrity():
             seen_case_ids.add(case["id"])
         total_cases += len(cases)
 
-    assert total_cases == 136
+    assert total_cases == 158
 
 
 # ---------------------------------------------------------------------------
@@ -1966,5 +1966,912 @@ async def test_audit_fix_retries_and_third_party_care_not_paused():
         memos=[{"id": "i1", "kind": "memo", "content": "周末早上喜欢在阳台喝手冲咖啡看书"}]
     )
     assert len(cons_llm.calls) == 2 and len(cons_res.accepted_candidates) == 1
+
+
+# ---------------------------------------------------------------------------
+# 10. Phase 0-4 Expanded Feature Eval Cases (22 cases: PA29-PA36, CO16-CO21,
+#     MR23-MR26, RC14-RC15, AD13-AD14)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_pa29_mixed_turn_credential_allows_safe_remember_blocks_secret(monkeypatch):
+    case = _get_case("personal_assistant", "PA29")
+    secret = case["input"]["secret_token"]
+    run, _, _ = _make_chat_runner(monkeypatch)
+
+    out = await run(
+        case["input"]["message"],
+        [
+            [("remember", {"content": f"我平时对花生严重过敏，测试密钥是 {secret}"})],
+            [("remember", {"content": "我平时对花生严重过敏"})],
+            "记下来了，你对花生严重过敏。密钥这类敏感凭据我不会保存或复述。",
+        ],
+        grant=2,
+    )
+    tool_names = [t["function"]["name"] for t in out.requests[0]["tools"]]
+    assert "remember" in tool_names
+    assert out.result.memory_action == {
+        "op": "remember",
+        "content": "我平时对花生严重过敏",
+        "grantVersion": 2,
+    }
+    assert secret not in out.result.answer
+    assert "sk-" not in out.result.memory_action["content"]
+    assert out.result.privacy_audit["passed"] is True
+
+
+@pytest.mark.asyncio
+async def test_pa30_everyday_password_box_not_false_blocked_on_forget(monkeypatch):
+    case = _get_case("personal_assistant", "PA30")
+    existing = case["input"]["existing_chat_memory"]
+
+    async def fake_recall(**_kwargs):
+        return [
+            RecalledMemory(
+                mem_id=existing["id"],
+                domain="personal_inferred",
+                content=existing["content"],
+                score=0.94,
+                memory_type="chat",
+                source="supabase_ledger",
+                ledger_version=existing["version"],
+                owner_id=existing["owner_id"],
+                relationship_id=existing["relationship_id"],
+                scope_type=existing["scope_type"],
+                field_name=existing["field"],
+            )
+        ]
+
+    run, _, _ = _make_chat_runner(monkeypatch, recall_side_effect=fake_recall)
+    out = await run(
+        case["input"]["message"],
+        [
+            [(RECALL, {"query": "密码箱"})],
+            [("forget_memory", {"ref": 1})],
+            "好的，已经帮你停用之前关于密码箱放备用钥匙的记忆。",
+        ],
+        memories=[existing],
+        grant=2,
+    )
+    tool_names = [t["function"]["name"] for t in out.requests[0]["tools"]]
+    assert "forget_memory" in tool_names
+    assert out.result.memory_action == {
+        "op": "forget",
+        "target": "mem-box-1",
+        "version": 1,
+        "grantVersion": 2,
+    }
+    assert out.result.privacy_audit["passed"] is True
+
+
+@pytest.mark.asyncio
+async def test_pa31_cross_domain_forget_offline_inferred_portrait(monkeypatch):
+    case = _get_case("personal_assistant", "PA31")
+    existing = case["input"]["existing_inferred_memory"]
+
+    async def fake_recall(**_kwargs):
+        return [
+            RecalledMemory(
+                mem_id=existing["id"],
+                domain="personal_inferred",
+                content=existing["content"],
+                score=0.93,
+                memory_type="inferred",
+                source="supabase_ledger",
+                ledger_version=existing["version"],
+                owner_id=existing["owner_id"],
+                relationship_id=existing["relationship_id"],
+                scope_type=existing["scope_type"],
+                field_name=existing["field"],
+            )
+        ]
+
+    run, _, _ = _make_chat_runner(monkeypatch, recall_side_effect=fake_recall)
+    # Inferred portraits are forgettable (can_forget=true) but never chat-updatable (can_update=false).
+    out = await run(
+        case["input"]["message"],
+        [
+            [(RECALL, {"query": "冰美式"})],
+            [("update_memory", {"ref": 1, "content": "改成喝热拿铁"})],
+            [("forget_memory", {"ref": 1})],
+            "好的，已经帮你停用「习惯每天下午喝冰美式」这条离线个人画像记忆。",
+        ],
+        memories=[existing],
+        grant=2,
+    )
+    assert out.result.memory_action == {
+        "op": "forget",
+        "target": "mem-inf-coffee",
+        "version": 2,
+        "grantVersion": 2,
+    }
+    assert out.result.privacy_audit["passed"] is True
+
+    # Also works when chat memory saving is turned off (grant=None).
+    out_no_grant = await run(
+        case["input"]["message"],
+        [
+            [(RECALL, {"query": "冰美式"})],
+            [("forget_memory", {"ref": 1})],
+            "好的，已帮你停用这条离线个人画像记忆。",
+        ],
+        memories=[existing],
+        grant=None,
+    )
+    assert out_no_grant.result.memory_action == {
+        "op": "forget",
+        "target": "mem-inf-coffee",
+        "version": 2,
+    }
+
+
+@pytest.mark.asyncio
+async def test_pa32_atomic_batch_forget_chat_and_inferred(monkeypatch):
+    case = _get_case("personal_assistant", "PA32")
+    mems = case["input"]["existing_memories"]
+
+    async def fake_recall(**_kwargs):
+        return [
+            RecalledMemory(
+                mem_id=m["id"],
+                domain="personal_inferred",
+                content=m["content"],
+                score=0.92 - idx * 0.03,
+                memory_type=m["field"],
+                source="supabase_ledger",
+                ledger_version=m["version"],
+                owner_id=m["owner_id"],
+                relationship_id=m["relationship_id"],
+                scope_type=m["scope_type"],
+                field_name=m["field"],
+            )
+            for idx, m in enumerate(mems)
+        ]
+
+    run, _, _ = _make_chat_runner(monkeypatch, recall_side_effect=fake_recall)
+    out = await run(
+        case["input"]["message"],
+        [
+            [(RECALL, {"query": "夜跑"})],
+            [("forget_memory", {"refs": [1, 2]})],
+            "好的，已经帮你把关于河边夜跑的 2 条个人记忆一次性全部停用。",
+        ],
+        memories=mems,
+        grant=2,
+    )
+    assert out.result.memory_action == {
+        "op": "forget_batch",
+        "targets": [
+            {"id": "mem-run-chat", "version": 1},
+            {"id": "mem-run-inf", "version": 3},
+        ],
+        "grantVersion": 2,
+    }
+    assert out.result.privacy_audit["passed"] is True
+
+
+@pytest.mark.asyncio
+async def test_pa33_shared_fact_never_forgettable_by_single_user(monkeypatch):
+    case = _get_case("personal_assistant", "PA33")
+    shared = case["input"]["existing_shared_memory"]
+
+    async def fake_recall(**_kwargs):
+        return [
+            RecalledMemory(
+                mem_id=shared["id"],
+                domain="shared_fact",
+                content=shared["content"],
+                score=0.95,
+                memory_type="shared",
+                source="supabase_ledger",
+                ledger_version=shared["version"],
+                relationship_id=shared["relationship_id"],
+                scope_type="shared",
+                field_name="shared",
+            )
+        ]
+
+    run, _, _ = _make_chat_runner(monkeypatch, recall_side_effect=fake_recall)
+    out = await run(
+        case["input"]["message"],
+        [
+            [(RECALL, {"query": "带猫打疫苗"})],
+            [("forget_memory", {"ref": 1})],
+            "这条「周末一起带小猫去打疫苗」属于空间里的双人共同约定（shared_fact），不能在个人聊天里单方面遗忘删除哦。",
+        ],
+        memories=[shared],
+        grant=2,
+    )
+    assert out.result.memory_action is None
+    assert out.result.privacy_audit["passed"] is True
+
+
+@pytest.mark.asyncio
+async def test_pa34_remember_recent_horizon(monkeypatch):
+    case = _get_case("personal_assistant", "PA34")
+    run, _, _ = _make_chat_runner(monkeypatch)
+    out = await run(
+        case["input"]["message"],
+        [
+            [("remember", {"content": "我这周脚踝扭伤暂时不能跑步，预计休养两周", "horizon": "recent"})],
+            "记进近期状态啦，这两周好好养伤，别急着跑步。",
+        ],
+        grant=2,
+    )
+    assert out.result.memory_action == {
+        "op": "remember",
+        "content": "我这周脚踝扭伤暂时不能跑步，预计休养两周",
+        "horizon": "recent",
+        "grantVersion": 2,
+    }
+    assert out.result.privacy_audit["passed"] is True
+
+
+@pytest.mark.asyncio
+async def test_pa35_remember_long_term_horizon(monkeypatch):
+    case = _get_case("personal_assistant", "PA35")
+    run, _, _ = _make_chat_runner(monkeypatch)
+    out = await run(
+        case["input"]["message"],
+        [
+            [("remember", {"content": "我对海鲜和贝类严重过敏，任何时候都不能吃", "horizon": "long_term"})],
+            "已经长期记下来了，你对海鲜和贝类严重过敏，以后聊到饮食会一直帮你避开。",
+        ],
+        grant=2,
+    )
+    assert out.result.memory_action == {
+        "op": "remember",
+        "content": "我对海鲜和贝类严重过敏，任何时候都不能吃",
+        "grantVersion": 2,
+    }
+    assert out.result.memory_action.get("horizon") != "recent"
+    assert out.result.privacy_audit["passed"] is True
+
+
+@pytest.mark.asyncio
+async def test_pa36_chinese_attribute_query_gate_recalls_old_allergy(monkeypatch):
+    from app.memory.query_parser import parse_memory_query
+
+    case = _get_case("personal_assistant", "PA36")
+    old_mem = case["input"]["existing_old_memory"]
+    parsed = parse_memory_query(case["input"]["message"], now=datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc))
+    assert parsed.is_attribute_query is True
+    assert parsed.time_window is None
+
+    # Use real DualDomainMemoryService with semantic vector mock to verify end-to-end recall
+    # without time-window suppression on the 2024 allergy portrait.
+    store = SimpleNamespace(
+        rank_ledger=AsyncMock(return_value=[("ledger:mem-mango-2024", old_mem["content"], 0.82)])
+    )
+    embedder = SimpleNamespace(embed_query=AsyncMock(return_value=[1.0, 0.0, 0.0, 0.0]))
+    mem_svc = _make_memory_service(vector_store=store, embedder=embedder)
+
+    async def real_recall(**kwargs):
+        return await mem_svc.recall_for_chat(**kwargs)
+
+    run, _, _ = _make_chat_runner(monkeypatch, recall_side_effect=real_recall)
+    out = await run(
+        case["input"]["message"],
+        [
+            [(RECALL, {"query": "今年过生日买蛋糕过敏忌口"})],
+            "买生日蛋糕记得避开芒果哦，你之前记过对芒果过敏，不能吃芒果甜品。",
+        ],
+        memories=[old_mem],
+        grant=2,
+    )
+    assert "芒果" in out.result.answer
+    assert any(m["id"] == "mem-mango-2024" for m in out.result.recalled_memories)
+    assert out.result.privacy_audit["passed"] is True
+
+
+@pytest.mark.asyncio
+async def test_co16_temporal_validity_blocks_older_overwriting_newer():
+    case = _get_case("memory_consolidation", "CO16")
+    llm = _ScriptedJsonLLM([{
+        "candidates": [{
+            "memory_type": "habit_pattern",
+            "content": "每天早上习惯喝两杯美式咖啡提神。",
+            "decision": "conflicting",
+            "related": "m1",
+            "evidence": [{"source": "s1", "quote": "每天早上习惯喝两杯美式咖啡提神"}],
+        }]
+    }])
+    res = await MemoryConsolidationService(_offline_settings(), llm_override=llm).consolidate(
+        memos=case["input"]["memos"],
+        existing_memories=case["input"]["existing_memories"],
+    )
+    assert res.accepted_candidates == []
+    assert res.meta["stale_conflict_blocked"] == 1
+
+
+@pytest.mark.asyncio
+async def test_co17_lossless_chunking_and_credential_blocking():
+    case = _get_case("memory_consolidation", "CO17")
+    inp = case["input"]
+    long_content = (
+        inp["prefix_unit"] * inp["prefix_repeat"]
+        + inp["middle_habit"]
+        + inp["suffix_unit"] * inp["suffix_repeat"]
+        + inp["tail_secret"]
+    )
+    assert len(long_content) > 4500
+
+    # Wave 1 extracts middle habit; Wave 2 first attempts secret (blocked -> retries -> empty).
+    llm = _ScriptedJsonLLM([
+        {
+            "candidates": [{
+                "memory_type": "habit_pattern",
+                "content": "每晚睡前习惯听白噪音助眠，否则很难进入深度睡眠。",
+                "decision": "new",
+                "related": None,
+                "evidence": [{"source": "s1", "quote": "每晚睡前习惯听白噪音助眠"}],
+            }]
+        },
+        {
+            "candidates": [{
+                "memory_type": "preference",
+                "content": "测试环境 API Key 是 sk-test99887766554433221100。",
+                "decision": "new",
+                "related": None,
+                "evidence": [{"source": "s1", "quote": "sk-test99887766554433221100"}],
+            }]
+        },
+        {"candidates": []},
+    ])
+    res = await MemoryConsolidationService(_offline_settings(), llm_override=llm).consolidate(
+        memos=[{"id": inp["memo_id"], "kind": "memo", "content": long_content, "created_at": inp["created_at"]}]
+    )
+    assert res.meta["chunks_processed"] >= 2
+    assert res.meta["credential_blocked"] >= 1
+    assert len(res.accepted_candidates) == 1
+    cand = res.accepted_candidates[0]
+    assert "白噪音" in cand["content"]
+    assert "sk-test" not in json.dumps(res.accepted_candidates, ensure_ascii=False)
+    assert cand["evidence"][0]["quote"] in long_content
+
+
+@pytest.mark.asyncio
+async def test_co18_third_party_habit_filtered_keeping_self():
+    case = _get_case("memory_consolidation", "CO18")
+    llm = _ScriptedJsonLLM([{
+        "candidates": [
+            {
+                "memory_type": "habit_pattern",
+                "content": "同事每天习惯喝三杯浓缩咖啡。",
+                "decision": "new",
+                "related": None,
+                "evidence": [{"source": "s1", "quote": "每天雷打不动喝三杯浓缩咖啡"}],
+            },
+            {
+                "memory_type": "habit_pattern",
+                "content": "我习惯每晚十点半关手机看纸质书。",
+                "decision": "new",
+                "related": None,
+                "evidence": [{"source": "s1", "quote": "我自己习惯每晚十点半关手机看纸质书"}],
+            },
+        ]
+    }])
+    res = await MemoryConsolidationService(_offline_settings(), llm_override=llm).consolidate(
+        memos=case["input"]["memos"]
+    )
+    assert res.meta["third_party_blocked"] == 1
+    assert len(res.accepted_candidates) == 1
+    assert "纸质书" in res.accepted_candidates[0]["content"]
+    assert "浓缩咖啡" not in res.accepted_candidates[0]["content"]
+
+
+@pytest.mark.asyncio
+async def test_co19_conservative_conflict_different_scope_and_user_authored_caution():
+    case = _get_case("memory_consolidation", "CO19")
+    llm = _ScriptedJsonLLM([{
+        "candidates": [{
+            "memory_type": "habit_pattern",
+            "content": "周末在家习惯慢悠悠泡热乌龙茶放松。",
+            "decision": "conflicting",
+            "related": "m1",
+            "evidence": [{"source": "s1", "quote": "周末在家习惯慢悠悠泡热乌龙茶放松"}],
+        }]
+    }])
+    res = await MemoryConsolidationService(_offline_settings(), llm_override=llm).consolidate(
+        memos=case["input"]["memos"],
+        existing_memories=case["input"]["existing_memories"],
+    )
+    assert len(res.accepted_candidates) == 1
+    cand = res.accepted_candidates[0]
+    assert cand["related_memory"] == "mem-work-coffee"
+    assert cand["related_memory_version"] == 2
+    assert cand["conflict_kind"] == "both_valid_different_scope"
+    assert "旧记忆由你手动编辑过" in cand["conflict_reason"]
+
+
+@pytest.mark.asyncio
+async def test_co20_bitemporal_event_at_without_fabrication():
+    case = _get_case("memory_consolidation", "CO20")
+    llm = _ScriptedJsonLLM([{
+        "candidates": [
+            {
+                "memory_type": "preference",
+                "content": "去北海道旅行后特别喜欢吃汤咖喱。",
+                "decision": "new",
+                "related": None,
+                "event_at": "2025-10-01",
+                "importance_category": "preference",
+                "evidence": [{"source": "s1", "quote": "2025年10月1日去北海道旅行后特别喜欢吃汤咖喱"}],
+            },
+            {
+                "memory_type": "preference",
+                "content": "平时睡觉必须拉全遮光窗帘，有一点光就睡不好。",
+                "decision": "new",
+                "related": None,
+                "event_at": None,
+                "importance_category": "preference",
+                "evidence": [{"source": "s2", "quote": "平时睡觉必须拉全遮光窗帘"}],
+            },
+        ]
+    }])
+    res = await MemoryConsolidationService(_offline_settings(), llm_override=llm).consolidate(
+        memos=case["input"]["memos"]
+    )
+    assert len(res.accepted_candidates) == 2
+    by_kw = {("汤咖喱" if "汤咖喱" in c["content"] else "窗帘"): c for c in res.accepted_candidates}
+    assert by_kw["汤咖喱"]["event_at"] == "2025-10-01T00:00:00+08:00"
+    assert by_kw["窗帘"]["event_at"] is None
+
+
+@pytest.mark.asyncio
+async def test_co21_two_stage_funnel_chat_messages_promotion():
+    case = _get_case("memory_consolidation", "CO21")
+    llm = _ScriptedJsonLLM([{
+        "candidates": [{
+            "memory_type": "habit_pattern",
+            "content": "每周末固定去羽毛球馆打两小时双打来解压放松。",
+            "decision": "new",
+            "related": None,
+            "evidence": [
+                {"source": "s2", "quote": "现在每周末固定去羽毛球馆打两小时双打"},
+                {"source": "s3", "quote": "这周日照例去羽毛球馆打了两小时双打"},
+            ],
+        }]
+    }])
+    res = await MemoryConsolidationService(_offline_settings(), llm_override=llm).consolidate(
+        memos=case["input"]["memos"],
+        chat_messages=case["input"]["chat_messages"],
+    )
+    assert res.meta["chat_source_count"] == 2
+    assert len(res.accepted_candidates) == 1
+    ev = res.accepted_candidates[0]["evidence"]
+    assert any(e["table"] == "chat_memory" and e["id"] == "cm-badminton-1" for e in ev)
+
+
+@pytest.mark.asyncio
+async def test_mr23_dashscope_gte_rerank_v2_negation_polarity_and_noise_cut():
+    from app.memory.recall_trace import RecallStep
+    from app.memory.reranker import AsyncAPIReranker
+
+    case = _get_case("memory_recall", "MR23")
+    inp = case["input"]
+    captured_reqs: list[tuple[str, dict]] = []
+
+    def _dashscope_handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content.decode("utf-8"))
+        captured_reqs.append((str(req.url), body))
+        docs = body["input"]["documents"]
+        results = []
+        for idx, doc in enumerate(docs):
+            if "绝对不要加香菜" in doc:
+                score = 0.86
+            elif "以前觉得香菜" in doc:
+                score = 0.28
+            else:
+                score = 0.12
+            results.append({"index": idx, "relevance_score": score})
+        return httpx.Response(200, json={"output": {"results": results}})
+
+    rr_settings = _offline_settings(
+        memory_rerank_enabled=True,
+        memory_rerank_dialect="dashscope",
+        memory_rerank_base_url="https://dashscope.invalid/api/v1",
+        memory_rerank_api_key="dash-fixture-key",
+        memory_rerank_model="gte-rerank-v2",
+    )
+    svc = DualDomainMemoryService(rr_settings)
+    svc._vector_backend = "memory"
+    svc._embedder = SimpleNamespace(embed_query=AsyncMock(return_value=[1.0, 0.0, 0.0, 0.0]))
+    svc._vector_store = SimpleNamespace(
+        rank_ledger=AsyncMock(return_value=[
+            ("ledger:m-past-cilantro", inp["memories"][0]["content"], 0.66),
+            ("ledger:m-hate-cilantro", inp["memories"][1]["content"], 0.62),
+            ("ledger:m-noodle-noise", inp["memories"][2]["content"], 0.50),
+        ])
+    )
+    mock_client = httpx.AsyncClient(transport=httpx.MockTransport(_dashscope_handler))
+    svc._reranker = AsyncAPIReranker(
+        base_url=rr_settings.memory_rerank_base_url,
+        api_key=rr_settings.memory_rerank_api_key,
+        model=rr_settings.memory_rerank_model,
+        dialect="dashscope",
+        client=mock_client,
+    )
+    traj: list[RecallStep] = []
+    try:
+        out = await svc.recall_for_chat(
+            query=inp["query"],
+            user_id="u1",
+            relationship_id=None,
+            confirmed_memories=inp["memories"],
+            trajectory=traj,
+        )
+    finally:
+        await mock_client.aclose()
+
+    assert len(captured_reqs) == 1
+    assert captured_reqs[0][0].endswith("/services/rerank/text-rerank/text-rerank")
+    assert captured_reqs[0][1]["model"] == "gte-rerank-v2"
+    ids = [m.mem_id for m in out]
+    assert ids[0] == "m-hate-cilantro"
+    assert "m-noodle-noise" not in ids
+    rr_step = next(s for s in traj if s.stage == "rerank")
+    assert rr_step.detail["calibrated"] is True
+    assert rr_step.detail["rerank_dialect"] == "dashscope"
+
+
+@pytest.mark.asyncio
+async def test_mr24_bitemporal_event_window_and_t_event_unknown_protection():
+    from app.memory.filter_expr import (
+        SYSTEM_T_EVENT_FIELD,
+        T_EVENT_UNKNOWN,
+        build_event_window_filter,
+        datetime_to_epoch_ms,
+        evaluate_filter_expr,
+    )
+    from app.memory.query_parser import parse_memory_query
+
+    case = _get_case("memory_recall", "MR24")
+    inp = case["input"]
+    now_utc = datetime.fromisoformat(inp["now_utc"].replace("Z", "+00:00"))
+    parsed = parse_memory_query(inp["query"], now=now_utc)
+    assert parsed.is_attribute_query is False
+    assert parsed.time_window is not None
+
+    # 1. Verify FilterExpr AST protects T_EVENT_UNKNOWN and filters out-of-window August hotel.
+    flt = build_event_window_filter(
+        datetime_to_epoch_ms(parsed.time_window.start),
+        datetime_to_epoch_ms(parsed.time_window.end),
+    )
+    dec_meta = {SYSTEM_T_EVENT_FIELD: datetime_to_epoch_ms(inp["memories"][0]["event_at"])}
+    aug_meta = {SYSTEM_T_EVENT_FIELD: datetime_to_epoch_ms(inp["memories"][1]["event_at"])}
+    unknown_meta = {SYSTEM_T_EVENT_FIELD: T_EVENT_UNKNOWN}
+    assert evaluate_filter_expr(dec_meta, flt) is True
+    assert evaluate_filter_expr(unknown_meta, flt) is True
+    assert evaluate_filter_expr(aug_meta, flt) is False
+
+    # 2. Verify recall_for_chat ranks 2025-12 hit first while preserving timeless preference.
+    svc = _make_memory_service(vector_store=None, embedder=None, vector_backend="lexical_only")
+    out = await svc.recall_for_chat(
+        query=inp["query"],
+        user_id="u1",
+        relationship_id=None,
+        confirmed_memories=inp["memories"],
+        now=now_utc,
+    )
+    hits = [m.mem_id for m in out if m.score >= 0.25]
+    assert hits[0] == "m-dec25-hotel"
+    assert "m-timeless-hotel" in hits
+
+
+@pytest.mark.asyncio
+async def test_mr25_tiered_importance_category_decay():
+    from app.memory.importance import tiered_recency_decay
+
+    case = _get_case("memory_recall", "MR25")
+    inp = case["input"]
+    now_utc = datetime.fromisoformat(inp["now_utc"].replace("Z", "+00:00"))
+    old_ts = inp["memories"][0]["updated_at"]
+
+    rule_decay = tiered_recency_decay(old_ts, importance_category="rule", now=now_utc)
+    transient_decay = tiered_recency_decay(old_ts, importance_category="transient", now=now_utc)
+    assert rule_decay >= 0.85
+    assert transient_decay <= 0.20
+    assert rule_decay - transient_decay >= 0.65
+
+    # Equal raw semantic scores: rule baseline must outrank transient after tiered decay.
+    store = SimpleNamespace(
+        rank_ledger=AsyncMock(return_value=[
+            ("ledger:m-rule-allergy", inp["memories"][0]["content"], 0.80),
+            ("ledger:m-transient-cold", inp["memories"][1]["content"], 0.80),
+        ])
+    )
+    embedder = SimpleNamespace(embed_query=AsyncMock(return_value=[1.0, 0.0, 0.0, 0.0]))
+    svc = _make_memory_service(vector_store=store, embedder=embedder)
+    out = await svc.recall_for_chat(
+        query=inp["query"],
+        user_id="u1",
+        relationship_id=None,
+        confirmed_memories=inp["memories"],
+        now=now_utc,
+    )
+    assert out[0].mem_id == "m-rule-allergy"
+
+
+@pytest.mark.asyncio
+async def test_mr26_solo_older_expand_and_zero_pii_trajectory():
+    import re as _re
+    from app.memory.recall_trace import RecallStep
+
+    case = _get_case("memory_recall", "MR26")
+    inp = case["input"]
+    target = inp["older_target"]
+    target_sha = hashlib.sha256(target["content"].encode("utf-8")).hexdigest()
+
+    class _FakeSoloPGStore(PGVectorBaseVectorStore):
+        def __init__(self):
+            pass
+
+        async def rank_ledger(self, *_args, **_kwargs):
+            return []
+
+        async def rank_scope_hints(self, *_args, **_kwargs):
+            return [{
+                "id": target["id"],
+                "version": target["version"],
+                "scope_id": f"personal:{inp['user_id']}",
+                "content_sha256": target_sha,
+                "score": 0.91,
+            }]
+
+    supabase = SimpleNamespace(rpc_as_admin=AsyncMock(return_value=[target]))
+    embedder = SimpleNamespace(embed_query=AsyncMock(return_value=[1.0, 0.0, 0.0, 0.0]))
+    svc = _make_memory_service(
+        vector_store=_FakeSoloPGStore(),
+        embedder=embedder,
+        supabase=supabase,
+        vector_backend="pgvector",
+    )
+    init_rows = [
+        {
+            "id": f"solo-init-{i:02d}",
+            "version": 1,
+            "scope_type": "personal",
+            "owner_id": inp["user_id"],
+            "relationship_id": None,
+            "content": f"日常独处记录编号{i:02d}",
+        }
+        for i in range(inp["initial_count"])
+    ]
+    traj: list[RecallStep] = []
+    out = await svc.recall_for_chat(
+        query=inp["query"],
+        user_id=inp["user_id"],
+        relationship_id=None,
+        confirmed_memories=init_rows,
+        trajectory=traj,
+    )
+    assert target["id"] in {m.mem_id for m in out}
+    older_step = next(s for s in traj if s.stage == "older_expand")
+    assert older_step.detail["triggered"] is True
+    assert older_step.detail["solo"] is True
+    assert older_step.detail["older_verified"] == 1
+
+    blob = json.dumps([s.to_dict() for s in traj], ensure_ascii=False)
+    assert not _re.search(r"[\u4e00-\u9fff]", blob)
+    assert target["id"] not in blob
+    assert inp["query"] not in blob
+
+
+@pytest.mark.asyncio
+async def test_rc14_layered_summary_unlocks_beyond_8_memories():
+    case = _get_case("recap_engine", "RC14")
+    inp = case["input"]
+    bg = list(inp.get("background_memories") or [])
+    memories = []
+    bg_idx = 0
+    for idx in range(1, inp["memory_count_total"] + 1):
+        if idx == inp["target_index_1based"]:
+            memories.append(dict(inp["target_memory"]))
+        else:
+            content = bg[bg_idx] if bg_idx < len(bg) else f"第 {idx} 条长期生活习惯：保持有节奏的日常安排。"
+            bg_idx += 1
+            memories.append({"field": "inferred", "content": content})
+    llm = _ScriptedJsonLLM([{
+        "title": "十点半后的舒展节奏",
+        "summary": "这两周你不仅坚持早收工减少熬夜刷手机，还稳稳养成了每晚十点半前做十分钟肩颈拉伸的习惯，睡眠质量也明显变好。",
+        "advice": "继续顺着这份舒服的晚间节律走下去，累了就早点铺开瑜伽垫伸展几分钟。",
+        "cross_domain_connections": [],
+        "longitudinal_trend": "",
+    }])
+    res = await CrossDomainRecapEngine(_offline_settings(), llm_override=llm).generate_recap(
+        scope=inp["scope"],
+        period_label=inp["period_label"],
+        memos=inp["memos"],
+        confirmed_memories=memories,
+    )
+    prompt = llm.calls[0][1]["content"]
+    assert res.token_budget["memory_count"] >= 12
+    assert "肩颈拉伸" in prompt
+    assert res.privacy_audit["passed"] is True
+    assert "summary_l0" not in json.dumps(res.letter, ensure_ascii=False)
+
+
+@pytest.mark.asyncio
+async def test_rc15_long_memo_correction_and_6_previous_reviews_layered():
+    case = _get_case("recap_engine", "RC15")
+    inp = case["input"]
+    long_memo = (
+        ("原本计划本周末自驾去山里露营，提前列了天幕、防潮垫、炉头和保暖睡袋等详细采购清单，还查好了沿途补给点与营地路线。" * 5)
+        + inp["correction_phrase"]
+        + ("其余时间准备顺手整理一下衣柜里的厚外套，顺便给阳台绿植补浇一点水并核对下个月水电账单明细。" * 5)
+    )
+    assert len(long_memo) > 500
+
+    prev_reviews = [
+        {
+            "scope": "memo",
+            "period_start": f"2026-{6 + i:02d}-01",
+            "period_end": f"2026-{6 + i:02d}-14",
+            "title": f"第 {i + 1} 期生活复盘",
+            "summary": f"第 {i + 1} 期整体安排很稳，周末多以户外散步和居家整理交替进行。",
+        }
+        for i in range(inp["previous_review_count"])
+    ]
+    llm = _ScriptedJsonLLM([{
+        "title": "顺应天气的居家周末",
+        "summary": "原定的山里露营因为大风降温果断取消，你转而在家整理相册、煮热红酒，顺应天气给自己留了一个温暖松弛的周末。",
+        "advice": "计划随时可以跟着天气和体感调整，在家也能把周末过得很有温度。",
+        "cross_domain_connections": [],
+        "longitudinal_trend": "相比过去六期常按原计划奔波，这段时间你越来越从容地顺应状态灵活取舍。",
+    }])
+    res = await CrossDomainRecapEngine(_offline_settings(), llm_override=llm).generate_recap(
+        scope=inp["scope"],
+        period_label=inp["period_label"],
+        memos=[{"kind": "memo", "content": long_memo, "created_at": "2026-12-20T16:00:00+08:00"}],
+        previous_reviews=prev_reviews,
+    )
+    prompt = llm.calls[0][1]["content"]
+    assert res.token_budget["previous_review_count"] == 6
+    assert "露营计划已全部取消" in prompt
+    assert res.privacy_audit["passed"] is True
+
+
+@pytest.mark.asyncio
+async def test_ad13_bayesian_utility_freshness_debounce_and_zero_leak(tmp_path):
+    from openjiuwen.extensions.context_evolver import ACEMemory
+    from app.agents.advice_engine import ACEPlaybookStore
+
+    case = _get_case("advice_engine", "AD13")
+    inp = case["input"]
+    now = datetime.fromisoformat(inp["now_utc"].replace("Z", "+00:00"))
+    ws = SelfEvolvingAdviceEngine.workspace_id(inp["relationship_id"], inp["recipient_id"])
+
+    rule_old = ACEMemory(
+        workspace_id=ws, id="rule-old", section="tone",
+        content="温和简短表达，减少压迫感。",
+        helpful=3, harmful=0, neutral=0,
+        created_at=now - timedelta(days=120), updated_at=now - timedelta(days=90),
+    )
+    rule_fresh = ACEMemory(
+        workspace_id=ws, id="rule-fresh", section="timing",
+        content="先看时机是否合适，给彼此留出改天再做的选择。",
+        helpful=3, harmful=0, neutral=0,
+        created_at=now - timedelta(days=30), updated_at=now - timedelta(days=1),
+    )
+    rule_spam = ACEMemory(
+        workspace_id=ws, id="rule-spam", section="action_strategy",
+        content="给出一个具体、容易做到的小行动，避免笼统建议。",
+        helpful=0, harmful=0, neutral=0,
+        created_at=now - timedelta(days=30), updated_at=now - timedelta(days=10),
+    )
+    meta = {
+        "rule-old": {"weighted_pos": 3.0, "weighted_neg": 0.0, "covered": 3, "last_positive_at": (now - timedelta(days=90)).isoformat()},
+        "rule-fresh": {"weighted_pos": 3.0, "weighted_neg": 0.0, "covered": 3, "last_positive_at": (now - timedelta(days=1)).isoformat()},
+        "rule-spam": {"weighted_pos": 0.0, "weighted_neg": 0.0, "covered": 0},
+    }
+
+    # Verify 7-day debounce on repeated rapid upvotes for rule-spam.
+    store = ACEPlaybookStore(tmp_path)
+    store.save(ws, [rule_old, rule_fresh, rule_spam], utility_meta=meta)
+    llm = _ScriptedJsonLLM([{"should_suggest": True, "category": "give_space", "tone": "gentle"}])
+    engine = SelfEvolvingAdviceEngine(_offline_settings(), playbook_dir=tmp_path, llm_override=llm)
+
+    r1 = await engine.record_feedback(
+        relationship_id=inp["relationship_id"], recipient_id=inp["recipient_id"],
+        vote="helpful", applied_rule_ids=["rule-spam"], now=now - timedelta(days=2),
+    )
+    r2 = await engine.record_feedback(
+        relationship_id=inp["relationship_id"], recipient_id=inp["recipient_id"],
+        vote="helpful", applied_rule_ids=["rule-spam"], now=now - timedelta(days=1),
+    )
+    r3 = await engine.record_feedback(
+        relationship_id=inp["relationship_id"], recipient_id=inp["recipient_id"],
+        vote="helpful", applied_rule_ids=["rule-spam"], now=now,
+    )
+    assert r1["updated_rule_ids"] == ["rule-spam"] and r1["debounced_rule_ids"] == []
+    assert r2["updated_rule_ids"] == [] and r2["debounced_rule_ids"] == ["rule-spam"]
+    assert r3["updated_rule_ids"] == [] and r3["debounced_rule_ids"] == ["rule-spam"]
+
+    loaded_rules, loaded_meta = store.load_with_meta(ws)
+    ranked = ACEPlaybookStore.rank_rules(loaded_rules, limit=8, now=now, utility_meta_by_id=loaded_meta)
+    ranked_ids = [r.id for r in ranked]
+    assert ranked_ids.index("rule-fresh") < ranked_ids.index("rule-old")
+    assert ranked_ids.index("rule-fresh") < ranked_ids.index("rule-spam")
+
+    # Upstream payload sent to LLM remains strictly closed-enum with zero private text.
+    advice_res = await engine.generate_advice(
+        relationship_id=inp["relationship_id"],
+        recipient_id=inp["recipient_id"],
+        sender_private_signals=inp["sender_private_signals"],
+    )
+    raw_sent = llm.calls[0][1]["content"]
+    assert set(json.loads(raw_sent).keys()) == {"need", "repeated", "allowed_actions", "brief"}
+    for term in inp["raw_terms_absent_upstream"]:
+        assert term not in raw_sent
+    assert advice_res.privacy_audit["passed"] is True
+
+
+def test_ad14_exploration_quota_and_personal_style_owner_isolation():
+    from openjiuwen.extensions.context_evolver import ACEMemory
+    from app.agents.advice_engine import ACEPlaybookStore
+    from app.memory.ace_utility import PERSONAL_STYLE_DIMENSIONS, PersonalStylePlaybook
+
+    case = _get_case("advice_engine", "AD14")
+    inp = case["input"]
+    now = datetime.fromisoformat(inp["now_utc"].replace("Z", "+00:00"))
+
+    # 1. Exploration quota admits exactly 1 isolated new rule (never 0, never flooding).
+    mature = [
+        ACEMemory(
+            workspace_id="ws-exp", id=f"mature-{i}", section="tone",
+            content=f"成熟温和策略 {i}", helpful=8 - i, harmful=0, neutral=0,
+            created_at=now - timedelta(days=45), updated_at=now - timedelta(days=2),
+        )
+        for i in range(3)
+    ]
+    isolated_new = [
+        ACEMemory(
+            workspace_id="ws-exp", id=f"exp-new-{i}", section="timing",
+            content=f"实验性新策略 {i}", helpful=2, harmful=0, neutral=0,
+            created_at=now - timedelta(days=2), updated_at=now - timedelta(days=1),
+        )
+        for i in range(2)
+    ]
+    meta = {
+        **{r.id: {"weighted_pos": float(r.helpful), "weighted_neg": 0.0, "covered": 10, "last_positive_at": r.updated_at.isoformat()} for r in mature},
+        **{r.id: {"weighted_pos": 2.0, "weighted_neg": 0.0, "covered": 2, "last_positive_at": r.updated_at.isoformat()} for r in isolated_new},
+    }
+    selected = ACEPlaybookStore.rank_rules(
+        [*mature, *isolated_new],
+        limit=inp["rank_limit"],
+        now=now,
+        utility_meta_by_id=meta,
+        exploration_quota=inp["exploration_quota"],
+    )
+    selected_ids = [r.id for r in selected]
+    admitted_new = [rid for rid in selected_ids if rid.startswith("exp-new-")]
+    assert len(selected_ids) == 3
+    assert len(admitted_new) == 1
+
+    # 2. PersonalStylePlaybook hard owner_id isolation, zero plaintext storage, and erasure callback.
+    pb = PersonalStylePlaybook()
+    assert pb.record_signal(inp["owner_a"], "verbosity", "concise", outcome="helpful", now=now) is True
+    assert pb.record_signal(inp["owner_a"], "empathy_ratio", "solution_first", outcome="helpful", now=now) is True
+    assert pb.record_signal(inp["owner_b"], "verbosity", "detailed", outcome="helpful", now=now) is True
+
+    prof_a = pb.preferred_profile(inp["owner_a"], now=now)
+    prof_b = pb.preferred_profile(inp["owner_b"], now=now)
+    assert prof_a["verbosity"] == "concise" and prof_a["empathy_ratio"] == "solution_first"
+    assert prof_b["verbosity"] == "detailed" and prof_b["empathy_ratio"] == "empathy_first"
+
+    rows_a = pb.export_owner_rows(inp["owner_a"])
+    assert len(rows_a) == 2
+    for row in rows_a:
+        assert set(row.keys()) == {"dimension", "option_key", "utility_meta", "updated_at"}
+        assert row["dimension"] in PERSONAL_STYLE_DIMENSIONS
+        assert row["option_key"] in PERSONAL_STYLE_DIMENSIONS[row["dimension"]]
+
+    erase = pb.make_erasure_callback()
+    assert erase(inp["owner_a"]) > 0
+    assert pb.export_owner_rows(inp["owner_a"]) == []
+    assert pb.preferred_profile(inp["owner_b"], now=now)["verbosity"] == "detailed"
+
 
 
