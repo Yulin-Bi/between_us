@@ -370,6 +370,7 @@ class PGVectorBaseVectorStore:
         hnsw_ef_search: int = 40,
         hnsw_max_scan_tuples: int = 20000,
         ivfflat_probes: int = 10,
+        ivfflat_max_probes: int | None = None,
         pgvector_version: tuple[int, ...] | None = None,
     ) -> None:
         cleaned_schema = (extension_schema or "").strip()
@@ -380,6 +381,10 @@ class PGVectorBaseVectorStore:
             raise ValueError(
                 f"Unsupported pgvector index_type {index_type!r}; expected one of {sorted(_VALID_INDEX_TYPES)}"
             )
+        if ivfflat_max_probes is not None and (
+            isinstance(ivfflat_max_probes, bool) or not isinstance(ivfflat_max_probes, int) or ivfflat_max_probes <= 0
+        ):
+            raise ValueError(f"Invalid pgvector ivfflat_max_probes: {ivfflat_max_probes!r}")
         self._engine = engine
         # During a rolling model change, a different worker may have registered
         # its own projection. Check tagged vectors against this reader as well.
@@ -389,6 +394,7 @@ class PGVectorBaseVectorStore:
         self._hnsw_ef_search = max(1, min(1000, int(hnsw_ef_search)))
         self._hnsw_max_scan_tuples = max(100, int(hnsw_max_scan_tuples))
         self._ivfflat_probes = max(1, min(1000, int(ivfflat_probes)))
+        self._ivfflat_max_probes = int(ivfflat_max_probes) if ivfflat_max_probes is not None else None
         self._pgvector_version: tuple[int, ...] | None = pgvector_version
 
     @property
@@ -415,6 +421,14 @@ class PGVectorBaseVectorStore:
     def supports_hnsw_iterative_scan(self) -> bool:
         return (
             self._index_type == "hnsw"
+            and self._pgvector_version is not None
+            and self._pgvector_version >= (0, 8, 0)
+        )
+
+    @property
+    def supports_ivfflat_iterative_scan(self) -> bool:
+        return (
+            self._index_type == "ivfflat"
             and self._pgvector_version is not None
             and self._pgvector_version >= (0, 8, 0)
         )
@@ -447,8 +461,14 @@ class PGVectorBaseVectorStore:
             return
         if self._index_type == "ivfflat":
             await conn.execute(text(f"SET LOCAL ivfflat.probes = {int(self._ivfflat_probes)}"))
-            if self._pgvector_version is not None and self._pgvector_version >= (0, 8, 0):
-                await conn.execute(text("SET LOCAL ivfflat.iterative_scan = strict_order"))
+            if self.supports_ivfflat_iterative_scan:
+                # pgvector 0.8+ ivfflat.iterative_scan only accepts `off` and `relaxed_order`
+                # (unlike hnsw.iterative_scan, `strict_order` is rejected by PostgreSQL).
+                await conn.execute(text("SET LOCAL ivfflat.iterative_scan = relaxed_order"))
+                if self._ivfflat_max_probes is not None:
+                    await conn.execute(
+                        text(f"SET LOCAL ivfflat.max_probes = {int(self._ivfflat_max_probes)}")
+                    )
             return
         if self._index_type == "none":
             await conn.execute(text("SET LOCAL enable_indexscan = off"))
@@ -705,6 +725,13 @@ class PGVectorBaseVectorStore:
                 if alternatives:
                     literal = f"case when {primary} then 2 when {' or '.join(alternatives)} then 1 else 0 end"
 
+        outer_order = f"h.{order}"
+        if qvec is not None and self.supports_ivfflat_iterative_scan:
+            if order == "distance":
+                outer_order = "h.distance + 0"
+            elif order == "literal desc, distance":
+                outer_order = "h.literal desc, h.distance + 0"
+
         query = text(
             f"""
             select substr(h.doc_id, 8), h.ver::bigint, s.scope_id, 1.0 - h.distance,
@@ -728,7 +755,7 @@ class PGVectorBaseVectorStore:
                    limit {safe_limit}
               ) h
               {threshold}
-             order by h.{order}, h.doc_id
+             order by {outer_order}, h.doc_id
         """
         )
         async with self._engine.connect() as conn:
@@ -831,7 +858,7 @@ class PGVectorBaseVectorStore:
 
         op = self._cosine_operator_ref
         vec_type = self._vector_type_ref
-        sql = f"""
+        inner_sql = f"""
             select
               doc_id,
               scope_id,
@@ -844,6 +871,19 @@ class PGVectorBaseVectorStore:
             order by embedding {op} cast(:qvec as {vec_type}) asc
             limit :top_k
         """
+        if self.supports_ivfflat_iterative_scan:
+            # Explicit re-ordering on materialized CTE per pgvector docs:
+            # `+ 0` prevents PostgreSQL 17+ from eliding the final sort under `relaxed_order`.
+            sql = f"""
+            with relaxed_results as materialized (
+                {inner_sql}
+            )
+            select doc_id, scope_id, user_id, content, metadata, raw_distance
+            from relaxed_results
+            order by raw_distance + 0 asc, doc_id asc
+            """
+        else:
+            sql = inner_sql
         async with self._engine.connect() as conn:
             if self._needs_knn_tx_settings():
                 async with conn.begin():

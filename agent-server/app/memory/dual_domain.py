@@ -291,6 +291,7 @@ class DualDomainMemoryService:
                 hnsw_ef_search=self._settings.memory_vector_hnsw_ef_search,
                 hnsw_max_scan_tuples=self._settings.memory_vector_hnsw_max_scan_tuples,
                 ivfflat_probes=self._settings.memory_vector_ivfflat_probes,
+                ivfflat_max_probes=self._settings.memory_vector_ivfflat_max_probes,
             )
             try:
                 await vector_store.probe_pgvector_version()
@@ -1051,7 +1052,7 @@ class DualDomainMemoryService:
         calibrated = False
         reranked_pool: list[RecalledMemory] = []
         held_back_chat: list[RecalledMemory] = []
-        if rerank_enabled:
+        if rerank_active and reranker is not None:
             t_rerank = perf_counter()
             include_chat = bool(self._settings.memory_rerank_include_chat)
             eligible: list[RecalledMemory] = []
@@ -1067,22 +1068,7 @@ class DualDomainMemoryService:
             )
             rerank_batch = eligible[:20]
 
-            if not rerank_active or reranker is None:
-                steps.append(RecallStep(
-                    stage="rerank",
-                    channel=self._settings.memory_rerank_dialect,
-                    in_count=len(rerank_batch),
-                    out_count=len(rerank_batch),
-                    cost_ms=(perf_counter() - t_rerank) * 1000.0,
-                    detail={
-                        "skipped": True,
-                        "calibrated": False,
-                        "reason": "not_configured",
-                        "rerank_dialect": self._settings.memory_rerank_dialect,
-                        "rerank_excluded_chat": len(held_back_chat),
-                    },
-                ))
-            elif not rerank_batch:
+            if not rerank_batch:
                 reason = "chat_excluded" if held_back_chat else "no_coarse_candidates"
                 steps.append(RecallStep(
                     stage="rerank",

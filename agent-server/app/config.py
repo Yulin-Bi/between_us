@@ -59,6 +59,7 @@ class Settings(BaseSettings):
     memory_vector_hnsw_ef_search: int = Field(default=40, ge=1, le=1000)
     memory_vector_hnsw_max_scan_tuples: int = Field(default=20000, ge=100, le=200000)
     memory_vector_ivfflat_probes: int = Field(default=10, ge=1, le=1000)
+    memory_vector_ivfflat_max_probes: int | None = Field(default=None, ge=1, le=10000)
 
     # Memory recall switches (all reversible in 1s via env vars; rerank auto-activates when key/url/model are configured)
     memory_fusion_mode: str = "score_max"  # "legacy" | "score_max" | "weighted_rrf"

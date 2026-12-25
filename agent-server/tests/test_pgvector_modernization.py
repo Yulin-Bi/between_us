@@ -228,6 +228,7 @@ async def test_pgvector_legacy_version_and_ivfflat_and_custom_extension_schema_f
     store_ivf = PGVectorBaseVectorStore(
         engine_ivf, index_type="ivfflat", ivfflat_probes=12, pgvector_version=(0, 7, 4)
     )
+    assert store_ivf.supports_ivfflat_iterative_scan is False
     await store_ivf.search(
         "col",
         [1.0, 0.0],
@@ -238,6 +239,47 @@ async def test_pgvector_legacy_version_and_ivfflat_and_custom_extension_schema_f
     assert "SET LOCAL ivfflat.probes = 12" in [s for s, _ in stmts_ivf]
     assert not any("iterative_scan" in s for s, _ in stmts_ivf)
     assert 'OPERATOR("extensions".<=>)' in stmts_ivf[-1][0]
+    assert "materialized" not in stmts_ivf[-1][0].lower()
+
+    # 3. ivfflat mode on 0.8.0 -> emits `relaxed_order` (never `strict_order`), optional max_probes,
+    #    and wraps search() in a MATERIALIZED CTE with explicit `raw_distance + 0` re-ordering.
+    engine_ivf8, stmts_ivf8, tx_ivf8 = _recording_engine(scalar_return="0.8.0")
+    store_ivf8 = PGVectorBaseVectorStore(
+        engine_ivf8,
+        index_type="ivfflat",
+        ivfflat_probes=12,
+        ivfflat_max_probes=48,
+        pgvector_version=(0, 8, 0),
+    )
+    assert store_ivf8.supports_ivfflat_iterative_scan is True
+    await store_ivf8.search(
+        "col",
+        [1.0, 0.0],
+        top_k=5,
+        filter_expr=FilterClause("system_metadata.tier", FilterOp.EQ, "core"),
+    )
+    assert tx_ivf8 == ["tx_begin", "tx_commit"]
+    ivf8_sqls = [s for s, _ in stmts_ivf8]
+    assert ivf8_sqls[:3] == [
+        "SET LOCAL ivfflat.probes = 12",
+        "SET LOCAL ivfflat.iterative_scan = relaxed_order",
+        "SET LOCAL ivfflat.max_probes = 48",
+    ]
+    assert not any("strict_order" in s for s in ivf8_sqls)
+    assert "as materialized" in ivf8_sqls[-1].lower()
+    assert "order by raw_distance + 0 asc" in ivf8_sqls[-1].lower()
+
+    # rank_scope_hints on ivfflat 0.8.0 also forces outer `+ 0` re-sort without strict_order
+    stmts_ivf8.clear()
+    tx_ivf8.clear()
+    await store_ivf8.rank_scope_hints("col", [1.0, 0.0], ["personal:u1"], [], 0.5)
+    assert tx_ivf8 == ["tx_begin", "tx_commit"]
+    assert "SET LOCAL ivfflat.iterative_scan = relaxed_order" in [s for s, _ in stmts_ivf8]
+    assert not any("strict_order" in s for s, _ in stmts_ivf8)
+    assert "order by h.distance + 0, h.doc_id" in stmts_ivf8[-1][0].lower()
+
+    with pytest.raises(ValueError, match="ivfflat_max_probes"):
+        PGVectorBaseVectorStore(engine_ivf8, index_type="ivfflat", ivfflat_max_probes=0)
 
 
 @pytest.mark.asyncio
