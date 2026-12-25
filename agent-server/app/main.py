@@ -45,6 +45,7 @@ from app.memory.consolidation import MemoryConsolidationService
 from app.memory.dual_domain import DualDomainMemoryService
 from app.memory.negotiation import negotiation_facts
 from app.model_metrics import start_model_metrics
+from app.rails.log_sanitizer import redact_exception_text
 from app.readiness import Readiness
 from app.traffic_metrics import TrafficMetricsMiddleware
 from app.workers.background import BackgroundWorkerOrchestrator
@@ -477,7 +478,11 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
 
     @app.exception_handler(Exception)
     async def _handle_unexpected_error(_req: Request, exc: Exception) -> JSONResponse:
-        logger.exception("Unhandled agent-server error")
+        logger.error(
+            "Unhandled agent-server error (%s)\n%s",
+            type(exc).__name__,
+            redact_exception_text(exc),
+        )
         return JSONResponse(
             status_code=500,
             content={"code": "INTERNAL_ERROR", "message": "服务暂时不可用，请稍后重试。"},

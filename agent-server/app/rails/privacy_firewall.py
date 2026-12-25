@@ -7,55 +7,76 @@ guards as a reusable `openjiuwen` `AgentRail`.
 
 from __future__ import annotations
 
-import re
+import time
 import unicodedata
 from dataclasses import dataclass, field
 from typing import Iterable
 
+import regex
 from openjiuwen.core.single_agent.rail import (
     AgentCallbackContext,
     AgentRail,
     ModelCallInputs,
 )
 
+from app.rails.credential_guard import DEFAULT_TIMEOUT_MS, scan_credentials
+
 # Matches UUIDs and internal privacy governance field names that must never leak to user output.
-_UUID_RE = re.compile(
-    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE
+_UUID_RE = regex.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", regex.IGNORECASE
 )
 _INTERNAL_FIELDS = ("authorization_snapshot", "memory_snapshot", "source_revisions", "service_role", "p_token")
-_INTERNAL_META_RE = re.compile("|".join(_INTERNAL_FIELDS), re.IGNORECASE)
-_PARTIAL_IDENTIFIER = re.compile(
+_INTERNAL_META_RE = regex.compile("|".join(_INTERNAL_FIELDS), regex.IGNORECASE)
+_PARTIAL_IDENTIFIER = regex.compile(
     r"(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{0,11}|"
     r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){0,2}[0-9a-f]{0,4}|[0-9a-f]{1,8}|"
     + "|".join(field[:i] for field in _INTERNAL_FIELDS for i in range(1, len(field)))
-    + r")\Z", re.IGNORECASE,
+    + r")\Z", regex.IGNORECASE,
 )
 # Direct private-source attribution phrases in third-party mediation outputs.
 # Avoid matching ordinary neutral phrases like "对方提到".
-_ATTRIBUTION_RE = re.compile(
+_ATTRIBUTION_RE = regex.compile(
     r"(?:一方|对方|另一方|TA|他|她|甲方|乙方)\s*(?:原话|私下说|抱怨|悄悄说|吐槽|写道|觉得你|说你)"
     r"|视角\s*[12一二]|(?:一方|另一方|甲方|乙方)\s*(?:提到|表示|希望|期待|担心|在意|需要|要求|不愿)"
 )
-_CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
-_NORMALIZE_RE = re.compile(r"[\s，。！？、；：“”‘’\"'`（）()【】\[\]—\-·…,.!?;:]+")
+_CONTROL_CHAR_RE = regex.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_NORMALIZE_RE = regex.compile(r"[\s，。！？、；：“”‘’\"'`（）()【】\[\]—\-·…,.!?;:]+")
 _PRIVACY_VIOLATIONS = frozenset({
     "UUID_LEAK",
     "INTERNAL_METADATA_LEAK",
     "PRIVATE_ATTRIBUTION_LEAK",
     "VERBATIM_QUOTE_LEAK",
+    "CREDENTIAL_LEAK",
+    "PRIVACY_SCAN_TIMEOUT",
 })
+
+
+def _bounded_search(pattern: regex.Pattern[str], text: str, deadline: float) -> regex.Match[str] | None:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("Privacy regex deadline exceeded")
+    return pattern.search(text, timeout=remaining)
 
 
 def split_stream_fragment(text: str) -> tuple[str, str]:
     """Return safe-to-emit text and a possible identifier prefix (at most 35 chars)."""
-    match = _PARTIAL_IDENTIFIER.search(text, max(0, len(text) - 35))
+    try:
+        match = _PARTIAL_IDENTIFIER.search(text, max(0, len(text) - 35), timeout=0.05)
+    except TimeoutError:
+        return "", text[max(0, len(text) - 35):]
     if not match:
         return text, ""
     return text[:match.start()], text[match.start():]
 
 
-def normalize_for_leak_check(text: str) -> str:
-    return _NORMALIZE_RE.sub("", unicodedata.normalize("NFKC", text)).casefold()
+def normalize_for_leak_check(text: str, *, deadline: float | None = None) -> str:
+    nfkc = unicodedata.normalize("NFKC", text)
+    if deadline is not None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Privacy regex deadline exceeded")
+        return _NORMALIZE_RE.sub("", nfkc, timeout=remaining).casefold()
+    return _NORMALIZE_RE.sub("", nfkc, timeout=DEFAULT_TIMEOUT_MS / 1000.0).casefold()
 
 
 @dataclass
@@ -72,8 +93,9 @@ def audit_private_disclosure(
     window_size: int = 10,
     block_attribution: bool = True,
     max_length: int = 8000,
+    regex_timeout_ms: float = DEFAULT_TIMEOUT_MS,
 ) -> PrivacyAuditResult:
-    """Audit generated text against private source texts and internal governance identifiers."""
+    """Audit generated text against private source texts, S3 credentials, and internal identifiers."""
     violations: list[str] = []
     redacted: list[str] = []
 
@@ -81,37 +103,53 @@ def audit_private_disclosure(
         return PrivacyAuditResult(passed=False, violations=["EMPTY_OUTPUT"])
     if len(public_text) > max_length:
         violations.append("OUTPUT_TOO_LONG")
-    if _CONTROL_CHAR_RE.search(public_text):
-        violations.append("CONTROL_CHARS")
-    if _UUID_RE.search(public_text):
-        violations.append("UUID_LEAK")
-    if _INTERNAL_META_RE.search(public_text):
-        violations.append("INTERNAL_METADATA_LEAK")
-    if block_attribution and _ATTRIBUTION_RE.search(public_text):
-        violations.append("PRIVATE_ATTRIBUTION_LEAK")
 
-    norm_public = normalize_for_leak_check(public_text)
-    if norm_public and window_size >= 4:
-        for raw_source in private_sources:
-            if not isinstance(raw_source, str):
-                continue
-            norm_src = normalize_for_leak_check(raw_source)
-            if len(norm_src) < window_size:
-                if len(norm_src) >= 6 and norm_src in norm_public:
-                    violations.append("VERBATIM_QUOTE_LEAK")
-                    redacted.append(norm_src)
+    if regex_timeout_ms <= 0:
+        violations.append("PRIVACY_SCAN_TIMEOUT")
+        return PrivacyAuditResult(passed=False, violations=sorted(set(violations)), redacted_snippets=redacted)
+
+    deadline = time.monotonic() + (float(regex_timeout_ms) / 1000.0)
+    try:
+        if _bounded_search(_CONTROL_CHAR_RE, public_text, deadline):
+            violations.append("CONTROL_CHARS")
+        if _bounded_search(_UUID_RE, public_text, deadline):
+            violations.append("UUID_LEAK")
+        if _bounded_search(_INTERNAL_META_RE, public_text, deadline):
+            violations.append("INTERNAL_METADATA_LEAK")
+        if block_attribution and _bounded_search(_ATTRIBUTION_RE, public_text, deadline):
+            violations.append("PRIVATE_ATTRIBUTION_LEAK")
+
+        remaining_ms = max(0.0, (deadline - time.monotonic()) * 1000.0)
+        cred_scan = scan_credentials(public_text, timeout_ms=remaining_ms)
+        if cred_scan.has_credential:
+            violations.append("CREDENTIAL_LEAK")
+            if cred_scan.fail_closed and cred_scan.reason == "timeout":
+                violations.append("PRIVACY_SCAN_TIMEOUT")
+
+        norm_public = normalize_for_leak_check(public_text, deadline=deadline)
+        if norm_public and window_size >= 4:
+            for raw_source in private_sources:
+                if not isinstance(raw_source, str):
+                    continue
+                norm_src = normalize_for_leak_check(raw_source, deadline=deadline)
+                if len(norm_src) < window_size:
+                    if len(norm_src) >= 6 and norm_src in norm_public:
+                        violations.append("VERBATIM_QUOTE_LEAK")
+                        redacted.append(norm_src)
+                        break
+                    continue
+                found = False
+                for idx in range(len(norm_src) - window_size + 1):
+                    gram = norm_src[idx : idx + window_size]
+                    if gram in norm_public:
+                        violations.append("VERBATIM_QUOTE_LEAK")
+                        redacted.append(gram)
+                        found = True
+                        break
+                if found:
                     break
-                continue
-            found = False
-            for idx in range(len(norm_src) - window_size + 1):
-                gram = norm_src[idx : idx + window_size]
-                if gram in norm_public:
-                    violations.append("VERBATIM_QUOTE_LEAK")
-                    redacted.append(gram)
-                    found = True
-                    break
-            if found:
-                break
+    except TimeoutError:
+        violations.append("PRIVACY_SCAN_TIMEOUT")
 
     return PrivacyAuditResult(
         passed=len(violations) == 0,

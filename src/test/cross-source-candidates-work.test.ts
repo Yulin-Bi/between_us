@@ -7,13 +7,42 @@ const owners: string[] = Array.from({ length: 3 }, () => crypto.randomUUID());
 const [first, second, last] = owners;
 const signature = "public.list_cross_source_candidates(int,int,int,int,int)";
 
+type ExistingMemory = {
+  id: string;
+  type: string;
+  content: string;
+  state: string;
+  version: number;
+  created_at?: string;
+  updated_at?: string;
+};
+
 type Batch = {
   user_id: string;
   new_item_count: number;
+  existing_memories: ExistingMemory[];
   existing_memory_refs: { id: string }[];
   source_refs: { id: string }[];
   checkpoint: { has_more: boolean; scope: string | null };
 };
+
+// Migration 202612250185 adds created_at/updated_at to existing_memories for
+// temporal-validity checks. Assert those fields are populated on every row,
+// then strip them only when comparing exact equality with the pre-0133 baseline.
+function normalizeForPre0185Baseline(rows: Batch[]): Batch[] {
+  return rows.map((row) => {
+    for (const item of row.existing_memories) {
+      expect(typeof item.created_at).toBe("string");
+      expect(typeof item.updated_at).toBe("string");
+    }
+    return {
+      ...row,
+      existing_memories: row.existing_memories.map(
+        ({ created_at: _createdAt, updated_at: _updatedAt, ...rest }) => rest,
+      ),
+    };
+  });
+}
 
 async function value<T>(expr: string) {
   return (await db.query<{ v: T }>("select " + expr + " as v")).rows[0].v;
@@ -135,7 +164,7 @@ it("skips capped owners before limiting and stops checking after the page fills"
       `(select array_agg(id) from private.memory_units where owner_id='${last}')`,
     ),
   );
-  expect(await page(1, 4)).toEqual(expected);
+  expect(normalizeForPre0185Baseline(await page(1, 4))).toEqual(expected);
 });
 
 it("fills 25 history slots past invalid rows, breaks ties by ID and retains the full checkpoint", async () => {
@@ -155,7 +184,7 @@ it("fills 25 history slots past invalid rows, breaks ties by ID and retains the 
   expect(expected[0].source_refs).toHaveLength(15);
   expect(expected[0].checkpoint.has_more).toBe(true);
   await forbidChecks(ids.slice(29));
-  expect(await page()).toEqual(expected);
+  expect(normalizeForPre0185Baseline(await page())).toEqual(expected);
 });
 
 it("keeps only authorized sources when combining memos with one of two spaces", async () => {
@@ -182,7 +211,7 @@ it("keeps only authorized sources when combining memos with one of two spaces", 
   await db.exec(`insert into private.memory_suppressions(owner_id,source_table,source_id)
     select owner_id,'personal_items',id from public.personal_items order by id limit 1`);
   const rows = await page();
-  expect(rows).toEqual(await page(15, 6, true));
+  expect(normalizeForPre0185Baseline(rows)).toEqual(await page(15, 6, true));
   expect(rows[0].checkpoint.scope).toBe(chosen);
   expect(rows[0].new_item_count).toBe(5);
   expect(rows[0].existing_memory_refs).toHaveLength(4);

@@ -11,6 +11,7 @@ from app.agents.chat_outgoing import _confidential_fragments, _private
 from app.agents.chat_reads import TurnAccess
 from app.agents.negotiation_privacy import _DETAILS
 from app.memory.relevance import recall_aliases
+from app.rails.credential_guard import has_credentials, scan_credentials
 from app.rails.privacy_firewall import audit_private_disclosure, normalize_for_leak_check
 
 
@@ -40,9 +41,18 @@ _REFUSE = re.compile(
     r"|(?:只|仅)(?:限|在|限于)(?:这|本)(?:次|轮|段)|就这次聊|只聊聊|不要留下"
     r"|off the record|(?:do(?:n't| not)|never) (?:save|remember|store|record)", re.I,
 )
-_SECRET = re.compile(
-    r"密码|密钥|口令|验证码|身份证号|银行卡号|私钥|助记词|动态码|安全码|password|api[ _-]?key|secret|token\b"
-    r"|(?<![a-z])(?:pin|passcode|otp|cvv|cvc)(?![a-z])|(?:\d[ -]?){15,}", re.I,
+_CLAUSE_SEP_RE = re.compile(r"[。！？!?；;\n，,]+")
+_SAVE_BOILERPLATE_RE = re.compile(
+    r"^(?:麻烦(?:你)?|请|帮我|给我)?(?:把(?:这(?:个|条|串|组)?(?:数字|信息|内容|话)?|它))?"
+    r"(?:记一下|记住|记下来|记下|保存(?:一下|起来)?|存(?:一下|下来|起来)?|写进(?:长期)?记忆)(?:吧|哦|呀|哈)?$"
+)
+# Explicit credential-topic mentions without a value (e.g. "请记住我的 API key" / "我今天拿到了密码").
+# Excludes compound everyday nouns like "密码箱" / "密码锁" / "密码管理器" and bare discussion words
+# like "token" or "secret".
+_BARE_CREDENTIAL_TOPIC_RE = re.compile(
+    r"(?:密码(?!箱|锁|本|学|管理|器|门|盘)|密钥|口令|验证码|动态码|安全码|私钥|助记词"
+    r"|api[_ -]?key|(?<![a-z])(?:passcode|passwd|password|pin\s*码?|otp|cvv|cvc)(?![a-z]))",
+    re.I,
 )
 
 
@@ -50,12 +60,78 @@ def _plain(message: str) -> str:
     return unicodedata.normalize("NFKC", message).casefold()
 
 
+def _split_clauses_with_spans(text: str) -> list[tuple[int, int, str]]:
+    clauses: list[tuple[int, int, str]] = []
+    pos = 0
+    for match in _CLAUSE_SEP_RE.finditer(text):
+        seg = text[pos:match.start()]
+        if seg.strip():
+            clauses.append((pos, match.start(), seg))
+        pos = match.end()
+    if pos < len(text) and text[pos:].strip():
+        clauses.append((pos, len(text), text[pos:]))
+    return clauses
+
+
+def _analyze_credential_clauses(message: str) -> tuple[bool, tuple[str, ...]]:
+    """Return `(credential_only, tainted_clauses)` for a user turn message.
+
+    - `credential_only=True`: the entire message is about credentials (plus optional
+      boilerplate like "记一下") or credential scanning failed closed -> disable
+      `remember` / `update_memory`, while keeping `forget_memory` available.
+    - `credential_only=False` with non-empty `tainted_clauses`: mixed sentence containing
+      both an unrelated ordinary lifestyle preference and a credential clause -> keep write
+      tools open so the unrelated preference can still be saved, while blocking any content
+      containing credentials or derived from tainted clauses.
+    """
+    normalized = unicodedata.normalize("NFKC", message)
+    scan = scan_credentials(normalized)
+    if scan.fail_closed:
+        return True, (normalized,)
+
+    clauses = _split_clauses_with_spans(normalized)
+    tainted: list[str] = []
+    untainted_substantive: list[str] = []
+    for start, end, seg in clauses:
+        overlaps_detection = any(d.start < end and d.end > start for d in scan.detections)
+        if overlaps_detection or _BARE_CREDENTIAL_TOPIC_RE.search(seg):
+            tainted.append(seg)
+            continue
+        stripped = seg.strip()
+        if _SAVE_BOILERPLATE_RE.match(stripped) or len(stripped) < 4:
+            continue
+        untainted_substantive.append(stripped)
+
+    if not scan.has_credential and not tainted:
+        return False, ()
+    if not untainted_substantive:
+        return True, tuple(tainted) or (normalized,)
+    return False, tuple(tainted)
+
+
+def _leaks_turn_credential(message: str, content: str) -> bool:
+    """Block copying a detected S3 credential value out of a mixed user turn without its label."""
+    normalized_msg = unicodedata.normalize("NFKC", message)
+    scan = scan_credentials(normalized_msg)
+    if not scan.has_credential:
+        return False
+    if scan.fail_closed:
+        return True
+    normalized_content = unicodedata.normalize("NFKC", content)
+    for det in scan.detections:
+        if det.end - det.start >= 4:
+            frag = normalized_msg[det.start:det.end].strip()
+            if len(frag) >= 4 and frag in normalized_content:
+                return True
+    return False
+
+
 def _clean_memory_content(content: Any) -> str:
     """Validate distilled personal memory text (2-200 chars, no control chars, secrets, or internal IDs)."""
     if not isinstance(content, str):
         return ""
     text = re.sub(r"[ \t\r\n]+", " ", content).strip()
-    if not 2 <= len(text) <= 200 or _SECRET.search(text):
+    if not 2 <= len(text) <= 200 or has_credentials(text):
         return ""
     if not audit_private_disclosure(text, [], block_attribution=False).passed:
         return ""
@@ -134,10 +210,14 @@ class MemoryTurn:
         if disabled or not access.include_history:
             return turn
         text = _plain(message)
-        if _SECRET.search(text):
-            return turn
         if _REFUSE.search(re.sub(r"\s+", " ", text)):
             # Refusing to save new info must not block explicitly forgetting an existing memory.
+            if turn.targets:
+                turn.available = frozenset({"forget_memory"})
+            return turn
+        credential_only, _ = _analyze_credential_clauses(message)
+        if credential_only:
+            # B2 fix: credential-only turns block remember/update_memory, never forget_memory.
             if turn.targets:
                 turn.available = frozenset({"forget_memory"})
             return turn
@@ -154,7 +234,8 @@ class MemoryTurn:
         term: str,
         aliases: tuple[str, ...] = (),
     ) -> list[dict]:
-        if not self.has_older or not space or not isinstance(term, str) or len(term) > 64 or "\x00" in term:
+        if (not self.has_older or not request or not token
+                or not isinstance(term, str) or len(term) > 64 or "\x00" in term):
             return []
         primary, inline_aliases = recall_aliases(term)
         if len(primary) < 2:
@@ -201,7 +282,7 @@ class MemoryTurn:
         action: dict[str, Any] = {"op": op, "grantVersion": self.grant}
         if op != "forget":
             text = _clean_memory_content(content)
-            if not text:
+            if not text or _leaks_turn_credential(self.message, text):
                 return {
                     "accepted": False,
                     "error": "content 须为 2–200 字完整清晰的个人记忆陈述，不含凭据、控制字符或内部编号。",

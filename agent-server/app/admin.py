@@ -24,6 +24,7 @@ from app.config import Settings
 from app.embedding import embedding_metrics, embedding_usage_metrics
 from app.model_metrics import model_metrics
 from app.llm_usage import task_usage_metrics, usage_metrics
+from app.recall_metrics import recall_metrics
 from app.traffic_metrics import ai_queue, auth_checks, traffic
 
 logger = logging.getLogger(__name__)
@@ -1524,6 +1525,7 @@ class AdminMonitorService:
             "embeddingCalls": embedding_metrics(),
             "embeddingUsage": embedding_usage_metrics(),
             "chatTimings": chat_metrics(),
+            "recallTimings": recall_metrics(),
             "agentTraffic": traffic.snapshot(),
             "requestTimings": {"auth": auth_checks.snapshot(), "aiQueue": ai_queue.snapshot()},
             "foregroundAI": dict(self._foreground_ai.snapshot()) if self._foreground_ai is not None else None,

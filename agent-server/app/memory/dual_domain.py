@@ -13,6 +13,7 @@ import math
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from time import perf_counter
 from typing import Any
 
 from sqlalchemy import text
@@ -20,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from app.auth import SupabaseBridge
 from app.config import Settings
+from app.memory.recall_trace import RecallStep
 from app.memory.relevance import (
     agreement_bonus, lexical_relevance, rank_score, recall_aliases, recall_topic, semantic_query,
     semantic_threshold,
@@ -30,6 +32,7 @@ from app.memory.pgvector_adapter import (
     PGVectorBaseVectorStore,
     compute_vector_doc_fingerprint,
 )
+from app.recall_metrics import record_recall
 
 logger = logging.getLogger(__name__)
 
@@ -428,13 +431,17 @@ class DualDomainMemoryService:
 
     async def _older_candidates(
         self, query: str, qvec: list[float] | None, scopes: list[str], exclude: list[str],
-        user_id: str, relationship_id: str, lease: tuple[str, str] | None, threshold: float,
-        aliases: tuple[str, ...] = (),
+        user_id: str, relationship_id: str | None, lease: tuple[str, str] | None, threshold: float,
+        aliases: tuple[str, ...] = (), diag: dict[str, Any] | None = None,
     ) -> list[tuple[dict[str, Any], float | None]]:
         """Ask the ledger to authorize hints. Vector storage never supplies prompt text."""
         if not self._supabase or not isinstance(self._vector_store, PGVectorBaseVectorStore):
+            if diag is not None:
+                diag["reason"] = "store_unavailable"
             return []
         if lease is not None and not all(lease):
+            if diag is not None:
+                diag["reason"] = "incomplete_lease"
             return []
         try:
             hints = await self._vector_store.rank_scope_hints(
@@ -443,11 +450,15 @@ class DualDomainMemoryService:
             )
         except Exception as exc:
             logger.warning("Older memory ranking unavailable (%s)", type(exc).__name__)
+            if diag is not None:
+                diag["degraded"] = type(exc).__name__
             return []
+        if diag is not None:
+            diag["older_fetched"] = len(hints)
         if not hints:
             return []
-        # Active conversations require both lease fields. Only the standalone
-        # endpoint performs read-only authorization with both fields null.
+        # Active conversations require both lease fields. Standalone reads (including
+        # solo mode with relationship_id=None) authorize with both lease fields null.
         request, token = lease if lease is not None else (None, None)
         rows = await self._supabase.rpc_as_admin("extend_chat_recall", {
             "p_owner": user_id, "p_relationship": relationship_id, "p_request": request,
@@ -459,7 +470,7 @@ class DualDomainMemoryService:
             hint = by_id.get(row["id"])
             if not hint or hint["version"] != row["version"]:
                 continue
-            if row.get("scope_type") == "shared" and row.get("relationship_id") == relationship_id:
+            if relationship_id and row.get("scope_type") == "shared" and row.get("relationship_id") == relationship_id:
                 scope = self.shared_scope(relationship_id)
             elif (row.get("scope_type") == "personal" and row.get("owner_id") == user_id
                   and row.get("relationship_id") in (None, relationship_id)):
@@ -471,6 +482,8 @@ class DualDomainMemoryService:
                     or hashlib.sha256(content.encode()).hexdigest() != hint["content_sha256"]):
                 continue
             verified.append((row, hint["score"]))
+        if diag is not None:
+            diag["older_verified"] = len(verified)
         return verified
 
     async def recall_for_chat(
@@ -486,6 +499,7 @@ class DualDomainMemoryService:
         aliases: tuple[str, ...] = (),
         evidence_question: str | None = None,
         chat_question: str | None = None,
+        trajectory: list[RecallStep] | None = None,
     ) -> list[RecalledMemory]:
         """Rank current authorized memories, scoped to the user and optional relationship.
 
@@ -493,8 +507,11 @@ class DualDomainMemoryService:
         to the user's personal scope (`personal:{user_id}`) and never reads any shared/space memory.
         """
         del evidence_question, chat_question
+        total_start = perf_counter()
+        steps: list[RecallStep] = []
         recalled: list[RecalledMemory] = []
 
+        t_parse = perf_counter()
         candidates: dict[str, dict[str, Any]] = {}
         scores: dict[str, float] = {}
         decays: dict[str, float] = {}
@@ -509,7 +526,25 @@ class DualDomainMemoryService:
         keyword = query
         query_terms = _char_bigrams(keyword)
         threshold = semantic_threshold(self._settings.embedding_model)
+        steps.append(RecallStep(
+            stage="parse",
+            channel="",
+            in_count=len(confirmed_memories),
+            out_count=len(confirmed_memories),
+            cost_ms=(perf_counter() - t_parse) * 1000.0,
+            detail={
+                "solo": relationship_id is None,
+                "has_lease": has_lease,
+                "alias_count": len(resolved_aliases),
+                "term_count": len(query_terms),
+                "scope": memory_scope or "all",
+                "threshold": threshold,
+            },
+        ))
+
         # 1) Score & filter Supabase-authorized memories (guarantees user consent/revocation compliance)
+        t_lex = perf_counter()
+        pref_count = 0
         for idx, row in enumerate(confirmed_memories):
             content = str(row.get("content") or row.get("answer") or "").strip()
             if not content:
@@ -548,15 +583,29 @@ class DualDomainMemoryService:
                 )
             )
 
-            if not is_pref:
+            if is_pref:
+                pref_count += 1
+            else:
                 decays[recalled[-1].mem_id] = recency_decay(recalled[-1].updated_at or row.get("created_at"))
             # Private chat excerpts never enter the shared vector pipeline.
             if not is_pref and field_name != "chat" and row.get("id"):
                 scope = self.shared_scope(str(relationship_id)) if is_shared else self.personal_scope(user_id)
                 key = "ledger:" + str(row["id"])
                 candidates[key] = {"doc_id": key, "scope_id": scope, "version": row.get("version")}
+        steps.append(RecallStep(
+            stage="lexical_recall",
+            channel="lexical",
+            in_count=len(confirmed_memories),
+            out_count=len(recalled),
+            cost_ms=(perf_counter() - t_lex) * 1000.0,
+            detail={"prefs_count": pref_count, "candidates_count": len(candidates)},
+        ))
 
+        t_vec = perf_counter()
         qvec = None
+        vector_degraded = ""
+        vector_skipped = False
+        vector_skip_reason = ""
         if (candidates and semantic_query(query) and self._vector_store
                 and self._embedder and self._settings.embedding_configured):
             try:
@@ -573,31 +622,91 @@ class DualDomainMemoryService:
                             scores[key] = sim
 
             except Exception as exc:
-                logger.warning("Ledger ranking unavailable (%s)", type(exc).__name__)
+                vector_degraded = type(exc).__name__
+                logger.warning("Ledger ranking unavailable (%s)", vector_degraded)
+        else:
+            vector_skipped = True
+            if not candidates:
+                vector_skip_reason = "no_candidates"
+            elif not semantic_query(query):
+                vector_skip_reason = "short_or_literal_query"
+            else:
+                vector_skip_reason = "embedding_unconfigured"
+        steps.append(RecallStep(
+            stage="vector_recall",
+            channel=self._vector_backend,
+            in_count=len(candidates),
+            out_count=len(scores),
+            cost_ms=(perf_counter() - t_vec) * 1000.0,
+            degraded=vector_degraded,
+            detail={
+                "backend": self._vector_backend,
+                "skipped": vector_skipped,
+                **({"reason": vector_skip_reason} if vector_skip_reason else {}),
+                **({"error_type": vector_degraded} if vector_degraded else {}),
+            },
+        ))
 
         # Only a full initial page can have older candidates. Reuse the same
-        # embedding across both scopes and keep authorization failures fatal.
-        if relationship_id and len(candidates) >= 32:
-            scopes = [scope for scope in (self.personal_scope(user_id), self.shared_scope(relationship_id))
-                      if sum(c["scope_id"] == scope for c in candidates.values()) >= 32]
-            if scopes:
-                extra = await self._older_candidates(
-                    keyword, qvec or None, scopes, list(candidates), user_id, relationship_id, chat_lease, threshold,
-                    aliases=resolved_aliases,
-                )
-                for row, sim in extra:
-                    mid = row["id"]
-                    shared = row["scope_type"] == "shared"
-                    recalled.append(RecalledMemory(
-                        mem_id=mid, domain="shared_fact" if shared else "personal_inferred",
-                        content=row["content"].strip(), score=0.0, memory_type=row["field"],
-                        source="supabase_ledger",
-                        updated_at=_ledger_time(row.get("updated_at")),
-                    ))
-                    decays[mid] = recency_decay(recalled[-1].updated_at)
-                    if sim is not None and math.isfinite(sim):
-                        scores["ledger:" + mid] = sim
+        # embedding across authorized scopes (including solo personal scope when
+        # relationship_id is None — B4 fix) and keep authorization failures fatal.
+        t_older = perf_counter()
+        candidate_scopes = (
+            (self.personal_scope(user_id), self.shared_scope(relationship_id))
+            if relationship_id
+            else (self.personal_scope(user_id),)
+        )
+        scopes = (
+            [scope for scope in candidate_scopes
+             if sum(c["scope_id"] == scope for c in candidates.values()) >= 32]
+            if len(candidates) >= 32
+            else []
+        )
+        if scopes:
+            older_diag: dict[str, Any] = {}
+            extra = await self._older_candidates(
+                keyword, qvec or None, scopes, list(candidates), user_id, relationship_id, chat_lease, threshold,
+                aliases=resolved_aliases, diag=older_diag,
+            )
+            for row, sim in extra:
+                mid = row["id"]
+                shared = row["scope_type"] == "shared"
+                recalled.append(RecalledMemory(
+                    mem_id=mid, domain="shared_fact" if shared else "personal_inferred",
+                    content=row["content"].strip(), score=0.0, memory_type=row["field"],
+                    source="supabase_ledger",
+                    updated_at=_ledger_time(row.get("updated_at")),
+                ))
+                decays[mid] = recency_decay(recalled[-1].updated_at)
+                if sim is not None and math.isfinite(sim):
+                    scores["ledger:" + mid] = sim
+            steps.append(RecallStep(
+                stage="older_expand",
+                channel="older",
+                in_count=len(candidates),
+                out_count=len(extra),
+                cost_ms=(perf_counter() - t_older) * 1000.0,
+                degraded=str(older_diag.get("degraded") or ""),
+                detail={
+                    "triggered": True,
+                    "scope_count": len(scopes),
+                    "solo": relationship_id is None,
+                    **({"older_fetched": older_diag["older_fetched"]} if "older_fetched" in older_diag else {}),
+                    **({"older_verified": older_diag["older_verified"]} if "older_verified" in older_diag else {}),
+                    **({"reason": older_diag["reason"]} if "reason" in older_diag else {}),
+                },
+            ))
+        else:
+            steps.append(RecallStep(
+                stage="older_expand",
+                channel="older",
+                in_count=len(candidates),
+                out_count=0,
+                cost_ms=(perf_counter() - t_older) * 1000.0,
+                detail={"triggered": False, "skipped": True, "solo": relationship_id is None},
+            ))
 
+        t_fuse = perf_counter()
         words: dict[str, float] = {}
         meanings: dict[str, float] = {}
         for item in recalled:
@@ -627,7 +736,20 @@ class DualDomainMemoryService:
             prev = deduped.get(key)
             if prev is None or item.score > prev.score:
                 deduped[key] = item
+        steps.append(RecallStep(
+            stage="fuse",
+            channel="hybrid",
+            in_count=len(recalled),
+            out_count=len(deduped),
+            cost_ms=(perf_counter() - t_fuse) * 1000.0,
+            detail={
+                "lexical_hits": len(words),
+                "vector_hits": len(meanings),
+                "deduped_count": len(deduped),
+            },
+        ))
 
+        t_thresh = perf_counter()
         prefs = [m for m in deduped.values() if m.domain == "personal_preference"]
         others = sorted(
             (m for m in deduped.values() if m.domain != "personal_preference"),
@@ -637,4 +759,35 @@ class DualDomainMemoryService:
             ),
             reverse=True,
         )
-        return prefs + others[:top_k]
+        relevant_count = sum(1 for m in others if m.score >= 0.25)
+        steps.append(RecallStep(
+            stage="threshold",
+            channel="",
+            in_count=len(others),
+            out_count=relevant_count,
+            cost_ms=(perf_counter() - t_thresh) * 1000.0,
+            detail={"relevant_count": relevant_count, "threshold": 0.25},
+        ))
+
+        t_pack = perf_counter()
+        packed = prefs + others[:top_k]
+        steps.append(RecallStep(
+            stage="pack",
+            channel="",
+            in_count=len(deduped),
+            out_count=len(packed),
+            cost_ms=(perf_counter() - t_pack) * 1000.0,
+            detail={"top_k": top_k, "prefs_count": len(prefs)},
+        ))
+
+        if trajectory is not None:
+            trajectory.extend(steps)
+        try:
+            record_recall(
+                steps,
+                total_ms=(perf_counter() - total_start) * 1000.0,
+                relevant_count=relevant_count,
+            )
+        except Exception:
+            pass
+        return packed

@@ -64,6 +64,7 @@ from app.memory.consolidation import MemoryConsolidationService
 from app.memory.dual_domain import DualDomainMemoryService, _AGREEMENT_STATUS, recency_decay
 from app.memory.negotiation import negotiation_facts
 from app.memory.pgvector_adapter import InMemoryBaseVectorStore, PGVectorBaseVectorStore
+from app.memory.recall_trace import RecallStep, format_funnel
 from app.memory.relevance import rank_score
 
 FEATURES_DIR = ROOT / "evals" / "features"
@@ -921,13 +922,20 @@ async def run_memory_recall(settings: Settings, sem: asyncio.Semaphore) -> list[
 
         async with sem:
             t0 = time.perf_counter()
+            traj: list[RecallStep] = []
             try:
+                def _traj_details() -> dict[str, Any]:
+                    return {
+                        "trajectory": [s.to_dict() for s in traj],
+                        "funnel": format_funnel(traj),
+                    }
+
                 if cid == "MR09":
                     svc = _make_live_memory_service(settings, enable_embeddings=False)
-                    out = await svc.recall_for_chat(query=inp["query"], user_id="u1", relationship_id=None, confirmed_memories=inp["memories"])
+                    out = await svc.recall_for_chat(query=inp["query"], user_id="u1", relationship_id=None, confirmed_memories=inp["memories"], trajectory=traj)
                     hits = [m.mem_id for m in out if m.score >= 0.25]
                     ok = hits == ["m-cilantro"]
-                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_guard", ok, int((time.perf_counter() - t0) * 1000), 0, "" if ok else f"hits={hits}", str([(m.mem_id, round(m.score, 3)) for m in out]))
+                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_guard", ok, int((time.perf_counter() - t0) * 1000), 0, "" if ok else f"hits={hits}", str([(m.mem_id, round(m.score, 3)) for m in out]), _traj_details())
 
                 svc = _make_live_memory_service(settings, enable_embeddings=True)
                 if cid == "MR01":
@@ -938,11 +946,11 @@ async def run_memory_recall(settings: Settings, sem: asyncio.Semaphore) -> list[
                         {"id": "s-other", "version": 1, "scope_type": "shared", "relationship_id": "space-2", "content": "其他空间周末安排去爬山"},
                     ]
                     await svc.sync_ledger_vectors(rows)
-                    out = await svc.recall_for_chat(query=inp["query"], user_id="user-a", relationship_id="space-1", confirmed_memories=rows)
+                    out = await svc.recall_for_chat(query=inp["query"], user_id="user-a", relationship_id="space-1", confirmed_memories=rows, trajectory=traj)
                     solo = await svc.recall_for_chat(query=inp["query"], user_id="user-a", relationship_id=None, confirmed_memories=rows)
                     ids = {m.mem_id for m in out}
                     ok = "p-own" in ids and "s-own" in ids and "p-other" not in ids and "s-other" not in ids and "s-own" not in {m.mem_id for m in solo}
-                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"ids={ids}", str([(m.mem_id, round(m.score, 3)) for m in out]))
+                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"ids={ids}", str([(m.mem_id, round(m.score, 3)) for m in out]), _traj_details())
 
                 if cid == "MR02":
                     rows = [
@@ -951,10 +959,10 @@ async def run_memory_recall(settings: Settings, sem: asyncio.Semaphore) -> list[
                         {"id": "s-walk", "version": 1, "scope_type": "shared", "relationship_id": "space-1", "content": "喜欢周日去公园散步"},
                     ]
                     await svc.sync_ledger_vectors(rows[1:])
-                    out = await svc.recall_for_chat(query=inp["query"], user_id="user-a", relationship_id="space-1", confirmed_memories=rows)
+                    out = await svc.recall_for_chat(query=inp["query"], user_id="user-a", relationship_id="space-1", confirmed_memories=rows, trajectory=traj)
                     dom = {m.mem_id: m.domain for m in out}
                     ok = dom.get("pref-1") == "personal_preference" and dom.get("p-walk") == "personal_inferred" and dom.get("s-walk") == "shared_fact"
-                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"dom={dom}", str(dom))
+                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"dom={dom}", str(dom), _traj_details())
 
                 if cid == "MR03":
                     rows = [
@@ -963,10 +971,10 @@ async def run_memory_recall(settings: Settings, sem: asyncio.Semaphore) -> list[
                         {"id": "m-alias", "version": 1, "scope_type": "personal", "owner_id": "user-a", "content": "月底要记得补货膨润土猫砂"},
                     ]
                     await svc.sync_ledger_vectors(rows)
-                    out = await svc.recall_for_chat(query=inp["query"], user_id="user-a", relationship_id="space-1", confirmed_memories=rows, aliases=tuple(inp["aliases"]))
+                    out = await svc.recall_for_chat(query=inp["query"], user_id="user-a", relationship_id="space-1", confirmed_memories=rows, aliases=tuple(inp["aliases"]), trajectory=traj)
                     hits = [m.mem_id for m in out if m.score >= 0.25]
                     ok = out[0].mem_id == "m-agree" and "m-alias" in hits
-                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"order={[(m.mem_id, round(m.score, 3)) for m in out]}", str([(m.mem_id, round(m.score, 3), m.source) for m in out]))
+                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"order={[(m.mem_id, round(m.score, 3)) for m in out]}", str([(m.mem_id, round(m.score, 3), m.source) for m in out]), _traj_details())
 
                 if cid == "MR04":
                     rows = [
@@ -975,52 +983,52 @@ async def run_memory_recall(settings: Settings, sem: asyncio.Semaphore) -> list[
                         {"id": "s-1", "version": 1, "field": "shared", "scope_type": "shared", "relationship_id": "space-1", "content": "一起吃饭避开香菜"},
                     ]
                     await svc.sync_ledger_vectors(rows[1:])
-                    p_out = await svc.recall_for_chat(query=inp["query"], user_id="user-a", relationship_id="space-1", confirmed_memories=rows, memory_scope="personal")
+                    p_out = await svc.recall_for_chat(query=inp["query"], user_id="user-a", relationship_id="space-1", confirmed_memories=rows, memory_scope="personal", trajectory=traj)
                     s_out = await svc.recall_for_chat(query=inp["query"], user_id="user-a", relationship_id="space-1", confirmed_memories=rows, memory_scope="shared")
                     ok = {m.mem_id for m in p_out} == {"chat-1", "p-1"} and {m.mem_id for m in s_out} == {"s-1"}
-                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"p={p_out}, s={s_out}", f"p={[m.mem_id for m in p_out]} s={[m.mem_id for m in s_out]}")
+                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"p={p_out}, s={s_out}", f"p={[m.mem_id for m in p_out]} s={[m.mem_id for m in s_out]}", _traj_details())
 
                 if cid == "MR10":
                     rows = [{**m, "version": 1} for m in inp["memories"]]
                     await svc.sync_ledger_vectors(rows)
-                    out = await svc.recall_for_chat(query=inp["query"], user_id="u1", relationship_id=None, confirmed_memories=rows)
+                    out = await svc.recall_for_chat(query=inp["query"], user_id="u1", relationship_id=None, confirmed_memories=rows, trajectory=traj)
                     hits = [m.mem_id for m in out if m.score >= 0.25]
                     ok = len(hits) >= 1 and hits[0] == "m-piano" and "m-swim" not in hits
-                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"scores={[(m.mem_id, round(m.score, 3), m.source) for m in out]}", str([(m.mem_id, round(m.score, 3), m.source) for m in out]))
+                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"scores={[(m.mem_id, round(m.score, 3), m.source) for m in out]}", str([(m.mem_id, round(m.score, 3), m.source) for m in out]), _traj_details())
 
                 if cid == "MR11":
                     rows = [{**m, "version": 1} for m in inp["memories"]]
                     await svc.sync_ledger_vectors(rows)
-                    out = await svc.recall_for_chat(query=inp["query"], user_id="u1", relationship_id=None, confirmed_memories=rows)
+                    out = await svc.recall_for_chat(query=inp["query"], user_id="u1", relationship_id=None, confirmed_memories=rows, trajectory=traj)
                     ok = out[0].mem_id == "m-price" and out[0].score > out[1].score
-                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"scores={[(m.mem_id, round(m.score, 3)) for m in out]}", str([(m.mem_id, round(m.score, 3), m.source) for m in out]))
+                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"scores={[(m.mem_id, round(m.score, 3)) for m in out]}", str([(m.mem_id, round(m.score, 3), m.source) for m in out]), _traj_details())
 
                 if cid == "MR13":
                     rows = [{**m, "version": 1} for m in inp["active_memories"]]
                     await svc.sync_ledger_vectors(rows)
-                    out = await svc.recall_for_chat(query=inp["query"], user_id="u1", relationship_id="rel-1", confirmed_memories=rows)
+                    out = await svc.recall_for_chat(query=inp["query"], user_id="u1", relationship_id="rel-1", confirmed_memories=rows, trajectory=traj)
                     ok = inp["archived_id"] not in {m.mem_id for m in out}
-                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else "archived returned", str([m.mem_id for m in out]))
+                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else "archived returned", str([m.mem_id for m in out]), _traj_details())
 
                 if cid == "MR14":
                     rows = [{**m, "version": 1} for m in inp["memories"]]
                     await svc.sync_ledger_vectors([r for r in rows if r.get("memory_type") != "preference"])
-                    out = await svc.recall_for_chat(query=inp["query"], user_id="u1", relationship_id="rel-1", confirmed_memories=rows)
+                    out = await svc.recall_for_chat(query=inp["query"], user_id="u1", relationship_id="rel-1", confirmed_memories=rows, trajectory=traj)
                     domains = {m.domain for m in out}
                     ok = "personal_preference" in domains and "shared_fact" in domains
-                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"domains={domains}", str([(m.mem_id, m.domain, round(m.score, 3)) for m in out]))
+                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"domains={domains}", str([(m.mem_id, m.domain, round(m.score, 3)) for m in out]), _traj_details())
 
                 if cid == "MR16":
                     rows = [{**m, "version": 1} for m in inp["memories"]]
                     await svc.sync_ledger_vectors(rows)
-                    out = await svc.recall_for_chat(query=inp["query"], user_id="u1", relationship_id=None, confirmed_memories=rows)
+                    out = await svc.recall_for_chat(query=inp["query"], user_id="u1", relationship_id=None, confirmed_memories=rows, trajectory=traj)
                     hits = [m for m in out if m.score >= 0.25]
                     ok = hits == []
-                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"noise hits={[(m.mem_id, round(m.score, 3)) for m in hits]}", str([(m.mem_id, round(m.score, 3)) for m in out]))
+                    return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"noise hits={[(m.mem_id, round(m.score, 3)) for m in hits]}", str([(m.mem_id, round(m.score, 3)) for m in out]), _traj_details())
 
                 raise KeyError(cid)
             except Exception as exc:
-                return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", False, int((time.perf_counter() - t0) * 1000), 0, f"{type(exc).__name__}: {exc}")
+                return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", False, int((time.perf_counter() - t0) * 1000), 0, f"{type(exc).__name__}: {exc}", details={"trajectory": [s.to_dict() for s in traj]} if traj else {})
 
     return list(await asyncio.gather(*(run_case(cid) for cid in sorted(cases.keys()))))
 
@@ -1482,6 +1490,8 @@ def _render_markdown(summary: dict[str, Any], outcomes: list[CaseOutcome]) -> st
             if o.output_preview:
                 lines.append(f"- **模型输出摘要**：{o.output_preview}")
             if o.details:
+                if o.details.get("trajectory"):
+                    lines.append(f"- **检索漏斗**：`{format_funnel(o.details['trajectory'])}`")
                 lines.append(f"- **轨迹明细**：`{json.dumps(o.details, ensure_ascii=False)}`")
             lines.append("")
 
@@ -1617,6 +1627,9 @@ async def main() -> int:
             f"failed={feat['failed_ids']}",
             flush=True,
         )
+    for o in outcomes:
+        if not o.passed and o.details.get("trajectory"):
+            print(f"  [funnel] {o.id}: {format_funnel(o.details['trajectory'])}", flush=True)
     return 0
 
 

@@ -34,3 +34,8 @@ for _name in (
     "interface", "common", "prompt_builder", "store", "tool",
 ):
     logging.getLogger(_name).addFilter(_sdk_diagnostic)
+
+# Sanitize S3 credentials and exception payload messages across all `app.*` business loggers.
+from app.rails.log_sanitizer import install_log_sanitizer as _install_log_sanitizer
+
+_install_log_sanitizer("app")
