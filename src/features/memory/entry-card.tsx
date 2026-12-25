@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { Icon } from "../../components/ui/icons";
-import type { MemoryItem } from "../../lib/memory/types";
+import type { MemoryConflictKind, MemoryItem } from "../../lib/memory/types";
 import type { SharedMemoryItem } from "./shared-service";
 
 export const memoryTypeLabels: Record<string, string> = {
@@ -10,6 +10,18 @@ export const memoryTypeLabels: Record<string, string> = {
   pattern: "习惯与模式",
   shared_fact: "共同经历",
 };
+
+export const conflictKindLabels: Record<MemoryConflictKind, string> = {
+  temporal_correction: "偏好更新",
+  factual_conflict: "内容冲突",
+  both_valid_different_scope: "不同场景下可同时保留",
+  complementary: "补充细化",
+};
+
+export function conflictKindLabel(kind?: string | null): string | null {
+  if (!kind) return null;
+  return conflictKindLabels[kind as MemoryConflictKind] ?? null;
+}
 
 export function memoryLabel(item: MemoryItem | SharedMemoryItem, shared: boolean) {
   if (shared) return "相处模式";
@@ -57,6 +69,21 @@ export function MemoryEntryCard({
   archived?: boolean;
 }) {
   const tone = memoryStateTone(item, shared, archived);
+  const pendingConflict =
+    !shared &&
+    !archived &&
+    item.confirmation_state !== "confirmed" &&
+    "related_memory" in item &&
+    Boolean(item.related_memory);
+  const badge =
+    pendingConflict && "conflict_kind" in item
+      ? conflictKindLabel(item.conflict_kind)
+      : null;
+  const relatedEdited =
+    pendingConflict &&
+    "related_user_authored" in item &&
+    item.related_user_authored === true;
+
   return (
     <Link className="d1-mem-card memory-entry-card" to={to}>
       <div className="d1-mem-card-top">
@@ -71,6 +98,14 @@ export function MemoryEntryCard({
         </span>
       </div>
       <p className="d1-mem-card-text">{item.content}</p>
+      {(badge || relatedEdited) && (
+        <div className="d1-mem-card-meta">
+          {badge && <span className="d1-mem-conflict-badge">{badge}</span>}
+          {relatedEdited && (
+            <span className="d1-mem-conflict-caution">旧记忆由你手动编辑过</span>
+          )}
+        </div>
+      )}
     </Link>
   );
 }

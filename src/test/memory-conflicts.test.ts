@@ -234,17 +234,25 @@ it("153 invalid evidence and stale target versions retain all tickets", async ()
   expect(await check(batch)).toBe(false);
 });
 
-it("153 a candidate cannot replace an incompatible comparison", async () => {
-  const { owner, batch, candidate } = await fixture();
+it("186 allows same-scope cross-category conflict linking while still blocking profile_entries replacement", async () => {
+  const { owner, previous, batch, candidate } = await fixture();
+  // B5 fix (0186): cross-category personal portrait (life_goal vs preference)
+  // within the same owner & space now binds related_memory and supports explicit replace.
   expect(
     await finish(batch, [{ ...candidate, memory_type: "life_goal" }]),
   ).toBe(1);
   const fresh = await v<string>(
-    "select id v from private.memory_units where owner_id=$1 and content=$2 and related_memory is null",
-    [owner, changed],
+    "select id v from private.memory_units where owner_id=$1 and content=$2 and related_memory=$3",
+    [owner, changed, previous],
   );
   await asUser(owner);
-  await expect(manage(fresh, "replace")).rejects.toThrow("STALE_CONTEXT");
+  await manage(fresh, "replace");
+  await admin();
+  expect(
+    await v("select lifecycle_state v from private.memory_units where id=$1", [
+      previous,
+    ]),
+  ).toBe("archived");
 });
 
 it("153 editing the prior version blocks later replacement", async () => {

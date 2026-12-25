@@ -35,7 +35,8 @@ from app.agents.chat_search import (
 from app.agents.chat_sources import memory_trace, record_trace
 from app.agents.chat_todo_drafts import MAX_TODO_LEN, TodoDraftTracker, parse_due_date, valid_created_at
 from app.agents.chat_tool_schema import (
-    DATE_PATTERN, MEMORY_CONTENT, MEMORY_REF, MOOD_ENUM, integer, parameters, record_parameters, string, string_array,
+    DATE_PATTERN, MEMORY_CONTENT, MEMORY_REF, MEMORY_REFS, MOOD_ENUM, integer, parameters, record_parameters, string,
+    string_array,
 )
 from app.agents.chat_transport import (
     prepare_history, prepare_model, wrap_draft_tool, wrap_read_tool, wrap_write_tool,
@@ -96,6 +97,8 @@ class PersonalChatResult:
     source_details: dict[int, dict[str, Any]] = field(default_factory=dict)
     memory_action: dict[str, Any] | None = field(default=None, repr=False)
     memory_action_blocked: bool = field(default=False, repr=False)
+    credential_rule_ids: tuple[str, ...] = field(default_factory=tuple, repr=False)
+    credential_categories: tuple[str, ...] = field(default_factory=tuple, repr=False)
 
 
 def _clean_draft_text(text: str, *, single_line: bool = False) -> str:
@@ -481,6 +484,8 @@ class PersonalAssistantEngine:
                 and (not access.memory_scope or
                      (m.domain in ("shared_fact", "shared_ltm")) == (access.memory_scope == "shared"))
             ][:safe_k]
+            for m in relevant:
+                memory_turn.register_recalled(m, user_id, relationship_id)
             async with budget_lock:
                 result = budget.take("memories", [describe(m) for m in relevant])
             delivered = relevant[:len(result["memories"])]
@@ -673,17 +678,30 @@ class PersonalAssistantEngine:
             return {"draft_created": True, "draft": draft}
 
         async def propose(
-            name: str, content: str | None = None, ref: int | None = 0, subject: str | None = None,
+            name: str,
+            content: str | None = None,
+            ref: int | None = 0,
+            subject: str | None = None,
+            refs: list[int] | None = None,
         ) -> dict[str, Any]:
             check_access(name)
             content_str = "" if content is None else content
             subject_str = "" if subject is None else subject
             ref_val = 0 if ref is None else ref
-            if type(ref_val) is not int or not all(isinstance(s, str) for s in (content_str, subject_str)):
+            if name == "forget_memory":
+                if ref is not None and type(ref) is not int:
+                    return {"accepted": False, "error": "参数类型无效。"}
+                if refs is not None and (
+                    not isinstance(refs, list)
+                    or not refs
+                    or any(type(item) is not int for item in refs)
+                ):
+                    return {"accepted": False, "error": "参数类型无效。"}
+            elif type(ref_val) is not int or not all(isinstance(s, str) for s in (content_str, subject_str)):
                 return {"accepted": False, "error": "参数类型无效。"}
-            if not sequence.reserve(*memory_turn.proposal_key(name, ref_val, content_str, subject_str)):
+            if not sequence.reserve(*memory_turn.proposal_key(name, ref_val, content_str, subject_str, refs=refs)):
                 return {"accepted": False, "error": "未执行额外操作。"}
-            action = memory_turn.propose(name, content_str, ref_val, subject_str)
+            action = memory_turn.propose(name, content_str, ref_val, subject_str, refs=refs)
             if action["accepted"]:
                 await event_queue.put(("status", "正在整理个人记忆…"))
             return action
@@ -698,7 +716,7 @@ class PersonalAssistantEngine:
 
         @tool(
             name="update_memory",
-            description="用结合上下文整理好的完整新陈述替换一条已失效或已变更的本人聊天记忆。调用前须先通过 recall_my_memories 查得对应 ref。",
+            description="用结合上下文整理好的完整新陈述替换一条已失效或已变更的本人聊天记忆（can_update=true）。调用前须先通过 recall_my_memories 查得对应 ref。",
             input_params=parameters({
                 **MEMORY_CONTENT,
                 "ref": MEMORY_REF,
@@ -710,14 +728,15 @@ class PersonalAssistantEngine:
         @tool(
             name="forget_memory",
             description=(
-                "按用户要求真正停用一条本人在当前空间的聊天记忆。"
-                "用户要求忘掉或删除某事时，须先调用 recall_my_memories 核查："
-                "查到对应 ref 再调用本工具停用，未查到则如实告知没有该记忆，不要只口头答应。"
+                "按用户明确要求真正停用一条或多条本人的个人记忆（含聊天记忆与离线个人画像，绝不操作共同事实或他人记录）。"
+                "用户明确要求忘掉或删除某事时，须先区分真实遗忘意图与引用/假设/提问，并调用 recall_my_memories 核查："
+                "查到单条传 ref，若同主题存在复述或关联的多条本人记忆请传 refs（最多 6 条）一并停用；"
+                "未查到对应记录则如实告知库中无该记忆，不得只口头答应。"
             ),
-            input_params=parameters({"ref": MEMORY_REF}, "ref"),
+            input_params=parameters({"ref": MEMORY_REF, "refs": MEMORY_REFS}),
         )
-        async def forget_memory(ref: int) -> dict[str, Any]:
-            return await propose("forget_memory", ref=ref)
+        async def forget_memory(ref: int | None = None, refs: list[int] | None = None) -> dict[str, Any]:
+            return await propose("forget_memory", ref=ref, refs=refs)
 
         tools = [wrap_read_tool(t) for t in (recall_my_memories, read_my_memos, read_my_emotions, read_shared_agreements)]
         tools.extend(wrap_draft_tool(t) for t in (draft_new_todo, draft_update_todo, draft_action_suggestion))
@@ -928,6 +947,8 @@ class PersonalAssistantEngine:
                 draft_actions=draft_actions,
                 memory_action=memory_action,
                 memory_action_blocked=memory_action_blocked,
+                credential_rule_ids=memory_turn.credential_rule_ids,
+                credential_categories=memory_turn.credential_categories,
                 privacy_audit=audit_info,
                 context_stats={
                     "mode": "solo" if is_solo else "space",

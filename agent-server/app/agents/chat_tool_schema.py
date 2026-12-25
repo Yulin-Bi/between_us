@@ -52,3 +52,10 @@ MEMORY_CONTENT = {
     ),
 }
 MEMORY_REF = integer("本轮回忆返回的可操作 ref")
+MEMORY_REFS = {
+    "type": "array",
+    "items": {"type": "integer", "minimum": 1},
+    "minItems": 1,
+    "maxItems": 6,
+    "description": "多条同主题或复述个人记忆的可操作 ref 列表（最多 6 条），用于一次性彻底停用",
+}

@@ -401,11 +401,47 @@ class BackgroundWorkerOrchestrator:
                             ) is not True:
                                 stats["consolidation_stale"] = stats.get("consolidation_stale", 0) + 1
                                 continue
-                            res = await self._consolidation.consolidate(
-                                memos=user_bundle.get("memos") or [],
-                                emotions=user_bundle.get("emotions") or [],
-                                existing_memories=user_bundle.get("existing_memories") or [],
-                            )
+                            memos = user_bundle.get("memos") or []
+                            emotions = user_bundle.get("emotions") or []
+                            existing_memories = user_bundle.get("existing_memories") or []
+                            consolidate_kwargs: dict[str, Any] = {
+                                "memos": memos,
+                                "emotions": emotions,
+                                "existing_memories": existing_memories,
+                            }
+                            # When the 25-row SQL window is full, expand with up to 8 hybrid-retrieved
+                            # verified personal memories so older habits can still be compared cleanly.
+                            if len(existing_memories) >= 25 and hasattr(
+                                self._memory, "expand_personal_memories_for_consolidation"
+                            ):
+                                query_parts = [
+                                    str(item.get("content") or "").strip()[:80]
+                                    for item in (*memos, *emotions)
+                                    if isinstance(item, dict) and str(item.get("content") or "").strip()
+                                ]
+                                expansion_query = " ".join(query_parts)[:320]
+                                scope_rel = (
+                                    user_bundle.get("checkpoint", {}).get("scope")
+                                    if isinstance(user_bundle.get("checkpoint"), dict)
+                                    else None
+                                )
+                                try:
+                                    expanded = await self._memory.expand_personal_memories_for_consolidation(
+                                        query=expansion_query,
+                                        user_id=uid,
+                                        relationship_id=scope_rel,
+                                        existing_memories=existing_memories,
+                                        limit=8,
+                                    )
+                                except Exception as exc:
+                                    logger.warning(
+                                        "Consolidation comparison expansion skipped (%s)",
+                                        type(exc).__name__,
+                                    )
+                                    expanded = []
+                                if expanded:
+                                    consolidate_kwargs["extra_existing_memories"] = expanded[:8]
+                            res = await self._consolidation.consolidate(**consolidate_kwargs)
                             # The database checks the input and advances the cursor in one commit,
                             # including when a valid batch produces no new candidates.
                             created = await self._supabase.rpc_as_admin(

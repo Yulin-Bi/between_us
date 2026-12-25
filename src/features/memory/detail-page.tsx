@@ -21,6 +21,7 @@ import {
 } from "./service";
 import { useSharedMemory } from "./shared-service";
 import {
+  conflictKindLabel,
   memoryState,
   memoryStateTone,
   memoryLabel,
@@ -87,13 +88,27 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
   ) => {
     if (!item || busy) return;
     const chat = !shared && "context_tag" in item && item.context_tag === "chat";
+    const hasConflictTarget =
+      !shared &&
+      "related_memory" in item &&
+      Boolean(item.related_memory && item.related_memory_version != null) &&
+      item.confirmation_state !== "confirmed";
+    const relatedEdited =
+      hasConflictTarget &&
+      (("related_user_authored" in item && item.related_user_authored === true) ||
+        relatedOldItem?.user_authored === true);
     const messages = {
-      confirm: [
-        shared
-          ? "双方确认后，这条结论才会用于建议。"
-          : "确认这条结论符合你的情况？",
-        "确认这条记忆？",
-      ],
+      confirm: hasConflictTarget
+        ? [
+            "将同时保留这条新结论与关联的旧分析，两者都会留在你的当前画像中。",
+            "同时保留两条记忆？",
+          ]
+        : [
+            shared
+              ? "双方确认后，这条结论才会用于建议。"
+              : "确认这条结论符合你的情况？",
+            "确认这条记忆？",
+          ],
       archive: [
         chat
           ? "这条聊天记忆将停止使用，你可以在已归档里恢复。"
@@ -107,7 +122,9 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
         chat ? "忘记这条聊天记忆？" : "不再记忆这些来源？",
       ],
       replace: [
-        "这条结论会替换关联的旧分析，旧分析移入已归档。你手动填写的偏好保持原样。",
+        relatedEdited
+          ? "关联的旧记忆曾由你手动编辑过。确认后，这条新结论会替换旧分析，旧分析移入已归档。"
+          : "这条结论会替换关联的旧分析，旧分析移入已归档。你手动填写的偏好保持原样。",
         "替换旧分析？",
       ],
       restore: [
@@ -168,6 +185,21 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
     !archived &&
     item?.confirmation_state !== "confirmed" &&
     !(shared && item && "confirmed_by_me" in item && item.confirmed_by_me);
+  const isConflictCandidate =
+    !shared &&
+    !archived &&
+    Boolean(m?.related_memory && m.related_memory_version != null) &&
+    item?.confirmation_state !== "confirmed";
+  const conflictBadge = isConflictCandidate
+    ? conflictKindLabel(m?.conflict_kind)
+    : null;
+  const relatedUserAuthored = Boolean(
+    isConflictCandidate &&
+      (m?.related_user_authored === true || relatedOldItem?.user_authored === true),
+  );
+  const preferKeepBoth =
+    m?.conflict_kind === "both_valid_different_scope" ||
+    m?.conflict_kind === "complementary";
 
   return (
     <div className="memory-page d1-mem-detail-page">
@@ -303,39 +335,66 @@ export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
                 </form>
               ) : (
                 <>
-                  {canConfirm && (
-                    <Button
-                      className="d1-mem-confirm-btn"
-                      disabled={busy || paused}
-                      loading={busyAction === "confirm"}
-                      onClick={() => void manage("confirm")}
-                    >
-                      <Icon name="check" size={16} />
-                      {shared ? "符合我们的情况" : "符合我的情况"}
-                    </Button>
-                  )}
-                  {!shared &&
-                    m?.related_memory &&
-                    m.related_memory_version != null &&
-                    item.confirmation_state !== "confirmed" && (
-                      <>
-                        {relatedOldItem && (
-                          <div className="d1-brief-private-note" style={{ marginBottom: 8 }}>
-                            <span>
-                              <strong>将替换的旧分析：</strong>
-                              {relatedOldItem.content}
+                  {isConflictCandidate ? (
+                    <>
+                      <div className="d1-mem-conflict" role="region" aria-label="冲突对比说明">
+                        <div className="d1-mem-conflict-head">
+                          {conflictBadge ? (
+                            <span className="d1-mem-conflict-badge">{conflictBadge}</span>
+                          ) : (
+                            <span className="d1-mem-conflict-badge">发现关联旧记忆</span>
+                          )}
+                          {relatedUserAuthored && (
+                            <span className="d1-mem-conflict-caution">
+                              旧记忆由你手动编辑过
                             </span>
+                          )}
+                        </div>
+                        {m?.conflict_reason && (
+                          <p className="d1-mem-conflict-reason">{m.conflict_reason}</p>
+                        )}
+                        {relatedOldItem && (
+                          <div className="d1-mem-conflict-old">
+                            <strong>关联的旧分析</strong>
+                            <p>{relatedOldItem.content}</p>
                           </div>
                         )}
+                      </div>
+                      <div className="d1-mem-conflict-actions">
                         <Button
-                          variant="outline"
+                          className="d1-mem-confirm-btn"
+                          variant={preferKeepBoth ? "outline" : "default"}
                           disabled={busy || paused}
+                          loading={busyAction === "replace"}
                           onClick={() => void manage("replace")}
                         >
+                          <Icon name="check" size={16} />
                           替换旧分析
                         </Button>
-                      </>
-                    )}
+                        <Button
+                          className="d1-mem-confirm-btn"
+                          variant={preferKeepBoth ? "default" : "outline"}
+                          disabled={busy || paused}
+                          loading={busyAction === "confirm"}
+                          onClick={() => void manage("confirm")}
+                        >
+                          同时保留
+                        </Button>
+                      </div>
+                    </>
+                  ) : (
+                    canConfirm && (
+                      <Button
+                        className="d1-mem-confirm-btn"
+                        disabled={busy || paused}
+                        loading={busyAction === "confirm"}
+                        onClick={() => void manage("confirm")}
+                      >
+                        <Icon name="check" size={16} />
+                        {shared ? "符合我们的情况" : "符合我的情况"}
+                      </Button>
+                    )
+                  )}
                   {shared && (
                     <div className="d1-mem-secondary-row">
                       <button

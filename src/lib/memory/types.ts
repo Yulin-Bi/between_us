@@ -43,6 +43,12 @@ export const preferenceFields = [
 ] as const;
 export type PreferenceKey = (typeof preferenceFields)[number]["key"];
 export type PreferenceAnswers = Partial<Record<PreferenceKey, string>>;
+export type MemoryConflictKind =
+  | "temporal_correction"
+  | "factual_conflict"
+  | "both_valid_different_scope"
+  | "complementary";
+
 export type MemoryItem = {
   id: string;
   content: string;
@@ -57,6 +63,10 @@ export type MemoryItem = {
   operation?: string;
   related_memory?: string | null;
   related_memory_version?: number | null;
+  conflict_kind?: MemoryConflictKind | null;
+  conflict_reason?: string | null;
+  user_authored?: boolean;
+  related_user_authored?: boolean | null;
   context_tag?: string | null;
   chat_space?: string | null;
   source_refs: { table: string; id: string; version: number }[];

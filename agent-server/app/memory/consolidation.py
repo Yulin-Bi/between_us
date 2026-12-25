@@ -17,12 +17,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.config import Settings
 from app.llm import build_llm
+from app.memory.conflict_resolver import classify_conflict
 from app.memory.extraction_guards import (
     CONTENT_MAX_UNIT_CHARS,
     beijing_observation_date,
     build_prompt_id_map,
     chunk_content_lossless,
-    compare_validity,
     fence_role_content,
     is_third_party_habit,
     parse_aware_utc,
@@ -178,12 +178,22 @@ def _candidate(
         ]
         candidate_time = max(evidence_times) if evidence_times else None
         existing_time = previous.get("updated_at") or previous.get("created_at")
-        verdict = compare_validity(candidate_time, existing_time)
-        if verdict.action == "older":
+        assessment = classify_conflict(
+            candidate,
+            previous,
+            candidate_time,
+            existing_time,
+        )
+        if not assessment.allow_candidate:
             if stats is not None:
                 stats["stale_conflict_blocked"] = stats.get("stale_conflict_blocked", 0) + 1
             return None
-        candidate.update(related_memory=previous["id"], related_memory_version=previous["version"])
+        candidate.update(
+            related_memory=previous["id"],
+            related_memory_version=previous["version"],
+            conflict_kind=assessment.conflict_kind,
+            conflict_reason=assessment.conflict_reason,
+        )
     return candidate
 
 
@@ -229,6 +239,7 @@ class MemoryConsolidationService:
         memos: list[dict[str, Any]] | None = None,
         emotions: list[dict[str, Any]] | None = None,
         existing_memories: list[dict[str, Any]] | None = None,
+        extra_existing_memories: list[dict[str, Any]] | None = None,
         max_chunk_chars: int = CONTENT_MAX_UNIT_CHARS,
     ) -> ConsolidationResult:
         raw_sources: list[tuple[str, dict[str, Any]]] = []
@@ -239,9 +250,18 @@ class MemoryConsolidationService:
             return ConsolidationResult(meta={"skipped": "no_sources"})
 
         existing_list = list(existing_memories or [])
-        if len(raw_sources) > 15 or len(existing_list) > 25:
+        extra_list = list(extra_existing_memories or [])
+        if len(raw_sources) > 15 or len(existing_list) > 25 or len(extra_list) > 8:
             # Never accidentally consume a ticket for a truncated input.
             raise ValueError("Unexpected consolidation batch size")
+
+        if extra_list:
+            seen_existing_ids = {str(row["id"]) for row in existing_list}
+            for row in extra_list:
+                rid = str(row["id"])
+                if rid not in seen_existing_ids:
+                    existing_list.append(row)
+                    seen_existing_ids.add(rid)
 
         source_keys = [f"{table}:{row['id']}" for table, row in raw_sources]
         _, source_prompt_to_key = build_prompt_id_map(source_keys, prefix="s")

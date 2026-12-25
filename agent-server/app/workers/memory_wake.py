@@ -30,10 +30,18 @@ class MemoryWake:
             "disconnects": self.disconnects,
         }
 
-    def _notify(self, _conn, _pid, _channel, _payload) -> None:
-        # Neither trust nor retain the payload. The RPC is authoritative.
+    def notify(self, user_id: str | None = None) -> None:
+        """Trigger a non-blocking local wake-up hint after a committed memory mutation.
+
+        Never retains user identifiers or payload text; the database RPC remains authoritative.
+        """
+        del user_id
         self.notifications += 1
         self.signal.set()
+
+    def _notify(self, _conn, _pid, _channel, _payload) -> None:
+        # Neither trust nor retain the payload. The RPC is authoritative.
+        self.notify()
 
     async def wait_idle(self, delay: float) -> None:
         # Preserve the existing deadline. Under sustained foreground writes

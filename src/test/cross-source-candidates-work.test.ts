@@ -15,6 +15,7 @@ type ExistingMemory = {
   version: number;
   created_at?: string;
   updated_at?: string;
+  user_authored?: boolean;
 };
 
 type Batch = {
@@ -26,20 +27,26 @@ type Batch = {
   checkpoint: { has_more: boolean; scope: string | null };
 };
 
-// Migration 202612250185 adds created_at/updated_at to existing_memories for
-// temporal-validity checks. Assert those fields are populated on every row,
-// then strip them only when comparing exact equality with the pre-0133 baseline.
+// Migrations 202612250185 & 202612250186 add created_at/updated_at/user_authored
+// to existing_memories for temporal-validity and conflict-caution checks. Assert
+// those fields are populated on every row, then strip them only when comparing
+// exact equality with the pre-0133 baseline.
 function normalizeForPre0185Baseline(rows: Batch[]): Batch[] {
   return rows.map((row) => {
     for (const item of row.existing_memories) {
       expect(typeof item.created_at).toBe("string");
       expect(typeof item.updated_at).toBe("string");
+      expect(typeof item.user_authored).toBe("boolean");
     }
     return {
       ...row,
-      existing_memories: row.existing_memories.map(
-        ({ created_at: _createdAt, updated_at: _updatedAt, ...rest }) => rest,
-      ),
+      existing_memories: row.existing_memories.map((item) => {
+        const rest: ExistingMemory = { ...item };
+        delete rest.created_at;
+        delete rest.updated_at;
+        delete rest.user_authored;
+        return rest;
+      }),
     };
   });
 }

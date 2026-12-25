@@ -47,6 +47,7 @@ from app.memory.dual_domain import DualDomainMemoryService, lexical_overlap_scor
 from app.memory.negotiation import negotiation_facts
 from app.memory.recall_trace import RecallStep
 from app.model_metrics import start_model_metrics
+from app.rails.audit_logger import record_audit_event
 from app.rails.log_sanitizer import redact_exception_text
 from app.readiness import Readiness
 from app.traffic_metrics import TrafficMetricsMiddleware
@@ -313,6 +314,7 @@ class AppRuntime:
             self.advice_engine,
             self.mango_care_engine,
         )
+        self.memory_wake = self.worker_orchestrator.memory_wake
         self.foreground_ai = ForegroundAI(settings)
         self.admin_monitor = admin_monitor or AdminMonitorService(settings, foreground_ai=self.foreground_ai)
 
@@ -747,10 +749,51 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             if result is None:
                 raise RuntimeError("MODEL_UNAVAILABLE: empty assistant result")
             validate_chat_output(result)
-            if streamed_any and result.privacy_audit.get("passed") is False:
-                streamed_any = False
-                timing.first_answer_ms = None
-                yield _sse_frame({"type": "reset"})
+            if result.privacy_audit.get("passed") is False:
+                if streamed_any:
+                    streamed_any = False
+                    timing.first_answer_ms = None
+                    yield _sse_frame({"type": "reset"})
+                await record_audit_event(
+                    rt.supabase,
+                    actor_id=user.user_id,
+                    operation="privacy_firewall_block",
+                    purpose="personal_chat",
+                    status="blocked",
+                    scope_type="personal",
+                    relationship_id=rel_id,
+                    layer="firewall",
+                    decision="block",
+                    reason_code="privacy_violation",
+                    request_id=req_id,
+                    detail={
+                        "violations": list(result.privacy_audit.get("violations") or []),
+                        "mode": result.context_stats.get("mode", "space"),
+                    },
+                )
+
+            cred_rules = tuple(getattr(result, "credential_rule_ids", ()) or ())
+            cred_cats = tuple(getattr(result, "credential_categories", ()) or ())
+            if getattr(result, "memory_action_blocked", False) or cred_rules:
+                await record_audit_event(
+                    rt.supabase,
+                    actor_id=user.user_id,
+                    operation="credential_guard_block",
+                    purpose="personal_chat",
+                    status="blocked",
+                    scope_type="personal",
+                    relationship_id=rel_id,
+                    layer="firewall",
+                    decision="block",
+                    reason_code="credential_detected" if cred_rules else "memory_action_blocked",
+                    request_id=req_id,
+                    detail={
+                        "rule_ids": list(cred_rules),
+                        "categories": list(cred_cats),
+                        "violations": ["CREDENTIAL_LEAK"] if cred_rules else ["MEMORY_ACTION_BLOCKED"],
+                        "mode": result.context_stats.get("mode", "space"),
+                    },
+                )
 
             metadata = None
             if result.recalled_memories or result.tool_calls or result.draft_actions:
@@ -771,10 +814,16 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 }
             # A private proposal goes only to the atomic finish RPC. The
             # client never sees target IDs, source text or pending changes.
-            if getattr(result, "memory_action", None):
-                if not can_write_memory or result.memory_action.get("grantVersion") != chat_grant:
+            raw_mem_action = getattr(result, "memory_action", None)
+            if raw_mem_action:
+                mem_op = raw_mem_action.get("op")
+                action_grant = raw_mem_action.get("grantVersion")
+                if mem_op in ("forget", "forget_batch") and not can_write_memory:
+                    if action_grant is not None:
+                        raise RuntimeError("Chat memory authorization changed")
+                elif not can_write_memory or action_grant != chat_grant:
                     raise RuntimeError("Chat memory authorization changed")
-                save_metadata = {**(save_metadata or {}), "memoryAction": result.memory_action}
+                save_metadata = {**(save_metadata or {}), "memoryAction": raw_mem_action}
             save_started = monotonic()
             args = {**lease, "p_message": body.message.strip(), "p_answer": result.answer, "p_metadata": save_metadata}
             saved = await rt.supabase.rpc_as_admin("finish_chat_request", args)
@@ -783,6 +832,16 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             timing.save_ms = timing.elapsed_ms(save_started)
             settled = True
             release_slot(committed=True)  # A slow reader must not occupy a slot after commit.
+            if (
+                isinstance(raw_mem_action, dict)
+                and raw_mem_action.get("op") in ("remember", "update", "forget", "forget_batch")
+                and rt.settings.memory_wake_enabled
+                and getattr(rt, "memory_wake", None) is not None
+            ):
+                try:
+                    rt.memory_wake.notify(user.user_id)
+                except Exception as exc:
+                    logger.warning("MemoryWake notify degraded (%s)", type(exc).__name__)
             # The client handles gradual reveal. A single committed frame
             # avoids per-24-character writes and puts the answer ahead of metadata.
             timing.buffered = not streamed_any
@@ -791,12 +850,12 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 timing.first_answer_ms = timing.elapsed_ms()
             # Zero-PII status enum only (never leaks content, memory ID, or grantVersion).
             memory_action_status: str | None = None
-            raw_mem_action = getattr(result, "memory_action", None)
             if isinstance(raw_mem_action, dict):
                 memory_action_status = {
                     "remember": "saved",
                     "update": "updated",
                     "forget": "forgotten",
+                    "forget_batch": "forgotten",
                 }.get(str(raw_mem_action.get("op") or ""))
             elif getattr(result, "memory_action_blocked", False):
                 memory_action_status = "blocked"
@@ -888,13 +947,13 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             aligning.add(align_key)
             if body.stream:
                 try:
-                    return await _align_stream(rt, body, token, request, align_key)
+                    return await _align_stream(rt, body, token, request, align_key, actor=user.user_id)
                 except BaseException:
                     aligning.discard(align_key)
                     raise
             try:
                 async with _json_ai(request):
-                    return await _align(rt, body, token)
+                    return await _align(rt, body, token, actor=user.user_id)
             finally:
                 aligning.discard(align_key)
 
@@ -925,7 +984,7 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         async with _json_ai(request):
             return await _generate_proposal(rt, body, user.user_id)
 
-    async def _align(rt: AppRuntime, body: AlignmentRequest, token: str) -> JSONResponse:
+    async def _align(rt: AppRuntime, body: AlignmentRequest, token: str, *, actor: str) -> JSONResponse:
         include = body.referenceContext
         params = {
             "p_negotiation_id": str(body.negotiationId), "p_version": body.version,
@@ -942,6 +1001,18 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 context=[{"kind": item["kind"], "text": item["text"]} for item in rows],
             )
         except AlignmentOutputError:
+            await record_audit_event(
+                rt.supabase,
+                actor_id=actor,
+                operation="privacy_firewall_block",
+                purpose="negotiation_align",
+                status="blocked",
+                scope_type="personal",
+                layer="firewall",
+                decision="block",
+                reason_code="alignment_output_invalid",
+                detail={"violations": ["ALIGNMENT_OUTPUT_INVALID"], "mode": "negotiation_align"},
+            )
             raise HTTPException(status_code=422, detail={
                 "code": "ALIGNMENT_OUTPUT_INVALID", "message": "整理稿没有通过核对，原稿仍在，可自行调整或重试。",
             }) from None
@@ -962,6 +1033,8 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         token: str,
         request: Request,
         align_key: tuple[str, str],
+        *,
+        actor: str,
     ) -> _ChatResponse:
         include = body.referenceContext
         params = {
@@ -1042,6 +1115,18 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                     "message": "想法或参考资料已变，请重新整理。",
                 })
             except AlignmentOutputError:
+                await record_audit_event(
+                    rt.supabase,
+                    actor_id=actor,
+                    operation="privacy_firewall_block",
+                    purpose="negotiation_align",
+                    status="blocked",
+                    scope_type="personal",
+                    layer="firewall",
+                    decision="block",
+                    reason_code="alignment_output_invalid",
+                    detail={"violations": ["ALIGNMENT_OUTPUT_INVALID"], "mode": "negotiation_align_stream"},
+                )
                 if streamed_any:
                     yield _sse_frame({"type": "reset"})
                 yield _sse_frame({
@@ -1149,6 +1234,19 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
                 }
             return JSONResponse(content=saved)
         except PermissionError as exc:
+            await record_audit_event(
+                rt.supabase,
+                actor_id=actor,
+                operation="privacy_firewall_block",
+                purpose="negotiation",
+                status="blocked",
+                scope_type="shared",
+                layer="firewall",
+                decision="block",
+                reason_code="negotiation_privacy_blocked",
+                request_id=str(body.requestId),
+                detail={"violations": ["PRIVACY_DISCLOSURE_BLOCKED"], "mode": "negotiation_proposal"},
+            )
             raise HTTPException(
                 status_code=422,
                 detail={"code": "PRIVACY_DISCLOSURE_BLOCKED", "message": "建议未通过隐私检查。"},
@@ -1413,6 +1511,25 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             if len(sanitized_items) >= body.topK:
                 break
 
+        await record_audit_event(
+            rt.supabase,
+            actor_id=user.user_id,
+            operation="memory_recall",
+            purpose="memory_recall",
+            status="ok",
+            scope_type=effective_scope,
+            relationship_id=rel_id,
+            layer="retrieval",
+            decision="allow",
+            reason_code="recall_ok",
+            detail={
+                "scope": effective_scope,
+                "count": len(sanitized_items),
+                "vector_backend": rt.memory.vector_backend,
+                "mode": "solo" if rel_id is None else "space",
+            },
+        )
+
         return JSONResponse(
             content={
                 "memories": sanitized_items,
@@ -1544,6 +1661,24 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             limit=limit,
             offset=offset,
         )
+        if includePreview:
+            await record_audit_event(
+                rt.supabase,
+                actor_id=None,
+                operation="admin_preview_vectors",
+                purpose="admin_preview",
+                status="ok" if allow_preview else "denied",
+                scope_type="admin",
+                layer="admin",
+                decision="allow" if allow_preview else "deny",
+                reason_code="preview_enabled" if allow_preview else "preview_disabled",
+                detail={
+                    "mode": "vectors",
+                    "scope": collection or "all",
+                    "count": len(data.get("items") or []) if isinstance(data, dict) else 0,
+                    "allow_preview": allow_preview,
+                },
+            )
         return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
 
     @app.get("/v1/admin/memories")
@@ -1567,6 +1702,24 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             limit=limit,
             offset=offset,
         )
+        if includePreview:
+            await record_audit_event(
+                rt.supabase,
+                actor_id=None,
+                operation="admin_preview_memories",
+                purpose="admin_preview",
+                status="ok" if allow_preview else "denied",
+                scope_type="admin",
+                layer="admin",
+                decision="allow" if allow_preview else "deny",
+                reason_code="preview_enabled" if allow_preview else "preview_disabled",
+                detail={
+                    "mode": "memories",
+                    "scope": scopeType or "all",
+                    "count": len(data.get("items") or []) if isinstance(data, dict) else 0,
+                    "allow_preview": allow_preview,
+                },
+            )
         return JSONResponse(content=data, headers={"Cache-Control": "no-store"})
 
     @app.get("/v1/admin/jobs")

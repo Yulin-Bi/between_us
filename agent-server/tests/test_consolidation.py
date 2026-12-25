@@ -41,12 +41,22 @@ async def test_one_call_carries_only_anonymous_references_and_binds_evidence_to_
     data = json.loads(raw)
     assert [r["id"] for r in data["sources"]] == ["s1", "s2"]
     assert data["existing_memories"][0]["id"] == "m1"
-    assert result.accepted_candidates == [
-        {"content": NEW, "memory_type": "preference", "related_memory": "memory-key",
-         "related_memory_version": 7, "evidence": [
-             {"id": "note-key", "table": "private_notes", "quote": "在家看书"},
-             {"id": "memo-key", "table": "personal_items", "quote": "不喜欢在周末"},
-         ]},
+    assert len(result.accepted_candidates) == 1
+    cand = result.accepted_candidates[0]
+    assert cand["content"] == NEW
+    assert cand["memory_type"] == "preference"
+    assert cand["related_memory"] == "memory-key"
+    assert cand["related_memory_version"] == 7
+    assert cand["conflict_kind"] in (
+        "temporal_correction",
+        "factual_conflict",
+        "both_valid_different_scope",
+        "complementary",
+    )
+    assert isinstance(cand["conflict_reason"], str) and 4 <= len(cand["conflict_reason"]) <= 200
+    assert cand["evidence"] == [
+        {"id": "note-key", "table": "private_notes", "quote": "在家看书"},
+        {"id": "memo-key", "table": "personal_items", "quote": "不喜欢在周末"},
     ]
 
 

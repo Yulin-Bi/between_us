@@ -114,6 +114,11 @@ class RecalledMemory:
     evidence_limit: str | None = None
     alias_only: bool = False
     can_draft: bool = False
+    ledger_version: int | None = None
+    owner_id: str | None = None
+    relationship_id: str | None = None
+    scope_type: str | None = None
+    field_name: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -637,6 +642,8 @@ class DualDomainMemoryService:
             )
             is_chat_row = (not is_pref) and (not is_shared) and field_name == "chat"
             mem_id = str(row.get("id") or f"sb_{idx}")
+            raw_ver = row.get("version")
+            ledger_ver = raw_ver if type(raw_ver) is int and raw_ver > 0 else None
             recalled.append(
                 RecalledMemory(
                     mem_id=mem_id,
@@ -647,6 +654,11 @@ class DualDomainMemoryService:
                     source="supabase_ledger",
                     updated_at=_ledger_time(row.get("updated_at")),
                     can_draft=is_chat_row,
+                    ledger_version=ledger_ver,
+                    owner_id=str(row["owner_id"]) if row.get("owner_id") else (None if is_shared else user_id),
+                    relationship_id=str(row["relationship_id"]) if row.get("relationship_id") else None,
+                    scope_type="shared" if is_shared else "personal",
+                    field_name=field_name or ("shared" if is_shared else "inferred"),
                 )
             )
 
@@ -742,12 +754,19 @@ class DualDomainMemoryService:
                 mid = row["id"]
                 shared = row["scope_type"] == "shared"
                 is_chat_row = (not shared) and row.get("field") == "chat"
+                raw_ver = row.get("version")
+                ledger_ver = raw_ver if type(raw_ver) is int and raw_ver > 0 else None
                 recalled.append(RecalledMemory(
                     mem_id=mid, domain="shared_fact" if shared else "personal_inferred",
                     content=row["content"].strip(), score=0.0, memory_type=row["field"],
                     source="supabase_ledger",
                     updated_at=_ledger_time(row.get("updated_at")),
                     can_draft=is_chat_row,
+                    ledger_version=ledger_ver,
+                    owner_id=str(row["owner_id"]) if row.get("owner_id") else None,
+                    relationship_id=str(row["relationship_id"]) if row.get("relationship_id") else None,
+                    scope_type=row.get("scope_type"),
+                    field_name=row.get("field"),
                 ))
                 decays[mid] = recency_decay(recalled[-1].updated_at)
                 if is_chat_row:
@@ -1086,3 +1105,128 @@ class DualDomainMemoryService:
         except Exception:
             pass
         return packed
+
+    async def expand_personal_memories_for_consolidation(
+        self,
+        *,
+        query: str,
+        user_id: str,
+        relationship_id: str | None,
+        existing_memories: list[dict[str, Any]],
+        limit: int = 8,
+    ) -> list[dict[str, Any]]:
+        """Expand a full 25-row consolidation window with up to `limit` verified personal memories.
+
+        Strictly isolated to `personal:{user_id}` confirmed portraits and revalidated
+        against PostgreSQL (`extend_chat_recall`) with version + SHA-256 checks.
+        Degrades cleanly to `[]` if vector store or embeddings are unavailable.
+        """
+        safe_limit = max(0, min(int(limit), 8))
+        cleaned_query = (query or "").strip()
+        if not safe_limit or not cleaned_query or not user_id:
+            return []
+        if not self._supabase or not isinstance(self._vector_store, PGVectorBaseVectorStore):
+            return []
+
+        exclude_ids = {str(row["id"]) for row in existing_memories if row.get("id")}
+        exclude_docs = [f"ledger:{mid}" for mid in sorted(exclude_ids)]
+        personal_scope = self.personal_scope(user_id)
+
+        qvec: list[float] | None = None
+        if self._embedder and self._settings.embedding_configured and semantic_query(cleaned_query):
+            try:
+                qvec = await self.embed_query_scoped(
+                    query=cleaned_query,
+                    user_id=user_id,
+                    relationship_id=relationship_id,
+                )
+            except Exception as exc:
+                logger.warning("Consolidation expansion embedding degraded (%s)", type(exc).__name__)
+                qvec = None
+
+        threshold = _coarse_semantic_threshold(
+            self._settings.embedding_model,
+            rerank_active=bool(self._settings.memory_rerank_configured),
+        )
+        try:
+            hints = await self._vector_store.rank_scope_hints(
+                self._SEMANTIC_COLLECTION,
+                qvec or None,
+                [personal_scope],
+                exclude_docs,
+                threshold,
+                keyword=cleaned_query[:240],
+                limit_per_scope=min(16, safe_limit * 2),
+            )
+        except Exception as exc:
+            logger.warning("Consolidation expansion hints unavailable (%s)", type(exc).__name__)
+            return []
+        if not hints:
+            return []
+
+        verified_rows: list[dict[str, Any]] = []
+        seen_ids = set(exclude_ids)
+        # extend_chat_recall caps kept_personal at 6 per standalone call; slice into
+        # at most 2 bounded calls to reach up to 8 verified personal portraits.
+        for offset in (0, 6):
+            if len(verified_rows) >= safe_limit:
+                break
+            chunk = hints[offset : offset + 12]
+            if not chunk:
+                break
+            try:
+                rows = await self._supabase.rpc_as_admin(
+                    "extend_chat_recall",
+                    {
+                        "p_owner": user_id,
+                        "p_relationship": relationship_id,
+                        "p_request": None,
+                        "p_token": None,
+                        "p_candidates": [{"id": h["id"], "version": h["version"]} for h in chunk],
+                    },
+                )
+            except Exception as exc:
+                logger.warning("Consolidation expansion revalidation failed (%s)", type(exc).__name__)
+                break
+            if not isinstance(rows, list):
+                break
+            by_id = {h["id"]: h for h in chunk}
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                mid = str(row.get("id") or "")
+                hint = by_id.get(mid)
+                if not mid or mid in seen_ids or not hint:
+                    continue
+                if hint.get("version") != row.get("version"):
+                    continue
+                if (
+                    row.get("scope_type") != "personal"
+                    or row.get("owner_id") != user_id
+                    or row.get("field") != "inferred"
+                    or row.get("relationship_id") not in (None, relationship_id)
+                ):
+                    continue
+                content = str(row.get("content") or "").strip()
+                if (
+                    not content
+                    or hint.get("scope_id") != personal_scope
+                    or hashlib.sha256(content.encode()).hexdigest() != hint.get("content_sha256")
+                ):
+                    continue
+                seen_ids.add(mid)
+                verified_rows.append(
+                    {
+                        "id": mid,
+                        "version": row["version"],
+                        "content": content,
+                        "type": row.get("memory_type") or "pattern",
+                        "state": "confirmed",
+                        **({"created_at": row["created_at"]} if row.get("created_at") else {}),
+                        **({"updated_at": row["updated_at"]} if row.get("updated_at") else {}),
+                        **({"user_authored": bool(row["user_authored"])} if "user_authored" in row else {}),
+                    }
+                )
+                if len(verified_rows) >= safe_limit:
+                    break
+        return verified_rows
