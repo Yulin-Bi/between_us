@@ -3,7 +3,7 @@
 面向个人记录与双人关系空间的应用，包含个人备忘、情绪海、心意卡、共同约定、一起决定（协商）、私人助手、长期记忆与关系建议。
 
 - **线上正式地址**：[zhijianapp.online](https://zhijianapp.online)。Cloudflare 仅提供 DNS 解析，浏览器直连香港 Caddy，`www` 跳转到主域名。
-- **后端架构**：香港轻量服务器完全自建部署 — Python 3.12 + `openjiuwen==0.1.22` 智能体后端（`api.zhijianapp.online`）+ 精简 5 容器自建 Supabase / PostgreSQL 15 + `pgvector`（`db.zhijianapp.online`）+ Caddy 自动 HTTPS。
+- **后端架构**：香港轻量服务器完全自建部署 — Python 3.12 + `openjiuwen==0.1.22` 智能体后端（`api.zhijianapp.online`）+ 精简 5 容器自建 Supabase / PostgreSQL 17 + `pgvector`（`db.zhijianapp.online`）+ Caddy 自动 HTTPS。
 - **客户端**：React 19 + TypeScript + Vite 7（代码拆包与路由懒加载）+ Capacitor 8 Android APK。
 - **独立演示**：`demo1/` 是完全隔离的本地交互原型，不连接正式后端。
 
@@ -40,7 +40,7 @@ npm run dev          # 正式应用，读取根目录环境文件
 | [infra/supabase-selfhost](infra/supabase-selfhost/README.md) | 2C4G 精简自建 Supabase Docker 编排、备份脚本与 6 位 OTP 邮件模板 |
 | [supabase/migrations](supabase/migrations) | 数据库结构、RLS 和 RPC 迁移，按文件名顺序应用。见[现行数据结构](docs/architecture/README.md#数据库结构与迁移)与[数据库测试](supabase/tests/README.md) |
 | [demo1](demo1/README.md) | 独立交互原型入口、业务数据、页面和样式 |
-| [openjiuwen-assets](openjiuwen-assets/README.md) | openJiuwen 7 项全类型社区资产包（Plugin / Expert / Skill / Expert Team / MCP Connector / SwarmSkill）与上游 PR 说明 |
+| [openjiuwen-assets](openjiuwen-assets/README.md) | openJiuwen 11 项全类型社区资产包（覆盖 Agentic Hub 全部 6 类资产：插件 / 专家模板 / 技能 / 专家团 / MCP 连接器 / SwarmSkill）与上游 PR 说明 |
 | [docs](docs/README.md) | 现行架构、部署运维与 Android 打包文档 |
 
 正式开发修改 `src/`，原型展示修改 `demo1/src/`。构建期与单测强制保证正式包不引入 Demo，Demo 不引入正式源码或 Supabase SDK。
