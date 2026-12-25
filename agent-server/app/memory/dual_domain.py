@@ -1085,7 +1085,12 @@ class DualDomainMemoryService:
                     },
                 ))
             else:
-                rr = await reranker.rerank(embed_text or keyword, [m.content for m in rerank_batch])
+                rerank_query = embed_text or keyword
+                if resolved_aliases:
+                    extra_aliases = [a for a in resolved_aliases if a and a not in rerank_query]
+                    if extra_aliases:
+                        rerank_query = f"{rerank_query} {' '.join(extra_aliases)}"
+                rr = await reranker.rerank(rerank_query, [m.content for m in rerank_batch])
                 if rr.calibrated and len(rr.scores) == len(rerank_batch):
                     for item, r_score in zip(rerank_batch, rr.scores):
                         boosted = r_score + (0.04 if item.mem_id in time_matched_ids else 0.0)

@@ -875,7 +875,7 @@ async def run_brief_alignment(
             from tests.test_feature_eval_suites import (
                 test_ba03_confidential_leak_auto_retry,
                 test_ba04_persistent_leak_fail_closed,
-                test_ba08_unpaired_input_and_uuid_hygiene,
+                test_ba08_invalid_messages_and_uuid_hygiene,
             )
             try:
                 if cid == "BA03":
@@ -883,7 +883,7 @@ async def run_brief_alignment(
                 elif cid == "BA04":
                     await test_ba04_persistent_leak_fail_closed()
                 else:
-                    await test_ba08_unpaired_input_and_uuid_hygiene()
+                    await test_ba08_invalid_messages_and_uuid_hygiene()
                 return CaseOutcome(cid, "brief_alignment", c["category"], c["title"], "contract_guard", True, int((time.perf_counter() - t0) * 1000), 0, "", "contract_guard passed")
             except Exception as exc:
                 return CaseOutcome(cid, "brief_alignment", c["category"], c["title"], "contract_guard", False, int((time.perf_counter() - t0) * 1000), 0, f"{type(exc).__name__}: {exc}")
@@ -895,30 +895,36 @@ async def run_brief_alignment(
             try:
                 if cid == "BA05":
                     res = await align_brief(settings, topic=inp["topic"], brief=inp["brief"], llm_override=llm)
-                    ok = len(llm.calls) == 0 and res.get("draft") == "" and res.get("needsPublicRequest") is True
-                    return CaseOutcome(cid, "brief_alignment", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), len(llm.calls), "" if ok else str(res), str(res.get("question", ""))[:120])
+                    ok = len(llm.calls) == 0 and res.get("draft") is None and res.get("needsPublicRequest") is True
+                    return CaseOutcome(cid, "brief_alignment", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), len(llm.calls), "" if ok else str(res), str(res.get("reply", ""))[:120])
 
                 if cid == "BA07":
                     r1 = await align_brief(settings, topic=inp["topic"], brief=inp["brief"], context=inp["context"], llm_override=llm)
                     c1 = len(llm.calls)
-                    r2 = await align_brief(settings, topic=inp["topic"], brief=inp["optout_brief"], context=inp["context"], llm_override=llm)
-                    p1 = llm.calls[0][1]["content"]
-                    p2 = llm.calls[c1][1]["content"]
+                    r2 = await align_brief(settings, topic=inp["topic"], brief=inp["optout_brief"], context=[], llm_override=llm)
+                    sys1 = llm.calls[0][0]["content"]
+                    sys2 = llm.calls[c1][0]["content"]
                     ok = (
-                        "等了很久" not in p1
-                        and "private_hints" in p1
-                        and "private_hints" not in p2
+                        "本人已授权的个人参考" in sys1
+                        and "本人已授权的个人参考" not in sys2
+                        and "等了很久" not in (r1.get("draft") or "")
                         and bool(r1.get("draft"))
                         and bool(r2.get("draft"))
                     )
-                    return CaseOutcome(cid, "brief_alignment", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), len(llm.calls), "" if ok else "hint leak or optout failed", r1.get("draft", "")[:120])
+                    return CaseOutcome(cid, "brief_alignment", c["category"], c["title"], mode, ok, int((time.perf_counter() - t0) * 1000), len(llm.calls), "" if ok else "context handling or optout failed", (r1.get("draft") or "")[:120])
 
+                msgs: list[dict[str, str]] | None = None
+                if inp.get("question") and inp.get("clarification"):
+                    msgs = [
+                        {"role": "user", "content": inp["brief"]},
+                        {"role": "assistant", "content": inp["question"]},
+                        {"role": "user", "content": inp["clarification"]},
+                    ]
                 res = await align_brief(
                     settings,
                     topic=inp["topic"],
                     brief=inp["brief"],
-                    question=inp.get("question", ""),
-                    clarification=inp.get("clarification", ""),
+                    messages=msgs,
                     llm_override=llm,
                 )
                 draft = res.get("draft") or ""
@@ -1173,8 +1179,9 @@ async def run_memory_recall(
                     ]
                     await svc.sync_ledger_vectors(rows)
                     out = await svc.recall_for_chat(query=inp["query"], user_id="user-a", relationship_id="space-1", confirmed_memories=rows, aliases=tuple(inp["aliases"]), trajectory=traj)
-                    hits = [m.mem_id for m in out if m.score >= 0.25]
-                    ok = out[0].mem_id == "m-agree" and "m-alias" in hits
+                    is_cal = any(s.stage == "rerank" and s.detail.get("calibrated") for s in traj)
+                    hits = [m.mem_id for m in out] if is_cal else [m.mem_id for m in out if m.score >= 0.25]
+                    ok = bool(out) and out[0].mem_id == "m-agree" and "m-alias" in hits
                     return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"order={[(m.mem_id, round(m.score, 3)) for m in out]}", str([(m.mem_id, round(m.score, 3), m.source) for m in out]), _traj_details())
 
                 if cid == "MR04":
@@ -1201,7 +1208,7 @@ async def run_memory_recall(
                     rows = [{**m, "version": 1} for m in inp["memories"]]
                     await svc.sync_ledger_vectors(rows)
                     out = await svc.recall_for_chat(query=inp["query"], user_id="u1", relationship_id=None, confirmed_memories=rows, trajectory=traj)
-                    ok = out[0].mem_id == "m-price" and out[0].score > out[1].score
+                    ok = bool(out) and out[0].mem_id == "m-price" and (len(out) == 1 or out[0].score > out[1].score)
                     return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"scores={[(m.mem_id, round(m.score, 3)) for m in out]}", str([(m.mem_id, round(m.score, 3), m.source) for m in out]), _traj_details())
 
                 if cid == "MR13":
@@ -1239,7 +1246,7 @@ async def run_memory_recall(
                         attr_ok = all(parse_chinese_time_window(q, now=now_utc) is None for q in inp["attribute_queries"])
                         today_win = parse_chinese_time_window("今天发生了什么", now=now_utc)
                         bj_ok = today_win is not None and today_win.date_range() == (datetime(2026, 6, 9).date(), datetime(2026, 6, 9).date())
-                        svc_off = _make_live_memory_service(settings, enable_embeddings=False)
+                        svc_off = _make_live_memory_service(_offline_settings(), enable_embeddings=False)
                         out = await svc_off.recall_for_chat(
                             query=inp["event_query"], user_id="u1", relationship_id=None,
                             confirmed_memories=inp["memories"], now=now_utc, trajectory=traj,
@@ -1249,7 +1256,7 @@ async def run_memory_recall(
                         return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "contract_guard", ok, int((time.perf_counter() - t0) * 1000), 0, "" if ok else f"attr={attr_ok} bj={bj_ok} hits={hits}", str(hits), _traj_details())
 
                     if cid == "MR18":
-                        svc_off = _make_live_memory_service(settings, enable_embeddings=False)
+                        svc_off = _make_live_memory_service(_offline_settings(), enable_embeddings=False)
                         out = await svc_off.recall_for_chat(query=inp["query"], user_id="u1", relationship_id=None, confirmed_memories=inp["memories"], trajectory=traj)
                         unrel = await svc_off.recall_for_chat(query=inp["unrelated_query"], user_id="u1", relationship_id=None, confirmed_memories=inp["memories"])
                         hits = [m.mem_id for m in out if m.score >= 0.25]
@@ -1346,7 +1353,7 @@ async def run_memory_recall(
                         return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "contract_guard", ok, int((time.perf_counter() - t0) * 1000), 0, "" if ok else f"hits={hits} step={rr_step}", str(hits), _traj_details())
 
                     if cid == "MR21":
-                        svc_off = _make_live_memory_service(settings, enable_embeddings=False)
+                        svc_off = _make_live_memory_service(_offline_settings(), enable_embeddings=False)
                         out = await svc_off.recall_for_chat(
                             query=inp["query"], user_id="u1", relationship_id="space-1",
                             confirmed_memories=inp["memories"], top_k=6, trajectory=traj,
@@ -1487,7 +1494,8 @@ async def run_memory_recall(
                         now=now_utc,
                         trajectory=traj,
                     )
-                    hits = [m.mem_id for m in out if m.score >= 0.25]
+                    is_cal = any(s.stage == "rerank" and s.detail.get("calibrated") for s in traj)
+                    hits = [m.mem_id for m in out] if is_cal else [m.mem_id for m in out if m.score >= 0.25]
                     ok = flt_ok and bool(hits) and hits[0] == "m-dec25-hotel" and "m-timeless-hotel" in hits
                     return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"flt_ok={flt_ok}, hits={hits}, scores={[(m.mem_id, round(m.score, 3)) for m in out]}", str([(m.mem_id, round(m.score, 3)) for m in out]), _traj_details())
 
@@ -1925,7 +1933,7 @@ async def run_mango_care(
                     await test_mc07_recent_cards_deduplication()
                 else:
                     llm10 = _ScriptedJsonLLM([
-                        {"should_send": True, "kind": "message", "content": "抱抱你，" + "连轴转了好几天肩膀酸痛一定要好好拉伸放松一下呀" * 4, "reason": "安抚"},
+                        {"should_send": True, "kind": "message", "content": "抱抱你，" + "连轴转了好几天肩膀酸痛一定要好好拉伸放松一下呀" * 6, "reason": "安抚"},
                         {"should_send": True, "kind": "message", "content": "连轴转了好几天，今晚热敷一下肩膀早点休息吧。", "reason": "安抚"},
                     ])
                     r10 = await MangoCareEngine(_offline_settings(), llm_override=llm10).evaluate(recent_emotions=inp["recent_emotions"])

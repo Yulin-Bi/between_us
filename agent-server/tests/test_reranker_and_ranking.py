@@ -309,3 +309,50 @@ async def test_eval_baseline_runner_mr17_to_mr22_all_pass_offline():
     failures = [(o.id, o.failure_reason) for o in outcomes if not o.passed]
     assert failures == []
 
+
+@pytest.mark.asyncio
+async def test_dual_domain_rerank_forwards_resolved_aliases_to_cloud_query():
+    captured_queries: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content.decode())
+        captured_queries.append(body["query"])
+        docs = body["documents"]
+        return httpx.Response(
+            200,
+            json={"results": [{"index": i, "relevance_score": 0.72} for i, _ in enumerate(docs)]},
+        )
+
+    settings = Settings(
+        _env_file=None,
+        memory_rerank_enabled=True,
+        memory_rerank_dialect="cohere",
+        memory_rerank_base_url="https://rr.invalid/v1",
+        memory_rerank_api_key="test-rr-key",
+        memory_rerank_model="bge-reranker-v2-m3",
+    )
+    svc = DualDomainMemoryService(settings)
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    svc._reranker = AsyncAPIReranker(
+        base_url=settings.memory_rerank_base_url,
+        api_key=settings.memory_rerank_api_key,
+        model=settings.memory_rerank_model,
+        client=client,
+    )
+    rows = [
+        {"id": "m-alias", "field": "inferred", "scope_type": "personal", "owner_id": "u1", "content": "月底要记得补货膨润土猫砂"},
+    ]
+    try:
+        out = await svc.recall_for_chat(
+            query="猫咪用品",
+            user_id="u1",
+            confirmed_memories=rows,
+            aliases=("猫砂",),
+        )
+    finally:
+        await client.aclose()
+
+    assert captured_queries and "猫砂" in captured_queries[0]
+    assert [m.mem_id for m in out] == ["m-alias"]
+
+

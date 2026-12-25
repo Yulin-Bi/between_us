@@ -70,8 +70,8 @@ class Settings(BaseSettings):
     memory_rerank_api_key: str = ""
     memory_rerank_model: str = ""
     memory_rerank_timeout_s: float = Field(default=3.0, gt=0.0, le=30.0)
-    memory_rerank_min_score: float = Field(default=0.20, ge=0.0, le=1.0)
-    memory_rerank_min_score_ratio: float = Field(default=0.45, ge=0.0, le=1.0)
+    memory_rerank_min_score: float = Field(default=0.15, ge=0.0, le=1.0)
+    memory_rerank_min_score_ratio: float = Field(default=0.40, ge=0.0, le=1.0)
     memory_rerank_include_chat: bool = False
     memory_pack_enabled: bool = True
 
