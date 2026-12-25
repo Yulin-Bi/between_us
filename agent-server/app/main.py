@@ -34,6 +34,7 @@ from app.agents.neutral_mediator import NeutralMediatorEngine, negotiation_conte
 from app.agents.chat_context import history_encoder
 from app.agents.chat_filters import wants_next_page
 from app.agents.chat_reads import plan_access
+from app.agents.chat_search import BEIJING
 from app.agents.chat_sources import public_traces
 from app.agents.personal_assistant import PersonalAssistantEngine, validate_chat_output
 from app.agents.recap_engine import CrossDomainRecapEngine
@@ -42,8 +43,9 @@ from app.chat_metrics import ChatTiming
 from app.config import Settings, get_settings
 from app.foreground_ai import AIBusy, ForegroundAI, ReleaseSlot
 from app.memory.consolidation import MemoryConsolidationService
-from app.memory.dual_domain import DualDomainMemoryService
+from app.memory.dual_domain import DualDomainMemoryService, lexical_overlap_score
 from app.memory.negotiation import negotiation_facts
+from app.memory.recall_trace import RecallStep
 from app.model_metrics import start_model_metrics
 from app.rails.log_sanitizer import redact_exception_text
 from app.readiness import Readiness
@@ -129,6 +131,26 @@ class WorkerRunRequest(BaseModel):
     )
     dryRun: bool = False
     force: bool = False
+
+
+class MemoryRecallRequest(BaseModel):
+    """Read-only fast memory recall request (zero LLM calls, user-JWT scoped)."""
+
+    model_config = ConfigDict(extra="forbid")
+    query: str = Field(..., min_length=1, max_length=500)
+    relationshipId: UUID | None = None
+    topK: int = Field(default=6, ge=1, le=12)
+    aliases: list[str] = Field(default_factory=list, max_length=4)
+    scope: Literal["all", "personal", "shared"] = "all"
+
+    @model_validator(mode="after")
+    def _non_blank_query(self) -> "MemoryRecallRequest":
+        if not self.query.strip():
+            raise ValueError("Empty recall query")
+        return self
+
+
+_PREF_INTENT_RE = re.compile(r"偏好|沟通|怎么聊|相处|雷区|忌口|习惯|风格|性格")
 
 
 _TrimmedName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
@@ -767,8 +789,22 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
             if not streamed_any:
                 yield _sse_frame({"type": "delta", "text": saved["answer"]})
                 timing.first_answer_ms = timing.elapsed_ms()
-            if metadata:
-                yield _sse_frame({"type": "insight", **metadata})
+            # Zero-PII status enum only (never leaks content, memory ID, or grantVersion).
+            memory_action_status: str | None = None
+            raw_mem_action = getattr(result, "memory_action", None)
+            if isinstance(raw_mem_action, dict):
+                memory_action_status = {
+                    "remember": "saved",
+                    "update": "updated",
+                    "forget": "forgotten",
+                }.get(str(raw_mem_action.get("op") or ""))
+            elif getattr(result, "memory_action_blocked", False):
+                memory_action_status = "blocked"
+            sse_insight = dict(metadata) if metadata else None
+            if memory_action_status:
+                sse_insight = {**(sse_insight or {}), "memoryActionStatus": memory_action_status}
+            if sse_insight:
+                yield _sse_frame({"type": "insight", **sse_insight})
             yield _sse_frame(done_frame(saved))
 
         def done_frame(saved: dict[str, Any]) -> dict[str, Any]:
@@ -1196,6 +1232,196 @@ def create_app(runtime_override: AppRuntime | None = None) -> FastAPI:
         user = await rt.supabase.verify_jwt(token, fresh=True)
         sync_res = await rt.worker_orchestrator.sync_changes(user.user_id)
         return {"ok": True, "vectorBackend": rt.memory.vector_backend, **sync_res}
+
+    @app.post("/v1/memory/recall")
+    async def memory_recall(body: MemoryRecallRequest, request: Request) -> JSONResponse:
+        """Fast read-only memory recall via authorized Supabase RPC + hybrid ranker (zero LLM calls).
+
+        Hard isolation invariants:
+        - Requires a freshly verified user JWT.
+        - `relationshipId=None` strictly reads ONLY the caller's global personal memories.
+        - When `relationshipId` is provided, verifies active membership via user-JWT RLS RPC
+          before reading the authorized personal + shared ledger.
+        - Never returns internal UUIDs, ledger `version`, or another user's private memories/chats.
+        """
+        rt: AppRuntime = request.app.state.runtime
+        token = extract_bearer_token(request)
+        user = await rt.supabase.verify_jwt(token, fresh=True)
+        rel_id = str(body.relationshipId) if body.relationshipId is not None else None
+        effective_scope = "personal" if rel_id is None else body.scope
+
+        if rel_id is None and body.scope == "shared":
+            return JSONResponse(
+                content={
+                    "memories": [],
+                    "count": 0,
+                    "scope": "shared",
+                    "vectorBackend": rt.memory.vector_backend,
+                },
+                headers={"Cache-Control": "no-store"},
+            )
+
+        confirmed_rows: list[dict[str, Any]] = []
+        if rel_id is not None:
+            is_member = await rt.supabase.rpc_as_user(
+                token, "verify_relationship_membership", {"p_relationship": rel_id}
+            )
+            if is_member is not True:
+                raise HTTPException(
+                    status_code=403,
+                    detail={"code": "FORBIDDEN", "message": "你不是该关系空间的成员。"},
+                )
+            ledger = await rt.supabase.rpc_as_admin(
+                "chat_recall_ledger",
+                {"p_owner": user.user_id, "p_relationship": rel_id},
+            )
+            if isinstance(ledger, list):
+                confirmed_rows = [row for row in ledger if isinstance(row, dict)]
+        else:
+            # Solo personal scope: read only the user's confirmed global personal portraits & preferences via user JWT.
+            before_ts: str | None = None
+            before_id: str | None = None
+            for _ in range(2):
+                portraits_resp = await rt.supabase.rpc_as_user(
+                    token,
+                    "personal_portraits",
+                    {
+                        "p_archived": False,
+                        "p_before": before_ts,
+                        "p_id": before_id,
+                        "p_detail": None,
+                    },
+                )
+                if not isinstance(portraits_resp, dict) or portraits_resp.get("paused") is True:
+                    return JSONResponse(
+                        content={
+                            "memories": [],
+                            "count": 0,
+                            "scope": "personal",
+                            "vectorBackend": rt.memory.vector_backend,
+                        },
+                        headers={"Cache-Control": "no-store"},
+                    )
+                page_rows = portraits_resp.get("memories") or []
+                if not isinstance(page_rows, list) or not page_rows:
+                    break
+                for row in page_rows:
+                    if not isinstance(row, dict):
+                        continue
+                    if row.get("confirmation_state") != "confirmed" or row.get("lifecycle_state") != "active":
+                        continue
+                    if row.get("relationship_id") is not None:
+                        continue
+                    text_body = str(row.get("content") or "").strip()
+                    if not text_body:
+                        continue
+                    is_chat = row.get("context_tag") == "chat"
+                    confirmed_rows.append({
+                        "id": row.get("id"),
+                        "version": row.get("version"),
+                        "owner_id": user.user_id,
+                        "scope_type": "personal",
+                        "relationship_id": None,
+                        "kind": "inferred",
+                        "field": "chat" if is_chat else "inferred",
+                        "memory_type": row.get("type") or "inferred",
+                        "content": text_body,
+                        "updated_at": row.get("updated_at"),
+                    })
+                if len(page_rows) < 20:
+                    break
+                last_row = page_rows[-1]
+                before_ts = last_row.get("updated_at")
+                before_id = last_row.get("id")
+                if not before_ts or not before_id:
+                    break
+
+            state_resp = await rt.supabase.rpc_as_user(
+                token,
+                "personal_memory_state",
+                {"p_preferences": True, "p_count": False},
+            )
+            if isinstance(state_resp, dict):
+                if state_resp.get("paused") is True:
+                    return JSONResponse(
+                        content={
+                            "memories": [],
+                            "count": 0,
+                            "scope": "personal",
+                            "vectorBackend": rt.memory.vector_backend,
+                        },
+                        headers={"Cache-Control": "no-store"},
+                    )
+                if state_resp.get("analysis_enabled") is not False:
+                    for entry in state_resp.get("entries") or []:
+                        if not isinstance(entry, dict) or entry.get("suppressed") is True:
+                            continue
+                        val = str(entry.get("value") or "").strip()
+                        if not val:
+                            continue
+                        confirmed_rows.append({
+                            "id": entry.get("id"),
+                            "version": entry.get("version"),
+                            "owner_id": user.user_id,
+                            "scope_type": "personal",
+                            "relationship_id": None,
+                            "kind": "preference",
+                            "field": str(entry.get("field") or "preference"),
+                            "content": val,
+                        })
+
+        cleaned_aliases = tuple(
+            a.strip() for a in body.aliases if isinstance(a, str) and a.strip()
+        )[:4]
+        traj: list[RecallStep] = []
+        recalled = await rt.memory.recall_for_chat(
+            query=body.query.strip(),
+            user_id=user.user_id,
+            relationship_id=rel_id,
+            confirmed_memories=confirmed_rows,
+            top_k=body.topK,
+            chat_lease=None,
+            memory_scope=None if effective_scope == "all" else effective_scope,
+            aliases=cleaned_aliases,
+            trajectory=traj,
+        )
+        calibrated = any(
+            step.stage == "rerank" and step.detail.get("calibrated") is True
+            for step in traj
+        )
+        min_thr = rt.settings.memory_rerank_min_score if calibrated else 0.25
+        wants_pref = bool(_PREF_INTENT_RE.search(body.query))
+
+        sanitized_items: list[dict[str, Any]] = []
+        for item in recalled:
+            if item.domain == "personal_preference":
+                if not wants_pref and lexical_overlap_score(body.query, item.content) < 0.25:
+                    continue
+            elif item.score < min_thr:
+                continue
+            public_domain = "personal_chat" if item.can_draft else item.domain
+            sanitized_items.append({
+                "domain": public_domain,
+                "content": item.content,
+                "score": round(item.score, 4),
+                "updatedAt": (
+                    item.updated_at.astimezone(BEIJING).strftime("%Y-%m-%d %H:%M")
+                    if item.updated_at is not None
+                    else None
+                ),
+            })
+            if len(sanitized_items) >= body.topK:
+                break
+
+        return JSONResponse(
+            content={
+                "memories": sanitized_items,
+                "count": len(sanitized_items),
+                "scope": effective_scope,
+                "vectorBackend": rt.memory.vector_backend,
+            },
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.post("/v1/internal/workers/run")
     async def internal_workers_run(body: WorkerRunRequest, request: Request) -> JSONResponse:

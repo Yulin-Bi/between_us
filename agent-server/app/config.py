@@ -53,6 +53,20 @@ class Settings(BaseSettings):
     # Memory vector backend: "pgvector" (uses DATABASE_URL) or "memory" (zero-dep fallback)
     memory_vector_backend: Literal["pgvector", "memory"] = "pgvector"
 
+    # Phase 1 memory recall grayscale switches (all reversible in 1s via env vars)
+    memory_fusion_mode: str = "score_max"  # "legacy" | "score_max" | "weighted_rrf"
+    memory_time_filter_enabled: bool = True
+    memory_rerank_enabled: bool = False
+    memory_rerank_dialect: str = "cohere"  # "cohere" | "dashscope"
+    memory_rerank_base_url: str = ""
+    memory_rerank_api_key: str = ""
+    memory_rerank_model: str = ""
+    memory_rerank_timeout_s: float = Field(default=3.0, gt=0.0, le=30.0)
+    memory_rerank_min_score: float = Field(default=0.25, ge=0.0, le=1.0)
+    memory_rerank_min_score_ratio: float = Field(default=0.45, ge=0.0, le=1.0)
+    memory_rerank_include_chat: bool = False
+    memory_pack_enabled: bool = True
+
     # Background autonomous workers (memory consolidation + pgvector sync + recap + advice + Mango care)
     enable_background_workers: bool = True
     memory_wake_enabled: bool = True
@@ -121,6 +135,15 @@ class Settings(BaseSettings):
     @property
     def embedding_configured(self) -> bool:
         return bool(self.embedding_api_key and self.embedding_api_base and self.embedding_model)
+
+    @property
+    def memory_rerank_configured(self) -> bool:
+        return bool(
+            self.memory_rerank_enabled
+            and self.memory_rerank_base_url.strip()
+            and self.memory_rerank_api_key.strip()
+            and self.memory_rerank_model.strip()
+        )
 
     @property
     def pgvector_ready(self) -> bool:

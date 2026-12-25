@@ -95,6 +95,7 @@ class PersonalChatResult:
     context_stats: dict[str, Any] = field(default_factory=dict)
     source_details: dict[int, dict[str, Any]] = field(default_factory=dict)
     memory_action: dict[str, Any] | None = field(default=None, repr=False)
+    memory_action_blocked: bool = field(default=False, repr=False)
 
 
 def _clean_draft_text(text: str, *, single_line: bool = False) -> str:
@@ -448,16 +449,19 @@ class PersonalAssistantEngine:
                 + "。"
             ),
             input_params=parameters({
-                "query": string("要检索的对象或主题关键词"),
+                "query": string(
+                    "自包含检索词：补全省略的主语与指代，保留专名、数字、否定词与时间词，"
+                    "去掉寒暄与客套话（如「我平时喝咖啡的偏好」「去年12月去旅行的安排」）"
+                ),
                 "aliases": string_array("可选同义词或别称，最多 4 个", max_items=4),
-                "top_k": integer("最多返回条数", maximum=6, default=4),
+                "top_k": integer("最多返回条数", maximum=8, default=5),
             }, "query"),
         )
         async def recall_my_memories(
-            query: str, aliases: list[str] | None = None, top_k: int = 4,
+            query: str, aliases: list[str] | None = None, top_k: int = 5,
         ) -> dict[str, Any]:
             check_access(RECALL)
-            safe_k = max(1, min(int(top_k or 4), 6))
+            safe_k = max(1, min(int(top_k or 5), 8))
             term = (query or message).strip()
             alias_tuple = tuple(
                 a.strip() for a in (aliases or []) if isinstance(a, str) and a.strip()
@@ -902,6 +906,10 @@ class PersonalAssistantEngine:
             raise RuntimeError("MODEL_UNAVAILABLE: invalid assistant draft")
 
         memory_action = memory_turn.pending if audit.passed and not protocol_error else None
+        memory_action_blocked = (
+            bool(memory_turn.pending and not (audit.passed and not protocol_error))
+            or bool(memory_turn.blocked_attempt and memory_action is None)
+        )
 
         if audit.passed and stream_tail and final_answer.endswith(stream_tail):
             yield {"type": "delta", "text": stream_tail}
@@ -919,6 +927,7 @@ class PersonalAssistantEngine:
                 source_details=source_details,
                 draft_actions=draft_actions,
                 memory_action=memory_action,
+                memory_action_blocked=memory_action_blocked,
                 privacy_audit=audit_info,
                 context_stats={
                     "mode": "solo" if is_solo else "space",

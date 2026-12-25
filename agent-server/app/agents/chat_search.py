@@ -6,6 +6,7 @@ from typing import Any
 
 from app.agents.chat_reads import AGREEMENTS, EMOTIONS, MEMOS, RECALL
 from app.agents.chat_tool_schema import MOOD_ENUM
+from app.memory.query_parser import parse_chinese_time_window
 
 BEIJING = timezone(timedelta(hours=8))
 SOURCES = {
@@ -44,6 +45,25 @@ class RecordQuery:
     # Model-supplied related search terms stay out of public traces and page filters.
     related: tuple[str, ...] = field(default=(), repr=False)
     resumed: bool = field(default=False, compare=False, repr=False)
+
+
+def resolve_relative_date_range(
+    text: str,
+    today: date | None = None,
+) -> tuple[str, str] | None:
+    """Resolve Chinese relative/absolute time expressions into inclusive Beijing `YYYY-MM-DD` bounds.
+
+    Pure helper for callers and diagnostics; never overwrites model-supplied SQL tool filters.
+    """
+    if not text or not text.strip():
+        return None
+    ref_day = today or datetime.now(BEIJING).date()
+    ref_now = datetime(ref_day.year, ref_day.month, ref_day.day, 12, 0, tzinfo=BEIJING)
+    window = parse_chinese_time_window(text, now=ref_now, respect_attribute_gate=True)
+    if window is None:
+        return None
+    start_d, end_d = window.date_range()
+    return start_d.isoformat(), end_d.isoformat()
 
 
 def _normalize_keywords(value: Any) -> tuple[str, ...]:

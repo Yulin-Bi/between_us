@@ -10,6 +10,8 @@ from typing import Any
 
 import tiktoken
 
+from app.memory.packing import best_multi_keyword_snippet, best_multi_keyword_window
+
 
 RECENT_TOKENS = 32_768
 REVIEW_TOKENS = 106_496
@@ -75,33 +77,29 @@ def _last_edit(text: str) -> int:
 
 
 def _snippet(text: str, width: int, keyword: str | tuple[str, ...]) -> str:
-    """Keep the literal match and a later correction or ending as separate quotes."""
+    """Keep the densest multi-keyword match and a later correction or ending as separate quotes."""
     if len(text) <= width:
         return text
-    if isinstance(keyword, tuple):
-        # Each related record can use a different name. A linked neighbor
-        # need not contain any query term; retain the normal excerpt then.
-        lower = text.lower()
-        keyword = max((term for term in keyword if term in lower), key=len, default="")
-    at = text.lower().find(keyword.lower()) if keyword else -1
-    match_len = len(keyword) if at >= 0 else 0
-    at = max(0, at)
+    terms: tuple[str, ...] = (
+        keyword if isinstance(keyword, tuple) else ((keyword,) if keyword else ())
+    )
+    lower = text.lower()
+    matched_terms = [term for term in terms if term and term.lower() in lower]
+    match_len = max((len(term) for term in matched_terms), default=0)
     first = max(match_len + 4, width // 2)
     rest = width - first
     if rest >= 8:
-        # A correction may be followed by unrelated text. Include context
-        # before its final verb, not just the new value after it.
+        # Choose the first window by multi-keyword maximum coverage, then preserve any later correction.
+        start, _, anchor = best_multi_keyword_window(text, terms, first)
         edit = _last_edit(text)
-        start = max(0, at - (first - match_len) // 2)
         end = len(text)
-        if edit >= at:
+        if edit >= anchor:
             end = min(end, max(start + width, edit + rest - min(12, rest // 3)))
         if start + width <= end:
             gap = "…" if start + width < end else ""
             return (("…" if start else "") + text[start:start + first] + gap + text[end - rest:end]
                     + ("…" if end < len(text) else ""))
-    start = min(len(text) - width, max(0, at - max(0, width - match_len) // 2))
-    return ("…" if start else "") + text[start:start + width] + ("…" if start + width < len(text) else "")
+    return best_multi_keyword_snippet(text, terms, width)
 
 
 def _excerpts(older: list[tuple[str, str]], query: str) -> tuple[str, str, int, int]:

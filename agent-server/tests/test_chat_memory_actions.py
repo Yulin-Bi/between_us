@@ -1,5 +1,6 @@
 """Private chat memory is an optional, evidence-bound part of a committed turn."""
 
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -156,7 +157,18 @@ def test_memory_commit_instructions_do_not_reach_sse(revoked):
         })
     assert res.status_code == 200
     assert captured == [{"memoryAction": action}]
-    assert "memoryAction" not in res.text and "grantVersion" not in res.text and action["content"] not in res.text
+    frames = [
+        json.loads(line[5:].strip())
+        for line in res.text.splitlines()
+        if line.startswith("data:")
+    ]
+    assert all("memoryAction" not in frame for frame in frames)
+    assert "grantVersion" not in res.text and action["content"] not in res.text and "target" not in res.text
+    insight_frames = [frame for frame in frames if frame.get("type") == "insight"]
+    if revoked:
+        assert insight_frames == []
+    else:
+        assert insight_frames == [{"type": "insight", "memoryActionStatus": "saved"}]
     assert ("已保存" in res.text) == (not revoked)
 
 

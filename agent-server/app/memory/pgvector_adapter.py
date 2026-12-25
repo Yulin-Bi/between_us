@@ -365,11 +365,12 @@ class PGVectorBaseVectorStore(BaseVectorStore):
     async def rank_scope_hints(
         self, collection: str, qvec: list[float] | None, scope_ids: list[str],
         exclude: list[str], min_similarity: float, keyword: str = "",
-        *, aliases: tuple[str, ...] = (),
+        *, aliases: tuple[str, ...] = (), limit_per_scope: int = 12,
     ) -> list[dict[str, Any]]:
         """Return opaque hints. Only a fresh authorization check can supply their text."""
         if not 1 <= len(scope_ids) <= 2:
             return []
+        safe_limit = max(1, min(int(limit_per_scope), 20))
         kinds = set()
         for scope in scope_ids:
             kind, _, owner = scope.partition(":")
@@ -437,7 +438,7 @@ class PGVectorBaseVectorStore(BaseVectorStore):
                               else false end
                      {match}
                    order by {order}, v.doc_id
-                   limit 12
+                   limit {safe_limit}
               ) h
               {threshold}
              order by h.{order}, h.doc_id

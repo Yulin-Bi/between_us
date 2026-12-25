@@ -21,11 +21,27 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from app.auth import SupabaseBridge
 from app.config import Settings
+from app.memory.packing import deduplicate_near_duplicates, pack_recalled_memories
+from app.memory.query_parser import (
+    BEIJING_TZ,
+    content_matches_time_window,
+    parse_memory_query,
+)
+from app.memory.ranking import (
+    CandidateSignals,
+    apply_threshold,
+    bm25_scores,
+    fuse_candidates,
+    normalize_fusion_mode,
+    secondary_rank_with_detail,
+    tokenize_zh_search,
+)
 from app.memory.recall_trace import RecallStep
 from app.memory.relevance import (
     agreement_bonus, lexical_relevance, rank_score, recall_aliases, recall_topic, semantic_query,
     semantic_threshold,
 )
+from app.memory.reranker import AsyncAPIReranker
 from app.llm import build_embedding
 from app.memory.pgvector_adapter import (
     InMemoryBaseVectorStore,
@@ -122,6 +138,13 @@ class _EmbeddingBatch:
     waiters: int = 0
 
 
+def _coarse_semantic_threshold(embedding_model: str, *, rerank_active: bool) -> float:
+    """Relax vector cutoff during coarse recall when a cloud cross-encoder reranker will calibrate."""
+    if not rerank_active:
+        return semantic_threshold(embedding_model)
+    return 0.45 if embedding_model.strip().lower() == "text-embedding-v3" else 0.35
+
+
 class DualDomainMemoryService:
     """Orchestrates openJiuwen LongTermMemory with 知间's dual-domain privacy & decay rules."""
 
@@ -130,6 +153,7 @@ class DualDomainMemoryService:
         self._supabase = supabase
         self._vector_store: PGVectorBaseVectorStore | InMemoryBaseVectorStore | None = None
         self._embedder: Any = None
+        self._reranker: AsyncAPIReranker | None = None
         self._pending_embeddings: dict[_EmbeddingKey, _EmbeddingBatch] = {}
         self._pg_engine: AsyncEngine | None = None
         self._vector_backend: str = "lexical_only"
@@ -138,6 +162,20 @@ class DualDomainMemoryService:
         }
         self._projection_registered = False
         self._initialized = False
+
+    def _get_reranker(self) -> AsyncAPIReranker | None:
+        if self._reranker is not None:
+            return self._reranker
+        if not self._settings.memory_rerank_configured:
+            return None
+        self._reranker = AsyncAPIReranker(
+            base_url=self._settings.memory_rerank_base_url,
+            api_key=self._settings.memory_rerank_api_key,
+            model=self._settings.memory_rerank_model,
+            dialect=self._settings.memory_rerank_dialect,
+            timeout_s=self._settings.memory_rerank_timeout_s,
+        )
+        return self._reranker
 
     _SEMANTIC_COLLECTION = "zhijian_semantic_memories"
 
@@ -425,6 +463,9 @@ class DualDomainMemoryService:
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+        if self._reranker is not None:
+            await self._reranker.aclose()
+            self._reranker = None
         if self._pg_engine is not None:
             await self._pg_engine.dispose()
             self._pg_engine = None
@@ -433,6 +474,7 @@ class DualDomainMemoryService:
         self, query: str, qvec: list[float] | None, scopes: list[str], exclude: list[str],
         user_id: str, relationship_id: str | None, lease: tuple[str, str] | None, threshold: float,
         aliases: tuple[str, ...] = (), diag: dict[str, Any] | None = None,
+        limit_per_scope: int = 12,
     ) -> list[tuple[dict[str, Any], float | None]]:
         """Ask the ledger to authorize hints. Vector storage never supplies prompt text."""
         if not self._supabase or not isinstance(self._vector_store, PGVectorBaseVectorStore):
@@ -444,15 +486,19 @@ class DualDomainMemoryService:
                 diag["reason"] = "incomplete_lease"
             return []
         try:
+            rank_kwargs: dict[str, Any] = {"keyword": query.strip(), "aliases": aliases}
+            if limit_per_scope != 12:
+                rank_kwargs["limit_per_scope"] = limit_per_scope
             hints = await self._vector_store.rank_scope_hints(
-                self._SEMANTIC_COLLECTION, qvec, scopes, exclude, threshold, keyword=query.strip(),
-                aliases=aliases,
+                self._SEMANTIC_COLLECTION, qvec, scopes, exclude, threshold, **rank_kwargs,
             )
         except Exception as exc:
             logger.warning("Older memory ranking unavailable (%s)", type(exc).__name__)
             if diag is not None:
                 diag["degraded"] = type(exc).__name__
             return []
+        if len(hints) > 24:
+            hints = hints[:24]
         if diag is not None:
             diag["older_fetched"] = len(hints)
         if not hints:
@@ -500,6 +546,7 @@ class DualDomainMemoryService:
         evidence_question: str | None = None,
         chat_question: str | None = None,
         trajectory: list[RecallStep] | None = None,
+        now: datetime | None = None,
     ) -> list[RecalledMemory]:
         """Rank current authorized memories, scoped to the user and optional relationship.
 
@@ -515,6 +562,7 @@ class DualDomainMemoryService:
         candidates: dict[str, dict[str, Any]] = {}
         scores: dict[str, float] = {}
         decays: dict[str, float] = {}
+        chat_mem_ids: set[str] = set()
         has_lease = bool(
             chat_lease and len(chat_lease) == 2 and all(isinstance(p, str) and p.strip() for p in chat_lease)
         )
@@ -522,10 +570,23 @@ class DualDomainMemoryService:
             query, resolved_aliases = recall_aliases(query, aliases)
         else:
             resolved_aliases = ()
-        query = recall_topic(query)
-        keyword = query
+        parsed = parse_memory_query(
+            query,
+            now=now,
+            time_filter_enabled=self._settings.memory_time_filter_enabled,
+        )
+        keyword = recall_topic(parsed.sanitized)
+        embed_text = recall_topic(parsed.semantic_text) or keyword
         query_terms = _char_bigrams(keyword)
-        threshold = semantic_threshold(self._settings.embedding_model)
+        embed_terms = _char_bigrams(embed_text) if embed_text != keyword else query_terms
+        fusion_mode = normalize_fusion_mode(self._settings.memory_fusion_mode)
+        rerank_enabled = bool(self._settings.memory_rerank_enabled)
+        reranker = self._get_reranker() if rerank_enabled else None
+        rerank_active = bool(reranker is not None and reranker.configured)
+        strict_threshold = semantic_threshold(self._settings.embedding_model)
+        coarse_threshold = _coarse_semantic_threshold(
+            self._settings.embedding_model, rerank_active=rerank_active,
+        )
         steps.append(RecallStep(
             stage="parse",
             channel="",
@@ -536,9 +597,12 @@ class DualDomainMemoryService:
                 "solo": relationship_id is None,
                 "has_lease": has_lease,
                 "alias_count": len(resolved_aliases),
-                "term_count": len(query_terms),
+                "term_count": len(parsed.tokens) if fusion_mode != "legacy" else len(query_terms),
                 "scope": memory_scope or "all",
-                "threshold": threshold,
+                "threshold": coarse_threshold,
+                "fusion_mode": fusion_mode,
+                "time_window_applied": parsed.time_window is not None,
+                "attribute_query": parsed.is_attribute_query,
             },
         ))
 
@@ -571,22 +635,27 @@ class DualDomainMemoryService:
                 if is_pref
                 else ("shared_fact" if is_shared else "personal_inferred")
             )
+            is_chat_row = (not is_pref) and (not is_shared) and field_name == "chat"
+            mem_id = str(row.get("id") or f"sb_{idx}")
             recalled.append(
                 RecalledMemory(
-                    mem_id=str(row.get("id") or f"sb_{idx}"),
+                    mem_id=mem_id,
                     domain=domain,
                     content=content,
                     score=score,
                     memory_type=kind,
                     source="supabase_ledger",
                     updated_at=_ledger_time(row.get("updated_at")),
+                    can_draft=is_chat_row,
                 )
             )
 
             if is_pref:
                 pref_count += 1
             else:
-                decays[recalled[-1].mem_id] = recency_decay(recalled[-1].updated_at or row.get("created_at"))
+                decays[mem_id] = recency_decay(recalled[-1].updated_at or row.get("created_at"))
+            if is_chat_row:
+                chat_mem_ids.add(mem_id)
             # Private chat excerpts never enter the shared vector pipeline.
             if not is_pref and field_name != "chat" and row.get("id"):
                 scope = self.shared_scope(str(relationship_id)) if is_shared else self.personal_scope(user_id)
@@ -606,11 +675,11 @@ class DualDomainMemoryService:
         vector_degraded = ""
         vector_skipped = False
         vector_skip_reason = ""
-        if (candidates and semantic_query(query) and self._vector_store
+        if (candidates and semantic_query(embed_text) and self._vector_store
                 and self._embedder and self._settings.embedding_configured):
             try:
                 qvec = await self.embed_query_scoped(
-                    query=query, user_id=user_id, relationship_id=relationship_id,
+                    query=embed_text, user_id=user_id, relationship_id=relationship_id,
                 )
                 if qvec:
                     hits = await self._vector_store.rank_ledger(
@@ -628,7 +697,7 @@ class DualDomainMemoryService:
             vector_skipped = True
             if not candidates:
                 vector_skip_reason = "no_candidates"
-            elif not semantic_query(query):
+            elif not semantic_query(embed_text):
                 vector_skip_reason = "short_or_literal_query"
             else:
                 vector_skip_reason = "embedding_unconfigured"
@@ -664,20 +733,25 @@ class DualDomainMemoryService:
         )
         if scopes:
             older_diag: dict[str, Any] = {}
+            older_limit = 20 if rerank_active else 12
             extra = await self._older_candidates(
-                keyword, qvec or None, scopes, list(candidates), user_id, relationship_id, chat_lease, threshold,
-                aliases=resolved_aliases, diag=older_diag,
+                keyword, qvec or None, scopes, list(candidates), user_id, relationship_id, chat_lease,
+                coarse_threshold, aliases=resolved_aliases, diag=older_diag, limit_per_scope=older_limit,
             )
             for row, sim in extra:
                 mid = row["id"]
                 shared = row["scope_type"] == "shared"
+                is_chat_row = (not shared) and row.get("field") == "chat"
                 recalled.append(RecalledMemory(
                     mem_id=mid, domain="shared_fact" if shared else "personal_inferred",
                     content=row["content"].strip(), score=0.0, memory_type=row["field"],
                     source="supabase_ledger",
                     updated_at=_ledger_time(row.get("updated_at")),
+                    can_draft=is_chat_row,
                 ))
                 decays[mid] = recency_decay(recalled[-1].updated_at)
+                if is_chat_row:
+                    chat_mem_ids.add(mid)
                 if sim is not None and math.isfinite(sim):
                     scores["ledger:" + mid] = sim
             steps.append(RecallStep(
@@ -707,34 +781,102 @@ class DualDomainMemoryService:
             ))
 
         t_fuse = perf_counter()
-        words: dict[str, float] = {}
-        meanings: dict[str, float] = {}
-        for item in recalled:
-            if item.domain == "personal_preference":
-                continue
+        non_prefs = [m for m in recalled if m.domain != "personal_preference"]
+        doc_tokens = [tokenize_zh_search(m.content) for m in non_prefs] if fusion_mode != "legacy" else []
+        bm25_raw_list = bm25_scores(parsed.tokens, doc_tokens) if (fusion_mode != "legacy" and non_prefs) else [0.0] * len(non_prefs)
+        q_token_set = set(parsed.tokens)
+        bj_now = (now.astimezone(BEIJING_TZ) if (now and now.tzinfo) else (now.replace(tzinfo=BEIJING_TZ) if now else datetime.now(BEIJING_TZ)))
+
+        signal_rows: list[CandidateSignals] = []
+        time_matched_ids: set[str] = set()
+        for idx, item in enumerate(non_prefs):
             semantic = scores.get("ledger:" + item.mem_id)
-            item.score = lexical_relevance(
+            legacy_lex = lexical_relevance(
                 keyword, item.content, _overlap(query_terms, item.content), has_vector=semantic is not None,
             )
-            if item.score:
-                words[item.mem_id] = item.score
-            if semantic is not None and semantic >= threshold:
-                meanings[item.mem_id] = semantic
-                if semantic > item.score:
-                    item.score = semantic
-                    item.source = f"{self._vector_backend}_semantic"
+            if embed_text != keyword:
+                stripped_lex = lexical_relevance(
+                    embed_text, item.content, _overlap(embed_terms, item.content), has_vector=semantic is not None,
+                )
+                legacy_lex = max(legacy_lex, stripped_lex)
+
+            alias_hit = False
             if resolved_aliases:
                 text_lower = item.content.lower()
                 if keyword.lower() not in text_lower and any(a in text_lower for a in resolved_aliases):
-                    item.score = max(0.30, item.score)
+                    alias_hit = True
+
+            time_boost = 0.0
+            time_standalone = 0.0
+            if (
+                self._settings.memory_time_filter_enabled
+                and parsed.time_window is not None
+                and content_matches_time_window(item.content, parsed.time_window, now=bj_now)
+            ):
+                time_matched_ids.add(item.mem_id)
+                time_boost = 0.06
+                if not parsed.time_stripped:
+                    time_standalone = 0.32
+
+            matched_set = (q_token_set & set(doc_tokens[idx])) if (fusion_mode != "legacy" and q_token_set) else set()
+            matched_terms = len(matched_set)
+            has_ascii_match = any(tok.isascii() and len(tok) >= 3 for tok in matched_set)
+            signal_rows.append(
+                CandidateSignals(
+                    item_id=item.mem_id,
+                    legacy_lexical=legacy_lex,
+                    bm25_raw=bm25_raw_list[idx],
+                    bm25_matched_terms=matched_terms,
+                    query_unique_terms=len(q_token_set),
+                    has_ascii_match=has_ascii_match,
+                    vector_score=semantic,
+                    alias_hit=alias_hit,
+                    time_boost=time_boost,
+                    time_standalone_score=time_standalone,
+                )
+            )
+
+        fused_map = fuse_candidates(
+            signal_rows,
+            mode=fusion_mode,
+            strict_vector_threshold=strict_threshold,
+            coarse_vector_threshold=coarse_threshold,
+        )
+        words: dict[str, float] = {}
+        meanings: dict[str, float] = {}
+        bm25_hits = 0
+        for item in non_prefs:
+            fs = fused_map[item.mem_id]
+            item.score = fs.uncalibrated_score
+            if fs.lexical_signal > 0.0:
+                words[item.mem_id] = fs.lexical_signal
+            if fs.bm25_admitted:
+                bm25_hits += 1
+            if fs.vector_signal > 0.0:
+                meanings[item.mem_id] = fs.vector_signal
+            if fs.winning_channel == "semantic":
+                item.source = f"{self._vector_backend}_semantic"
         bonus = agreement_bonus(words, meanings)
 
-        # Deduplicate per domain so personal and shared provenance are never collapsed together.
+        # Exact per-domain dedup before rerank (never collapses personal and shared provenance).
         deduped: dict[tuple[str, str], RecalledMemory] = {}
         for item in recalled:
             key = (item.domain, item.content.strip().lower())
             prev = deduped.get(key)
-            if prev is None or item.score > prev.score:
+            if prev is None:
+                deduped[key] = item
+                continue
+            item_key = (
+                1 if item.can_draft else 0,
+                fused_map[item.mem_id].coarse_score if item.mem_id in fused_map else item.score,
+                item.score,
+            )
+            prev_key = (
+                1 if prev.can_draft else 0,
+                fused_map[prev.mem_id].coarse_score if prev.mem_id in fused_map else prev.score,
+                prev.score,
+            )
+            if item_key > prev_key:
                 deduped[key] = item
         steps.append(RecallStep(
             stage="fuse",
@@ -743,41 +885,194 @@ class DualDomainMemoryService:
             out_count=len(deduped),
             cost_ms=(perf_counter() - t_fuse) * 1000.0,
             detail={
+                "fusion_mode": fusion_mode,
                 "lexical_hits": len(words),
+                "bm25_hits": bm25_hits,
                 "vector_hits": len(meanings),
+                "time_boost_hits": len(time_matched_ids),
                 "deduped_count": len(deduped),
             },
         ))
 
-        t_thresh = perf_counter()
         prefs = [m for m in deduped.values() if m.domain == "personal_preference"]
-        others = sorted(
-            (m for m in deduped.values() if m.domain != "personal_preference"),
-            key=lambda m: (
-                m.score >= 0.25,
-                rank_score(m.score, decays[m.mem_id]) + bonus.get(m.mem_id, 0.0),
-            ),
-            reverse=True,
-        )
-        relevant_count = sum(1 for m in others if m.score >= 0.25)
+        deduped_others = [m for m in deduped.values() if m.domain != "personal_preference"]
+
+        # Optional async cloud cross-encoder rerank (strictly respects memory_rerank_include_chat=False).
+        calibrated = False
+        reranked_pool: list[RecalledMemory] = []
+        held_back_chat: list[RecalledMemory] = []
+        if rerank_enabled:
+            t_rerank = perf_counter()
+            include_chat = bool(self._settings.memory_rerank_include_chat)
+            eligible: list[RecalledMemory] = []
+            for m in deduped_others:
+                if (m.mem_id in chat_mem_ids) and not include_chat:
+                    held_back_chat.append(m)
+                    continue
+                if fused_map[m.mem_id].coarse_score > 0.0:
+                    eligible.append(m)
+            eligible.sort(
+                key=lambda m: (fused_map[m.mem_id].coarse_score, m.score),
+                reverse=True,
+            )
+            rerank_batch = eligible[:20]
+
+            if not rerank_active or reranker is None:
+                steps.append(RecallStep(
+                    stage="rerank",
+                    channel=self._settings.memory_rerank_dialect,
+                    in_count=len(rerank_batch),
+                    out_count=len(rerank_batch),
+                    cost_ms=(perf_counter() - t_rerank) * 1000.0,
+                    detail={
+                        "skipped": True,
+                        "calibrated": False,
+                        "reason": "not_configured",
+                        "rerank_dialect": self._settings.memory_rerank_dialect,
+                        "rerank_excluded_chat": len(held_back_chat),
+                    },
+                ))
+            elif not rerank_batch:
+                reason = "chat_excluded" if held_back_chat else "no_coarse_candidates"
+                steps.append(RecallStep(
+                    stage="rerank",
+                    channel=reranker.dialect,
+                    in_count=0,
+                    out_count=0,
+                    cost_ms=(perf_counter() - t_rerank) * 1000.0,
+                    detail={
+                        "skipped": True,
+                        "calibrated": False,
+                        "reason": reason,
+                        "rerank_dialect": reranker.dialect,
+                        "rerank_excluded_chat": len(held_back_chat),
+                    },
+                ))
+            else:
+                rr = await reranker.rerank(embed_text or keyword, [m.content for m in rerank_batch])
+                if rr.calibrated and len(rr.scores) == len(rerank_batch):
+                    for item, r_score in zip(rerank_batch, rr.scores):
+                        boosted = r_score + (0.04 if item.mem_id in time_matched_ids else 0.0)
+                        item.score = min(1.0, max(0.0, boosted))
+                    rerank_batch.sort(key=lambda m: m.score, reverse=True)
+                    reranked_pool = rerank_batch
+                    calibrated = True
+                steps.append(RecallStep(
+                    stage="rerank",
+                    channel=rr.dialect,
+                    in_count=len(rerank_batch),
+                    out_count=len(reranked_pool) if calibrated else len(rerank_batch),
+                    cost_ms=(perf_counter() - t_rerank) * 1000.0,
+                    degraded=rr.error_type,
+                    detail={
+                        "calibrated": calibrated,
+                        "rerank_dialect": rr.dialect,
+                        "rerank_excluded_chat": len(held_back_chat),
+                        **({"error_type": rr.error_type} if rr.error_type else {}),
+                        **({"reason": rr.reason} if rr.reason else {}),
+                    },
+                ))
+
+        t_thresh = perf_counter()
+        secondary_reordered = 0
+        if calibrated:
+            passed_rr, thr_detail = apply_threshold(
+                reranked_pool,
+                calibrated=True,
+                min_score=self._settings.memory_rerank_min_score,
+                min_score_ratio=self._settings.memory_rerank_min_score_ratio,
+                min_results=0,
+            )
+            passed_rr, sec_detail = secondary_rank_with_detail(
+                passed_rr,
+                calibrated=True,
+                score_band=0.05,
+                tau_days=30.0,
+                now=now,
+            )
+            secondary_reordered = int(sec_detail.get("secondary_reordered", 0))
+            local_chat_hits = sorted(
+                (m for m in held_back_chat if m.score >= 0.25),
+                key=lambda m: rank_score(m.score, decays[m.mem_id]),
+                reverse=True,
+            )
+            relevant_ordered = (
+                sorted([*passed_rr, *local_chat_hits], key=lambda m: m.score, reverse=True)
+                if local_chat_hits
+                else passed_rr
+            )
+            others = relevant_ordered
+            used_threshold = self._settings.memory_rerank_min_score
+        else:
+            others = sorted(
+                deduped_others,
+                key=lambda m: (
+                    m.score >= 0.25,
+                    rank_score(m.score, decays[m.mem_id]) + bonus.get(m.mem_id, 0.0),
+                ),
+                reverse=True,
+            )
+            passed_uncal, thr_detail = apply_threshold(
+                others,
+                calibrated=False,
+                min_score=0.25,
+                min_score_ratio=0.0,
+                min_results=0,
+            )
+            passed_ids = {m.mem_id for m in passed_uncal}
+            relevant_ordered = [m for m in others if m.mem_id in passed_ids]
+            used_threshold = 0.25
+
+        relevant_count = len(relevant_ordered)
         steps.append(RecallStep(
             stage="threshold",
             channel="",
-            in_count=len(others),
+            in_count=len(reranked_pool) if calibrated else len(others),
             out_count=relevant_count,
             cost_ms=(perf_counter() - t_thresh) * 1000.0,
-            detail={"relevant_count": relevant_count, "threshold": 0.25},
+            detail={
+                "relevant_count": relevant_count,
+                "threshold": used_threshold,
+                "calibrated": calibrated,
+                **({"secondary_reordered": secondary_reordered} if calibrated else {}),
+            },
         ))
 
         t_pack = perf_counter()
-        packed = prefs + others[:top_k]
+        dedup_dropped = 0
+        pack_detail: dict[str, Any] = {}
+        if self._settings.memory_pack_enabled:
+            deduped_rel, dedup_dropped = deduplicate_near_duplicates(relevant_ordered)
+            packed_rel, pack_detail = pack_recalled_memories(
+                parsed.tokens,
+                deduped_rel,
+                max_tokens=1800,
+                top_k=top_k,
+                now=now,
+            )
+        else:
+            packed_rel = relevant_ordered[:top_k]
+
+        if calibrated:
+            packed = prefs + packed_rel
+        else:
+            sub_threshold = [m for m in others if m.score < 0.25][:max(0, top_k - len(packed_rel))]
+            packed = prefs + packed_rel + sub_threshold
+
         steps.append(RecallStep(
             stage="pack",
             channel="",
             in_count=len(deduped),
             out_count=len(packed),
             cost_ms=(perf_counter() - t_pack) * 1000.0,
-            detail={"top_k": top_k, "prefs_count": len(prefs)},
+            detail={
+                "top_k": top_k,
+                "prefs_count": len(prefs),
+                "dedup_dropped": dedup_dropped,
+                "pack_enabled": self._settings.memory_pack_enabled,
+                **({"budget_tokens": pack_detail["budget_tokens"]} if "budget_tokens" in pack_detail else {}),
+                **({"packed_tokens": pack_detail["packed_tokens"]} if "packed_tokens" in pack_detail else {}),
+            },
         ))
 
         if trajectory is not None:

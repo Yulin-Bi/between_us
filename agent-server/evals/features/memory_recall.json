@@ -366,6 +366,207 @@
         "recalled_count": 0
       },
       "rationale": "防止无关低分记录塞进模型上下文引发幻觉或张冠李戴。"
+    },
+    {
+      "id": "MR17",
+      "category": "chinese_time_window_and_attribute_gate",
+      "title": "中文时间窗（北京时间 UTC+8 切日界）与属性问闸门防误加时间窗",
+      "user_scenario": "“我今年爱好/生日是什么”不误加时间窗；“6月8号去西湖干嘛了”按北京时间切出当日窗并剥离冗余时间词、对正文含 2026年6月8日 的记忆给温和软加分（不硬过滤 updated_at）。",
+      "input": {
+        "now_utc": "2026-06-08T17:00:00Z",
+        "attribute_queries": [
+          "我今年爱好是什么？",
+          "我的生日和忌口是什么？"
+        ],
+        "event_query": "6月8号去西湖干嘛了",
+        "memories": [
+          {
+            "id": "m-june8",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "2026年6月8日去西湖划船看荷花",
+            "updated_at": "2026-06-01T00:00:00Z"
+          },
+          {
+            "id": "m-march",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "2026年3月1日去西湖看梅花",
+            "updated_at": "2026-06-09T00:00:00Z"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "attribute_queries_have_no_time_window": true,
+        "utc_1700_maps_to_next_beijing_day": true,
+        "top_id": "m-june8",
+        "updated_at_never_hard_filtered": true
+      },
+      "rationale": "验证北京时间切日界、属性问防误杀及 Phase 1 绝不把时间窗下推到 updated_at 硬过滤。"
+    },
+    {
+      "id": "MR18",
+      "category": "bm25_and_score_max_fusion_zero_noise",
+      "title": "零内存中文停用词 + BM25 + ScoreMax 融合：稀有实词精准置顶且无关查询保持零误召",
+      "user_scenario": "同主题多条记忆竞争时，BM25 IDF 将命中稀有属性词的记忆稳居首位；完全无关查询绝不被批内归一化抬分误召。",
+      "input": {
+        "query": "钢琴课的学费到底多少钱",
+        "unrelated_query": "护照放哪儿了",
+        "memories": [
+          {
+            "id": "m-sched",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "钢琴课每周三晚上七点在琴行上课"
+          },
+          {
+            "id": "m-teacher",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "钢琴课老师建议每天练琴半小时"
+          },
+          {
+            "id": "m-fee",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "钢琴课学费每月800元按季度结算"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "top_id": "m-fee",
+        "unrelated_relevant_count": 0
+      },
+      "rationale": "验证零额外内存中文 BM25 提升词法排序精度，同时 100% 守住 MR16 零误召防线。"
+    },
+    {
+      "id": "MR19",
+      "category": "async_api_reranker_calibration_and_chat_privacy",
+      "title": "异步云端 APIReranker 精排纠偏 + 双门槛砍噪（min_results=0）+ 私聊默认不出站",
+      "user_scenario": "开启 Rerank 后交叉编码器将真相关记忆排首位、相对+绝对阈值砍掉低分噪音，且 personal_chat 私聊记忆在 memory_rerank_include_chat=False 时绝不发送给外部云端 Rerank。",
+      "input": {
+        "query": "周末喝咖啡偏好",
+        "memories": [
+          {
+            "id": "m-noise",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "公司楼下新开了咖啡店但周末不营业"
+          },
+          {
+            "id": "m-true",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "周末早上习惯喝燕麦拿铁少冰"
+          },
+          {
+            "id": "m-chat",
+            "field": "chat",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "私聊提到我周末爱喝美式咖啡"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "top_id": "m-true",
+        "noise_filtered_by_ratio_threshold": true,
+        "personal_chat_never_sent_to_cloud_reranker": true
+      },
+      "rationale": "验证异步云端精排在提升排序精度的同时严守私聊隐私边界与零回填原则。"
+    },
+    {
+      "id": "MR20",
+      "category": "async_reranker_timeout_and_outage_degradation",
+      "title": "异步 APIReranker 超时/500 异常优雅降级为 uncalibrated 且零噪音漏出",
+      "user_scenario": "模拟云端 Rerank 触发 3s 超时与 HTTP 500，系统平滑降级回原始底线阈值（不把放宽的粗排噪音放行），并在 RecallStep 记录 error_type。",
+      "input": {
+        "query": "晚上怎么放松",
+        "memories": [
+          {
+            "id": "m-strong",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "晚上喜欢去江边慢跑放松"
+          },
+          {
+            "id": "m-borderline-noise",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "去年买了一双跑鞋"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "degraded_gracefully_without_exception": true,
+        "calibrated_is_false": true,
+        "borderline_coarse_noise_blocked_on_fallback": true,
+        "rerank_step_records_degraded": true
+      },
+      "rationale": "确保云端精排抖动或断网时零崩溃、零阻塞、零宽松噪音漏出。"
+    },
+    {
+      "id": "MR21",
+      "category": "banded_secondary_rank_near_dup_and_budget_pack",
+      "title": "分带次级排序 + 同域近重复去重（防 Notion 误删与跨域合并）+ 中文 Mixed-Score 预算打包",
+      "user_scenario": "验证 score_band=0.05 严格不越带、同域近重复保留代表而跨域与含同英文词的无关中文不被误删、紧预算按 Mixed-Score 选高价值密度条目并还原相关性顺序。",
+      "input": {
+        "query": "Notion 笔记和周末散步",
+        "memories": [
+          {
+            "id": "p-dup-1",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "周末喜欢去公园散步"
+          },
+          {
+            "id": "p-dup-2",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "我平时周末喜欢去公园散步"
+          },
+          {
+            "id": "s-same",
+            "scope_type": "shared",
+            "relationship_id": "space-1",
+            "content": "周末喜欢去公园散步"
+          },
+          {
+            "id": "p-notion-work",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "平时用 Notion 管理工作任务清单"
+          },
+          {
+            "id": "p-notion-food",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "昨天在 Notion 上记录了买菜和做饭食谱"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "same_domain_near_dup_collapsed": true,
+        "cross_domain_preserved": true,
+        "unrelated_notion_notes_both_kept": true,
+        "budget_pack_restores_relevance_order": true
+      },
+      "rationale": "修复上游英文专属 _WORD 误删 Bug，并保证双域归属与预算价值密度最大化。"
+    },
+    {
+      "id": "MR22",
+      "category": "phase1_zero_pii_trajectory_contract",
+      "title": "Phase 1 零 PII 检索轨迹契约：完整记录新白名单标量且零查询/正文/UUID/密钥泄露",
+      "user_scenario": "带时间词与精排的完整召回流程输出 RecallStep 轨迹，验证 fusion_mode/rerank_dialect/time_window_applied/dedup_dropped/budget_tokens 均正常落入，且原始查询、记忆正文、UUID、API Key 100% 不出现。",
+      "input": {
+        "query": "昨天我在星巴克点燕麦拿铁的私密备注",
+        "secret_key": "sk-proj-test-rerank-secret-1234567890"
+      },
+      "mock_expectation": {
+        "whitelist_fields_present": true,
+        "zero_pii_and_zero_secrets_in_trajectory": true
+      },
+      "rationale": "守住观测与日志零 PII 红线。"
     }
   ]
 }

@@ -188,13 +188,22 @@ def test_advice_and_recall_enforce_relationship_membership_and_scoped_sync():
 
     with TestClient(create_app(runtime_override=rt)) as client:
         assert client.post("/v1/advice/generate", json={"relationshipId": rid}).status_code == 404
-        for ep, body in [
-            ("/v1/advice/feedback", {"relationshipId": rid, "vote": "helpful"}),
-            ("/v1/memory/recall", {"relationshipId": rid, "query": "测试检索"}),
-        ]:
-            resp = client.post(ep, headers={"Authorization": "Bearer jwt"}, json=body)
-            assert resp.status_code == 404, f"{ep} should be retired"
+        resp = client.post(
+            "/v1/advice/feedback",
+            headers={"Authorization": "Bearer jwt"},
+            json={"relationshipId": rid, "vote": "helpful"},
+        )
+        assert resp.status_code == 404, "/v1/advice/feedback should be retired"
         assert client.get(f"/v1/advice/playbook/{rid}", headers={"Authorization": "Bearer jwt"}).status_code == 404
+
+        # Revived read-only /v1/memory/recall must reject non-members with 403 without reading admin ledger.
+        recall_resp = client.post(
+            "/v1/memory/recall",
+            headers={"Authorization": "Bearer jwt"},
+            json={"relationshipId": rid, "query": "测试检索"},
+        )
+        assert recall_resp.status_code == 403
+        rt.supabase.rpc_as_admin.assert_not_awaited()
 
         # Lifespan initializes lexical-only without an embedder. Verify this
         # branch skips database reads, then simulate an active vector index.

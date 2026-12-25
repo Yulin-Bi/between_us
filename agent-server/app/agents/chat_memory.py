@@ -183,6 +183,7 @@ class MemoryTurn:
     targets: dict[str, tuple[int, int]] = field(default_factory=dict)
     visible: dict[int, tuple[str, int]] = field(default_factory=dict)
     pending: dict[str, Any] | None = None
+    blocked_attempt: bool = False
     has_older: bool = False
     rows: dict[str, dict] = field(default_factory=dict)
 
@@ -283,11 +284,13 @@ class MemoryTurn:
         if op != "forget":
             text = _clean_memory_content(content)
             if not text or _leaks_turn_credential(self.message, text):
+                self.blocked_attempt = True
                 return {
                     "accepted": False,
                     "error": "content 须为 2–200 字完整清晰的个人记忆陈述，不含凭据、控制字符或内部编号。",
                 }
             if _touches_confidential(self.message, text) and not _private(text):
+                self.blocked_attempt = True
                 return {"accepted": False, "error": "本轮消息包含保密要求，请在 content 中一并保留保密说明。"}
             action["content"] = text
         if op != "remember":
@@ -300,4 +303,5 @@ class MemoryTurn:
                     action["subject"] = topic
             action.update(target=key, version=version)
         self.pending = action
+        self.blocked_attempt = False
         return {"accepted": True, "operation": op, "scope": "personal_chat"}

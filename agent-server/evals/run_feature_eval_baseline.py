@@ -1026,6 +1026,192 @@ async def run_memory_recall(settings: Settings, sem: asyncio.Semaphore) -> list[
                     ok = hits == []
                     return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", ok, int((time.perf_counter() - t0) * 1000), 1, "" if ok else f"noise hits={[(m.mem_id, round(m.score, 3)) for m in hits]}", str([(m.mem_id, round(m.score, 3)) for m in out]), _traj_details())
 
+                if cid in ("MR17", "MR18", "MR19", "MR20", "MR21", "MR22"):
+                    import httpx
+                    from app.memory.packing import deduplicate_near_duplicates, pack_recalled_memories
+                    from app.memory.query_parser import parse_chinese_time_window, parse_memory_query
+                    from app.memory.ranking import secondary_rank
+                    from app.memory.reranker import AsyncAPIReranker
+
+                    if cid == "MR17":
+                        now_utc = datetime.fromisoformat(inp["now_utc"].replace("Z", "+00:00"))
+                        attr_ok = all(parse_chinese_time_window(q, now=now_utc) is None for q in inp["attribute_queries"])
+                        today_win = parse_chinese_time_window("今天发生了什么", now=now_utc)
+                        bj_ok = today_win is not None and today_win.date_range() == (datetime(2026, 6, 9).date(), datetime(2026, 6, 9).date())
+                        svc_off = _make_live_memory_service(settings, enable_embeddings=False)
+                        out = await svc_off.recall_for_chat(
+                            query=inp["event_query"], user_id="u1", relationship_id=None,
+                            confirmed_memories=inp["memories"], now=now_utc, trajectory=traj,
+                        )
+                        hits = [m.mem_id for m in out if m.score >= 0.25]
+                        ok = attr_ok and bj_ok and len(hits) >= 1 and hits[0] == "m-june8"
+                        return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "contract_guard", ok, int((time.perf_counter() - t0) * 1000), 0, "" if ok else f"attr={attr_ok} bj={bj_ok} hits={hits}", str(hits), _traj_details())
+
+                    if cid == "MR18":
+                        svc_off = _make_live_memory_service(settings, enable_embeddings=False)
+                        out = await svc_off.recall_for_chat(query=inp["query"], user_id="u1", relationship_id=None, confirmed_memories=inp["memories"], trajectory=traj)
+                        unrel = await svc_off.recall_for_chat(query=inp["unrelated_query"], user_id="u1", relationship_id=None, confirmed_memories=inp["memories"])
+                        hits = [m.mem_id for m in out if m.score >= 0.25]
+                        unrel_hits = [m for m in unrel if m.score >= 0.25]
+                        ok = bool(hits) and hits[0] == "m-fee" and unrel_hits == []
+                        return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "contract_guard", ok, int((time.perf_counter() - t0) * 1000), 0, "" if ok else f"hits={hits} unrel={unrel_hits}", str(hits), _traj_details())
+
+                    if cid == "MR19":
+                        sent_docs: list[str] = []
+
+                        def _rr_handler(req: httpx.Request) -> httpx.Response:
+                            payload = json.loads(req.content.decode())
+                            docs = payload["documents"]
+                            sent_docs.extend(docs)
+                            results = [
+                                {"index": i, "relevance_score": 0.92 if "燕麦拿铁" in d else 0.18}
+                                for i, d in enumerate(docs)
+                            ]
+                            return httpx.Response(200, json={"results": results})
+
+                        rr_settings = _offline_settings().model_copy(update={
+                            "memory_rerank_enabled": True,
+                            "memory_rerank_dialect": "cohere",
+                            "memory_rerank_base_url": "https://rerank.invalid/v1",
+                            "memory_rerank_api_key": "rr-test-key",
+                            "memory_rerank_model": "bge-reranker-v2-m3",
+                            "memory_rerank_include_chat": False,
+                        })
+                        svc_rr = _make_live_memory_service(rr_settings, enable_embeddings=False)
+                        svc_rr._embedder = AsyncMock()
+                        svc_rr._embedder.embed_query.return_value = [1.0, 0.0]
+                        svc_rr._vector_store = AsyncMock()
+                        # Coarse vector mistakenly favors m-noise (0.70) over borderline m-true (0.55);
+                        # cross-encoder rerank must flip m-true to #1 (0.92) and drop m-noise (0.18).
+                        svc_rr._vector_store.rank_ledger.return_value = [
+                            ("ledger:m-noise", inp["memories"][0]["content"], 0.70),
+                            ("ledger:m-true", inp["memories"][1]["content"], 0.55),
+                        ]
+                        svc_rr._vector_backend = "memory"
+                        mock_client = httpx.AsyncClient(transport=httpx.MockTransport(_rr_handler))
+                        svc_rr._reranker = AsyncAPIReranker(
+                            base_url=rr_settings.memory_rerank_base_url,
+                            api_key=rr_settings.memory_rerank_api_key,
+                            model=rr_settings.memory_rerank_model,
+                            dialect="cohere",
+                            client=mock_client,
+                        )
+                        try:
+                            out = await svc_rr.recall_for_chat(query=inp["query"], user_id="u1", relationship_id=None, confirmed_memories=inp["memories"], trajectory=traj)
+                        finally:
+                            await mock_client.aclose()
+                        ids = [m.mem_id for m in out]
+                        ok = "m-true" in ids and ids[0] == "m-true" and "m-noise" not in ids and not any("私聊" in d for d in sent_docs)
+                        return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "contract_guard", ok, int((time.perf_counter() - t0) * 1000), 0, "" if ok else f"ids={ids} sent={sent_docs}", str(ids), _traj_details())
+
+                    if cid == "MR20":
+                        def _fail_handler(_req: httpx.Request) -> httpx.Response:
+                            raise httpx.ReadTimeout("simulated rerank timeout")
+
+                        rr_settings = _offline_settings().model_copy(update={
+                            "memory_rerank_enabled": True,
+                            "memory_rerank_base_url": "https://rerank.invalid/v1",
+                            "memory_rerank_api_key": "rr-test-key",
+                            "memory_rerank_model": "bge-reranker-v2-m3",
+                        })
+                        svc_rr = _make_live_memory_service(rr_settings, enable_embeddings=False)
+                        svc_rr._embedder = AsyncMock()
+                        svc_rr._embedder.embed_query.return_value = [1.0, 0.0]
+                        svc_rr._vector_store = AsyncMock()
+                        svc_rr._vector_store.rank_ledger.return_value = [
+                            ("ledger:m-strong", inp["memories"][0]["content"], 0.82),
+                            ("ledger:m-borderline-noise", inp["memories"][1]["content"], 0.50),
+                        ]
+                        svc_rr._vector_backend = "memory"
+                        mock_client = httpx.AsyncClient(transport=httpx.MockTransport(_fail_handler))
+                        svc_rr._reranker = AsyncAPIReranker(
+                            base_url=rr_settings.memory_rerank_base_url,
+                            api_key=rr_settings.memory_rerank_api_key,
+                            model=rr_settings.memory_rerank_model,
+                            client=mock_client,
+                        )
+                        try:
+                            out = await svc_rr.recall_for_chat(query=inp["query"], user_id="u1", relationship_id=None, confirmed_memories=inp["memories"], trajectory=traj)
+                        finally:
+                            await mock_client.aclose()
+                        rr_step = next((s for s in traj if s.stage == "rerank"), None)
+                        hits = [m.mem_id for m in out if m.score >= 0.25]
+                        ok = (
+                            rr_step is not None
+                            and rr_step.degraded == "ReadTimeout"
+                            and rr_step.detail.get("calibrated") is False
+                            and hits == ["m-strong"]
+                        )
+                        return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "contract_guard", ok, int((time.perf_counter() - t0) * 1000), 0, "" if ok else f"hits={hits} step={rr_step}", str(hits), _traj_details())
+
+                    if cid == "MR21":
+                        svc_off = _make_live_memory_service(settings, enable_embeddings=False)
+                        out = await svc_off.recall_for_chat(
+                            query=inp["query"], user_id="u1", relationship_id="space-1",
+                            confirmed_memories=inp["memories"], top_k=6, trajectory=traj,
+                        )
+                        hits = [m for m in out if m.score >= 0.25]
+                        ids = {m.mem_id for m in hits}
+                        personal_walk_count = sum(1 for m in hits if m.mem_id in ("p-dup-1", "p-dup-2"))
+                        ok = (
+                            personal_walk_count == 1
+                            and "s-same" in ids
+                            and "p-notion-work" in ids
+                            and "p-notion-food" in ids
+                        )
+                        # Verify banded secondary_rank keeps bands separated
+                        now_t = datetime(2026, 6, 10, tzinfo=timezone.utc)
+                        items_sr = [
+                            SimpleNamespace(mem_id="high-old", score=0.90, domain="personal_inferred", updated_at=now_t - timedelta(days=90)),
+                            SimpleNamespace(mem_id="band-old", score=0.74, domain="personal_inferred", updated_at=now_t - timedelta(days=60)),
+                            SimpleNamespace(mem_id="band-new", score=0.71, domain="shared_fact", updated_at=now_t),
+                        ]
+                        sr = secondary_rank(items_sr, calibrated=True, score_band=0.05, now=now_t)
+                        ok = ok and [x.mem_id for x in sr] == ["high-old", "band-new", "band-old"]
+                        return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "contract_guard", ok, int((time.perf_counter() - t0) * 1000), 0, "" if ok else f"ids={ids}", str(sorted(ids)), _traj_details())
+
+                    if cid == "MR22":
+                        uid = str(uuid4())
+                        rr_settings = _offline_settings().model_copy(update={
+                            "memory_rerank_enabled": True,
+                            "memory_rerank_dialect": "dashscope",
+                            "memory_rerank_base_url": "https://dash.invalid/api/v1",
+                            "memory_rerank_api_key": inp["secret_key"],
+                            "memory_rerank_model": "gte-rerank-v2",
+                        })
+                        svc_rr = _make_live_memory_service(rr_settings, enable_embeddings=False)
+
+                        def _ds_handler(_req: httpx.Request) -> httpx.Response:
+                            return httpx.Response(200, json={"output": {"results": [{"index": 0, "relevance_score": 0.91}]}})
+
+                        mock_client = httpx.AsyncClient(transport=httpx.MockTransport(_ds_handler))
+                        svc_rr._reranker = AsyncAPIReranker(
+                            base_url=rr_settings.memory_rerank_base_url,
+                            api_key=rr_settings.memory_rerank_api_key,
+                            model=rr_settings.memory_rerank_model,
+                            dialect="dashscope",
+                            client=mock_client,
+                        )
+                        rows = [{"id": uid, "scope_type": "personal", "owner_id": "u1", "content": "昨天在星巴克喝燕麦拿铁少冰"}]
+                        try:
+                            await svc_rr.recall_for_chat(query=inp["query"], user_id="u1", relationship_id=None, confirmed_memories=rows, trajectory=traj)
+                        finally:
+                            await mock_client.aclose()
+                        blob = json.dumps([s.to_dict() for s in traj], ensure_ascii=False)
+                        parse_s = next(s for s in traj if s.stage == "parse")
+                        fuse_s = next(s for s in traj if s.stage == "fuse")
+                        rr_s = next(s for s in traj if s.stage == "rerank")
+                        pack_s = next(s for s in traj if s.stage == "pack")
+                        ok = (
+                            parse_s.detail.get("time_window_applied") is True
+                            and fuse_s.detail.get("fusion_mode") == "score_max"
+                            and rr_s.detail.get("rerank_dialect") == "dashscope"
+                            and "budget_tokens" in pack_s.detail
+                            and "dedup_dropped" in pack_s.detail
+                            and all(secret not in blob for secret in ("星巴克", "燕麦拿铁", "私密备注", uid, inp["secret_key"]))
+                        )
+                        return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "contract_guard", ok, int((time.perf_counter() - t0) * 1000), 0, "" if ok else f"blob={blob}", format_funnel(traj), _traj_details())
+
                 raise KeyError(cid)
             except Exception as exc:
                 return CaseOutcome(cid, "memory_recall", c["category"], c["title"], "live_embedding", False, int((time.perf_counter() - t0) * 1000), 0, f"{type(exc).__name__}: {exc}", details={"trajectory": [s.to_dict() for s in traj]} if traj else {})

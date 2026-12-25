@@ -358,13 +358,16 @@ async def test_recall_scopes_personal_and_shared_records():
     assert {h.mem_id for h in hits} == {"global", "local", "shared"}
 
 
-async def test_retired_memory_recall_endpoint_returns_404():
+async def test_memory_recall_endpoint_rejects_non_member_with_403():
     app, body, _ = setup_chat(None)
+    app.state.runtime.supabase.rpc_as_user = AsyncMock(return_value=False)
+    app.state.runtime.supabase.rpc_as_admin = AsyncMock(return_value=[])
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture") as client:
         response = await client.post("/v1/memory/recall", headers={"Authorization": "Bearer fixture"}, json={
             "relationshipId": body["relationshipId"], "query": "fixture",
         })
-    assert response.status_code == 404
+    assert response.status_code == 403
+    app.state.runtime.supabase.rpc_as_admin.assert_not_awaited()
 
 
 async def test_draft_card_routes_only_complete_source_pairs_to_atomic_resolution():

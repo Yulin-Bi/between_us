@@ -1,7 +1,7 @@
 {
   "version": "2.0.0",
   "name": "zhijian_per_feature_eval_manifest",
-  "description": "知间全项目 API 驱动功能分模块评测集索引（v2.0，共 130 题）。全部用例围绕真实用户体验、双域隐私隔离、程序-模型职责分工与数据库契约设计，剔除小学奥数题、一次性杂物强记忆题与吹毛求疵话术扣分；离线阶段使用确定性 Mock LLM 验证程序契约，架构稳定后可直接复用于真实模型评测。",
+  "description": "知间全项目 API 驱动功能分模块评测集索引（v2.1，共 136 题）。全部用例围绕真实用户体验、双域隐私隔离、程序-模型职责分工与数据库契约设计，剔除小学奥数题、一次性杂物强记忆题与吹毛求疵话术扣分；离线阶段使用确定性 Mock LLM 验证程序契约，架构稳定后可直接复用于真实模型评测。",
   "principles": [
     "程序保证硬边界（账号/空间隔离、授权校验、防私密泄露、事务幂等、待确认卡片与双方进度元数据），模型自主决定是否查询、怎么表达与哪些偏好值得长期记住。",
     "所有 130 道用例来自知间真实使用场景，剔除多跳算术陷阱、强制记录一次性流水账、惩罚合法多查工具（如 U04）及对自然人类口吻（如 W05/W06）吹毛求疵。",
@@ -146,7 +146,7 @@
         "memory.negotiation.negotiation_facts"
       ],
       "engine_module": "agent-server/app/memory/dual_domain.py",
-      "case_count": 16,
+      "case_count": 22,
       "mock_test_module": "agent-server/tests/test_feature_eval_suites.py",
       "known_audit_notes": [
         "已修复（eaac13d / 0179）：移除未调用的 LongTermMemory 壳层，直接复用 openJiuwen BaseVectorStore + OpenAIEmbedding 对接 pgvector；支持共享模式记忆停用与 0ms 向量清理。"

@@ -46,6 +46,9 @@ _READ_ONLY_RPCS = {
     "list_cross_source_candidates",
     "list_mango_care_candidates",
     "verify_relationship_membership",
+    "personal_portraits",
+    "personal_memory_state",
+    "chat_recall_ledger",
 }
 _JWT_CACHE_TTL_SEC = 60.0
 _JWT_CACHE_MAX_ENTRIES = 128

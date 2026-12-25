@@ -239,7 +239,7 @@ def test_feature_eval_manifest_and_datasets_integrity():
             seen_case_ids.add(case["id"])
         total_cases += len(cases)
 
-    assert total_cases == 130
+    assert total_cases == 136
 
 
 # ---------------------------------------------------------------------------
