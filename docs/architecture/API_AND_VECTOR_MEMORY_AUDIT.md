@@ -64,7 +64,7 @@
 
 > **审计日期**：2026-12-19 ｜ **审计范围**：`agent-server/app/` 全量 LLM / Embedding 调用点 + 对应 `supabase/migrations/` SQL 门禁与前端触发点。
 > **审计维度**：① 触发与调用粒度（Granularity & Cost）｜② 提示词与 Schema 质量（Prompts）｜③ 传给大模型的上下文信息（LLM Inputs）｜④ 向量记忆存储与召回的真实作用。
-> **兼容性核验**：报告中全部整改均针对线上业务层（`agent-server/`、`supabase/migrations/`、`src/`），**不影响**已提交的 4 个 openJiuwen 上游 PR（`#4259`、`#11940`、`#4629`、`#12888`）和 7 个 Agentic Hub 生态资产。
+> **兼容性核验**：报告中全部整改均针对线上业务层（`agent-server/`、`supabase/migrations/`、`src/`），**不影响**已提交的 4 个 openJiuwen 上游 PR（`agent-memory#742`、`jiuwenswarm#11940`、`agent-core#4629`、`jiuwenswarm#12888`）和 11 个 Agentic Hub 生态资产。
 
 ---
 

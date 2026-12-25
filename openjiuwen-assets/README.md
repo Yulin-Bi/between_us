@@ -2,7 +2,7 @@
 
 > **参赛队伍**：创意才是未来队 ｜ **作品**：知间（Between Us）
 > **线上体验**：https://zhijianapp.online ｜ **发布账号**：`@JacsonPile`（[openJiuwen Agentic Hub](https://agentichub.openjiuwen.com/)）
-> **成果总览**：**11 个**跨行业标准化资产（覆盖全部 6 大 Hub 资产类型：6 个原生插件、1 个专家模板、1 个技能、1 个专家团、1 个连接器、1 个 SwarmSkill；**全部 11 项均已在 openJiuwen Agentic Hub 发布成功并公开**） + **4 个**上游社区 PR（`agent-core` 与 `jiuwenswarm` 各 2 个，全部 `ci-successful` 绿灯，其中 `jiuwenswarm#11940` 已合入 `develop`）。
+> **成果总览**：**11 个**跨行业标准化资产（覆盖全部 6 大 Hub 资产类型：6 个原生插件、1 个专家模板、1 个技能、1 个专家团、1 个连接器、1 个 SwarmSkill；**全部 11 项均已在 openJiuwen Agentic Hub 发布成功并公开**） + **4 个**上游社区 PR（覆盖 `agent-memory`、`agent-core` 与 `jiuwenswarm` 三个仓库，其中 `jiuwenswarm#11940` 已合入 `develop`）。
 
 ---
 
@@ -47,7 +47,7 @@ python openjiuwen-assets/scripts/validate_and_package.py --build-zips
 
 | 目标仓库 | 类型 | 标题与链接 | 目录 |
 | --- | --- | --- | --- |
-| `openJiuwen/agent-core` | Feature PR + Issue | `feat(store): add PGVectorStore implementing BaseVectorStore for LongTermMemory`<br>Issue: https://gitcode.com/openJiuwen/agent-core/issues/2606 ｜ PR: https://gitcode.com/openJiuwen/agent-core/pull/4259（`ci-successful`） | [pr1-agent-core-pgvector-base-store](upstream-prs/pr1-agent-core-pgvector-base-store/PR_DESCRIPTION.md) |
+| `openJiuwen/agent-memory` | Feature PR + Issue | `feat(memory): enhance PgVectorStore with extension_schema, native upsert, and ivfflat`<br>Issue: https://gitcode.com/openJiuwen/agent-memory/issues/532 ｜ PR: https://gitcode.com/openJiuwen/agent-memory/pull/742（`mem2.0` 主分支） | [pr1-agent-core-pgvector-base-store](upstream-prs/pr1-agent-core-pgvector-base-store/PR_DESCRIPTION.md) |
 | `openJiuwen/jiuwenswarm` | Bugfix PR（✅ 已合入 `develop`）+ Issue | `fix(marketplace): avoid flagging LLM max_tokens config keys as sensitive credentials`<br>PR: https://gitcode.com/openJiuwen/jiuwenswarm/pull/11940（**已合并入 `develop`**） + `#5951` Windows Git LFS/LongPath 复现补充 | [pr2-jiuwenswarm-publish-adapter-and-windows-clone](upstream-prs/pr2-jiuwenswarm-publish-adapter-and-windows-clone/PR_DESCRIPTION.md) |
 | `openJiuwen/agent-core` | Bugfix PR + Issue | `fix(retrieval): prevent OpenAIEmbedding retry amplification and cancel failed embed_documents batches`<br>Issue: https://gitcode.com/openJiuwen/agent-core/issues/2864 ｜ PR: https://gitcode.com/openJiuwen/agent-core/pull/4629（`ci-successful` · 11/11 全绿） | [pr3-agent-core-embedding-retries-and-batch-safety](upstream-prs/pr3-agent-core-embedding-retries-and-batch-safety/PR_DESCRIPTION.md) |
 | `openJiuwen/jiuwenswarm` | Bugfix PR + Issue | `fix(marketplace): reject missing or archive-excluded MCP token credentials.file during publish`<br>Issue: https://gitcode.com/openJiuwen/jiuwenswarm/issues/8663 ｜ PR: https://gitcode.com/openJiuwen/jiuwenswarm/pull/12888（`ci-successful` · `AI-Reviewed` R2 PASS） | [pr4-jiuwenswarm-mcp-excluded-credentials-file](upstream-prs/pr4-jiuwenswarm-mcp-excluded-credentials-file/PR_DESCRIPTION.md) |
