@@ -60,16 +60,16 @@ class Settings(BaseSettings):
     memory_vector_hnsw_max_scan_tuples: int = Field(default=20000, ge=100, le=200000)
     memory_vector_ivfflat_probes: int = Field(default=10, ge=1, le=1000)
 
-    # Phase 1 memory recall grayscale switches (all reversible in 1s via env vars)
+    # Memory recall switches (all reversible in 1s via env vars; rerank auto-activates when key/url/model are configured)
     memory_fusion_mode: str = "score_max"  # "legacy" | "score_max" | "weighted_rrf"
     memory_time_filter_enabled: bool = True
-    memory_rerank_enabled: bool = False
+    memory_rerank_enabled: bool = True
     memory_rerank_dialect: str = "cohere"  # "cohere" | "dashscope"
     memory_rerank_base_url: str = ""
     memory_rerank_api_key: str = ""
     memory_rerank_model: str = ""
     memory_rerank_timeout_s: float = Field(default=3.0, gt=0.0, le=30.0)
-    memory_rerank_min_score: float = Field(default=0.25, ge=0.0, le=1.0)
+    memory_rerank_min_score: float = Field(default=0.20, ge=0.0, le=1.0)
     memory_rerank_min_score_ratio: float = Field(default=0.45, ge=0.0, le=1.0)
     memory_rerank_include_chat: bool = False
     memory_pack_enabled: bool = True
