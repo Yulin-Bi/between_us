@@ -939,6 +939,7 @@ class DualDomainMemoryService:
 
         signal_rows: list[CandidateSignals] = []
         time_matched_ids: set[str] = set()
+        alias_hit_ids: set[str] = set()
         for idx, item in enumerate(non_prefs):
             semantic = scores.get("ledger:" + item.mem_id)
             legacy_lex = lexical_relevance(
@@ -955,6 +956,7 @@ class DualDomainMemoryService:
                 text_lower = item.content.lower()
                 if keyword.lower() not in text_lower and any(a in text_lower for a in resolved_aliases):
                     alias_hit = True
+                    alias_hit_ids.add(item.mem_id)
 
             matched_set = (q_token_set & set(doc_tokens[idx])) if (fusion_mode != "legacy" and q_token_set) else set()
             matched_terms = len(matched_set)
@@ -1124,6 +1126,16 @@ class DualDomainMemoryService:
                 min_score_ratio=self._settings.memory_rerank_min_score_ratio,
                 min_results=0,
             )
+            if alias_hit_ids:
+                kept_ids = {m.mem_id for m in passed_rr}
+                alias_extras = [
+                    m for m in reranked_pool
+                    if m.mem_id in alias_hit_ids
+                    and m.mem_id not in kept_ids
+                    and m.score >= self._settings.memory_rerank_min_score
+                ]
+                if alias_extras:
+                    passed_rr = sorted([*passed_rr, *alias_extras], key=lambda m: m.score, reverse=True)
             passed_rr, sec_detail = secondary_rank_with_detail(
                 passed_rr,
                 calibrated=True,

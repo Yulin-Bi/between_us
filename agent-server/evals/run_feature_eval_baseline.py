@@ -138,6 +138,10 @@ def _offline_settings() -> Settings:
         embedding_api_key="embed-key",
         embedding_model="text-embedding-v3",
         embedding_dim=4,
+        memory_rerank_enabled=False,
+        memory_rerank_api_key="",
+        memory_rerank_base_url="",
+        memory_rerank_model="",
     )
 
 

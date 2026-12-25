@@ -320,7 +320,12 @@ async def test_dual_domain_rerank_forwards_resolved_aliases_to_cloud_query():
         docs = body["documents"]
         return httpx.Response(
             200,
-            json={"results": [{"index": i, "relevance_score": 0.72} for i, _ in enumerate(docs)]},
+            json={
+                "results": [
+                    {"index": i, "relevance_score": 0.96 if "开销" in d else 0.18}
+                    for i, d in enumerate(docs)
+                ]
+            },
         )
 
     settings = Settings(
@@ -340,11 +345,12 @@ async def test_dual_domain_rerank_forwards_resolved_aliases_to_cloud_query():
         client=client,
     )
     rows = [
+        {"id": "m-top", "field": "inferred", "scope_type": "personal", "owner_id": "u1", "content": "宠物开销主要是猫砂和体检费"},
         {"id": "m-alias", "field": "inferred", "scope_type": "personal", "owner_id": "u1", "content": "月底要记得补货膨润土猫砂"},
     ]
     try:
         out = await svc.recall_for_chat(
-            query="猫咪用品",
+            query="宠物开销",
             user_id="u1",
             confirmed_memories=rows,
             aliases=("猫砂",),
@@ -353,6 +359,6 @@ async def test_dual_domain_rerank_forwards_resolved_aliases_to_cloud_query():
         await client.aclose()
 
     assert captured_queries and "猫砂" in captured_queries[0]
-    assert [m.mem_id for m in out] == ["m-alias"]
+    assert [m.mem_id for m in out] == ["m-top", "m-alias"]
 
 
