@@ -101,8 +101,16 @@ begin
 
     if i=1 then
       perform private.retire_chat_memory(owner,mid,1,false);
-      if (public.personal_portraits(true,null,null,mid)#>>'{memories,0,id}') is distinct from mid::text
-        or not private.chat_memory_duplicate(owner,space,quote_text) then raise exception 'archive lost';end if;
+      if not exists(
+           select from private.memory_units
+            where id=mid and lifecycle_state='superseded' and operation='SUPERSEDE' and valid_until is not null
+         )
+        or (public.personal_portraits(true,null,null,mid)->'memories')<>'[]'::jsonb
+        or not private.chat_memory_duplicate(owner,space,quote_text) then raise exception 'supersede lost';end if;
+      begin
+        perform public.manage_memory(mid,'restore');
+        raise exception 'superseded memory restored';
+      exception when others then if sqlerrm<>'STALE_CONTEXT' then raise;end if;end;
       prior:=mid;
     elsif i=2 then
       perform public.manage_memory(mid,'forget');

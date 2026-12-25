@@ -10,6 +10,7 @@ import json
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from typing import Any, Literal
 
 from openjiuwen.core.foundation.llm import JsonOutputParser, SystemMessage, UserMessage
@@ -28,6 +29,7 @@ from app.memory.extraction_guards import (
     parse_aware_utc,
     resolve_prompt_id,
 )
+from app.memory.importance import derive_importance_category, derive_memory_tier
 from app.rails.credential_guard import has_credentials
 from app.rails.privacy_firewall import audit_private_disclosure
 
@@ -41,15 +43,45 @@ existing_memories 仅作新旧对比（可参考其 created_at / updated_at）�
 - new：新事实，related 填 null。同一主题的不同独立属性可分别保留。
 - redundant：语义已完全被某条旧记忆覆盖，related 填该旧记忆编号（如 "m1"）。
 - conflicting：同一属性已明确变化、与某条旧记忆不再相容，related 填该旧记忆编号，由用户确认是否替换（不能直接删除）。
+可选字段（同一次 JSON 返回，不增额外调用）：
+- event_at：仅当原文明确写出事件真实发生日期时填 "YYYY-MM-DD"；无明确日期或属于常驻习惯/偏好时必须填 null，绝不编造或拿 observation_date/记录日期冒充。
+- importance_category：从 identity、rule、preference、relation、knowledge、default、transient 中选一项，无法判断时省略或填 "default"。
 evidence 给出 1 到 3 条来源，每条填 sources 编号与对应正文中的连续短摘录（2–80 字，不含 <message_content> 标签、引号或省略号，同一来源不重复）。正文与摘录中不出现编号。
 memory_type 只能从 habit_pattern、preference、emotional_trigger、life_goal、relationship_style 中选择。
 只返回 JSON 对象：
-{"candidates":[{"memory_type":"preference","content":"12 到 160 字简明陈述","decision":"new","related":null,"evidence":[{"source":"s1","quote":"原文摘录"}]}]}
+{"candidates":[{"memory_type":"preference","content":"12 到 160 字简明陈述","decision":"new","related":null,"event_at":null,"importance_category":"preference","evidence":[{"source":"s1","quote":"原文摘录"}]}]}
 无可提炼内容时返回 {"candidates":[]}。"""
 
 _MAX_CANDIDATES = 5
 _PUNCT_WS = re.compile(r"[\s，。！？、；：“”‘’\"'`（）()【】\[\]—\-·…,.!?;:]+")
 _FENCE_TAG_RE = re.compile(r"</?message_content>|\[ROLE:\s*[^\]]+\]", re.IGNORECASE)
+_ISO_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+
+
+def _parse_explicit_event_at(raw: str | None) -> str | None:
+    """Validate an explicit event date (`YYYY-MM-DD` or aware ISO-8601) without fabricating dates."""
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.strip()
+    if not cleaned or cleaned.lower() in ("null", "none", "unknown", "n/a"):
+        return None
+    m = _ISO_DATE_RE.fullmatch(cleaned)
+    if m is not None:
+        year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if not (1900 <= year <= 2200):
+            return None
+        try:
+            date(year, month, day)
+        except ValueError:
+            return None
+        return f"{year:04d}-{month:02d}-{day:02d}T00:00:00+08:00"
+    try:
+        parsed = datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None or not (1900 <= parsed.year <= 2200):
+        return None
+    return parsed.isoformat()
 
 
 class _ModelOutput(BaseModel):
@@ -68,6 +100,8 @@ class ExtractedCandidate(_ModelOutput):
     content: str = Field(min_length=8, max_length=200)
     decision: Literal["new", "redundant", "conflicting"]
     related: str | None = None
+    event_at: str | None = None
+    importance_category: str | None = None
     evidence: list[Evidence] = Field(min_length=1, max_length=3)
 
 
@@ -169,6 +203,12 @@ def _candidate(
         "memory_type": item.memory_type,
         "content": item.content,
         "evidence": evidence,
+        "event_at": _parse_explicit_event_at(item.event_at),
+        "importance_category": derive_importance_category(
+            memory_type=item.memory_type,
+            explicit=item.importance_category,
+        ),
+        "memory_tier": derive_memory_tier(memory_type=item.memory_type),
     }
     if item.decision == "conflicting" and resolved_old_id is not None:
         previous = old_by_id[resolved_old_id]

@@ -621,12 +621,15 @@ it("B5: cross-tag conflict linking, conflict_kind/reason storage, user_authored 
     related_user_authored: true,
   });
 
-  // Explicit cross-category replace succeeds and archives old preference/care entry!
+  // Explicit cross-category replace succeeds, marks old entry superseded, and links supersedes_id!
   await db.query("select public.manage_memory($1, 'replace')", [candId]);
   await asAdmin();
   expect(
     await val<string>("select lifecycle_state v from private.memory_units where id = $1", [prevId]),
-  ).toBe("archived");
+  ).toBe("superseded");
+  expect(
+    await val<string>("select supersedes_id v from private.memory_units where id = $1", [candId]),
+  ).toBe(prevId);
   expect(
     await val<string>("select confirmation_state v from private.memory_units where id = $1", [candId]),
   ).toBe("confirmed");

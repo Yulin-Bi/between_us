@@ -1,32 +1,81 @@
-"""BaseVectorStore adapters bridging openJiuwen LongTermMemory to PostgreSQL pgvector (and in-memory fallback).
+"""Native async PostgreSQL pgvector (and in-memory fallback) storage adapters for 知间.
 
-Why this adapter exists:
-`openjiuwen.core.memory.LongTermMemory.register_store(vector_store=...)` requires a subclass of
-`openjiuwen.core.foundation.store.base_vector_store.BaseVectorStore`, whereas `openjiuwen`'s built-in
-`PGVectorStore` inherits from `retrieval.vector_store.base.VectorStore`. This adapter bridges that
-gap directly against `private.openjiuwen_memory_vectors` (Supabase PostgreSQL + pgvector HNSW),
-and provides an in-memory hybrid cosine + token-overlap fallback when `DATABASE_URL` is absent.
+Aligned with openJiuwen/agent-memory @ 69f6442 (including PR #742):
+- jiuwen_memory/storage/vector_impl/pgvector_vector.py (extension_schema, explicit OPERATOR,
+  HNSW/IVFFlat iterative_scan & ef_search/probes tuning, jsonb_path_ops filter pushdown)
+- jiuwen_memory/storage/_pg.py (compile_pg_filter, version tuple parsing, identifier quoting)
+
+Architecture & privacy invariants for 知间:
+- Completely decoupled from legacy `openjiuwen.core.foundation.store.base_vector_store.BaseVectorStore`.
+- Strictly native `async` on 知间's shared SQLAlchemy `AsyncEngine` (NEVER spawns a sync
+  `_LoopRunner` thread or a duplicate `asyncpg.Pool`).
+- `reconcile_ledger_docs` acquires `public.verify_confirmed_memory_versions` advisory shared
+  lock and performs pruning + upserts inside the SAME PostgreSQL transaction.
+- `rank_scope_hints` returns opaque hints only; text is never trusted until re-verified by
+  PostgreSQL RLS + `extend_chat_recall`.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import hashlib
 import json
 import math
+import re
+from typing import Any, Dict, List, Optional
 import uuid
-from typing import Any, Dict, List, Optional, Union
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from openjiuwen.core.common.exception.codes import StatusCode
-from openjiuwen.core.common.exception.errors import build_error
-from openjiuwen.core.foundation.store.base_vector_store import (
-    BaseVectorStore,
-    CollectionSchema,
-    VectorSearchResult,
+from app.memory.filter_expr import (
+    FilterExpr,
+    SYSTEM_IMPORTANCE_CATEGORY_FIELD,
+    SYSTEM_LIFECYCLE_FIELD,
+    SYSTEM_T_EVENT_FIELD,
+    SYSTEM_T_INVALID_FIELD,
+    SYSTEM_TIER_FIELD,
+    T_EVENT_UNKNOWN,
+    T_INVALID_OPEN,
+    compile_pg_filter,
+    datetime_to_epoch_ms,
+    evaluate_filter_expr,
 )
-from openjiuwen.core.foundation.store.vector.utils import convert_cosine_distance
+from app.memory.importance import derive_importance_category, derive_memory_tier
+
+_VALID_INDEX_TYPES = frozenset({"hnsw", "ivfflat", "none"})
+_SCHEMA_IDENT_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+_UUID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    re.IGNORECASE,
+)
+_VERSION_RE = re.compile(r"^\s*(\d+(?:\.\d+)*)")
+
+
+@dataclass(slots=True)
+class VectorSearchResult:
+    """Lightweight vector search hit detached from legacy openJiuwen store models."""
+
+    score: float
+    fields: dict[str, Any]
+
+
+def _quote_ident(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def parse_pgvector_version(raw: str | None) -> tuple[int, ...] | None:
+    if not isinstance(raw, str):
+        return None
+    match = _VERSION_RE.match(raw)
+    if match is None:
+        return None
+    return tuple(int(part) for part in match.group(1).split("."))
+
+
+def _convert_cosine_distance(distance: float) -> float:
+    """Normalize pgvector cosine distance [0, 2] to [0, 1] (orthogonal distance 1.0 -> 0.5)."""
+    return max(0.0, min(1.0, 1.0 - float(distance) / 2.0))
 
 
 def _cosine_similarity(a: list[float], b: list[float]) -> float:
@@ -48,6 +97,75 @@ def _extract_vector(doc: dict[str, Any]) -> list[float]:
     return []
 
 
+def _extract_unit_id(doc_id: str, doc: dict[str, Any], meta: dict[str, Any]) -> str | None:
+    for candidate in (doc.get("unit_id"), meta.get("unit_id")):
+        if isinstance(candidate, str) and _UUID_RE.fullmatch(candidate.strip()):
+            return candidate.strip().lower()
+    if doc_id.startswith("ledger:"):
+        tail = doc_id[7:].strip()
+        if _UUID_RE.fullmatch(tail):
+            return tail.lower()
+    return None
+
+
+def _extract_scope_dims(
+    scope_id: str, user_id: str, doc: dict[str, Any], meta: dict[str, Any]
+) -> tuple[str, str, str]:
+    scope_space = str(doc.get("scope_space") or meta.get("scope_space") or "").strip()
+    scope_user = str(doc.get("scope_user") or meta.get("scope_user") or "").strip()
+    scope_channel = str(doc.get("scope_channel") or meta.get("scope_channel") or "ledger").strip() or "ledger"
+    if not scope_space and scope_id.startswith("shared:"):
+        scope_space = scope_id[7:].strip()
+    if not scope_user:
+        if scope_id.startswith("personal:"):
+            scope_user = scope_id[9:].strip()
+        elif user_id:
+            scope_user = user_id.strip()
+    return scope_space, scope_user, scope_channel
+
+
+def _normalize_system_metadata(
+    doc: dict[str, Any],
+    meta: dict[str, Any],
+    *,
+    scope_id: str,
+) -> dict[str, Any]:
+    """Project bitemporal sentinels & tier/importance/lifecycle without clobbering existing keys."""
+    out = dict(meta)
+    mem_type = str(out.get("memory_type") or doc.get("memory_type") or "semantic")
+    domain = "shared_fact" if scope_id.startswith("shared:") else "personal_inferred"
+    context_tag = out.get("context_tag") or doc.get("context_tag")
+
+    if SYSTEM_T_EVENT_FIELD not in out or isinstance(out[SYSTEM_T_EVENT_FIELD], bool) or not isinstance(out[SYSTEM_T_EVENT_FIELD], int):
+        ev_ms = datetime_to_epoch_ms(doc.get("event_at") if "event_at" in doc else out.get("event_at"))
+        out[SYSTEM_T_EVENT_FIELD] = ev_ms if ev_ms is not None else T_EVENT_UNKNOWN
+
+    if SYSTEM_T_INVALID_FIELD not in out or isinstance(out[SYSTEM_T_INVALID_FIELD], bool) or not isinstance(out[SYSTEM_T_INVALID_FIELD], int):
+        inv_ms = datetime_to_epoch_ms(doc.get("valid_until") if "valid_until" in doc else out.get("valid_until"))
+        out[SYSTEM_T_INVALID_FIELD] = inv_ms if inv_ms is not None else T_INVALID_OPEN
+
+    if not out.get(SYSTEM_TIER_FIELD):
+        out[SYSTEM_TIER_FIELD] = derive_memory_tier(
+            memory_type=mem_type,
+            domain=domain,
+            explicit=doc.get("memory_tier") or out.get("memory_tier"),
+            context_tag=str(context_tag) if context_tag else None,
+        )
+
+    if not out.get(SYSTEM_IMPORTANCE_CATEGORY_FIELD):
+        out[SYSTEM_IMPORTANCE_CATEGORY_FIELD] = derive_importance_category(
+            memory_type=mem_type,
+            domain=domain,
+            explicit=doc.get("importance_category") or out.get("importance_category"),
+            context_tag=str(context_tag) if context_tag else None,
+        )
+
+    if not out.get(SYSTEM_LIFECYCLE_FIELD):
+        out[SYSTEM_LIFECYCLE_FIELD] = str(doc.get("lifecycle_state") or out.get("lifecycle_state") or "active")
+
+    return out
+
+
 def compute_vector_doc_fingerprint(scope_id: str, user_id: str, content: str) -> str:
     """Canonical SHA-256 fingerprint used to skip re-embedding unchanged memories."""
     canonical = f"{scope_id}\x1f{user_id}\x1f{content.strip()}"
@@ -65,37 +183,41 @@ def _matches_filters(doc: dict[str, Any], filters: Optional[Dict[str, Any]]) -> 
     return True
 
 
-class InMemoryBaseVectorStore(BaseVectorStore):
-    """Zero-dependency async BaseVectorStore for local tests & offline Docker fallback."""
+class InMemoryBaseVectorStore:
+    """Zero-dependency native async vector store for local tests & offline fallback."""
 
     def __init__(self) -> None:
-        self._schemas: dict[str, CollectionSchema] = {}
+        self._schemas: dict[str, dict[str, Any]] = {}
         self._metadata: dict[str, dict[str, Any]] = {}
         self._docs: dict[str, dict[str, dict[str, Any]]] = {}
 
     async def create_collection(
         self,
         collection_name: str,
-        schema: Union[CollectionSchema, Dict[str, Any]],
+        schema: Dict[str, Any],
         **kwargs: Any,
     ) -> None:
-        parsed = schema if isinstance(schema, CollectionSchema) else CollectionSchema.from_dict(schema)
-        self._schemas[collection_name] = parsed
+        del kwargs
+        schema_dict = schema.to_dict() if hasattr(schema, "to_dict") else dict(schema)
+        self._schemas[collection_name] = schema_dict
         self._docs.setdefault(collection_name, {})
         self._metadata.setdefault(collection_name, {})
 
     async def delete_collection(self, collection_name: str, **kwargs: Any) -> None:
+        del kwargs
         self._schemas.pop(collection_name, None)
         self._docs.pop(collection_name, None)
         self._metadata.pop(collection_name, None)
 
     async def collection_exists(self, collection_name: str, **kwargs: Any) -> bool:
+        del kwargs
         return collection_name in self._docs
 
-    async def get_schema(self, collection_name: str, **kwargs: Any) -> CollectionSchema:
+    async def get_schema(self, collection_name: str, **kwargs: Any) -> dict[str, Any]:
+        del kwargs
         if collection_name not in self._schemas:
             raise ValueError(f"Collection not found: {collection_name}")
-        return self._schemas[collection_name]
+        return dict(self._schemas[collection_name])
 
     async def add_docs(
         self,
@@ -103,11 +225,22 @@ class InMemoryBaseVectorStore(BaseVectorStore):
         docs: List[Dict[str, Any]],
         **kwargs: Any,
     ) -> None:
+        del kwargs
         bucket = self._docs.setdefault(collection_name, {})
         for raw in docs:
             doc = dict(raw)
             doc_id = str(doc.get("id") or uuid.uuid4())
             doc["id"] = doc_id
+            meta = dict(doc.get("metadata") or {}) if isinstance(doc.get("metadata"), dict) else {}
+            scope_id = str(doc.get("scope_id") or meta.get("scope_id") or "")
+            user_id = str(doc.get("user_id") or meta.get("user_id") or "")
+            unit_id = _extract_unit_id(doc_id, doc, meta)
+            scope_space, scope_user, scope_channel = _extract_scope_dims(scope_id, user_id, doc, meta)
+            doc["unit_id"] = unit_id
+            doc["scope_space"] = scope_space
+            doc["scope_user"] = scope_user
+            doc["scope_channel"] = scope_channel
+            doc["metadata"] = _normalize_system_metadata(doc, meta, scope_id=scope_id)
             bucket[doc_id] = doc
 
     async def rank_ledger(
@@ -131,16 +264,23 @@ class InMemoryBaseVectorStore(BaseVectorStore):
         self,
         collection_name: str,
         query_vector: List[float],
-        vector_field: str,
+        vector_field: str = "embedding",
         top_k: int = 5,
         filters: Optional[Dict[str, Any]] = None,
+        *,
+        filter_expr: FilterExpr | None = None,
         **kwargs: Any,
     ) -> List[VectorSearchResult]:
+        del kwargs
         bucket = self._docs.get(collection_name, {})
         scored: list[VectorSearchResult] = []
         for doc in bucket.values():
             if not _matches_filters(doc, filters):
                 continue
+            if filter_expr is not None:
+                meta = doc.get("metadata") if isinstance(doc.get("metadata"), dict) else {}
+                if not evaluate_filter_expr(meta, filter_expr):
+                    continue
             vec = doc.get(vector_field) if isinstance(doc.get(vector_field), list) else _extract_vector(doc)
             score = _cosine_similarity(query_vector, vec)
             fields = {k: v for k, v in doc.items() if k != vector_field}
@@ -151,6 +291,7 @@ class InMemoryBaseVectorStore(BaseVectorStore):
     async def delete_docs_by_ids(
         self, collection_name: str, ids: List[str], **kwargs: Any
     ) -> None:
+        del kwargs
         bucket = self._docs.get(collection_name, {})
         for doc_id in ids:
             bucket.pop(str(doc_id), None)
@@ -158,6 +299,7 @@ class InMemoryBaseVectorStore(BaseVectorStore):
     async def delete_docs_by_filters(
         self, collection_name: str, filters: Dict[str, Any], **kwargs: Any
     ) -> None:
+        del kwargs
         bucket = self._docs.get(collection_name, {})
         to_remove = [doc_id for doc_id, doc in bucket.items() if _matches_filters(doc, filters)]
         for doc_id in to_remove:
@@ -203,6 +345,7 @@ class InMemoryBaseVectorStore(BaseVectorStore):
         return result
 
     async def update_schema(self, collection_name: str, operations: List[Any]) -> None:
+        del collection_name, operations
         return None
 
     async def update_collection_metadata(
@@ -214,14 +357,104 @@ class InMemoryBaseVectorStore(BaseVectorStore):
         return dict(self._metadata.get(collection_name, {}))
 
 
-class PGVectorBaseVectorStore(BaseVectorStore):
-    """Supabase PostgreSQL + pgvector implementation of openJiuwen's BaseVectorStore."""
+class PGVectorBaseVectorStore:
+    """Native async Supabase PostgreSQL + pgvector store on 知间's shared SQLAlchemy AsyncEngine."""
 
-    def __init__(self, engine: AsyncEngine, *, agreement_projection: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        engine: AsyncEngine,
+        *,
+        agreement_projection: dict[str, Any] | None = None,
+        extension_schema: str = "extensions",
+        index_type: str = "hnsw",
+        hnsw_ef_search: int = 40,
+        hnsw_max_scan_tuples: int = 20000,
+        ivfflat_probes: int = 10,
+        pgvector_version: tuple[int, ...] | None = None,
+    ) -> None:
+        cleaned_schema = (extension_schema or "").strip()
+        if not cleaned_schema or not _SCHEMA_IDENT_RE.fullmatch(cleaned_schema):
+            raise ValueError(f"Invalid pgvector extension_schema: {extension_schema!r}")
+        cleaned_index = (index_type or "hnsw").strip().lower()
+        if cleaned_index not in _VALID_INDEX_TYPES:
+            raise ValueError(
+                f"Unsupported pgvector index_type {index_type!r}; expected one of {sorted(_VALID_INDEX_TYPES)}"
+            )
         self._engine = engine
         # During a rolling model change, a different worker may have registered
         # its own projection. Check tagged vectors against this reader as well.
         self._projection = json.dumps(agreement_projection) if agreement_projection else None
+        self._extension_schema = cleaned_schema
+        self._index_type = cleaned_index
+        self._hnsw_ef_search = max(1, min(1000, int(hnsw_ef_search)))
+        self._hnsw_max_scan_tuples = max(100, int(hnsw_max_scan_tuples))
+        self._ivfflat_probes = max(1, min(1000, int(ivfflat_probes)))
+        self._pgvector_version: tuple[int, ...] | None = pgvector_version
+
+    @property
+    def extension_schema(self) -> str:
+        return self._extension_schema
+
+    @property
+    def index_type(self) -> str:
+        return self._index_type
+
+    @property
+    def pgvector_version(self) -> tuple[int, ...] | None:
+        return self._pgvector_version
+
+    @property
+    def _vector_type_ref(self) -> str:
+        return f"{_quote_ident(self._extension_schema)}.vector"
+
+    @property
+    def _cosine_operator_ref(self) -> str:
+        return f"OPERATOR({_quote_ident(self._extension_schema)}.<=>)"
+
+    @property
+    def supports_hnsw_iterative_scan(self) -> bool:
+        return (
+            self._index_type == "hnsw"
+            and self._pgvector_version is not None
+            and self._pgvector_version >= (0, 8, 0)
+        )
+
+    async def probe_pgvector_version(self) -> tuple[int, ...] | None:
+        """Probe the installed pgvector extension version on the shared async engine."""
+        if self._engine is None:
+            return None
+        try:
+            async with self._engine.connect() as conn:
+                raw = await conn.scalar(
+                    text("select extversion from pg_catalog.pg_extension where extname = 'vector'")
+                )
+        except Exception:
+            return self._pgvector_version
+        parsed = parse_pgvector_version(str(raw) if raw is not None else None)
+        if parsed is not None:
+            self._pgvector_version = parsed
+        return self._pgvector_version
+
+    async def _apply_knn_settings(self, conn: Any, *, top_k: int) -> None:
+        """Apply transaction-local pgvector scan parameters (auto-reset on transaction end)."""
+        if self.supports_hnsw_iterative_scan:
+            actual_ef = min(1000, max(self._hnsw_ef_search, int(top_k) * 4))
+            await conn.execute(text(f"SET LOCAL hnsw.ef_search = {int(actual_ef)}"))
+            await conn.execute(text("SET LOCAL hnsw.iterative_scan = strict_order"))
+            await conn.execute(
+                text(f"SET LOCAL hnsw.max_scan_tuples = {int(self._hnsw_max_scan_tuples)}")
+            )
+            return
+        if self._index_type == "ivfflat":
+            await conn.execute(text(f"SET LOCAL ivfflat.probes = {int(self._ivfflat_probes)}"))
+            if self._pgvector_version is not None and self._pgvector_version >= (0, 8, 0):
+                await conn.execute(text("SET LOCAL ivfflat.iterative_scan = strict_order"))
+            return
+        if self._index_type == "none":
+            await conn.execute(text("SET LOCAL enable_indexscan = off"))
+
+    def _needs_knn_tx_settings(self) -> bool:
+        return self.supports_hnsw_iterative_scan or self._index_type in ("ivfflat", "none")
 
     @staticmethod
     def _vector_literal(vec: list[float]) -> str:
@@ -230,10 +463,11 @@ class PGVectorBaseVectorStore(BaseVectorStore):
     async def create_collection(
         self,
         collection_name: str,
-        schema: Union[CollectionSchema, Dict[str, Any]],
+        schema: Dict[str, Any],
         **kwargs: Any,
     ) -> None:
-        schema_dict = schema.to_dict() if isinstance(schema, CollectionSchema) else dict(schema)
+        del kwargs
+        schema_dict = schema.to_dict() if hasattr(schema, "to_dict") else dict(schema)
         async with self._engine.begin() as conn:
             await conn.execute(
                 text(
@@ -248,6 +482,7 @@ class PGVectorBaseVectorStore(BaseVectorStore):
             )
 
     async def delete_collection(self, collection_name: str, **kwargs: Any) -> None:
+        del kwargs
         async with self._engine.begin() as conn:
             await conn.execute(
                 text("delete from private.openjiuwen_memory_vectors where collection_name = :name"),
@@ -259,6 +494,7 @@ class PGVectorBaseVectorStore(BaseVectorStore):
             )
 
     async def collection_exists(self, collection_name: str, **kwargs: Any) -> bool:
+        del kwargs
         async with self._engine.connect() as conn:
             row = await conn.execute(
                 text("select 1 from private.openjiuwen_vector_collections where collection_name = :name"),
@@ -266,7 +502,8 @@ class PGVectorBaseVectorStore(BaseVectorStore):
             )
             return row.first() is not None
 
-    async def get_schema(self, collection_name: str, **kwargs: Any) -> CollectionSchema:
+    async def get_schema(self, collection_name: str, **kwargs: Any) -> dict[str, Any]:
+        del kwargs
         async with self._engine.connect() as conn:
             row = await conn.execute(
                 text("select schema_json from private.openjiuwen_vector_collections where collection_name = :name"),
@@ -275,8 +512,7 @@ class PGVectorBaseVectorStore(BaseVectorStore):
             rec = row.first()
             if rec is None:
                 raise ValueError(f"Collection not found: {collection_name}")
-            raw = rec[0] if isinstance(rec[0], dict) else json.loads(rec[0])
-            return CollectionSchema.from_dict(raw)
+            return rec[0] if isinstance(rec[0], dict) else json.loads(rec[0])
 
     async def add_docs(
         self,
@@ -284,11 +520,12 @@ class PGVectorBaseVectorStore(BaseVectorStore):
         docs: List[Dict[str, Any]],
         **kwargs: Any,
     ) -> None:
+        del kwargs
         if not docs:
             return
         rows = self._doc_rows(collection_name, docs)
         async with self._engine.begin() as conn:
-            await conn.execute(self._upsert_docs, rows)
+            await conn.execute(self._build_upsert_sql(), rows)
 
     def _doc_rows(self, collection_name: str, docs: List[Dict[str, Any]]) -> list[dict[str, Any]]:
         rows_payload: list[dict[str, Any]] = []
@@ -296,45 +533,57 @@ class PGVectorBaseVectorStore(BaseVectorStore):
             doc_id = str(doc.get("id") or uuid.uuid4())
             vec = _extract_vector(doc)
             if not vec:
-                raise build_error(
-                    StatusCode.STORE_VECTOR_DOC_INVALID,
-                    error_msg=f"Document '{doc_id}' must contain a non-empty vector field",
-                )
+                raise ValueError(f"Document '{doc_id}' must contain a non-empty vector field")
             content = str(doc.get("text") or doc.get("content") or "")
             meta = dict(doc.get("metadata") or {}) if isinstance(doc.get("metadata"), dict) else {}
             for k, v in doc.items():
-                if k not in ("id", "embedding", "vector", "vec", "text", "content", "metadata"):
+                if k not in (
+                    "id", "embedding", "vector", "vec", "text", "content", "metadata",
+                    "unit_id", "scope_space", "scope_user", "scope_channel",
+                ):
                     meta[k] = v
             scope_id = str(doc.get("scope_id") or meta.get("scope_id") or "")
             user_id = str(doc.get("user_id") or meta.get("user_id") or "")
+            unit_id = _extract_unit_id(doc_id, doc, meta)
+            scope_space, scope_user, scope_channel = _extract_scope_dims(scope_id, user_id, doc, meta)
+            normalized_meta = _normalize_system_metadata(doc, meta, scope_id=scope_id)
             rows_payload.append(
                 {
                     "col": collection_name,
                     "doc_id": doc_id,
                     "scope_id": scope_id,
                     "user_id": user_id,
+                    "unit_id": unit_id,
+                    "scope_space": scope_space,
+                    "scope_user": scope_user,
+                    "scope_channel": scope_channel,
                     "content": content,
                     "vec": self._vector_literal(vec),
-                    "meta": json.dumps(meta, ensure_ascii=False, default=str),
+                    "meta": json.dumps(normalized_meta, ensure_ascii=False, default=str),
                 }
             )
         return rows_payload
 
-    _upsert_docs = text(
-        """
+    def _build_upsert_sql(self):
+        return text(
+            f"""
             insert into private.openjiuwen_memory_vectors
-              (collection_name, doc_id, scope_id, user_id, content, embedding, metadata, updated_at)
+              (collection_name, doc_id, scope_id, user_id, unit_id, scope_space, scope_user, scope_channel, content, embedding, metadata, updated_at)
             values
-              (:col, :doc_id, :scope_id, :user_id, :content, cast(:vec as extensions.vector), cast(:meta as jsonb), now())
+              (:col, :doc_id, :scope_id, :user_id, cast(:unit_id as uuid), :scope_space, :scope_user, :scope_channel, :content, cast(:vec as {self._vector_type_ref}), cast(:meta as jsonb), now())
             on conflict (collection_name, doc_id) do update set
               scope_id = excluded.scope_id,
               user_id = excluded.user_id,
+              unit_id = excluded.unit_id,
+              scope_space = excluded.scope_space,
+              scope_user = excluded.scope_user,
+              scope_channel = excluded.scope_channel,
               content = excluded.content,
               embedding = excluded.embedding,
               metadata = excluded.metadata,
               updated_at = now()
-        """
-    )
+            """
+        )
 
     async def rank_ledger(
         self, collection: str, qvec: list[float], candidates: list[dict[str, Any]]
@@ -343,9 +592,11 @@ class PGVectorBaseVectorStore(BaseVectorStore):
         if not candidates:
             return []
         async with self._engine.connect() as conn:
-            rows = await conn.execute(text("""
+            rows = await conn.execute(
+                text(
+                    f"""
                 select v.doc_id, v.content,
-                       v.embedding <=> cast(:qvec as extensions.vector) as distance
+                       (v.embedding {self._cosine_operator_ref} cast(:qvec as {self._vector_type_ref})) as distance
                 from jsonb_to_recordset(cast(:ids as jsonb))
                     as a(doc_id text, scope_id text, version bigint)
                 join private.openjiuwen_memory_vectors v
@@ -355,17 +606,33 @@ class PGVectorBaseVectorStore(BaseVectorStore):
                    or v.metadata->>'ledger_version' = a.version::text)
                   and (v.metadata->'agreement_projection' is null
                     or v.metadata->'agreement_projection' = cast(:projection as jsonb))
-            """), {"ids": json.dumps(candidates), "col": collection, "qvec": self._vector_literal(qvec),
-                   "projection": self._projection})
-            # The SDK's search score maps orthogonal vectors to 0.5. Ledger
-            # thresholds are defined in cosine units, where orthogonal means 0.
-            return [(doc_id, content, max(-1.0, min(1.0, 1.0 - distance)))
-                    for doc_id, content, distance in rows if distance is not None and math.isfinite(distance)]
+            """
+                ),
+                {
+                    "ids": json.dumps(candidates),
+                    "col": collection,
+                    "qvec": self._vector_literal(qvec),
+                    "projection": self._projection,
+                },
+            )
+            return [
+                (doc_id, content, max(-1.0, min(1.0, 1.0 - distance)))
+                for doc_id, content, distance in rows
+                if distance is not None and math.isfinite(distance)
+            ]
 
     async def rank_scope_hints(
-        self, collection: str, qvec: list[float] | None, scope_ids: list[str],
-        exclude: list[str], min_similarity: float, keyword: str = "",
-        *, aliases: tuple[str, ...] = (), limit_per_scope: int = 12,
+        self,
+        collection: str,
+        qvec: list[float] | None,
+        scope_ids: list[str],
+        exclude: list[str],
+        min_similarity: float,
+        keyword: str = "",
+        *,
+        aliases: tuple[str, ...] = (),
+        limit_per_scope: int = 12,
+        filter_expr: FilterExpr | None = None,
     ) -> list[dict[str, Any]]:
         """Return opaque hints. Only a fresh authorization check can supply their text."""
         if not 1 <= len(scope_ids) <= 2:
@@ -378,7 +645,22 @@ class PGVectorBaseVectorStore(BaseVectorStore):
                 return []
             kinds.add(kind)
 
-        params = {"col": collection, "scopes": scope_ids, "exclude": exclude, "projection": self._projection}
+        params: dict[str, Any] = {
+            "col": collection,
+            "scopes": scope_ids,
+            "exclude": exclude,
+            "projection": self._projection,
+        }
+        filter_clause = ""
+        if filter_expr is not None:
+            compiled_sql, filter_params = compile_pg_filter(
+                filter_expr, metadata_col="v.metadata", param_prefix="flt"
+            )
+            if compiled_sql:
+                # Outer AND strictly isolates any OR branch inside filter_expr from scope predicates.
+                filter_clause = f"and ({compiled_sql})"
+                params.update(filter_params)
+
         keyword = keyword.strip()
         primary = "strpos(lower(v.content), lower(:keyword)) > 0"
         alternatives = []
@@ -388,6 +670,7 @@ class PGVectorBaseVectorStore(BaseVectorStore):
                     params[f"alias{i}"] = alias.strip()
                     alternatives.append(f"strpos(lower(v.content), lower(:alias{i})) > 0")
         literal = "false"
+        use_knn_tx = False
         if qvec is None:
             if not 2 <= len(keyword) <= 128:
                 return []
@@ -401,26 +684,29 @@ class PGVectorBaseVectorStore(BaseVectorStore):
             if not qvec or not math.isfinite(min_similarity) or not all(map(math.isfinite, qvec)):
                 return []
             params.update(qvec=self._vector_literal(qvec), minimum=min_similarity)
-            # Order by an expression, not a bare distance operator: the global
-            # HNSW index could discard an entire scope before its filter runs.
-            metric = "(v.embedding <=> cast(:qvec as extensions.vector)) + 0.0"
+            base_distance = f"(v.embedding {self._cosine_operator_ref} cast(:qvec as {self._vector_type_ref}))"
+            if self.supports_hnsw_iterative_scan or self._index_type in ("ivfflat", "none"):
+                # pgvector >= 0.8.0 HNSW iterative_scan (or configured ivfflat/none):
+                # remove the legacy `+ 0.0` hack so filtered KNN can use the index safely.
+                metric = base_distance
+                use_knn_tx = True
+            else:
+                # Legacy pgvector (< 0.8.0) compatibility fallback:
+                # order by expression so a non-iterative global HNSW scan cannot drop a scope.
+                metric = f"{base_distance} + 0.0"
             match = ""
             order = "distance"
             has_literal = "h.literal > 0" if alternatives else "h.literal"
             threshold = f"where {has_literal} or (h.distance between 0 and 2 and 1.0 - h.distance >= :minimum)"
             if 2 <= len(keyword) <= 128:
-                # Enabling vectors must not remove literal matches from older
-                # pages. Keep one scoped scan and the existing per-scope cap.
                 params["keyword"] = keyword
                 literal = primary
                 order = "literal desc, distance"
                 if alternatives:
-                    # Prefer primary literals within the same 12-slot budget.
                     literal = f"case when {primary} then 2 when {' or '.join(alternatives)} then 1 else 0 end"
 
-        # Each indexable scope gets its own bounded sort. Hash only the winners.
-        # Never include an unversioned legacy vector in the discovery path.
-        query = text(f"""
+        query = text(
+            f"""
             select substr(h.doc_id, 8), h.ver::bigint, s.scope_id, 1.0 - h.distance,
                    encode(sha256(convert_to(h.content, 'UTF8')), 'hex')
               from unnest(cast(:scopes as text[])) as s(scope_id)
@@ -436,14 +722,24 @@ class PGVectorBaseVectorStore(BaseVectorStore):
                      and case when v.metadata->>'ledger_version' ~ '^[1-9][0-9]{{0,18}}$'
                               then (v.metadata->>'ledger_version')::numeric <= 9223372036854775807
                               else false end
+                     {filter_clause}
                      {match}
                    order by {order}, v.doc_id
                    limit {safe_limit}
               ) h
               {threshold}
              order by h.{order}, h.doc_id
-        """)
+        """
+        )
         async with self._engine.connect() as conn:
+            if use_knn_tx:
+                async with conn.begin():
+                    await self._apply_knn_settings(conn, top_k=safe_limit)
+                    rows = await conn.execute(query, params)
+                    return [
+                        dict(id=mid, version=version, scope_id=scope, score=score, content_sha256=digest)
+                        for mid, version, scope, score, digest in rows
+                    ]
             rows = await conn.execute(query, params)
             return [
                 dict(id=mid, version=version, scope_id=scope, score=score, content_sha256=digest)
@@ -489,18 +785,21 @@ class PGVectorBaseVectorStore(BaseVectorStore):
             else:
                 pruned = 0
             if safe_rows:
-                await conn.execute(self._upsert_docs, safe_rows)
+                await conn.execute(self._build_upsert_sql(), safe_rows)
         return len(safe_rows), pruned, len(docs) - len(safe_rows)
 
     async def search(
         self,
         collection_name: str,
         query_vector: List[float],
-        vector_field: str,
+        vector_field: str = "embedding",
         top_k: int = 5,
         filters: Optional[Dict[str, Any]] = None,
+        *,
+        filter_expr: FilterExpr | None = None,
         **kwargs: Any,
     ) -> List[VectorSearchResult]:
+        del vector_field, kwargs
         where_clauses = ["collection_name = :col"]
         params: dict[str, Any] = {
             "col": collection_name,
@@ -522,6 +821,16 @@ class PGVectorBaseVectorStore(BaseVectorStore):
                 where_clauses.append("metadata @> cast(:f_meta as jsonb)")
                 params["f_meta"] = json.dumps(extra_meta, ensure_ascii=False, default=str)
 
+        if filter_expr is not None:
+            compiled_sql, filter_params = compile_pg_filter(
+                filter_expr, metadata_col="metadata", param_prefix="flt"
+            )
+            if compiled_sql:
+                where_clauses.append(f"({compiled_sql})")
+                params.update(filter_params)
+
+        op = self._cosine_operator_ref
+        vec_type = self._vector_type_ref
         sql = f"""
             select
               doc_id,
@@ -529,23 +838,24 @@ class PGVectorBaseVectorStore(BaseVectorStore):
               user_id,
               content,
               metadata,
-              (embedding <=> cast(:qvec as extensions.vector)) as raw_distance
+              (embedding {op} cast(:qvec as {vec_type})) as raw_distance
             from private.openjiuwen_memory_vectors
             where {' and '.join(where_clauses)}
-            order by embedding <=> cast(:qvec as extensions.vector) asc
+            order by embedding {op} cast(:qvec as {vec_type}) asc
             limit :top_k
         """
         async with self._engine.connect() as conn:
-            rows = (await conn.execute(text(sql), params)).fetchall()
+            if self._needs_knn_tx_settings():
+                async with conn.begin():
+                    await self._apply_knn_settings(conn, top_k=int(top_k))
+                    rows = (await conn.execute(text(sql), params)).fetchall()
+            else:
+                rows = (await conn.execute(text(sql), params)).fetchall()
 
         results: list[VectorSearchResult] = []
         for doc_id, scope_id, user_id, content, meta, raw_dist in rows:
             meta_dict = meta if isinstance(meta, dict) else (json.loads(meta) if meta else {})
-            norm_score = (
-                max(0.0, min(1.0, convert_cosine_distance(float(raw_dist))))
-                if raw_dist is not None
-                else 0.0
-            )
+            norm_score = _convert_cosine_distance(float(raw_dist)) if raw_dist is not None else 0.0
             fields: dict[str, Any] = {
                 **meta_dict,
                 "id": doc_id,
@@ -561,6 +871,7 @@ class PGVectorBaseVectorStore(BaseVectorStore):
     async def delete_docs_by_ids(
         self, collection_name: str, ids: List[str], **kwargs: Any
     ) -> None:
+        del kwargs
         if not ids:
             return
         async with self._engine.begin() as conn:
@@ -574,6 +885,7 @@ class PGVectorBaseVectorStore(BaseVectorStore):
     async def delete_docs_by_filters(
         self, collection_name: str, filters: Dict[str, Any], **kwargs: Any
     ) -> None:
+        del kwargs
         if not filters:
             return
         where_clauses = ["collection_name = :col"]
@@ -664,12 +976,9 @@ class PGVectorBaseVectorStore(BaseVectorStore):
     async def update_schema(self, collection_name: str, operations: List[Any]) -> None:
         if not operations:
             return None
-        raise build_error(
-            StatusCode.STORE_VECTOR_SCHEMA_INVALID,
-            error_msg=(
-                f"PGVectorBaseVectorStore.update_schema does not support live migrations "
-                f"for collection={collection_name!r} ({len(operations)} pending operation(s))"
-            ),
+        raise ValueError(
+            f"PGVectorBaseVectorStore.update_schema does not support live migrations "
+            f"for collection={collection_name!r} ({len(operations)} pending operation(s))"
         )
 
     async def update_collection_metadata(

@@ -67,7 +67,6 @@ async def api(monkeypatch):
         yield mock
     finally:
         await client.async_client.close()
-        client.client.close()
 
 
 async def test_splits_at_ten_and_reassembles_reversed_responses_in_input_order(api):

@@ -49,6 +49,16 @@ export type MemoryConflictKind =
   | "both_valid_different_scope"
   | "complementary";
 
+export type MemoryTier = "core" | "episodic" | "semantic" | "procedural";
+export type ImportanceCategory =
+  | "identity"
+  | "rule"
+  | "preference"
+  | "knowledge"
+  | "relation"
+  | "default"
+  | "transient";
+
 export type MemoryItem = {
   id: string;
   content: string;
@@ -58,6 +68,11 @@ export type MemoryItem = {
   confirmation_state: "candidate" | "confirmed";
   lifecycle_state: string;
   updated_at: string;
+  event_at?: string | null;
+  valid_from?: string | null;
+  supersedes_id?: string | null;
+  memory_tier?: MemoryTier | null;
+  importance_category?: ImportanceCategory | null;
   source_kind: "user_confirmed" | "inferred";
   factual_basis?: { source_id: string; quote: string }[];
   operation?: string;

@@ -1,4 +1,4 @@
-"""openJiuwen LLM & Embedding factory."""
+"""LLM & native async embedding factory."""
 
 from __future__ import annotations
 
@@ -10,12 +10,15 @@ from openjiuwen.core.foundation.llm import (
     ModelRequestConfig,
     ProviderType,
 )
-from openjiuwen.core.retrieval.common.config import EmbeddingConfig
-from openjiuwen.core.retrieval.embedding.openai_embedding import OpenAIEmbedding
 
 from app import personal_keys
 from app.config import Settings
-from app.embedding import LedgerEmbedding, embedding_metrics as embedding_metrics
+from app.embedding import (
+    AsyncLedgerEmbedding,
+    EmbeddingEndpointConfig,
+    LedgerEmbedding as LedgerEmbedding,
+    embedding_metrics as embedding_metrics,
+)
 from app.llm_usage import StructuredTask, observe_model
 
 
@@ -94,23 +97,21 @@ def embedding_batch_size(settings: Settings) -> int:
     if (getattr(settings, "embedding_model", "") == "text-embedding-v3"
             and urlsplit(getattr(settings, "embedding_api_base", "")).hostname == "dashscope.aliyuncs.com"):
         return 10
-    return 8  # openJiuwen 0.1.22 default for other endpoints and models
+    return 8  # conservative default for other endpoints and models
 
 
-def build_embedding(settings: Settings) -> tuple[EmbeddingConfig, OpenAIEmbedding] | None:
+def build_embedding(settings: Settings) -> tuple[EmbeddingEndpointConfig, AsyncLedgerEmbedding] | None:
     if not settings.embedding_configured:
         return None
-    raw_base = settings.embedding_api_base.rstrip("/")
-    # openJiuwen LongTermMemory's internal APIEmbedding posts directly to base_url,
-    # whereas OpenAIEmbedding strips trailing '/embeddings' before calling OpenAI SDK.
-    # Ending with '/embeddings' works cleanly for BOTH.
-    embed_url = raw_base if raw_base.endswith("/embeddings") else f"{raw_base}/embeddings"
-    embed_cfg = EmbeddingConfig(
+    raw_base = settings.embedding_api_base.strip().rstrip("/")
+    if raw_base.endswith("/embeddings"):
+        raw_base = raw_base[: -len("/embeddings")].rstrip("/")
+    embed_cfg = EmbeddingEndpointConfig(
         model_name=settings.embedding_model,
-        base_url=embed_url,
+        base_url=raw_base,
         api_key=settings.embedding_api_key,
     )
-    embedder = LedgerEmbedding(
+    embedder = AsyncLedgerEmbedding(
         config=embed_cfg,
         max_batch_size=embedding_batch_size(settings),
         dimension=settings.embedding_dim,

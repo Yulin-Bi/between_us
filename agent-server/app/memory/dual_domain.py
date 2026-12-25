@@ -21,6 +21,25 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from app.auth import SupabaseBridge
 from app.config import Settings
+from app.memory.filter_expr import (
+    FilterExpr,
+    SYSTEM_IMPORTANCE_CATEGORY_FIELD,
+    SYSTEM_LIFECYCLE_FIELD,
+    SYSTEM_T_EVENT_FIELD,
+    SYSTEM_T_INVALID_FIELD,
+    SYSTEM_TIER_FIELD,
+    T_EVENT_UNKNOWN,
+    T_INVALID_OPEN,
+    build_event_window_filter,
+    datetime_to_epoch_ms,
+)
+from app.memory.importance import (
+    derive_importance_category,
+    derive_memory_tier,
+    normalize_importance_category,
+    normalize_memory_tier,
+    tiered_recency_decay,
+)
 from app.memory.packing import deduplicate_near_duplicates, pack_recalled_memories
 from app.memory.query_parser import (
     BEIJING_TZ,
@@ -91,14 +110,36 @@ def _ledger_time(updated_at: str | datetime | None) -> datetime | None:
     return updated_at if updated_at.tzinfo else updated_at.replace(tzinfo=timezone.utc)
 
 
-def recency_decay(updated_at: str | datetime | None, *, half_life_days: float = 45.0) -> float:
-    """Exponential Ebbinghaus-style salience decay in [0.25, 1.0]."""
-    dt = _ledger_time(updated_at)
-    if dt is None:
-        return 0.85
-    age_days = max(0.0, (datetime.now(timezone.utc) - dt).total_seconds() / 86400.0)
-    decayed = math.exp(-math.log(2.0) * age_days / half_life_days)
-    return max(0.25, min(1.0, decayed))
+def recency_decay(
+    updated_at: str | datetime | None,
+    *,
+    half_life_days: float | None = None,
+    importance_category: str | None = None,
+    memory_type: str | None = None,
+    domain: str | None = None,
+    now: datetime | None = None,
+) -> float:
+    """Category-aware Ebbinghaus salience decay (defaults to tiered_recency_decay)."""
+    if (
+        half_life_days is not None
+        and importance_category is None
+        and memory_type is None
+        and domain is None
+    ):
+        dt = _ledger_time(updated_at)
+        if dt is None:
+            return 0.85
+        ref_now = _ledger_time(now) or datetime.now(timezone.utc)
+        age_days = max(0.0, (ref_now - dt).total_seconds() / 86400.0)
+        decayed = math.exp(-math.log(2.0) * age_days / half_life_days)
+        return max(0.25, min(1.0, decayed))
+    return tiered_recency_decay(
+        updated_at,
+        importance_category=importance_category,
+        memory_type=memory_type,
+        domain=domain,
+        now=now,
+    )
 
 
 @dataclass
@@ -111,6 +152,9 @@ class RecalledMemory:
     source: str = "supabase"
     # Only used inside authorized model context. Deliberately omitted from to_dict().
     updated_at: datetime | None = None
+    event_at: datetime | None = None
+    importance_category: str | None = None
+    memory_tier: str | None = None
     evidence_limit: str | None = None
     alias_only: bool = False
     can_draft: bool = False
@@ -240,8 +284,18 @@ class DualDomainMemoryService:
                 },
             )
             vector_store: PGVectorBaseVectorStore | InMemoryBaseVectorStore = PGVectorBaseVectorStore(
-                self._pg_engine, agreement_projection=self._agreement_projection
+                self._pg_engine,
+                agreement_projection=self._agreement_projection,
+                extension_schema=self._settings.memory_vector_extension_schema,
+                index_type=self._settings.memory_vector_index_type,
+                hnsw_ef_search=self._settings.memory_vector_hnsw_ef_search,
+                hnsw_max_scan_tuples=self._settings.memory_vector_hnsw_max_scan_tuples,
+                ivfflat_probes=self._settings.memory_vector_ivfflat_probes,
             )
+            try:
+                await vector_store.probe_pgvector_version()
+            except Exception as exc:
+                logger.warning("pgvector version probe degraded (%s)", type(exc).__name__)
             self._vector_backend = "pgvector"
         else:
             vector_store = InMemoryBaseVectorStore()
@@ -342,7 +396,7 @@ class DualDomainMemoryService:
             return {"synced": 0, "unchanged": 0, "pruned": 0, "stale_dropped": 0, "skipped": len(active_memories)}
         await self._ensure_semantic_collection()
 
-        valid_entries: list[tuple[str, int | None, str, str, str, str, str, str]] = []
+        valid_entries: list[tuple[str, int | None, str, str, str, str, str, str, dict[str, Any]]] = []
         for item in active_memories:
             mem_id = str(item.get("id") or "").strip()
             content = str(item.get("content") or "").strip()
@@ -363,7 +417,34 @@ class DualDomainMemoryService:
             mem_type = str(item.get("memory_type") or "semantic")
             updated_at = str(item.get("updated_at") or datetime.now(timezone.utc).isoformat())
             fingerprint = compute_vector_doc_fingerprint(scope_id, owner_id, content)
-            valid_entries.append((doc_id, version, scope_id, owner_id, content, mem_type, updated_at, fingerprint))
+            domain = "shared_fact" if scope_type == "shared" else "personal_inferred"
+            context_tag = str(item.get("context_tag") or "") or None
+            event_ms = datetime_to_epoch_ms(item.get("event_at"))
+            invalid_ms = datetime_to_epoch_ms(item.get("valid_until"))
+            sys_meta: dict[str, Any] = {
+                "unit_id": mem_id,
+                "scope_space": rel_id if scope_type == "shared" else "",
+                "scope_user": owner_id if scope_type != "shared" else "",
+                "scope_channel": "ledger",
+                SYSTEM_T_EVENT_FIELD: event_ms if event_ms is not None else T_EVENT_UNKNOWN,
+                SYSTEM_T_INVALID_FIELD: invalid_ms if invalid_ms is not None else T_INVALID_OPEN,
+                SYSTEM_TIER_FIELD: derive_memory_tier(
+                    memory_type=mem_type,
+                    domain=domain,
+                    explicit=item.get("memory_tier"),
+                    context_tag=context_tag,
+                ),
+                SYSTEM_IMPORTANCE_CATEGORY_FIELD: derive_importance_category(
+                    memory_type=mem_type,
+                    domain=domain,
+                    explicit=item.get("importance_category"),
+                    context_tag=context_tag,
+                ),
+                SYSTEM_LIFECYCLE_FIELD: "active",
+            }
+            valid_entries.append(
+                (doc_id, version, scope_id, owner_id, content, mem_type, updated_at, fingerprint, sys_meta)
+            )
 
         versions = {entry[0]: entry[1] for entry in valid_entries}
         active_doc_ids = set(versions)
@@ -386,7 +467,7 @@ class DualDomainMemoryService:
 
         # A fingerprint is valid for this document only at its current ledger version.
         entries_to_embed = [
-            entry for entry in valid_entries if existing_fingerprints.get(entry[0]) != entry[-1]
+            entry for entry in valid_entries if existing_fingerprints.get(entry[0]) != entry[7]
         ]
         unchanged = len(valid_entries) - len(entries_to_embed)
 
@@ -396,7 +477,7 @@ class DualDomainMemoryService:
             # embedding ignores it. Keep display text and change detection exact.
             inputs: dict[_EmbeddingKey, str] = {}
             projected: dict[str, str] = {}
-            for doc_id, _, scope_id, owner_id, content, mem_type, _, fingerprint in entries_to_embed:
+            for doc_id, _, scope_id, owner_id, content, mem_type, _, fingerprint, _ in entries_to_embed:
                 key = fingerprint
                 if not owner_id and mem_type == "shared_fact" and scope_id.startswith("shared:"):
                     stable = _AGREEMENT_STATUS.sub("共同约定：", content)
@@ -406,7 +487,7 @@ class DualDomainMemoryService:
                         content = stable
                 inputs[key] = content
             vectors = await self._embed_batch(inputs)
-            for doc_id, version, scope_id, owner_id, content, mem_type, updated_at, fingerprint in entries_to_embed:
+            for doc_id, version, scope_id, owner_id, content, mem_type, updated_at, fingerprint, sys_meta in entries_to_embed:
                 vector = vectors[projected.get(doc_id, fingerprint)]
                 projection = {}
                 if doc_id in projected and len(vector) == self._settings.embedding_dim:
@@ -418,6 +499,10 @@ class DualDomainMemoryService:
                         "id": doc_id,
                         "scope_id": scope_id,
                         "user_id": owner_id,
+                        "unit_id": sys_meta["unit_id"],
+                        "scope_space": sys_meta["scope_space"],
+                        "scope_user": sys_meta["scope_user"],
+                        "scope_channel": sys_meta["scope_channel"],
                         "content": content,
                         "embedding": list(vector),
                         "metadata": {
@@ -427,6 +512,11 @@ class DualDomainMemoryService:
                             "ledger_version": version,
                             "content_hash": fingerprint,
                             "source": "supabase_ledger",
+                            SYSTEM_T_EVENT_FIELD: sys_meta[SYSTEM_T_EVENT_FIELD],
+                            SYSTEM_T_INVALID_FIELD: sys_meta[SYSTEM_T_INVALID_FIELD],
+                            SYSTEM_TIER_FIELD: sys_meta[SYSTEM_TIER_FIELD],
+                            SYSTEM_IMPORTANCE_CATEGORY_FIELD: sys_meta[SYSTEM_IMPORTANCE_CATEGORY_FIELD],
+                            SYSTEM_LIFECYCLE_FIELD: sys_meta[SYSTEM_LIFECYCLE_FIELD],
                         },
                     }
                 )
@@ -471,6 +561,8 @@ class DualDomainMemoryService:
         if self._reranker is not None:
             await self._reranker.aclose()
             self._reranker = None
+        if self._embedder is not None and hasattr(self._embedder, "aclose"):
+            await self._embedder.aclose()
         if self._pg_engine is not None:
             await self._pg_engine.dispose()
             self._pg_engine = None
@@ -480,6 +572,7 @@ class DualDomainMemoryService:
         user_id: str, relationship_id: str | None, lease: tuple[str, str] | None, threshold: float,
         aliases: tuple[str, ...] = (), diag: dict[str, Any] | None = None,
         limit_per_scope: int = 12,
+        filter_expr: FilterExpr | None = None,
     ) -> list[tuple[dict[str, Any], float | None]]:
         """Ask the ledger to authorize hints. Vector storage never supplies prompt text."""
         if not self._supabase or not isinstance(self._vector_store, PGVectorBaseVectorStore):
@@ -494,6 +587,8 @@ class DualDomainMemoryService:
             rank_kwargs: dict[str, Any] = {"keyword": query.strip(), "aliases": aliases}
             if limit_per_scope != 12:
                 rank_kwargs["limit_per_scope"] = limit_per_scope
+            if filter_expr is not None:
+                rank_kwargs["filter_expr"] = filter_expr
             hints = await self._vector_store.rank_scope_hints(
                 self._SEMANTIC_COLLECTION, qvec, scopes, exclude, threshold, **rank_kwargs,
             )
@@ -644,6 +739,8 @@ class DualDomainMemoryService:
             mem_id = str(row.get("id") or f"sb_{idx}")
             raw_ver = row.get("version")
             ledger_ver = raw_ver if type(raw_ver) is int and raw_ver > 0 else None
+            resolved_imp = normalize_importance_category(row.get("importance_category"))
+            resolved_tier = normalize_memory_tier(row.get("memory_tier"))
             recalled.append(
                 RecalledMemory(
                     mem_id=mem_id,
@@ -653,6 +750,9 @@ class DualDomainMemoryService:
                     memory_type=kind,
                     source="supabase_ledger",
                     updated_at=_ledger_time(row.get("updated_at")),
+                    event_at=_ledger_time(row.get("event_at")),
+                    importance_category=resolved_imp,
+                    memory_tier=resolved_tier,
                     can_draft=is_chat_row,
                     ledger_version=ledger_ver,
                     owner_id=str(row["owner_id"]) if row.get("owner_id") else (None if is_shared else user_id),
@@ -665,7 +765,14 @@ class DualDomainMemoryService:
             if is_pref:
                 pref_count += 1
             else:
-                decays[mem_id] = recency_decay(recalled[-1].updated_at or row.get("created_at"))
+                decays[mem_id] = tiered_recency_decay(
+                    recalled[-1].updated_at or row.get("created_at"),
+                    importance_category=recalled[-1].importance_category,
+                    memory_type=recalled[-1].memory_type,
+                    domain=recalled[-1].domain,
+                    field_name=recalled[-1].field_name,
+                    now=now,
+                )
             if is_chat_row:
                 chat_mem_ids.add(mem_id)
             # Private chat excerpts never enter the shared vector pipeline.
@@ -746,9 +853,20 @@ class DualDomainMemoryService:
         if scopes:
             older_diag: dict[str, Any] = {}
             older_limit = 20 if rerank_active else 12
+            time_filter_expr: FilterExpr | None = None
+            if (
+                self._settings.memory_time_filter_enabled
+                and parsed.time_window is not None
+                and not parsed.is_attribute_query
+            ):
+                time_filter_expr = build_event_window_filter(
+                    datetime_to_epoch_ms(parsed.time_window.start),
+                    datetime_to_epoch_ms(parsed.time_window.end),
+                )
             extra = await self._older_candidates(
                 keyword, qvec or None, scopes, list(candidates), user_id, relationship_id, chat_lease,
                 coarse_threshold, aliases=resolved_aliases, diag=older_diag, limit_per_scope=older_limit,
+                filter_expr=time_filter_expr,
             )
             for row, sim in extra:
                 mid = row["id"]
@@ -756,11 +874,16 @@ class DualDomainMemoryService:
                 is_chat_row = (not shared) and row.get("field") == "chat"
                 raw_ver = row.get("version")
                 ledger_ver = raw_ver if type(raw_ver) is int and raw_ver > 0 else None
+                row_imp = normalize_importance_category(row.get("importance_category"))
+                row_tier = normalize_memory_tier(row.get("memory_tier"))
                 recalled.append(RecalledMemory(
                     mem_id=mid, domain="shared_fact" if shared else "personal_inferred",
                     content=row["content"].strip(), score=0.0, memory_type=row["field"],
                     source="supabase_ledger",
                     updated_at=_ledger_time(row.get("updated_at")),
+                    event_at=_ledger_time(row.get("event_at")),
+                    importance_category=row_imp,
+                    memory_tier=row_tier,
                     can_draft=is_chat_row,
                     ledger_version=ledger_ver,
                     owner_id=str(row["owner_id"]) if row.get("owner_id") else None,
@@ -768,7 +891,14 @@ class DualDomainMemoryService:
                     scope_type=row.get("scope_type"),
                     field_name=row.get("field"),
                 ))
-                decays[mid] = recency_decay(recalled[-1].updated_at)
+                decays[mid] = tiered_recency_decay(
+                    recalled[-1].updated_at,
+                    importance_category=recalled[-1].importance_category,
+                    memory_type=recalled[-1].memory_type,
+                    domain=recalled[-1].domain,
+                    field_name=recalled[-1].field_name,
+                    now=now,
+                )
                 if is_chat_row:
                     chat_mem_ids.add(mid)
                 if sim is not None and math.isfinite(sim):
@@ -825,21 +955,22 @@ class DualDomainMemoryService:
                 if keyword.lower() not in text_lower and any(a in text_lower for a in resolved_aliases):
                     alias_hit = True
 
-            time_boost = 0.0
-            time_standalone = 0.0
-            if (
-                self._settings.memory_time_filter_enabled
-                and parsed.time_window is not None
-                and content_matches_time_window(item.content, parsed.time_window, now=bj_now)
-            ):
-                time_matched_ids.add(item.mem_id)
-                time_boost = 0.06
-                if not parsed.time_stripped:
-                    time_standalone = 0.32
-
             matched_set = (q_token_set & set(doc_tokens[idx])) if (fusion_mode != "legacy" and q_token_set) else set()
             matched_terms = len(matched_set)
             has_ascii_match = any(tok.isascii() and len(tok) >= 3 for tok in matched_set)
+
+            time_boost = 0.0
+            time_standalone = 0.0
+            if self._settings.memory_time_filter_enabled and parsed.time_window is not None:
+                event_matches = item.event_at is not None and parsed.time_window.contains(item.event_at)
+                content_matches = content_matches_time_window(item.content, parsed.time_window, now=bj_now)
+                if event_matches or content_matches:
+                    time_matched_ids.add(item.mem_id)
+                    time_boost = 0.08 if event_matches else 0.06
+                    if not parsed.time_stripped:
+                        time_standalone = 0.35 if event_matches else 0.32
+                    elif event_matches and (matched_terms >= 1 or legacy_lex > 0.0):
+                        time_standalone = 0.32
             signal_rows.append(
                 CandidateSignals(
                     item_id=item.mem_id,

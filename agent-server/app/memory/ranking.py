@@ -27,6 +27,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, TypeVar
 
+from app.memory.importance import importance_score_for_category, normalize_importance_category
+
 T = TypeVar("T")
 
 _BAND_EPSILON = 1e-9
@@ -452,6 +454,9 @@ def _item_importance(item: Any) -> float:
                 return min(1.0, max(0.0, val))
         except (TypeError, ValueError):
             pass
+    explicit_category = normalize_importance_category(getattr(item, "importance_category", None))
+    if explicit_category is not None:
+        return importance_score_for_category(explicit_category)
     if getattr(item, "can_draft", False):
         return 0.65
     domain = str(getattr(item, "domain", "") or "")

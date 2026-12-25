@@ -53,6 +53,13 @@ class Settings(BaseSettings):
     # Memory vector backend: "pgvector" (uses DATABASE_URL) or "memory" (zero-dep fallback)
     memory_vector_backend: Literal["pgvector", "memory"] = "pgvector"
 
+    # Phase 3 pgvector modernization settings (aligned with openJiuwen/agent-memory PR #742)
+    memory_vector_extension_schema: str = "extensions"
+    memory_vector_index_type: Literal["hnsw", "ivfflat", "none"] = "hnsw"
+    memory_vector_hnsw_ef_search: int = Field(default=40, ge=1, le=1000)
+    memory_vector_hnsw_max_scan_tuples: int = Field(default=20000, ge=100, le=200000)
+    memory_vector_ivfflat_probes: int = Field(default=10, ge=1, le=1000)
+
     # Phase 1 memory recall grayscale switches (all reversible in 1s via env vars)
     memory_fusion_mode: str = "score_max"  # "legacy" | "score_max" | "weighted_rrf"
     memory_time_filter_enabled: bool = True

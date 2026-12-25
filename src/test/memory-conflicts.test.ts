@@ -174,7 +174,14 @@ it.each(["confirm", "archive", "replace"])(
         "select lifecycle_state v from private.memory_units where id=$1",
         [previous],
       ),
-    ).toBe(action === "replace" ? "archived" : "active");
+    ).toBe(action === "replace" ? "superseded" : "active");
+    if (action === "replace") {
+      expect(
+        await v("select supersedes_id v from private.memory_units where id=$1", [
+          fresh,
+        ]),
+      ).toBe(previous);
+    }
     expect(await v("select private.memory_unit_valid($1) v", [fresh])).toBe(
       action !== "archive",
     );
@@ -252,7 +259,12 @@ it("186 allows same-scope cross-category conflict linking while still blocking p
     await v("select lifecycle_state v from private.memory_units where id=$1", [
       previous,
     ]),
-  ).toBe("archived");
+  ).toBe("superseded");
+  expect(
+    await v("select supersedes_id v from private.memory_units where id=$1", [
+      fresh,
+    ]),
+  ).toBe(previous);
 });
 
 it("153 editing the prior version blocks later replacement", async () => {
@@ -341,7 +353,12 @@ it("156 includes a negative correction from beyond the latest 25 without grantin
   await asUser(owner);
   await manage(fresh, "replace");
   await admin();
-  expect(await state()).toBe("archived");
+  expect(await state()).toBe("superseded");
+  expect(
+    await v("select supersedes_id v from private.memory_units where id=$1", [
+      fresh,
+    ]),
+  ).toBe(previous);
 });
 
 async function oldFacts(sources: string[], older: string[]) {

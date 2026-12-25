@@ -45,11 +45,11 @@ def test_recency_decay_bounds_and_monotonicity() -> None:
 
 
 @pytest.mark.asyncio
-async def test_in_memory_base_vector_store_implements_openjiuwen_contract() -> None:
+async def test_in_memory_base_vector_store_is_native_async_without_legacy_base_class() -> None:
     from openjiuwen.core.foundation.store.base_vector_store import BaseVectorStore
 
     store = InMemoryBaseVectorStore()
-    assert isinstance(store, BaseVectorStore)
+    assert not isinstance(store, BaseVectorStore)
     await store.create_collection("memories", {"fields": []})
     assert await store.collection_exists("memories") is True
     await store.add_docs(

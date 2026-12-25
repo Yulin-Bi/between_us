@@ -12,6 +12,10 @@ create table if not exists private.openjiuwen_memory_vectors (
   doc_id text not null,
   scope_id text not null default '',
   user_id text not null default '',
+  unit_id uuid,
+  scope_space text not null default '',
+  scope_user text not null default '',
+  scope_channel text not null default 'ledger',
   content text not null default '',
   embedding extensions.vector(1024) not null,
   metadata jsonb not null default '{}'::jsonb,
@@ -22,11 +26,24 @@ create table if not exists private.openjiuwen_memory_vectors (
   primary key (collection_name, doc_id)
 );
 
+alter table private.openjiuwen_memory_vectors
+  add column if not exists unit_id uuid,
+  add column if not exists scope_space text not null default '',
+  add column if not exists scope_user text not null default '',
+  add column if not exists scope_channel text not null default 'ledger';
+
 create index if not exists openjiuwen_memory_vectors_scope_idx
   on private.openjiuwen_memory_vectors (collection_name, scope_id, user_id);
 
+create index if not exists openjiuwen_memory_vectors_unit_id_idx
+  on private.openjiuwen_memory_vectors (unit_id)
+  where unit_id is not null;
+
+create index if not exists openjiuwen_memory_vectors_scope_dims_idx
+  on private.openjiuwen_memory_vectors (collection_name, scope_space, scope_user, scope_channel);
+
 create index if not exists openjiuwen_memory_vectors_metadata_idx
-  on private.openjiuwen_memory_vectors using gin (metadata);
+  on private.openjiuwen_memory_vectors using gin (metadata jsonb_path_ops);
 
 -- HNSW cosine distance index for fast hybrid semantic recall
 create index if not exists openjiuwen_memory_vectors_embedding_hnsw_idx
