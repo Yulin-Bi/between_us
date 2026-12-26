@@ -10,7 +10,11 @@ SKILL_ROOT = Path(__file__).resolve().parents[1]
 if str(SKILL_ROOT) not in sys.path:
     sys.path.insert(0, str(SKILL_ROOT))
 
-from scripts.longitudinal_recap import LongitudinalRecapSkill  # noqa: E402
+from scripts.longitudinal_recap import (  # noqa: E402
+    LongitudinalRecapSkill,
+    ProfileSummaryCache,
+    build_layered_summary,
+)
 
 
 class FakeRecapLLM:
@@ -46,7 +50,53 @@ async def test_longitudinal_recap_respects_token_budget_and_cross_domain_output(
         strategy_rules=["疲惫时优先建议 10 分钟内的安静休息小行动"],
     )
     assert res.token_budget["used_tokens"] <= 600
-    assert res.token_budget["memo_count"] < 40  # Token budget trimmed excess memos cleanly
+    assert res.token_budget["memo_count"] < 40
     assert res.token_budget["previous_review_count"] == 2
     assert len(res.letter["cross_domain_connections"]) == 1
     assert "优先建议 10 分钟内的安静休息小行动" in fake.last_prompt
+
+
+@pytest.mark.asyncio
+async def test_layered_l2_l1_l0_packing_lifts_hard_caps_and_preserves_corrections() -> None:
+    long_note = (
+        "周初原计划连续五天去健身房做力量训练，并安排了三次长跑。"
+        + "期间整理了大量项目交付材料和周会纪要，每天节奏都安排得很满。" * 4
+        + "周四身体偏累，更正：改为每周两次轻松散步，不再强迫夜跑。"
+    )
+    layered = build_layered_summary(long_note)
+    assert layered.compressed is True
+    assert 0 < len(layered.l0) < len(layered.l1) < len(layered.l2)
+    assert "改为每周两次轻松散步" in layered.l1
+
+    fake = FakeRecapLLM(
+        {
+            "title": "循序渐进的节奏调整",
+            "summary": "多期复盘显示你从硬撑冲刺逐渐转向弹性安排，能够根据体力及时下调负荷并留出恢复窗口。",
+            "advice": "继续保持晚间轻散步的习惯，忙季先稳住睡眠底线。",
+            "cross_domain_connections": ["高密度会议周与体力透支同步出现"],
+            "longitudinal_trend": "连续六期呈现从硬扛到主动调节的正向趋势。",
+        }
+    )
+    skill = LongitudinalRecapSkill(model=fake, max_input_tokens=1800)
+    res = await skill.generate_recap(
+        period_label="2026 第 50 周",
+        previous_reviews=[
+            {"title": f"第 {43 + i} 周", "summary": long_note} for i in range(6)
+        ],
+        confirmed_memories=[f"稳定个人偏好第 {i} 条：喜欢低压力沟通" for i in range(10)],
+    )
+    assert res.token_budget["used_tokens"] <= 1800
+    assert res.token_budget["previous_review_count"] > 4  # Lifted old 4-review hard cap via L1/L0 degradation
+    assert res.token_budget["confirmed_memory_count"] > 8  # Lifted old 8-memory hard cap
+
+
+def test_profile_summary_cache_invalidates_on_source_version_or_revocation() -> None:
+    cache = ProfileSummaryCache()
+    v1_sources = [{"id": "m1", "version": 1}, {"id": "m2", "version": 1}]
+    cache.put("user_a", v1_sources, "温和慢热、偏好先倾听再建议")
+    assert cache.get("user_a", v1_sources) == "温和慢热、偏好先倾听再建议"
+
+    # Any edit (version bump) or forget/revoke immediately invalidates cache
+    assert cache.get("user_a", [{"id": "m1", "version": 2}, {"id": "m2", "version": 1}]) is None
+    cache.put("user_a", v1_sources, "重新生成的画像")
+    assert cache.get("user_a", [{"id": "m1", "version": 1}]) is None

@@ -83,13 +83,11 @@ def test_companion_draft_ledger_auto_supersedes_unconfirmed_drafts() -> None:
     assert first.title == "明早九点 买咖啡"
     assert len(ledger.active_pending()) == 1
 
-    # User continues chatting on turn 2 without clicking confirm/dismiss -> auto superseded
     expired = ledger.advance_user_turn(2)
     assert expired == [first.draft_id]
     assert first.status == "superseded"
     assert ledger.active_pending() == []
 
-    # Re-proposing directly succeeds without requiring manual dismissal
     second = ledger.propose(kind="todo", title="改到十点买咖啡", turn_index=2)
     assert ledger.confirm(second.draft_id).status == "confirmed"
 
@@ -115,3 +113,55 @@ def test_care_strategist_prioritizes_evolved_avoidance_and_blocks_preaching() ->
 
     good = advisor.audit_care_tone("今晚顺手倒杯温水，留十分钟安静放空一下吧。", avoidance_keywords=["夜宵"])
     assert good.passed is True
+
+
+def test_care_strategist_bayesian_freshness_and_isolation_quota() -> None:
+    now_ts = 1_798_000_000.0
+    day = 86400.0
+    fresh_rule = advisor.PlaybookRule(
+        id="ace_fresh",
+        section="tone",
+        content="疲惫时优先发一句简短问候",
+        helpful=3,
+        harmful=0,
+        created_ts=now_ts - 20 * day,
+        updated_ts=now_ts - 1 * day,
+    )
+    stale_rule = advisor.PlaybookRule(
+        id="ace_stale",
+        section="tone",
+        content="旧习惯建议长篇复盘",
+        helpful=3,
+        harmful=0,
+        created_ts=now_ts - 90 * day,
+        updated_ts=now_ts - 60 * day,
+    )
+    iso_1 = advisor.PlaybookRule(
+        id="ace_iso_1",
+        section="timing",
+        content="新蒸馏规则一：晚十点后暂缓发送",
+        helpful=2,
+        harmful=0,
+        created_ts=now_ts - 2 * day,
+        updated_ts=now_ts - 1 * day,
+    )
+    iso_2 = advisor.PlaybookRule(
+        id="ace_iso_2",
+        section="timing",
+        content="新蒸馏规则二：周末上午推迟一小时",
+        helpful=1,
+        harmful=0,
+        created_ts=now_ts - 1 * day,
+        updated_ts=now_ts - 1 * day,
+    )
+    assert fresh_rule.utility_score(now_ts=now_ts) > stale_rule.utility_score(now_ts=now_ts)
+    ctx = advisor.merge_playbook_with_priority(
+        [stale_rule, fresh_rule, iso_1, iso_2],
+        limit=8,
+        now_ts=now_ts,
+        exploration_quota=1,
+    )
+    ids = [r.id for r in ctx.active_rules]
+    assert ids.index("ace_fresh") < ids.index("ace_stale")
+    # Only 1 of the 2 rules inside the 7-day isolation period enters via exploration_quota=1
+    assert sum(1 for i in ("ace_iso_1", "ace_iso_2") if i in ids) == 1

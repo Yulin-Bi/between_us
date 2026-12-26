@@ -1,12 +1,19 @@
-"""Hybrid lexical+semantic+alias recall ranker and verbatim-evidence memory verifier."""
+"""Hybrid lexical/BM25+semantic+alias recall ranker, Chinese time-window parser,
+conservative 4-class conflict resolver, and verbatim-evidence memory verifier.
+"""
 
 from __future__ import annotations
 
+from collections import Counter
+from datetime import date, datetime, time, timedelta, timezone
+import math
 import re
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Mapping, Sequence
 import unicodedata
 
 from openjiuwen.core.foundation.tool import Tool, ToolCard
+
+BEIJING_TZ = timezone(timedelta(hours=8))
 
 _QUERY_PUNCTUATION = " \t\r\n，,。！？!?；;"
 _UUID_RE = re.compile(
@@ -17,11 +24,346 @@ _VALID_MEMORY_TYPES = frozenset(
     {"habit_pattern", "preference", "emotional_trigger", "life_goal", "relationship_style"}
 )
 _VALID_DECISIONS = frozenset({"new", "redundant", "conflicting"})
+_VALID_FUSION_MODES = frozenset({"score_max", "weighted_rrf"})
+
+# Query sanitization & Chinese time-window patterns (UTC+8)
+_ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_BRACKET_TS_RE = re.compile(
+    r"\[\s*(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}\s+)?\d{1,2}:\d{2}(?::\d{2})?(?:\s*UTC)?\s*\]\s*",
+    re.IGNORECASE,
+)
+_SPEAKER_PREFIX_RE = re.compile(r"(?im)^[^\S\r\n]*(?:user|assistant|system)\s*[:：]\s*")
+_WHITESPACE_RE = re.compile(r"\s+")
+
+_STRONG_ATTRIBUTE_RE = re.compile(
+    r"多大|几岁|多少岁|多大了|爱好|是谁|叫什么|名字|住址|住哪|住在哪|地址|"
+    r"生日|年龄|岁数|偏好|习惯|忌口|过敏|雷区|纪念日|性格|怕什么"
+)
+_EXPLICIT_PAST_TIME_RE = re.compile(
+    r"去年\s*(?:\d{1,2}|十[一二]?|[一二三四五六七八九])\s*月|"
+    r"\d{4}\s*年\s*\d{1,2}\s*月|上个月|上月|上周|上星期|昨天|昨日|前天|最近\s*\d+\s*天"
+)
+_ABS_DATE_RE = re.compile(r"(?<!\d)(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})(?:[日号])?(?!\d)")
+_REL_YEAR_MONTH_RE = re.compile(
+    r"(?P<year>去年|今年|明年)[的，,\s]*(?P<month>\d{1,2}|十[一二]?|[一二三四五六七八九])\s*月"
+)
+_ROLLING_WINDOW_RE = re.compile(
+    r"(?P<prefix>最近|过去|近)\s*(?P<num>\d+|[一二两三四五六七八九十]{1,3})\s*(?P<unit>天|日|周|星期|个月)"
+)
+_ZH_DIGITS = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+
+# Zero-RAM Chinese/English BM25 tokenizer (preserves negation characters)
+_ZH_SPLIT_PARTICLE_RE = re.compile(r"(?:(?<!目)的(?!确)|[了吗呢吧啊呀哦哈嘛啦])")
+_SEGMENT_RE = re.compile(r"[\u3400-\u9fff]+|[a-z0-9]+")
+_ZH_STOP_CHARS = frozenset(
+    "的了吗呢吧啊呀哦哈嘛啦么我你他她它这那是就在有和与跟及或都也还很太真更最挺把被给对向从到为得地着过谁哪几"
+)
+_ZH_NEGATION_CHARS = frozenset("不没别无非未莫勿")
+_ZH_STOP_BIGRAMS = frozenset({
+    "我的", "你的", "他的", "她的", "我们", "你们", "他们", "自己",
+    "这个", "那个", "这些", "那些", "这里", "那里", "这样", "那样",
+    "什么", "怎么", "怎样", "哪里", "哪儿", "多少", "几个", "几时",
+    "一下", "一些", "一点", "有点", "有些", "一般", "一直", "平时",
+    "之前", "以前", "以后", "之后", "现在", "最近", "刚才", "刚刚",
+    "可以", "能够", "应该", "需要", "觉得", "感觉", "其实", "大概",
+    "因为", "所以", "如果", "但是", "不过", "然后", "还是", "或者",
+    "帮我", "请问", "告诉", "知道", "记得", "时候", "事情", "东西",
+    "怎么办", "是不是", "有没有", "怎么了",
+})
+_EN_STOPWORDS = frozenset({
+    "a", "an", "the", "and", "or", "of", "to", "in", "on", "at", "for", "with",
+    "is", "are", "was", "were", "be", "been", "being", "has", "have", "had",
+    "do", "does", "did", "it", "its", "this", "that", "my", "your", "what", "when", "where", "how",
+})
+
+# Near-duplicate factual contrast guards
+_NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
+_ASCII_IDENT_RE = re.compile(r"[a-z][a-z0-9_-]*")
+_NEGATION_RE = re.compile(
+    r"(?:不喜欢|不爱|不想|不吃|不喝|不去|不用|不做|不习惯|不再|再也不|讨厌|厌恶|反感|忌口|过敏|戒掉|从不|几乎不)|"
+    r"[不没别无非未莫勿]|(?:^|\b)(?:no|not|never|don't|without)(?:\b|$)",
+    re.IGNORECASE,
+)
+
+# Third-party habit firewall (preserves user-experiencer statements)
+_TIME_OR_MODAL_PREFIX = (
+    r"(?:(?:平时|通常|一般|每天|每周|每月|周末|最近|目前|现在|一直|总是|经常|据说|听说|好像|似乎)[，,\s]*){0,2}"
+)
+_THIRD_PARTY_NOUN = (
+    r"(?:(?:我|用户|本人|你)(?:的)?)?"
+    r"(?:(?:同事|朋友|室友|同学|老板|领导|上司|客户|邻居|闺蜜|哥们|伙伴|搭档"
+    r"|伴侣|对象|对方|另一半|爱人|男友|女友|男朋友|女朋友|老公|老婆"
+    r"|爸爸|妈妈|老爸|老妈|父亲|母亲|爸妈|父母|哥哥|姐姐|弟弟|妹妹|家人|亲戚|孩子|小孩|儿子|女儿)"
+    r"(?:(?:小|老|阿|大)?[\u4e00-\u9fff]{1,2}|[A-Za-z]{2,12})?"
+    r"|(?:(?:我|用户|本人|你)(?:的)?)(?:爸|妈|哥|姐|弟|妹))"
+)
+_PREDICATE_MODIFIERS = (
+    r"(?:平时|通常|一般|每天|天天|每周|每月|周末|早上|上午|中午|下午|晚上|熬夜|总是|经常|一直|常常|"
+    r"雷打不动|固定|比较|很|特别|非常|更|最|都|也|不太|从不|不再|已经|目前|最近|现在|还|会|爱|偏|"
+    r"对[^\s，,。！？!?]{1,8})*"
+)
+_ROUTINE_CUE = r"(?:平时|通常|一般|每天|天天|每周|每月|周末|总是|经常|一直|常常|雷打不动|固定|从不|不再|爱)"
+_HABIT_PREDICATE = (
+    r"(?:喜欢|喜爱|偏爱|偏好|爱好|习惯|倾向于?|热衷于?|讨厌|厌恶|反感"
+    r"|不喜欢|不爱|不吃|不喝|忌口|过敏|害怕|擅长|坚持|戒掉|改为|改成)"
+)
+_ROUTINE_ACTION_PREDICATE = r"(?:喝|吃|抽|跑|睡|打|玩|看|点|买|泡|练)"
+_THIRD_PARTY_HABIT_RE = re.compile(
+    rf"^\s*{_TIME_OR_MODAL_PREFIX}(?:{_THIRD_PARTY_NOUN}|他|她|TA|ta)(?:们)?\s*"
+    rf"(?:{_PREDICATE_MODIFIERS}{_HABIT_PREDICATE}"
+    rf"|{_PREDICATE_MODIFIERS}{_ROUTINE_CUE}{_PREDICATE_MODIFIERS}{_ROUTINE_ACTION_PREDICATE})"
+)
+_USER_EXPERIENCER_RE = re.compile(
+    r"(?:让我|使我|令我|叫我|我会|我容易|我感到|我觉得|我希望|我需要|我更想|我想要|我偏好|我喜欢|我习惯"
+    r"|对我来说|于我而言|让你|使你|你会|你容易|你感到|你觉得|你希望|你需要|你喜欢|你习惯)"
+)
+
+# Conservative 4-class conflict classification patterns
+_EXPLICIT_CHANGE_RE = re.compile(
+    r"(?:现在|如今|目前|最近|近期|以后|改为|改成|改到|改在|换成|换到|变成|变为|"
+    r"调整为|调整到|不再|再也不|戒掉|停止|取消|更正|改喝|改吃|改去|改用|"
+    r"以前[^，,。！？!?]{1,16}现在|之前[^，,。！？!?]{1,16}现在|previously|no longer|switched to|changed to)",
+    re.IGNORECASE,
+)
+_CLOCK_OR_QTY_RE = re.compile(
+    r"[0-9一二三四五六七八九十百两零]+\s*(?:点半?|时|[:：][0-9]{1,2}|次|杯|份|圈|元|块|斤|公里|千米|分钟|小时|毫升|公斤|克|天|周|遍)"
+)
+_SCOPE_PATTERNS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
+    ("week", "weekday", re.compile(r"(?:工作日|周一到周五|周一至周五|周中|上班日|平时上班)")),
+    ("week", "weekend", re.compile(r"(?:周末|周六|周日|礼拜六|礼拜天|节假日|假期|休息日)")),
+    ("daypart", "morning", re.compile(r"(?:早上|早晨|清晨|上午|早起|晨间|早餐)")),
+    ("daypart", "noon", re.compile(r"(?:中午|午间|午休|午餐|午饭)")),
+    ("daypart", "afternoon", re.compile(r"(?:下午|午后|傍晚)")),
+    ("daypart", "night", re.compile(r"(?:晚上|夜间|夜晚|睡前|熬夜|晚餐|晚饭|夜里)")),
+    ("place", "home", re.compile(r"(?:在家|家里|居家|家中)")),
+    ("place", "work", re.compile(r"(?:在公司|公司里|办公室|上班时|工位|职场|工作时|出差)")),
+    ("season", "summer", re.compile(r"(?:夏天|夏季|天热|热天)")),
+    ("season", "winter", re.compile(r"(?:冬天|冬季|天冷|冷天)")),
+    ("state", "stressed", re.compile(r"(?:压力大|焦虑|疲倦|累的时候|难过|低落|加班|忙的时候)")),
+    ("state", "relaxed", re.compile(r"(?:放松|开心|轻松|空闲|状态好|有空)")),
+)
+USER_AUTHORED_CAUTION = "旧记忆由用户手动编辑过，请谨慎核对。"
+
+
+def _parse_zh_number(token: str) -> int | None:
+    if token.isdigit():
+        return int(token)
+    if token == "十":
+        return 10
+    if len(token) == 1 and token in _ZH_DIGITS:
+        return _ZH_DIGITS[token]
+    if token.startswith("十") and len(token) == 2 and token[1] in _ZH_DIGITS:
+        return 10 + _ZH_DIGITS[token[1]]
+    if token.endswith("十") and len(token) == 2 and token[0] in _ZH_DIGITS:
+        return _ZH_DIGITS[token[0]] * 10
+    if len(token) == 3 and token[1] == "十" and token[0] in _ZH_DIGITS and token[2] in _ZH_DIGITS:
+        return _ZH_DIGITS[token[0]] * 10 + _ZH_DIGITS[token[2]]
+    return None
+
+
+def _parse_iso_dt(value: Any) -> datetime | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+    if isinstance(value, date):
+        return datetime(value.year, value.month, value.day, tzinfo=BEIJING_TZ).astimezone(timezone.utc)
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            return None
+        try:
+            dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            return dt.replace(tzinfo=BEIJING_TZ).astimezone(timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+        except ValueError:
+            return None
+    return None
+
+
+def _add_months(year: int, month: int, delta: int) -> tuple[int, int]:
+    idx = (year * 12 + (month - 1)) + delta
+    return idx // 12, (idx % 12) + 1
+
+
+def sanitize_query(raw: str) -> str:
+    """Strip zero-width characters, control chars, and copied chat metadata headers."""
+    text = unicodedata.normalize("NFKC", raw or "")
+    text = _ZERO_WIDTH_RE.sub("", text)
+    text = _CONTROL_RE.sub(" ", text)
+    text = _BRACKET_TS_RE.sub("", text)
+    text = _SPEAKER_PREFIX_RE.sub("", text)
+    return _WHITESPACE_RE.sub(" ", text).strip()
+
+
+def parse_query_window(query: str, *, now: datetime | None = None) -> dict[str, Any]:
+    """Parse Chinese/ISO time windows in UTC+8 while gating attribute queries."""
+    sanitized = sanitize_query(query)
+    ref = (
+        datetime.now(BEIJING_TZ)
+        if now is None
+        else (now.replace(tzinfo=BEIJING_TZ) if now.tzinfo is None else now.astimezone(BEIJING_TZ))
+    )
+    is_attr = bool(_STRONG_ATTRIBUTE_RE.search(sanitized)) and not bool(_EXPLICIT_PAST_TIME_RE.search(sanitized))
+    today_start = datetime(ref.year, ref.month, ref.day, tzinfo=BEIJING_TZ)
+
+    window_start: datetime | None = None
+    window_end: datetime | None = None
+    matched_text = ""
+    granularity = ""
+
+    if not is_attr and sanitized:
+        m_abs = _ABS_DATE_RE.search(sanitized)
+        m_ym = _REL_YEAR_MONTH_RE.search(sanitized)
+        m_roll = _ROLLING_WINDOW_RE.search(sanitized)
+        if m_abs:
+            try:
+                y, mo, d = int(m_abs.group(1)), int(m_abs.group(2)), int(m_abs.group(3))
+                window_start = datetime(y, mo, d, tzinfo=BEIJING_TZ)
+                window_end = window_start + timedelta(days=1)
+                matched_text, granularity = m_abs.group(0), "day"
+            except ValueError:
+                pass
+        elif m_ym:
+            offset = {"去年": -1, "今年": 0, "明年": 1}[m_ym.group("year")]
+            mo = _parse_zh_number(m_ym.group("month"))
+            if mo and 1 <= mo <= 12:
+                y = ref.year + offset
+                ny, nmo = _add_months(y, mo, 1)
+                window_start = datetime(y, mo, 1, tzinfo=BEIJING_TZ)
+                window_end = datetime(ny, nmo, 1, tzinfo=BEIJING_TZ)
+                matched_text, granularity = m_ym.group(0), "month"
+        elif m_roll:
+            n = _parse_zh_number(m_roll.group("num"))
+            unit = m_roll.group("unit")
+            if n and n > 0:
+                days = n if unit in ("天", "日") else (n * 7 if unit in ("周", "星期") else n * 30)
+                window_end = today_start + timedelta(days=1)
+                window_start = window_end - timedelta(days=days)
+                matched_text, granularity = m_roll.group(0), "rolling"
+        elif "昨天" in sanitized or "昨日" in sanitized:
+            window_start = today_start - timedelta(days=1)
+            window_end = today_start
+            matched_text, granularity = "昨天" if "昨天" in sanitized else "昨日", "day"
+        elif "前天" in sanitized:
+            window_start = today_start - timedelta(days=2)
+            window_end = today_start - timedelta(days=1)
+            matched_text, granularity = "前天", "day"
+        elif "上周" in sanitized or "上星期" in sanitized:
+            monday = today_start - timedelta(days=ref.weekday())
+            window_start = monday - timedelta(days=7)
+            window_end = monday
+            matched_text, granularity = "上周" if "上周" in sanitized else "上星期", "week"
+        elif "上个月" in sanitized or "上月" in sanitized:
+            py, pmo = _add_months(ref.year, ref.month, -1)
+            window_start = datetime(py, pmo, 1, tzinfo=BEIJING_TZ)
+            window_end = datetime(ref.year, ref.month, 1, tzinfo=BEIJING_TZ)
+            matched_text, granularity = "上个月" if "上个月" in sanitized else "上月", "month"
+
+    semantic_text = sanitized
+    if matched_text:
+        stripped = sanitized.replace(matched_text, " ").strip(" \t\r\n，,。！？!?；;：:的里内")
+        if len(stripped) >= 2:
+            semantic_text = _WHITESPACE_RE.sub(" ", stripped)
+
+    return {
+        "sanitized": sanitized,
+        "semantic_text": semantic_text,
+        "is_attribute_query": is_attr,
+        "tokens": tokenize_zh_search(semantic_text),
+        "time_window": (
+            {
+                "start": window_start.isoformat(),
+                "end": window_end.isoformat(),
+                "matched_text": matched_text,
+                "granularity": granularity,
+            }
+            if window_start is not None and window_end is not None
+            else None
+        ),
+    }
+
+
+def tokenize_zh_search(text: str) -> list[str]:
+    """Zero-RAM Chinese + English tokenizer (stopword-filtered CJK 2-grams, preserving negations)."""
+    if not text:
+        return []
+    normalized = unicodedata.normalize("NFKC", str(text)).lower()
+    cleaned = _ZH_SPLIT_PARTICLE_RE.sub(" ", normalized)
+    tokens: list[str] = []
+    for seg in _SEGMENT_RE.findall(cleaned):
+        if seg[0].isascii():
+            if seg in _EN_STOPWORDS:
+                continue
+            if len(seg) >= 2 or seg.isdigit():
+                tokens.append(seg)
+            continue
+        seg_len = len(seg)
+        if seg_len == 1:
+            if seg not in _ZH_STOP_CHARS or seg in _ZH_NEGATION_CHARS:
+                tokens.append(seg)
+            continue
+        emitted = 0
+        for i in range(seg_len - 1):
+            bg = seg[i : i + 2]
+            if bg in _ZH_STOP_BIGRAMS:
+                continue
+            if (
+                bg[0] in _ZH_STOP_CHARS
+                and bg[1] in _ZH_STOP_CHARS
+                and bg[0] not in _ZH_NEGATION_CHARS
+                and bg[1] not in _ZH_NEGATION_CHARS
+            ):
+                continue
+            tokens.append(bg)
+            emitted += 1
+        if emitted == 0:
+            for ch in seg:
+                if ch not in _ZH_STOP_CHARS:
+                    tokens.append(ch)
+    return tokens
+
+
+def bm25_scores(
+    query_tokens: Sequence[str],
+    doc_token_lists: Sequence[Sequence[str]],
+    *,
+    k1: float = 1.2,
+    b: float = 0.75,
+) -> list[float]:
+    """Lucene Okapi BM25 over an authorized candidate pool (zero external deps)."""
+    n = len(doc_token_lists)
+    if n == 0 or not query_tokens:
+        return [0.0] * n
+    freqs = [Counter(doc) for doc in doc_token_lists]
+    df: Counter[str] = Counter()
+    for freq in freqs:
+        df.update(freq.keys())
+    avgdl = sum(len(doc) for doc in doc_token_lists) / max(1, n)
+    if avgdl <= 0.0:
+        return [0.0] * n
+    q_unique = list(dict.fromkeys(query_tokens))
+    scores: list[float] = []
+    for doc, freq in zip(doc_token_lists, freqs):
+        dl = len(doc)
+        if dl == 0:
+            scores.append(0.0)
+            continue
+        denom_norm = k1 * (1.0 - b + b * dl / avgdl)
+        total = 0.0
+        for term in q_unique:
+            tf = freq.get(term, 0)
+            if tf <= 0:
+                continue
+            idf = math.log(1.0 + (n - df[term] + 0.5) / (df[term] + 0.5))
+            total += idf * (tf * (k1 + 1.0)) / (tf + denom_norm)
+        scores.append(total)
+    return scores
 
 
 def recall_topic(query: str) -> str:
     """Trim surrounding punctuation without stripping meaningful words."""
-    return (query or "").strip(_QUERY_PUNCTUATION)
+    return sanitize_query(query).strip(_QUERY_PUNCTUATION)
 
 
 def recall_aliases(
@@ -133,6 +475,86 @@ def agreement_bonus(lexical: dict[str, float], semantic: dict[str, float]) -> di
     }
 
 
+def _has_factual_contrast(text_a: str, text_b: str) -> bool:
+    nums_a = set(_NUMBER_RE.findall(text_a))
+    nums_b = set(_NUMBER_RE.findall(text_b))
+    if (nums_a or nums_b) and nums_a != nums_b:
+        return True
+    if bool(_NEGATION_RE.search(text_a)) != bool(_NEGATION_RE.search(text_b)):
+        return True
+    ascii_a = set(_ASCII_IDENT_RE.findall(text_a.lower()))
+    ascii_b = set(_ASCII_IDENT_RE.findall(text_b.lower()))
+    if ascii_a and ascii_b and ascii_a != ascii_b:
+        return True
+    return False
+
+
+def deduplicate_same_domain(
+    ranked: list[dict[str, Any]],
+    *,
+    overlap_threshold: float = 0.85,
+) -> tuple[list[dict[str, Any]], int]:
+    """Deduplicate near-identical records strictly within each `domain` bucket."""
+    kept: list[dict[str, Any]] = []
+    buckets: dict[str, list[tuple[str, set[str]]]] = {}
+    dropped = 0
+    for item in ranked:
+        domain = str(item.get("domain") or "default")
+        content = str(item.get("content") or "")
+        terms = set(tokenize_zh_search(content))
+        is_dup = False
+        for prev_content, prev_terms in buckets.setdefault(domain, []):
+            if content.strip().casefold() == prev_content.strip().casefold():
+                is_dup = True
+                break
+            if not _has_factual_contrast(content, prev_content) and terms and prev_terms:
+                cov = len(terms & prev_terms) / min(len(terms), len(prev_terms))
+                if cov >= overlap_threshold:
+                    is_dup = True
+                    break
+        if is_dup:
+            dropped += 1
+        else:
+            buckets[domain].append((content, terms))
+            kept.append(item)
+    return kept, dropped
+
+
+def apply_rerank_with_alias_protection(
+    ranked: list[dict[str, Any]],
+    rerank_scores: Mapping[str, float],
+    *,
+    alias_hit_ids: set[str] | None = None,
+    min_score: float = 0.15,
+    min_score_ratio: float = 0.40,
+) -> list[dict[str, Any]]:
+    """Apply cross-encoder rerank scores while preserving alias hits above the floor."""
+    scored: list[dict[str, Any]] = []
+    for item in ranked:
+        key = str(item.get("id") or "")
+        r_val = rerank_scores.get(key)
+        if isinstance(r_val, (int, float)) and math.isfinite(float(r_val)):
+            updated = dict(item)
+            updated["rerank_score"] = round(float(r_val), 4)
+            updated["score"] = round(float(r_val), 4)
+            scored.append(updated)
+    if not scored:
+        return ranked
+    scored.sort(key=lambda row: (-row["score"], row["id"]))
+    top_score = scored[0]["score"]
+    ratio_cut = top_score * min_score_ratio
+    protected = alias_hit_ids or set()
+    kept: list[dict[str, Any]] = []
+    for row in scored:
+        sc = row["score"]
+        if sc < min_score:
+            continue
+        if sc < ratio_cut and row["id"] not in protected:
+            continue
+        kept.append(row)
+    return kept
+
+
 def rank_hybrid_candidates(
     query: str,
     candidates: list[dict[str, Any]],
@@ -140,38 +562,64 @@ def rank_hybrid_candidates(
     aliases: tuple[str, ...] = (),
     embedding_model: str = "",
     top_k: int = 8,
+    fusion_mode: str = "score_max",
+    rerank_scores: Mapping[str, float] | None = None,
+    min_rerank_score: float = 0.15,
+    min_rerank_ratio: float = 0.40,
+    dedup_same_domain: bool = False,
+    now: datetime | None = None,
 ) -> list[dict[str, Any]]:
-    """Rank candidate records using lexical + alias + optional semantic score with RRF bonus."""
+    """Rank candidates via lexical/BM25 + alias + semantic + optional cloud rerank."""
+    mode = fusion_mode if fusion_mode in _VALID_FUSION_MODES else "score_max"
     primary, expanded_aliases = recall_aliases(recall_topic(query), aliases)
     search_terms = [primary, *expanded_aliases] if primary else list(expanded_aliases)
     if not search_terms:
         return []
 
-    threshold = semantic_threshold(embedding_model)
-    has_any_vector = any(
-        isinstance(row.get("semantic_score"), (int, float)) for row in candidates if isinstance(row, dict)
-    )
-    lexical_scores: dict[str, float] = {}
-    semantic_scores: dict[str, float] = {}
-    row_by_key: dict[str, dict[str, Any]] = {}
+    parsed = parse_query_window(primary, now=now)
+    window = parsed["time_window"]
+    win_start = _parse_iso_dt(window["start"]) if window else None
+    win_end = _parse_iso_dt(window["end"]) if window else None
 
+    threshold = semantic_threshold(embedding_model)
+    valid_rows: list[tuple[str, dict[str, Any], str]] = []
     for idx, row in enumerate(candidates):
         if not isinstance(row, dict):
             continue
         content = str(row.get("content") or "").strip()
         if not content:
             continue
-        key = str(row.get("id") or f"item-{idx + 1}")
-        row_by_key[key] = row
+        valid_rows.append((str(row.get("id") or f"item-{idx + 1}"), row, content))
+    if not valid_rows:
+        return []
 
+    has_any_vector = any(isinstance(row.get("semantic_score"), (int, float)) for _, row, _ in valid_rows)
+
+    # Zero-RAM Okapi BM25 across the authorized candidate pool
+    doc_tokens = [tokenize_zh_search(content) for _, _, content in valid_rows]
+    all_q_tokens = tokenize_zh_search(" ".join(search_terms))
+    raw_bm25 = bm25_scores(all_q_tokens, doc_tokens)
+    max_bm25 = max(raw_bm25) if raw_bm25 else 0.0
+
+    lexical_scores: dict[str, float] = {}
+    semantic_scores: dict[str, float] = {}
+    alias_hit_ids: set[str] = set()
+    row_by_key: dict[str, dict[str, Any]] = {}
+
+    for (key, row, content), bm25_raw in zip(valid_rows, raw_bm25):
+        row_by_key[key] = row
         best_lex = 0.0
-        for term in search_terms:
+        for t_idx, term in enumerate(search_terms):
             ov = lexical_overlap(term, content)
             sc = lexical_relevance(term, content, ov, has_vector=has_any_vector)
             if sc > best_lex:
                 best_lex = sc
+            if t_idx > 0 and sc > 0.0:
+                alias_hit_ids.add(key)
+
         if best_lex > 0.0:
-            lexical_scores[key] = best_lex
+            bm25_norm = (bm25_raw / max_bm25) if max_bm25 > 0.0 else 0.0
+            lexical_scores[key] = min(1.0, max(best_lex, 0.25 + 0.55 * bm25_norm))
 
         sem_val = row.get("semantic_score")
         if isinstance(sem_val, (int, float)) and float(sem_val) >= threshold:
@@ -179,29 +627,170 @@ def rank_hybrid_candidates(
 
     bonus = agreement_bonus(lexical_scores, semantic_scores)
     admitted = lexical_scores.keys() | semantic_scores.keys()
+
+    # Precompute channel ranks when weighted_rrf is requested
+    lex_rank_map = {
+        k: idx for idx, k in enumerate(sorted(lexical_scores, key=lexical_scores.__getitem__, reverse=True), 1)
+    }
+    sem_rank_map = {
+        k: idx for idx, k in enumerate(sorted(semantic_scores, key=semantic_scores.__getitem__, reverse=True), 1)
+    }
+
     ranked: list[dict[str, Any]] = []
     for key in admitted:
         lex = lexical_scores.get(key, 0.0)
         sem = semantic_scores.get(key, 0.0)
         b = bonus.get(key, 0.0)
-        total = max(lex, sem) + b
+        if mode == "weighted_rrf":
+            rrf = (
+                (0.55 / (60 + sem_rank_map[key]) if key in sem_rank_map else 0.0)
+                + (0.45 / (60 + lex_rank_map[key]) if key in lex_rank_map else 0.0)
+            )
+            total = max(lex, sem) * 0.5 + rrf * 30.0
+        else:
+            total = max(lex, sem) + b
+
         row = row_by_key[key]
-        ranked.append(
-            {
-                "id": key,
-                "content": row.get("content"),
-                "score": round(total, 4),
-                "lexical_score": round(lex, 4),
-                "semantic_score": round(sem, 4),
-                "matched_by": (
-                    "both"
-                    if key in lexical_scores and key in semantic_scores
-                    else ("lexical" if key in lexical_scores else "semantic")
-                ),
-            }
-        )
+        event_dt = _parse_iso_dt(row.get("event_at") or row.get("updated_at"))
+        time_match = bool(win_start and win_end and event_dt and win_start <= event_dt < win_end)
+        if time_match:
+            total += 0.06
+
+        entry: dict[str, Any] = {
+            "id": key,
+            "content": row.get("content"),
+            "score": round(total, 4),
+            "lexical_score": round(lex, 4),
+            "semantic_score": round(sem, 4),
+            "matched_by": (
+                "both"
+                if key in lexical_scores and key in semantic_scores
+                else ("lexical" if key in lexical_scores else "semantic")
+            ),
+            "alias_hit": key in alias_hit_ids,
+        }
+        if row.get("domain"):
+            entry["domain"] = str(row["domain"])
+        if time_match:
+            entry["time_window_match"] = True
+        ranked.append(entry)
+
     ranked.sort(key=lambda item: (-item["score"], item["id"]))
+    if rerank_scores:
+        ranked = apply_rerank_with_alias_protection(
+            ranked,
+            rerank_scores,
+            alias_hit_ids=alias_hit_ids,
+            min_score=min_rerank_score,
+            min_score_ratio=min_rerank_ratio,
+        )
+    if dedup_same_domain:
+        ranked, _ = deduplicate_same_domain(ranked)
     return ranked[: max(1, min(50, top_k))]
+
+
+def is_third_party_habit(content: str) -> bool:
+    """Block extracted habits whose subject is a third party rather than the user."""
+    text = (content or "").strip()
+    if not text or _USER_EXPERIENCER_RE.search(text):
+        return False
+    return bool(_THIRD_PARTY_HABIT_RE.search(text))
+
+
+def _extract_scopes(text: str) -> dict[str, set[str]]:
+    scopes: dict[str, set[str]] = {}
+    for dim, bucket, pat in _SCOPE_PATTERNS:
+        if pat.search(text):
+            scopes.setdefault(dim, set()).add(bucket)
+    return scopes
+
+
+class ConflictAssessment:
+    """Result of conservative 4-class conflict classification (safe under bare exec_module)."""
+
+    __slots__ = (
+        "allow_candidate",
+        "conflict_kind",
+        "conflict_reason",
+        "recommended_action",
+        "user_authored_caution",
+    )
+
+    def __init__(
+        self,
+        *,
+        allow_candidate: bool,
+        conflict_kind: str,
+        conflict_reason: str,
+        recommended_action: str,
+        user_authored_caution: bool = False,
+    ) -> None:
+        self.allow_candidate = allow_candidate
+        self.conflict_kind = conflict_kind
+        self.conflict_reason = conflict_reason
+        self.recommended_action = recommended_action
+        self.user_authored_caution = user_authored_caution
+
+
+def classify_conflict(
+    candidate_content: str,
+    previous_content: str,
+    *,
+    candidate_time: Any = None,
+    previous_time: Any = None,
+    user_authored: bool = False,
+) -> ConflictAssessment:
+    """Conservative 4-class conflict classification (never auto-commits overwrites)."""
+    cand_dt = _parse_iso_dt(candidate_time)
+    prev_dt = _parse_iso_dt(previous_time)
+    if cand_dt is not None and prev_dt is not None and cand_dt < prev_dt:
+        return ConflictAssessment(
+            allow_candidate=False,
+            conflict_kind="temporal_correction",
+            conflict_reason="新候选的证据时间早于已有记忆，已阻止旧证据覆盖新记忆。",
+            recommended_action="block_stale",
+            user_authored_caution=user_authored,
+        )
+
+    c_scopes = _extract_scopes(candidate_content)
+    p_scopes = _extract_scopes(previous_content)
+    for dim in set(c_scopes) & set(p_scopes):
+        if c_scopes[dim].isdisjoint(p_scopes[dim]):
+            return ConflictAssessment(
+                allow_candidate=True,
+                conflict_kind="both_valid_different_scope",
+                conflict_reason="两条记忆适用场景不同（如工作日与周末、白天与夜间），建议交由用户确认是否同时保留。",
+                recommended_action="review_keep_both",
+                user_authored_caution=user_authored,
+            )
+
+    if _EXPLICIT_CHANGE_RE.search(candidate_content):
+        return ConflictAssessment(
+            allow_candidate=True,
+            conflict_kind="temporal_correction",
+            conflict_reason="检测到明确偏好变更或习惯调整表达，建议交由用户确认是否替换旧记忆。",
+            recommended_action="review_replace",
+            user_authored_caution=user_authored,
+        )
+
+    polarity_flip = bool(_NEGATION_RE.search(candidate_content)) != bool(_NEGATION_RE.search(previous_content))
+    qty_change = set(_CLOCK_OR_QTY_RE.findall(candidate_content)) != set(_CLOCK_OR_QTY_RE.findall(previous_content))
+    if polarity_flip or qty_change:
+        return ConflictAssessment(
+            allow_candidate=True,
+            conflict_kind="factual_conflict",
+            conflict_reason="新旧表述在正反倾向或关键数值上存在冲突，请由用户确认取舍。",
+            recommended_action="review_replace",
+            user_authored_caution=user_authored,
+        )
+
+    return ConflictAssessment(
+        allow_candidate=True,
+        conflict_kind="complementary",
+        conflict_reason="两条记录偏向补充细化而非直接互斥，建议由用户决定是否同时保留。",
+        recommended_action="review_keep_both",
+        user_authored_caution=user_authored,
+    )
 
 
 def normalize_dedup_key(text: str) -> str:
@@ -214,7 +803,7 @@ def verify_memory_candidates(
     sources: list[dict[str, Any]],
     existing_memories: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Verify extracted memory candidates against verbatim source quotes and existing versions."""
+    """Verify extracted memory candidates against verbatim quotes, third-party guard, and 4-class conflicts."""
     source_map: dict[str, dict[str, Any]] = {}
     for idx, row in enumerate(sources, 1):
         if isinstance(row, dict) and isinstance(row.get("content"), str):
@@ -251,6 +840,9 @@ def verify_memory_candidates(
             continue
         if _UUID_RE.search(content):
             rejected.append({"index": idx, "content": content, "reason": "记忆正文不得包含内部 UUID。"})
+            continue
+        if is_third_party_habit(content):
+            rejected.append({"index": idx, "content": content, "reason": "检测到他人个人习惯而非用户本人偏好，已拦截。"})
             continue
         if decision not in _VALID_DECISIONS:
             rejected.append({"index": idx, "content": content, "reason": f"非法判定类型: {decision}"})
@@ -311,9 +903,24 @@ def verify_memory_candidates(
         }
         if decision == "conflicting" and isinstance(related, str):
             prev = old_map[related]
+            assessment = classify_conflict(
+                content,
+                str(prev.get("content") or ""),
+                candidate_time=item.get("event_at") or item.get("observed_at"),
+                previous_time=prev.get("event_at") or prev.get("updated_at"),
+                user_authored=bool(prev.get("user_authored", False)),
+            )
+            if not assessment.allow_candidate:
+                rejected.append({"index": idx, "content": content, "reason": assessment.conflict_reason})
+                continue
             record["related_memory"] = related
             record["related_memory_version"] = prev.get("version", 1)
             record["previous_content"] = prev.get("content")
+            record["conflict_kind"] = assessment.conflict_kind
+            record["conflict_reason"] = assessment.conflict_reason
+            record["recommended_action"] = assessment.recommended_action
+            if assessment.user_authored_caution:
+                record["user_authored_caution"] = USER_AUTHORED_CAUTION
         accepted.append(record)
 
     return {
@@ -345,7 +952,7 @@ def format_public_sources(records: list[dict[str, Any]], max_preview_chars: int 
 
 
 class HybridRecallMemoryTool(Tool):
-    """openJiuwen Tool for hybrid recall ranking, alias expansion, and verbatim memory verification."""
+    """openJiuwen Tool for Chinese time-window parsing, BM25+semantic+rerank fusion, and conflict-safe verification."""
 
     def __init__(self) -> None:
         super().__init__(
@@ -353,9 +960,9 @@ class HybridRecallMemoryTool(Tool):
                 id="hybrid_recall_memory",
                 name="hybrid_recall_memory",
                 description=(
-                    "按关键词、同义词和语义对记忆候选做混合排序（无向量时自动降级词法），"
-                    "核验提炼出的长期记忆是否每条都附带逐字原文证据并正确标注新旧冲突，"
-                    "以及生成不含内部 ID 的脱敏来源摘要。"
+                    "解析中文时间窗并识别属性问法，按 BM25 词法、同义词、语义向量和跨编码器精排做混合排序"
+                    "（保留别名命中、支持同域去重与无向量兜底），逐字核验长期记忆原文证据与 4 类保守冲突，"
+                    "拦截他人习惯并生成不含内部 ID 的脱敏来源摘要。"
                 ),
                 input_params={
                     "type": "object",
@@ -363,15 +970,17 @@ class HybridRecallMemoryTool(Tool):
                         "action": {
                             "type": "string",
                             "enum": [
+                                "parse_query",
                                 "expand_aliases",
                                 "rank_candidates",
                                 "verify_memory_candidates",
                                 "format_public_sources",
                             ],
                             "description": (
-                                "要执行的动作：expand_aliases(拆解同义词与语义开关判断)、"
-                                "rank_candidates(混合打分排序)、"
-                                "verify_memory_candidates(逐字证据与冲突核验)、"
+                                "要执行的动作：parse_query(解析中文时间窗与属性问法门控)、"
+                                "expand_aliases(拆解同义词与语义开关判断)、"
+                                "rank_candidates(BM25+同义词+语义+精排混合排序与同域去重)、"
+                                "verify_memory_candidates(逐字证据、他人习惯拦截与 4 类保守冲突核验)、"
                                 "format_public_sources(生成脱敏参考来源)。"
                             ),
                         },
@@ -397,11 +1006,24 @@ class HybridRecallMemoryTool(Tool):
                         "existing_memories": {
                             "type": "array",
                             "items": {"type": "object"},
-                            "description": "verify_memory_candidates 时传入已有长期记忆，用于判断重复与冲突。",
+                            "description": "verify_memory_candidates 时传入已有长期记忆，用于判断重复与 4 类冲突。",
                         },
                         "embedding_model": {
                             "type": "string",
                             "description": "可选向量模型名，用于匹配余弦阈值。",
+                        },
+                        "fusion_mode": {
+                            "type": "string",
+                            "enum": ["score_max", "weighted_rrf"],
+                            "description": "多路融合策略：score_max（默认）或 weighted_rrf。",
+                        },
+                        "rerank_scores": {
+                            "type": "object",
+                            "description": "可选的跨编码器精排分数映射 {record_id: score}。",
+                        },
+                        "dedup_same_domain": {
+                            "type": "boolean",
+                            "description": "是否按 domain 桶执行近重复折叠（绝不跨个人域/共享域合并）。",
                         },
                         "top_k": {
                             "type": "integer",
@@ -420,9 +1042,14 @@ class HybridRecallMemoryTool(Tool):
         if not isinstance(action, str) or not action.strip():
             return {
                 "success": False,
-                "error": "请指定 action（expand_aliases / rank_candidates / verify_memory_candidates / format_public_sources）。",
+                "error": "请指定 action（parse_query / expand_aliases / rank_candidates / verify_memory_candidates / format_public_sources）。",
             }
         try:
+            if action == "parse_query":
+                query = str(inputs.get("query") or "")
+                now_dt = _parse_iso_dt(inputs.get("now"))
+                return {"success": True, **parse_query_window(query, now=now_dt)}
+
             if action == "expand_aliases":
                 query = str(inputs.get("query") or "")
                 raw_aliases = inputs.get("aliases")
@@ -443,14 +1070,32 @@ class HybridRecallMemoryTool(Tool):
                     return {"success": False, "error": "candidates 必须是记录数组。"}
                 raw_aliases = inputs.get("aliases")
                 alias_tuple = tuple(raw_aliases) if isinstance(raw_aliases, list) else ()
+                raw_rerank = inputs.get("rerank_scores")
+                rerank_map = raw_rerank if isinstance(raw_rerank, dict) else None
+                mode = str(inputs.get("fusion_mode") or "score_max")
                 ranked = rank_hybrid_candidates(
                     query,
                     rows,
                     aliases=alias_tuple,
                     embedding_model=str(inputs.get("embedding_model") or ""),
                     top_k=int(inputs.get("top_k", 8)),
+                    fusion_mode=mode,
+                    rerank_scores=rerank_map,
+                    dedup_same_domain=bool(inputs.get("dedup_same_domain", False)),
+                    now=_parse_iso_dt(inputs.get("now")),
                 )
-                return {"success": True, "ranked": ranked, "count": len(ranked)}
+                return {
+                    "success": True,
+                    "ranked": ranked,
+                    "count": len(ranked),
+                    "recall_trace": {
+                        "fusion_mode": mode if mode in _VALID_FUSION_MODES else "score_max",
+                        "candidate_count": len(rows),
+                        "returned_count": len(ranked),
+                        "rerank_applied": bool(rerank_map),
+                        "alias_hits": sum(1 for r in ranked if r.get("alias_hit")),
+                    },
+                }
 
             if action == "verify_memory_candidates":
                 cands = inputs.get("candidates")

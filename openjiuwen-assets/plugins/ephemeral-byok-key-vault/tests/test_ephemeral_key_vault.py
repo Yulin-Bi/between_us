@@ -37,23 +37,19 @@ def test_vault_isolates_owners_enforces_ttl_tamper_and_revocation() -> None:
     assert secret.decode() not in ticket
     assert vault.open(alice_bind, ticket) == secret
 
-    # Cross-owner replay rejected
     with pytest.raises(vault_mod.VaultError, match="KEY_EXPIRED"):
         vault.open(bob_bind, ticket)
 
-    # Tampered ciphertext rejected
     ident, payload = ticket.split(".", 1)
     tampered = f"{ident}.{'A' if payload[0] != 'A' else 'B'}{payload[1:]}"
     with pytest.raises(vault_mod.VaultError, match="KEY_EXPIRED"):
         vault.open(alice_bind, tampered)
 
-    # Revocation by non-owner fails; owner revocation immediately destroys wrapping key
     assert vault.revoke(bob_bind, ticket) is False
     assert vault.revoke(alice_bind, ticket) is True
     with pytest.raises(vault_mod.VaultError, match="KEY_EXPIRED"):
         vault.open(alice_bind, ticket)
 
-    # TTL expiration cleans up ticket
     issued2 = vault.issue(alice_bind, secret)
     now[0] += 61.0
     with pytest.raises(vault_mod.VaultError, match="KEY_EXPIRED"):
@@ -95,3 +91,39 @@ def test_credential_redaction_rail_scrubs_keys_headers_and_tickets() -> None:
     assert "sk-accidentally" not in response.content
     assert "[REDACTED_CREDENTIAL]" in response.content
     assert rail.total_redactions == 1
+
+
+def test_s3_cloud_keys_luhn_cn_id_fail_closed_and_structured_log_sanitizer() -> None:
+    # S3 cloud key + DB URI + Luhn-valid test card + checksum-valid CN ID (synthetic 11010519491231002X)
+    sample = (
+        "aws=AKIAIOSFODNN7EXAMPLE "
+        "db=postgresql://admin:Sup3rSecret!@db.internal:5432/prod "
+        "card=4532-0151-1283-0366 "
+        "id=11010519491231002X"
+    )
+    report = rail_mod.redact_credentials(sample)
+    assert report.redacted_count >= 4
+    assert "AKIAIOSFODNN7EXAMPLE" not in report.clean_text
+    assert "Sup3rSecret" not in report.clean_text
+    assert "4532-0151-1283-0366" not in report.clean_text
+    assert "11010519491231002X" not in report.clean_text
+
+    # Ordinary numbers/text must not false-positive
+    benign = "明天坐高铁 G20261225，买个新密码箱花了 299 元。"
+    assert rail_mod.redact_credentials(benign).redacted_count == 0
+
+    # Zero-budget timeout fails closed
+    fc = rail_mod.redact_credentials("anything", timeout_ms=0)
+    assert fc.fail_closed is True
+    assert fc.clean_text == rail_mod.FAIL_CLOSED_MASK
+
+    # Recursive structured log payload scrubber
+    clean_log = rail_mod.sanitize_log_payload(
+        {
+            "api_key": "raw-value",
+            "nested": {"msg": "leaked LTAI5tAbCdEfGhIjKlMn12", "ok": "safe"},
+        }
+    )
+    assert clean_log["api_key"] == rail_mod.REDACTION_MASK
+    assert "LTAI5tAbCdEfGhIjKlMn12" not in clean_log["nested"]["msg"]
+    assert clean_log["nested"]["ok"] == "safe"

@@ -27,11 +27,11 @@ ASSET_SPECS = [
     {
         "kind": "plugin",
         "package_name": "privacy-scoped-memory-plugin",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "source": ASSETS_ROOT / "plugins" / "privacy-scoped-memory-plugin",
         "metadata": {
             "display_name": "双域隐私治理与遗忘记忆插件 (Privacy-Scoped Memory Plugin)",
-            "description": "面向多主体协作 Agent 的双域记忆隔离、用途级授权校验、时间衰减评分与零原文泄漏隐私防火墙插件（支持全偏移 n-gram 与隐私/格式双兜底分流）。",
+            "description": "面向多主体协作 Agent 的双域记忆隔离、用途级授权、双时态 superseded 过滤、4 档重要性半衰期衰减、跨轨原子遗忘与 S3 强凭证/零原文泄漏隐私防火墙插件。",
             "tags": ["privacy", "memory", "guardrail", "multi-party", "openjiuwen"],
         },
     },
@@ -49,33 +49,33 @@ ASSET_SPECS = [
     {
         "kind": "skill",
         "package_name": "longitudinal-life-recap",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "source": ASSETS_ROOT / "skills" / "longitudinal-life-recap",
         "metadata": {
             "display_name": "跨维度纵向复盘与低压力行动建议 (Longitudinal Life Recap)",
-            "description": "基于 openJiuwen Workflow + TiktokenCounter 预算装配的跨维度多周期复盘与反馈进化技能。",
+            "description": "基于 openJiuwen Workflow、零额外 LLM 的 L0/L1/L2 分层摘要、TiktokenCounter 优雅降级装填与源版本指纹缓存的跨维度多周期复盘技能。",
             "tags": ["recap", "reflection", "longitudinal-memory", "self-evolving", "openjiuwen"],
         },
     },
     {
         "kind": "agent_group",
         "package_name": "privacy-care-collaboration-team",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "source": ASSETS_ROOT / "expert-groups" / "privacy-care-collaboration-team",
         "metadata": {
             "display_name": "多主体隐私协作与自进化关怀专家团 (Privacy Care Collaboration Team)",
-            "description": "面向多主体协作与情感陪伴场景的三角色专家团：涵盖隐私域路由总控（leader）、确认门控陪伴倾听员与 ACE 自进化策略关怀师。",
+            "description": "面向多主体协作与情感陪伴场景的三角色专家团：涵盖隐私域路由总控（leader）、确认门控陪伴倾听员与基于贝叶斯效用平滑的 ACE 自进化策略关怀师。",
             "tags": ["agent-group", "multi-agent", "privacy", "collaboration", "self-evolving", "openjiuwen"],
         },
     },
     {
         "kind": "mcp",
         "package_name": "postgres-ace-playbook-connector",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "source": ASSETS_ROOT / "connectors" / "postgres-ace-playbook-connector",
         "metadata": {
             "display_name": "PostgreSQL ACE 自进化策略库连接器 (PostgreSQL ACE Playbook Connector)",
-            "description": "面向 openJiuwen ContextEvolver (ACEMemory) 的 PostgreSQL/SQLite 标准 stdio-mcp 连接器，提供策略排序加载、反馈进化落库、有害规则淘汰与零 PII 快照。",
+            "description": "面向 openJiuwen ContextEvolver (ACEMemory) 的 PostgreSQL/SQLite 标准 stdio-mcp 连接器，采用贝叶斯先验平滑效用（k=2.0）、30 天新鲜度衰减、7 天防抖去重与隔离期探索名额。",
             "tags": ["connector", "mcp", "postgresql", "ace-memory", "context-evolver", "openjiuwen"],
         },
     },
@@ -94,11 +94,11 @@ ASSET_SPECS = [
     {
         "kind": "plugin",
         "package_name": "ephemeral-byok-key-vault",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "source": ASSETS_ROOT / "plugins" / "ephemeral-byok-key-vault",
         "metadata": {
             "display_name": "多租户会话级 BYOK 临时密钥托管插件 (Ephemeral BYOK Key Vault)",
-            "description": "面向多租户 Agent 服务的用户自备密钥（BYOK）内存 AEAD 临时票据托管、出站白名单与 CredentialRedactionRail 防泄漏插件。",
+            "description": "面向多租户 Agent 服务的用户自备密钥（BYOK）内存 AEAD 临时票据托管、出站白名单与 S3 强凭证/防 ReDoS 清洗插件。",
             "tags": ["security", "byok", "multi-tenant", "aead", "guardrail", "openjiuwen"],
         },
     },
@@ -127,11 +127,11 @@ ASSET_SPECS = [
     {
         "kind": "plugin",
         "package_name": "verifiable-hybrid-recall-plugin",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "source": ASSETS_ROOT / "plugins" / "verifiable-hybrid-recall-plugin",
         "metadata": {
             "display_name": "可追溯混合检索与记忆提炼插件 (Verifiable Hybrid Recall & Memory)",
-            "description": "检索记忆时结合关键词、同义词和语义打分，没有向量也能兜底；提炼长期记忆必须附带逐字原文出处，新旧冲突交给用户决定。",
+            "description": "融合中文时间窗解析与属性门控、零内存 BM25 + 语义 + 别名保护精排与同域去重；记忆提炼逐字核验、拦截他人习惯并以 4 类保守冲突链交由用户确认。",
             "tags": ["hybrid-recall", "evidence-bound", "memory", "openjiuwen"],
         },
     },

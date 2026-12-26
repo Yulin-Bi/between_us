@@ -1,9 +1,9 @@
 {
   "package_type": "plugin",
   "id": "privacy-scoped-memory-plugin",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "display_name": "双域隐私治理与遗忘记忆插件 (Privacy-Scoped Memory Plugin)",
-  "description": "面向多主体协作 Agent 的双域记忆隔离、用途级授权校验、时间衰减评分与零原文泄漏隐私防火墙插件（基于 openJiuwen AgentRail 与 LocalFunction，支持全偏移 n-gram 查重及隐私/格式双兜底分流）。",
+  "description": "面向多主体协作 Agent 的双域记忆隔离、用途级授权、双时态 superseded 过滤、4 档离散重要性半衰期衰减、跨轨原子遗忘规划与 S3 凭证/零原文泄漏隐私防火墙插件（基于 openJiuwen AgentRail 与 LocalFunction）。",
   "author": "创意才是未来队 (Between Us / 知间)",
   "license": "Apache-2.0",
   "tags": [

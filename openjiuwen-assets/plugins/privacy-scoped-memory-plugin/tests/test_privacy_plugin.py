@@ -18,6 +18,7 @@ from rails.privacy_firewall_rail import (  # noqa: E402
     PrivacyFirewallRail,
     ScopedMemoryRecord,
     audit_private_disclosure,
+    plan_forget_batch,
 )
 from tools.memory_boundary_tools import build_privacy_memory_tools  # noqa: E402
 
@@ -65,6 +66,15 @@ def test_dual_domain_guard_isolates_personal_and_enforces_consent_and_decay() ->
             allowed_purposes=("personal_chat",),
         ),
         ScopedMemoryRecord(
+            memory_id="superseded_mem",
+            content="已被新习惯替代的旧作息",
+            scope_type="personal",
+            owner_id="alice",
+            confirmed=True,
+            superseded=True,
+            allowed_purposes=("personal_chat",),
+        ),
+        ScopedMemoryRecord(
             memory_id="shared_other_space",
             content="另一个空间的共同约定",
             scope_type="shared",
@@ -97,18 +107,44 @@ def test_dual_domain_guard_isolates_personal_and_enforces_consent_and_decay() ->
     assert set(ids) == {"pref_old", "pattern_old", "shared_ok"}
     assert "bob_private" not in ids
     assert "revoked_mem" not in ids
+    assert "superseded_mem" not in ids
     assert "shared_other_space" not in ids
     assert result.blocked_reasons["CROSS_USER_PERSONAL_ISOLATION"] == 1
     assert result.blocked_reasons["REVOKED"] == 1
+    assert result.blocked_reasons["SUPERSEDED"] == 1
     assert result.blocked_reasons["SPACE_MISMATCH"] == 1
 
-    # Confirmed preference preserves high floor weight even after 120 days vs 90-day inferred pattern
     weights = {item["memory_id"]: item["decay_weight"] for item in result.allowed}
     assert weights["pref_old"] >= 0.85
     assert weights["pattern_old"] < 0.25
 
 
-def test_privacy_audit_allows_numbers_and_blocks_verbatim_and_attribution() -> None:
+def test_four_tier_importance_decay_and_atomic_forget_batch() -> None:
+    policy = DecayPolicy()
+    w_rule = policy.compute_weight(age_days=180, importance_category="rule")
+    w_pref = policy.compute_weight(age_days=180, importance_category="preference")
+    w_transient = policy.compute_weight(age_days=45, importance_category="transient")
+    assert w_rule >= 0.85
+    assert 0.59 <= w_pref <= 0.65
+    assert w_transient <= 0.16
+
+    plan = plan_forget_batch(
+        [
+            ScopedMemoryRecord(memory_id="c1", content="喜欢喝无糖冰美式", scope_type="personal", owner_id="alice", track="chat"),
+            ScopedMemoryRecord(memory_id="i1", content="习惯早晨喝冰美式咖啡", scope_type="personal", owner_id="alice", track="inferred"),
+            ScopedMemoryRecord(memory_id="s1", content="周末一起去买冰美式", scope_type="shared", owner_id="alice", space_id="sp1", memory_kind="shared_fact", track="shared_fact"),
+            ScopedMemoryRecord(memory_id="b1", content="Bob 也喝冰美式", scope_type="personal", owner_id="bob", track="chat"),
+        ],
+        owner_id="alice",
+        query_terms=["冰美式"],
+    )
+    assert set(plan.delete_ids) == {"c1", "i1"}
+    assert plan.delete_by_track == {"chat": ["c1"], "inferred": ["i1"]}
+    assert plan.blocked_shared_ids == ["s1"]
+    assert plan.blocked_cross_user_ids == ["b1"]
+
+
+def test_privacy_audit_allows_numbers_and_blocks_verbatim_attribution_and_credentials() -> None:
     private = ["我这周连续加班到凌晨两点快崩溃了，只想周六一个人睡到自然醒"]
     clean = "建议周六上午留出 3 小时各自休息，傍晚 17:30 一起散步 30 分钟再吃晚饭。"
     assert audit_private_disclosure(clean, private).passed is True
@@ -123,11 +159,21 @@ def test_privacy_audit_allows_numbers_and_blocks_verbatim_and_attribution() -> N
     assert res_a.passed is False
     assert "PRIVATE_ATTRIBUTION_LEAK" in res_a.violations
 
+    # S3 credential leak blocked (AWS key), while ordinary ticket code G20261225 passes
+    res_cred = audit_private_disclosure("配置 AKIAIOSFODNN7EXAMPLE 即可访问。", [])
+    assert res_cred.passed is False
+    assert "CREDENTIAL_LEAK" in res_cred.violations
+    assert audit_private_disclosure("明天坐高铁 G20261225 去看你。", []).passed is True
+
 
 @pytest.mark.asyncio
 async def test_privacy_tools_execute_via_local_function() -> None:
     tools = {t.card.name: t for t in build_privacy_memory_tools()}
-    assert {"audit_privacy_disclosure", "score_memory_decay"} == set(tools.keys())
+    assert {
+        "audit_privacy_disclosure",
+        "score_memory_decay",
+        "plan_atomic_forget_batch",
+    } == set(tools.keys())
 
     audit_raw = await tools["audit_privacy_disclosure"].invoke(
         {
@@ -141,6 +187,25 @@ async def test_privacy_tools_execute_via_local_function() -> None:
         {"age_days": 45, "confirmed": False, "memory_kind": "pattern", "half_life_days": 45}
     )
     assert json.loads(decay_raw)["decay_weight"] == pytest.approx(0.5, abs=0.01)
+
+    decay_tier = await tools["score_memory_decay"].invoke(
+        {"age_days": 14, "importance_category": "transient"}
+    )
+    assert json.loads(decay_tier)["decay_weight"] == pytest.approx(0.5, abs=0.01)
+
+    forget_raw = await tools["plan_atomic_forget_batch"].invoke(
+        {
+            "owner_id": "alice",
+            "query_terms": ["咖啡"],
+            "records": [
+                {"id": "c1", "content": "晚上喝咖啡会失眠", "scope_type": "personal", "owner_id": "alice", "track": "chat"},
+                {"id": "s1", "content": "周末一起买咖啡豆", "scope_type": "shared", "owner_id": "alice", "memory_kind": "shared_fact", "track": "shared_fact"},
+            ],
+        }
+    )
+    parsed_forget = json.loads(forget_raw)
+    assert parsed_forget["delete_ids"] == ["c1"]
+    assert parsed_forget["blocked_shared_ids"] == ["s1"]
 
 
 @pytest.mark.asyncio
@@ -169,13 +234,11 @@ async def test_privacy_firewall_rail_force_finishes_on_uuid_leak() -> None:
 
 def test_privacy_audit_catches_odd_offset_verbatim_and_allows_neutral_mention() -> None:
     private = ["我打算秘密报班学摄影，这月要省钱。"]
-    # Odd-offset exact 10-gram slice starting at index 1 ("打算秘密报班学摄影这")
     odd_leaked = "建议先省点钱，因为打算秘密报班学摄影这事开销不小。"
     res_odd = audit_private_disclosure(odd_leaked, private, window_size=10)
     assert res_odd.passed is False
     assert "VERBATIM_QUOTE_LEAK" in res_odd.violations
 
-    # Neutral ordinary phrasing ("对方提到") should not false-positive
     neutral = "对方提到周末可以一起去滨江公园散步。"
     assert audit_private_disclosure(neutral, private, block_attribution=True).passed is True
 

@@ -1,8 +1,8 @@
 ---
 name: longitudinal-life-recap
-version: "1.0.0"
+version: "1.1.0"
 display_name: "跨维度纵向复盘与低压力行动建议 (Longitudinal Life Recap)"
-description: "结合 openJiuwen Workflow、TiktokenCounter 预算装配与 ACEMemory 反馈策略进化，对多周期备忘、情绪与行为记录执行跨维度关联分析与低说教感复盘。"
+description: "结合 openJiuwen Workflow、零额外 LLM 的 L0/L1/L2 抽取式分层摘要、TiktokenCounter 优雅降级装填与源版本指纹缓存，对多周期备忘、情绪与长期画像执行跨维度关联分析与低说教感复盘。"
 author: "创意才是未来队 (Between Us / 知间)"
 tags:
   - recap
@@ -16,15 +16,16 @@ tags:
 
 ## 解决的问题
 
-普通周期总结 Prompt 往往只把本周流水账按字数硬截断后复述一遍，存在三个通病：
+普通周期总结 Prompt 往往只把本周流水账按字数或固定条数硬截断后复述一遍，存在三个通病：
 1. **维度割裂**：待办/工作负荷与情绪波动分开统计，无法发现「连轴转加班 → 情绪紧绷」的真实因果；
-2. **记忆短视**：每次只看当期或最多上一期，看不见跨周/跨月的成长轨迹；
+2. **记忆短视与硬截断丢失**：固定条数截断会直接丢掉更早的历史轨迹或文末更正；
 3. **说教感强且不会进化**：用户觉得建议太鸡汤或时机不对时，系统下次仍原样输出。
 
 本 Skill 提供完整可运行的 [scripts/longitudinal_recap.py](scripts/longitudinal_recap.py) 与严格输出契约 [references/recap_schema.json](references/recap_schema.json)，基于 openJiuwen 实现：
-- **Token 感知分层预算装配**（`openjiuwen.core.context_engine.TiktokenCounter`）：按 40% 生活事件 / 35% 情绪日志 / 15% 过往多期复盘（最多 4 期）/ 10% 长期画像精准分配上下文预算；
-- **跨维度关联 + 纵向趋势提炼**：输出 `cross_domain_connections` 与 `longitudinal_trend`；
-- **自进化反馈闭环**：将用户对建议的 `helpful / not_helpful / not_now` 反馈自动蒸馏为可复用策略规则，使下一次建议语气与时机持续贴合个体偏好。
+- **零额外 LLM 的 L0/L1/L2 分层抽取摘要**：对长记录自动提取 L0（首句主题）与 L1（保留「更正/改为/取消」等关键修正子句的抽取摘要），零额外模型调用开销；
+- **`L2 → L1 → L0` 优雅降级预算装填**（`openjiuwen.core.context_engine.TiktokenCounter`）：按 35% 生活事件 / 30% 情绪日志 / 20% 过往多期复盘 / 15% 长期画像动态压缩降级而非硬截断；
+- **源版本指纹缓存（`ProfileSummaryCache`）**：绑定来源 `{id, version}` 集合的 SHA-256 指纹，任意编辑、遗忘或撤权时立即失效；
+- **跨维度关联 + 纵向趋势与自进化反馈闭环**：输出 `cross_domain_connections` 与 `longitudinal_trend`，并注入由 `ACEMemory` 蒸馏的策略规则持续贴合个体偏好。
 
 ## 输入与输出契约
 

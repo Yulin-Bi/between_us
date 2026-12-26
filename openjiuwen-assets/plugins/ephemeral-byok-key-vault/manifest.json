@@ -1,9 +1,9 @@
 {
   "package_type": "plugin",
   "id": "ephemeral-byok-key-vault",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "display_name": "多租户会话级 BYOK 临时密钥托管插件 (Ephemeral BYOK Key Vault)",
-  "description": "面向多租户 Agent 服务的用户自备密钥（BYOK）安全托管插件：采用每票据独立内存 AES-256-GCM 密钥与会话 AAD 绑定，仅在最末层出站请求注入凭证并立即擦除，配合 CredentialRedactionRail 防止密钥泄漏进日志、Trace、连接池或报错回显。",
+  "description": "面向多租户 Agent 服务的用户自备密钥（BYOK）安全托管插件：采用每票据独立内存 AES-256-GCM 密钥与会话 AAD 绑定，仅在最末层出站请求注入凭证并立即擦除；配合 S3 强凭证防火墙（云密钥/PEM/JWT/Luhn 银行卡/身份证 + 150ms fail-closed 防 ReDoS）与结构化日志脱敏防止泄漏。",
   "author": "创意才是未来队 (Between Us / 知间)",
   "license": "Apache-2.0",
   "tags": [

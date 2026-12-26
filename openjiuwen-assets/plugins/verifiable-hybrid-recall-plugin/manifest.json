@@ -1,16 +1,16 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "package_type": "plugin",
   "id": "verifiable-hybrid-recall-plugin",
   "name": "可追溯混合检索与记忆提炼插件",
-  "description": "检索记忆时结合关键词、同义词和语义打分，没有向量也能稳稳兜底；提炼长期记忆必须附带逐字原文出处，遇到新旧冲突不乱覆盖，交给用户决定。",
+  "description": "融合中文时间窗解析、属性问法门控、零内存 BM25 与语义/精排多路打分（保留别名命中并支持同域去重），提炼长期记忆时强制逐字原文核验、拦截他人习惯，并以 4 类保守冲突链将取舍交由用户确认。",
   "display_name": {
     "en": "Verifiable Hybrid Recall & Memory",
     "zh": "可追溯混合检索与记忆提炼插件"
   },
   "display_description": {
-    "en": "Combines lexical, alias, and semantic recall with graceful fallback, while binding extracted memories to verbatim quotes.",
-    "zh": "关键词、同义词与语义混合检索，断向量也能降级；记忆提炼强制绑定原文证据，新旧冲突留给用户选。"
+    "en": "Chinese time-window parsing, zero-RAM BM25 + semantic + alias-preserving rerank fusion, verbatim quote verification, third-party habit blocking, and 4-class conflict resolution.",
+    "zh": "中文时间窗与属性门控、BM25+语义+别名保护精排与同域去重；记忆提炼逐字核验、拦截他人习惯并以 4 类冲突交由用户确认。"
   },
   "category": "Engineering",
   "source": "local",
@@ -37,16 +37,16 @@
   ],
   "quick_inputs": [
     {
+      "zh": "帮我解析“上周五晚上去哪吃饭了”的时间窗，并区分“我生日是哪天”这类属性问法。",
+      "en": "Parse the Chinese time window for last week's event while gating timeless attribute questions like birthdays."
+    },
+    {
       "zh": "帮我从最近几条备忘里挑出和“咖啡偏好”最相关的记录，再核对提炼出来的长期记忆是不是每条都有原文依据。",
       "en": "Rank the most relevant notes for my coffee preferences and verify every extracted long-term memory against verbatim quotes."
     },
     {
-      "zh": "把查询词“体检”拆出同义词别名，并判断是不是值得走语义向量检索。",
-      "en": "Expand synonyms for the query 'health checkup' and decide whether semantic embedding is worthwhile."
-    },
-    {
-      "zh": "核对这一批长期记忆候选里，哪些是重复的、哪些和旧习惯冲突、哪些编造了不存在的原文摘录。",
-      "en": "Audit this batch of candidate memories to flag duplicates, conflicts with older memories, and unverified quotes."
+      "zh": "核对这一批长期记忆候选里，哪些是他人习惯、哪些和旧习惯构成场景互补或事实冲突、哪些编造了不存在的原文摘录。",
+      "en": "Audit this batch of candidate memories to block third-party habits, classify conflicts, and reject fabricated quotes."
     }
   ],
   "tools": [
@@ -58,8 +58,8 @@
         "zh": "混合检索与证据核验工具"
       },
       "display_description": {
-        "en": "Expands query aliases, ranks candidates with lexical+semantic fusion, verifies verbatim quotes, and formats safe sources.",
-        "zh": "展开查询同义词、做词法与语义混合排序、逐字核验长期记忆的原文摘录，并输出脱敏来源摘要。"
+        "en": "Parses Chinese time windows, runs BM25 + semantic + alias-protected rerank fusion with same-domain dedup, and verifies verbatim quotes with 4-class conflict checks.",
+        "zh": "解析中文时间窗、执行 BM25/语义/精排混合排序与同域去重、逐字核验原文摘录并做 4 类保守冲突分类。"
       }
     }
   ],
@@ -72,8 +72,8 @@
         "zh": "记忆提炼有据可查监督器"
       },
       "display_description": {
-        "en": "Injects concise user-only memory rules and filters out ungrounded or conflicting-without-target candidates.",
-        "zh": "注入简洁的“只记本人、附带原文、冲突不静默删旧”约束，并自动过滤缺少证据的候选记忆。"
+        "en": "Injects user-only grounding rules and filters out third-party habits, ungrounded quotes, and stale overwrites.",
+        "zh": "注入“只记本人、附带原文、冲突不静默删旧”约束，并自动过滤缺少证据、他人习惯或过期覆盖的候选记忆。"
       }
     }
   ]

@@ -5,6 +5,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 CONN_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -31,8 +33,9 @@ def test_sqlite_persistence_feedback_evolution_dedup_and_pruning(tmp_path: Path)
     loaded = svc.load_ace_playbook(workspace_id="rel_demo")
     assert loaded["total_rules"] == 3
     assert len(loaded["active_rules"]) == 3
+    assert loaded["scoring_model"] == "bayesian_freshness_v1"
 
-    # Record helpful + distilled rule
+    # Record not_helpful + distilled rule
     res1 = svc.record_playbook_feedback(
         workspace_id="rel_demo",
         vote="not_helpful",
@@ -78,7 +81,57 @@ def test_sqlite_persistence_feedback_evolution_dedup_and_pruning(tmp_path: Path)
     reopened = mcp.create_backend_from_dsn(f"sqlite:///{db_file}")
     snap = mcp.AcePlaybookService(reopened).export_playbook_snapshot(workspace_id="rel_demo")
     assert snap["total_rules"] == 3
+    assert "section_baselines" in snap
     reopened.close()
+
+
+def test_bayesian_smoothing_freshness_debounce_and_exploration_quota() -> None:
+    # Cold-start stability: 1 single vote does not swing validity to 1.0 or 0.0
+    v_one_pos = mcp.bayesian_validity(1.0, 0.0, baseline=0.5, k=2.0)
+    v_one_neg = mcp.bayesian_validity(0.0, 1.0, baseline=0.5, k=2.0)
+    assert v_one_pos == pytest.approx(2.0 / 3.0, abs=1e-4)
+    assert v_one_neg == pytest.approx(1.0 / 3.0, abs=1e-4)
+
+    # 30-day freshness decay halves after 30 days
+    f30 = mcp.freshness_decay("2026-11-26T00:00:00Z", now="2026-12-26T00:00:00Z", half_life_days=30.0)
+    assert f30 == pytest.approx(0.5, abs=0.01)
+
+    svc = mcp.AcePlaybookService(mcp.create_backend_from_dsn("memory://"))
+    svc.load_ace_playbook(workspace_id="ws_bayes", now="2026-12-01T00:00:00Z")
+
+    # Add two brand-new evolved rules inside the 7-day isolation window
+    r1 = svc.record_playbook_feedback(
+        workspace_id="ws_bayes",
+        vote="helpful",
+        applied_rule_ids=["seed_1"],
+        enforce_debounce=True,
+        now="2026-12-24T00:00:00Z",
+        distilled_rule={"section": "tone", "content": "对方很累时用一句话问候即可，不展开长建议。"},
+    )
+    assert r1["updated_rule_ids"] == ["seed_1"]
+    assert r1["debounced_rule_ids"] == []
+
+    # Same rule voted again 1 day later is debounced by the 7-day window
+    r2 = svc.record_playbook_feedback(
+        workspace_id="ws_bayes",
+        vote="helpful",
+        applied_rule_ids=["seed_1"],
+        enforce_debounce=True,
+        now="2026-12-25T00:00:00Z",
+        distilled_rule={"section": "timing", "content": "晚间十一点后推迟到次日上午再温柔提醒。"},
+    )
+    assert r2["updated_rule_ids"] == []
+    assert r2["debounced_rule_ids"] == ["seed_1"]
+
+    # During 7-day isolation, exploration_quota=1 admits at most 1 newly isolated evolved rule
+    loaded = svc.load_ace_playbook(
+        workspace_id="ws_bayes",
+        limit=8,
+        exploration_quota=1,
+        now="2026-12-26T00:00:00Z",
+    )
+    evolved_active = [r for r in loaded["active_rules"] if r["id"].startswith("ace_")]
+    assert len(evolved_active) == 1
 
 
 def test_stdio_mcp_jsonrpc_protocol() -> None:
@@ -87,6 +140,7 @@ def test_stdio_mcp_jsonrpc_protocol() -> None:
 
     init = router.handle_message({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
     assert init and init["result"]["serverInfo"]["name"] == "postgres-ace-playbook-connector"
+    assert init["result"]["serverInfo"]["version"] == "1.1.0"
 
     tools = router.handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     assert tools and {t["name"] for t in tools["result"]["tools"]} == {

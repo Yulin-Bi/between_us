@@ -1,16 +1,16 @@
 {
   "package_type": "mcp",
   "id": "postgres-ace-playbook-connector",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "postgres-ace-playbook-connector",
   "display_name": {
     "zh": "PostgreSQL ACE 自进化策略库连接器",
     "en": "PostgreSQL ACE Playbook Connector"
   },
-  "description": "面向 openJiuwen ContextEvolver (ACEMemory) 的生产级 PostgreSQL/SQLite 自进化策略库 MCP 连接器：提供策略加载排序、反馈计分与去重蒸馏落库、有害规则自动降权淘汰及零 PII 审计快照。",
+  "description": "面向 openJiuwen ContextEvolver (ACEMemory) 的生产级 PostgreSQL/SQLite 自进化策略库 MCP 连接器：采用贝叶斯先验平滑效用（k=2.0）+ 30 天新鲜度衰减 + 7 天归因去重与隔离期探索名额，提供策略排序加载、证据分级反馈写回、有害规则淘汰与零 PII 审计快照。",
   "display_description": {
-    "zh": "弥补 ContextEvolver 原生仅支持本地 JSON 文件的局限，为多实例生产 Agent 提供跨工作区隔离的 PostgreSQL / SQLite ACE 策略持久化 MCP 连接器。",
-    "en": "Production PostgreSQL/SQLite MCP connector for openJiuwen ContextEvolver (ACEMemory) playbooks with ranked loading, feedback evolution, deduplication, and harmful-rule pruning."
+    "zh": "为多实例生产 Agent 提供跨工作区隔离的 PostgreSQL / SQLite ACE 策略持久化 MCP 连接器，内置贝叶斯效用平滑、30 天新鲜度衰减与 7 天探索名额保护。",
+    "en": "Production PostgreSQL/SQLite MCP connector for openJiuwen ContextEvolver (ACEMemory) playbooks with Bayesian utility smoothing (k=2.0), 30-day freshness decay, 7-day debounce, and isolation exploration quota."
   },
   "author": "创意才是未来队 (Between Us / 知间)",
   "license": "Apache-2.0",

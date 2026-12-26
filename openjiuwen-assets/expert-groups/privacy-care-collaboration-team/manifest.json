@@ -1,9 +1,9 @@
 {
   "package_type": "agent_group",
   "name": "privacy-care-collaboration-team",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "display_name": "多主体隐私协作与自进化关怀专家团 (Privacy Care Collaboration Team)",
-  "description": "面向多主体协作与情感陪伴场景的三角色专家团：由协作总控官（leader）负责隐私域路由与任务编排，日常陪伴倾听员（companion_listener）处理一对一倾听与确认门控草案，关系策略关怀师（care_strategist）基于反馈自进化策略手册输出低压力关怀方案。",
+  "description": "面向多主体协作与情感陪伴场景的三角色专家团：由协作总控官（leader）负责隐私域路由与任务编排，日常陪伴倾听员（companion_listener）处理一对一倾听与确认门控草案，关系策略关怀师（care_strategist）基于贝叶斯效用平滑与新鲜度衰减的 ACE 策略手册输出低压力关怀方案。",
   "author": "创意才是未来队 (Between Us / 知间)",
   "license": "Apache-2.0",
   "tags": [
@@ -15,8 +15,8 @@
     "openjiuwen"
   ],
   "instruction": {
-    "zh": "本专家团遵循「隐私边界优先、最小必要共享、人工确认落库」原则：所有输入先经 leader 完成场景判别与隐私脱敏路由；个人情绪倾听与待办/心意卡草案交由 companion_listener 处理，旧未确认草案在新一轮请求到达时自动失效；跨成员关怀与策略演进交由 care_strategist 结合 ACE 策略优先级执行，严禁跨成员透传任何私人原文。",
-    "en": "This expert team enforces privacy-first routing, minimum necessary context sharing, and confirmation-gated actions. All requests pass through leader for scope classification; companion_listener handles 1-on-1 listening and auto-superseding action drafts; care_strategist applies ACE playbook priority rules for low-pressure outreach without ever disclosing raw private excerpts across participants."
+    "zh": "本专家团遵循「隐私边界优先、最小必要共享、人工确认落库」原则：所有输入先经 leader 完成场景判别与隐私脱敏路由；个人情绪倾听与待办/心意卡草案交由 companion_listener 处理，旧未确认草案在新一轮请求到达时自动失效；跨成员关怀与策略演进交由 care_strategist 结合贝叶斯效用平滑与 30 天新鲜度衰减的 ACE 策略优先级执行，严禁跨成员透传任何私人原文。",
+    "en": "This expert team enforces privacy-first routing, minimum necessary context sharing, and confirmation-gated actions. All requests pass through leader for scope classification; companion_listener handles 1-on-1 listening and auto-superseding action drafts; care_strategist applies Bayesian-utility ACE playbook priority rules with freshness decay for low-pressure outreach without ever disclosing raw private excerpts across participants."
   },
   "agents": [
     "leader",
