@@ -10,6 +10,8 @@
 
 ## 运行测试
 
+在当前技能包根目录执行：
+
 ```bash
-pytest openjiuwen-assets/swarm-skills/proactive-low-pressure-care-swarm/tests -v
+pytest tests -v
 ```
