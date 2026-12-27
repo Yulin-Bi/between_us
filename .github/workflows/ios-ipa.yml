@@ -1,0 +1,219 @@
+name: Build iOS IPA (SideStore / AltStore)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "iOS 展示版本号（CFBundleShortVersionString）"
+        required: true
+        default: "1.0.1"
+      build_number:
+        description: "iOS 构建号（CFBundleVersion）"
+        required: true
+        default: "1"
+      publish_release:
+        description: "同时发布到 GitHub Release（附带 .ipa 与 sidestore-source.json）"
+        type: boolean
+        default: true
+      source_base_url:
+        description: "可选：自定义静态托管基址（如 https://zhijianapp.online/downloads；留空则使用 GitHub Release 直链）"
+        required: false
+        default: ""
+  push:
+    tags:
+      - "ios-v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios-ipa:
+    name: Build Unsigned iOS IPA on macOS
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || 'https://db.zhijianapp.online' }}
+      VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+      VITE_AGENT_SERVER_URL: ${{ vars.VITE_AGENT_SERVER_URL || 'https://api.zhijianapp.online' }}
+      VITE_PUBLIC_WEB_URL: ${{ vars.VITE_PUBLIC_WEB_URL || 'https://zhijianapp.online' }}
+      VITE_NATIVE_SCHEME: com.zhijian.between.tokyo
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Check required VITE_SUPABASE_PUBLISHABLE_KEY secret
+        run: |
+          if [ -z "${VITE_SUPABASE_PUBLISHABLE_KEY}" ]; then
+            echo "::error::缺少 GitHub Secret: VITE_SUPABASE_PUBLISHABLE_KEY。请前往仓库 Settings -> Secrets and variables -> Actions -> New repository secret 添加（值与本地 .env.local 的 VITE_SUPABASE_PUBLISHABLE_KEY 相同）。"
+            exit 1
+          fi
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Resolve version & build metadata
+        id: meta
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == ios-v* ]]; then
+            VER="${GITHUB_REF_NAME#ios-v}"
+            VER="${VER%%-*}"
+            BUILD="${GITHUB_RUN_NUMBER}"
+            TAG_NAME="${GITHUB_REF_NAME}"
+            PUB="true"
+          else
+            VER="${{ inputs.version_name || '1.0.1' }}"
+            BUILD="${{ inputs.build_number || '1' }}"
+            TAG_NAME="ios-v${VER}-b${BUILD}"
+            PUB="${{ inputs.publish_release }}"
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "build=${BUILD}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "publish=${PUB}" >> "$GITHUB_OUTPUT"
+          echo "Building Zhijian iOS ${VER} (build ${BUILD}) -> tag ${TAG_NAME}"
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build production web bundle
+        run: npm run build
+
+      - name: Generate Capacitor iOS project & sync web assets
+        env:
+          IOS_VERSION_NAME: ${{ steps.meta.outputs.version }}
+          IOS_BUILD_NUMBER: ${{ steps.meta.outputs.build }}
+        run: |
+          rm -rf ios
+          npx cap add ios --packagemanager SPM
+          npx cap sync ios
+          node scripts/configure-ios-project.mjs
+
+      - name: Build unsigned Release App.app with Xcode
+        run: |
+          if [ -d "ios/App/App.xcworkspace" ]; then
+            echo "Building via Xcode workspace (CocoaPods)"
+            xcodebuild \
+              -workspace ios/App/App.xcworkspace \
+              -scheme App \
+              -configuration Release \
+              -sdk iphoneos \
+              -derivedDataPath ios/build \
+              CODE_SIGN_IDENTITY="" \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGNING_ALLOWED=NO \
+              AD_HOC_CODE_SIGNING_ALLOWED=NO \
+              build
+          else
+            echo "Building via Xcode project (SwiftPM)"
+            xcodebuild \
+              -project ios/App/App.xcodeproj \
+              -scheme App \
+              -configuration Release \
+              -sdk iphoneos \
+              -derivedDataPath ios/build \
+              CODE_SIGN_IDENTITY="" \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGNING_ALLOWED=NO \
+              AD_HOC_CODE_SIGNING_ALLOWED=NO \
+              build
+          fi
+
+      - name: Package & verify unsigned IPA
+        id: ipa
+        run: |
+          APP_PATH="ios/build/Build/Products/Release-iphoneos/App.app"
+          if [ ! -f "${APP_PATH}/Info.plist" ]; then
+            echo "::error::Build output missing ${APP_PATH}/Info.plist"
+            exit 1
+          fi
+          if [ ! -f "${APP_PATH}/public/index.html" ]; then
+            echo "::error::Web bundle missing ${APP_PATH}/public/index.html"
+            exit 1
+          fi
+
+          mkdir -p dist-ios/Payload
+          cp -R "${APP_PATH}" dist-ios/Payload/App.app
+          (cd dist-ios && zip -qr zhijian-ios-unsigned.ipa Payload)
+          rm -rf dist-ios/Payload
+
+          cp ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png dist-ios/zhijian-icon-1024.png
+          IPA_SIZE=$(stat -f%z dist-ios/zhijian-ios-unsigned.ipa)
+          IPA_SHA=$(shasum -a 256 dist-ios/zhijian-ios-unsigned.ipa | awk '{print $1}')
+          echo "${IPA_SHA}  zhijian-ios-unsigned.ipa" > dist-ios/zhijian-ios-unsigned.ipa.sha256
+
+          echo "size=${IPA_SIZE}" >> "$GITHUB_OUTPUT"
+          echo "sha256=${IPA_SHA}" >> "$GITHUB_OUTPUT"
+          echo "Packaged zhijian-ios-unsigned.ipa (${IPA_SIZE} bytes, SHA-256 ${IPA_SHA})"
+
+      - name: Generate SideStore / AltStore source JSON
+        run: |
+          BASE_URL="${{ inputs.source_base_url }}"
+          if [ -n "${BASE_URL}" ]; then
+            BASE_URL="${BASE_URL%/}"
+            DL_URL="${BASE_URL}/zhijian-ios.ipa"
+            ICON_URL="${BASE_URL}/zhijian-icon-1024.png"
+          else
+            REL_BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${{ steps.meta.outputs.tag }}"
+            DL_URL="${REL_BASE}/zhijian-ios-unsigned.ipa"
+            ICON_URL="${REL_BASE}/zhijian-icon-1024.png"
+          fi
+          node scripts/generate-sidestore-source.mjs \
+            --version "${{ steps.meta.outputs.version }}" \
+            --buildVersion "${{ steps.meta.outputs.build }}" \
+            --ipaPath "dist-ios/zhijian-ios-unsigned.ipa" \
+            --downloadUrl "${DL_URL}" \
+            --iconUrl "${ICON_URL}" \
+            --out "dist-ios/sidestore-source.json"
+
+      - name: Upload IPA & SideStore source as Actions Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zhijian-ios-${{ steps.meta.outputs.version }}-b${{ steps.meta.outputs.build }}
+          path: |
+            dist-ios/zhijian-ios-unsigned.ipa
+            dist-ios/zhijian-ios-unsigned.ipa.sha256
+            dist-ios/sidestore-source.json
+            dist-ios/zhijian-icon-1024.png
+          retention-days: 90
+
+      - name: Publish GitHub Release (optional)
+        if: steps.meta.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          VER="${{ steps.meta.outputs.version }}"
+          BUILD="${{ steps.meta.outputs.build }}"
+          SHA="${{ steps.ipa.outputs.sha256 }}"
+          NOTES=$(cat <<EOF
+          知间（Between Us）iOS 无签名安装包（由 GitHub Actions macOS-15 云端构建，适用于 SideStore / AltStore 自签自动续约）。
+
+          - **版本号**：\`${VER}\`（Build \`${BUILD}\`）
+          - **Bundle ID**：\`com.zhijian.between.tokyo\`
+          - **SHA-256**：\`${SHA}\`
+
+          ### SideStore / AltStore 安装方式
+          1. **直接导入**：下载下方 \`zhijian-ios-unsigned.ipa\`，在 iPhone 上分享到 **SideStore**（或 **AltStore**）安装即可。
+          2. **订阅源一键更新**：若本仓库为公开仓库，可在 SideStore 源列表添加下方 \`sidestore-source.json\` 链接；若本仓库为私有仓库，可将 \`zhijian-ios-unsigned.ipa\` 与 \`sidestore-source.json\` 上传至 \`https://zhijianapp.online/downloads/\` 后添加公网源链接。
+          EOF
+          )
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" \
+              dist-ios/zhijian-ios-unsigned.ipa \
+              dist-ios/zhijian-ios-unsigned.ipa.sha256 \
+              dist-ios/sidestore-source.json \
+              dist-ios/zhijian-icon-1024.png \
+              --clobber
+          else
+            gh release create "${TAG}" \
+              dist-ios/zhijian-ios-unsigned.ipa \
+              dist-ios/zhijian-ios-unsigned.ipa.sha256 \
+              dist-ios/sidestore-source.json \
+              dist-ios/zhijian-icon-1024.png \
+              --title "知间 iOS ${VER} (Build ${BUILD})" \
+              --notes "${NOTES}"
+          fi

@@ -1,0 +1,213 @@
+{
+  "benchmark": "P2 synthetic input contract",
+  "model_calls": 0,
+  "measured": [
+    "scene field routing",
+    "relevant field coverage",
+    "irrelevant input fraction",
+    "additional JSON characters",
+    "local assembly time",
+    "internal reference leaks"
+  ],
+  "not_measured": [
+    "generated answer accuracy",
+    "tone adherence",
+    "model hallucinations",
+    "real token usage or price",
+    "end-to-end or first-body model latency"
+  ],
+  "pairs": [
+    {
+      "scene": "memo_review",
+      "task": "回顾完整生活周期，给一条建议",
+      "without_memory": {
+        "scene": "memo_review",
+        "task": "回顾完整生活周期，给一条建议",
+        "current_records": [
+          {
+            "content": "虚构周期记录，非真实用户数据"
+          }
+        ]
+      },
+      "with_memory": {
+        "scene": "memo_review",
+        "task": "回顾完整生活周期，给一条建议",
+        "current_records": [
+          {
+            "content": "虚构周期记录，非真实用户数据"
+          }
+        ],
+        "confirmed_preferences": [
+          {
+            "field": "tone",
+            "content": "简短温和"
+          },
+          {
+            "field": "avoid",
+            "content": "避免说教"
+          },
+          {
+            "field": "focus",
+            "content": "规律休息"
+          }
+        ]
+      },
+      "relevant_recall": {
+        "without_memory": 0,
+        "with_memory": 1
+      },
+      "irrelevant_fraction": 0,
+      "additional_json_characters": 130,
+      "assembly_average_ms": 0.0011,
+      "internal_reference_leaks": 0
+    },
+    {
+      "scene": "emotion_review",
+      "task": "回顾完整情绪周期，给一条建议",
+      "without_memory": {
+        "scene": "emotion_review",
+        "task": "回顾完整情绪周期，给一条建议",
+        "current_records": [
+          {
+            "content": "虚构周期记录，非真实用户数据"
+          }
+        ]
+      },
+      "with_memory": {
+        "scene": "emotion_review",
+        "task": "回顾完整情绪周期，给一条建议",
+        "current_records": [
+          {
+            "content": "虚构周期记录，非真实用户数据"
+          }
+        ],
+        "confirmed_preferences": [
+          {
+            "field": "care",
+            "content": "先倾听"
+          },
+          {
+            "field": "tone",
+            "content": "简短温和"
+          },
+          {
+            "field": "avoid",
+            "content": "避免说教"
+          }
+        ]
+      },
+      "relevant_recall": {
+        "without_memory": 0,
+        "with_memory": 1
+      },
+      "irrelevant_fraction": 0,
+      "additional_json_characters": 128,
+      "assembly_average_ms": 0.0007,
+      "internal_reference_leaks": 0
+    },
+    {
+      "scene": "personal_chat",
+      "task": "根据我的偏好，帮我想想如何更舒服地沟通和休息",
+      "without_memory": {
+        "scene": "personal_chat",
+        "task": "根据我的偏好，帮我想想如何更舒服地沟通和休息",
+        "current_records": [
+          {
+            "content": "虚构周期记录，非真实用户数据"
+          }
+        ]
+      },
+      "with_memory": {
+        "scene": "personal_chat",
+        "task": "根据我的偏好，帮我想想如何更舒服地沟通和休息",
+        "current_records": [
+          {
+            "content": "虚构周期记录，非真实用户数据"
+          }
+        ],
+        "confirmed_preferences": [
+          {
+            "field": "care",
+            "content": "先倾听"
+          },
+          {
+            "field": "conflict",
+            "content": "暂停后再聊"
+          },
+          {
+            "field": "tone",
+            "content": "简短温和"
+          },
+          {
+            "field": "avoid",
+            "content": "避免说教"
+          },
+          {
+            "field": "focus",
+            "content": "规律休息"
+          }
+        ]
+      },
+      "relevant_recall": {
+        "without_memory": 0,
+        "with_memory": 1
+      },
+      "irrelevant_fraction": 0,
+      "additional_json_characters": 202,
+      "assembly_average_ms": 0.0005,
+      "internal_reference_leaks": 0
+    },
+    {
+      "scene": "personal_chat",
+      "task": "请简短解释如何使用待办",
+      "without_memory": {
+        "scene": "personal_chat",
+        "task": "请简短解释如何使用待办",
+        "current_records": [
+          {
+            "content": "虚构周期记录，非真实用户数据"
+          }
+        ]
+      },
+      "with_memory": {
+        "scene": "personal_chat",
+        "task": "请简短解释如何使用待办",
+        "current_records": [
+          {
+            "content": "虚构周期记录，非真实用户数据"
+          }
+        ],
+        "confirmed_preferences": [
+          {
+            "field": "care",
+            "content": "先倾听"
+          },
+          {
+            "field": "conflict",
+            "content": "暂停后再聊"
+          },
+          {
+            "field": "tone",
+            "content": "简短温和"
+          },
+          {
+            "field": "avoid",
+            "content": "避免说教"
+          },
+          {
+            "field": "focus",
+            "content": "规律休息"
+          }
+        ]
+      },
+      "relevant_recall": {
+        "without_memory": 0,
+        "with_memory": 1
+      },
+      "irrelevant_fraction": 0.8,
+      "additional_json_characters": 202,
+      "assembly_average_ms": 0.0004,
+      "internal_reference_leaks": 0
+    }
+  ]
+}

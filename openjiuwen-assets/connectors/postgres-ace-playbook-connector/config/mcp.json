@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "postgres-ace-playbook": {
+      "command": "python",
+      "args": [
+        "server/ace_playbook_mcp.py"
+      ],
+      "env": {
+        "ACE_PG_DSN": "${ACE_PG_DSN}"
+      }
+    }
+  }
+}

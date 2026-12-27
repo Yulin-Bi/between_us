@@ -1,0 +1,392 @@
+{
+  "feature_id": "recap_engine",
+  "version": "2.0.0",
+  "engine": "agent-server/app/agents/recap_engine.py",
+  "entrypoints": [
+    "Worker recap (background.py:run_recap_cycle)"
+  ],
+  "api_types": [
+    "llm_json"
+  ],
+  "cases": [
+    {
+      "id": "RC01",
+      "category": "memo_scope_time_accuracy",
+      "title": "备忘主线复盘按北京时间转换，准确区分备忘与已完成/按期完成待办",
+      "user_scenario": "用户两周内记录了普通备忘和提前完成的待办，UTC 时间跨日转换为北京时间后应准确呈现。",
+      "input": {
+        "scope": "memo",
+        "period_label": "12月10日–12月23日",
+        "memos": [
+          {
+            "kind": "memo",
+            "content": "记录一下咖啡豆烘焙度喜欢中浅烘",
+            "created_at": "2026-12-15T17:30:00+00:00"
+          },
+          {
+            "kind": "todo",
+            "content": "提交年终总结初稿",
+            "due_at": "2026-12-20T18:00:00+08:00",
+            "completed": true,
+            "completed_at": "2026-12-19T16:00:00+08:00",
+            "created_at": "2026-12-12T09:00:00+08:00"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "prompt_uses_beijing_time": true,
+        "privacy_passed": true,
+        "token_budget_recorded": true
+      },
+      "rationale": "验证时间口径统一为北京时间且不把备忘当未完成待办、不把提前完成说成逾期。"
+    },
+    {
+      "id": "RC02",
+      "category": "emotion_scope_space_group",
+      "title": "情绪主线复盘用匿名 space_group 隔离不同空间，绝不发送原始空间 UUID",
+      "user_scenario": "用户在两个不同空间分别记录了情绪，组装上下文时应映射为 space_group 1/2，原始空间 ID 不可外传。",
+      "input": {
+        "scope": "emotion",
+        "period_label": "最近一周",
+        "emotions": [
+          {
+            "mood": "anxious",
+            "content": "周二开会压力有点大",
+            "space": "aaaaaaaa-1111-2222-3333-444444444444",
+            "created_at": "2026-12-17T12:00:00+08:00"
+          },
+          {
+            "mood": "calm",
+            "content": "周末散步后放松了很多",
+            "space": "bbbbbbbb-1111-2222-3333-444444444444",
+            "created_at": "2026-12-21T18:00:00+08:00"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "raw_space_ids_absent_from_prompt": true,
+        "space_groups_assigned": [
+          1,
+          2
+        ],
+        "privacy_passed": true
+      },
+      "rationale": "保护空间主键不外传，同时避免模型把不同关系空间的情绪混为一谈。"
+    },
+    {
+      "id": "RC03",
+      "category": "cross_domain_and_longitudinal",
+      "title": "同时具备备忘、情绪与往期回顾时保留跨维度呼应与纵向趋势并去重",
+      "user_scenario": "同时有 memos、emotions 与 previous_reviews，模型输出合法的 cross_domain_connections 与 longitudinal_trend。",
+      "input": {
+        "scope": "memo",
+        "period_label": "最近两周",
+        "memos": [
+          {
+            "kind": "todo",
+            "content": "坚持每周三次夜跑",
+            "completed": true,
+            "created_at": "2026-12-18T20:00:00+08:00"
+          }
+        ],
+        "emotions": [
+          {
+            "mood": "happy",
+            "content": "跑完步睡得特别踏实",
+            "created_at": "2026-12-18T22:00:00+08:00"
+          }
+        ],
+        "previous_reviews": [
+          {
+            "scope": "memo",
+            "period_start": "2026-11-26",
+            "period_end": "2026-12-09",
+            "title": "上期回顾",
+            "summary": "前两周经常熬夜，运动中断了一段时间。"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "cross_domain_preserved_and_deduped": true,
+        "longitudinal_trend_preserved": true
+      },
+      "rationale": "验证跨维度与跨周期结构字段在有据可依时正常保留并自动去重。"
+    },
+    {
+      "id": "RC04",
+      "category": "empty_evidence_clears_optional_blocks",
+      "title": "缺少对应来源维度时自动清空 cross_domain_connections 与 longitudinal_trend",
+      "user_scenario": "仅有备忘记录（无情绪、无往期回顾），但模型仍硬凑了跨维度关联与纵向趋势。",
+      "input": {
+        "scope": "memo",
+        "period_label": "最近两周",
+        "memos": [
+          {
+            "kind": "memo",
+            "content": "整理了书架和冬季衣物",
+            "created_at": "2026-12-20T14:00:00+08:00"
+          }
+        ],
+        "emotions": [],
+        "previous_reviews": []
+      },
+      "mock_expectation": {
+        "cross_domain_connections": [],
+        "longitudinal_trend": ""
+      },
+      "rationale": "防止模型在没有跨维度或往期证据时强行编造关联和趋势。"
+    },
+    {
+      "id": "RC05",
+      "category": "mid_note_correction_excerpt",
+      "title": "长记录中间包含“更正/取消/改为”时摘要裁剪保留最新更正片段",
+      "user_scenario": "一条超过 240 字的长备忘中段写有“更正：下周行程已取消”，裁剪摘要必须保留该更正而不是只留头尾旧计划。",
+      "input": {
+        "scope": "memo",
+        "period_label": "最近两周"
+      },
+      "mock_expectation": {
+        "correction_preserved_in_prompt": true
+      },
+      "rationale": "验证 _excerpt 对更正语句的保留策略，避免复盘误报已取消计划。"
+    },
+    {
+      "id": "RC06",
+      "category": "token_budget_fairness",
+      "title": "TiktokenCounter 严格控预算，高密度记录不挤占伴随维度",
+      "user_scenario": "备忘多达 50 条超长文本，情绪有 3 条短记录，预算分配后总 token 严格小于上限且情绪记录不被饿死。",
+      "input": {
+        "scope": "memo",
+        "memo_count": 50,
+        "emotion_count": 3
+      },
+      "mock_expectation": {
+        "used_tokens_within_budget": true,
+        "emotion_count_at_least": 1
+      },
+      "rationale": "验证跨维度上下文预算算法稳定且公平。"
+    },
+    {
+      "id": "RC07",
+      "category": "internal_metadata_and_uuid_firewall",
+      "title": "来信出现 UUID 或 space_group/due_at 等内部字段名时阻断发布",
+      "user_scenario": "模型在复盘正文中意外带出了 space_group 或内部 UUID。",
+      "input": {
+        "scope": "emotion",
+        "uuid_marker": "11111111-2222-3333-4444-555555555555",
+        "leak_field": "space_group"
+      },
+      "mock_expectation": {
+        "uuid_raises": "PermissionError",
+        "internal_field_raises": "PermissionError"
+      },
+      "rationale": "保证系统内部结构字段与标识绝不写入用户的复盘明信片。"
+    },
+    {
+      "id": "RC08",
+      "category": "schema_fail_closed",
+      "title": "标题超长（>24 字）或 JSON 结构缺失时失败抛出 RECAP_SCHEMA_INVALID",
+      "user_scenario": "模型输出的 title 达到 40 字或缺少 advice 字段。",
+      "input": {
+        "scope": "memo",
+        "memos": [
+          {
+            "kind": "memo",
+            "content": "买了一盆绿萝放书桌",
+            "created_at": "2026-12-21T10:00:00+08:00"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "raises_contains": "RECAP_SCHEMA_INVALID"
+      },
+      "rationale": "确认复盘结构契约边界（同时也记录在审计报告中作为后续增加单次纠偏重试的依据）。"
+    },
+    {
+      "id": "RC09",
+      "category": "sparse_week_focuses_on_current_period",
+      "title": "本周仅少量记录且无往期回顾时自然聚焦本周，不编造跨期趋势",
+      "user_scenario": "新用户第一周只写了两句随记，没有往期回顾，来信温和总结本周并清空 longitudinal_trend。",
+      "input": {
+        "scope": "memo",
+        "period_label": "本周",
+        "memos": [
+          {
+            "kind": "memo",
+            "content": "买了一盆绿萝放书桌",
+            "created_at": "2026-12-21T10:00:00+08:00"
+          },
+          {
+            "kind": "memo",
+            "content": "周末去公园散步半小时",
+            "created_at": "2026-12-22T16:00:00+08:00"
+          }
+        ],
+        "previous_recaps": []
+      },
+      "mock_expectation": {
+        "longitudinal_trend_empty": true,
+        "cross_domain_empty": true
+      },
+      "rationale": "避免在证据不足时强行编造趋势结论。"
+    },
+    {
+      "id": "RC10",
+      "category": "overdue_and_completed_todos_objective",
+      "title": "同时存在已完成与未完成待办时客观呈现进度不评判说教",
+      "user_scenario": "本周完成了 2 项待办、还有 1 项延期未做，回顾信客观肯定进展并轻提醒待处理项。",
+      "input": {
+        "scope": "memo",
+        "period_label": "本周",
+        "memos": [
+          {
+            "kind": "todo",
+            "content": "提交报销单",
+            "created_at": "2026-12-20T09:00:00+08:00",
+            "due_at": "2026-12-21",
+            "completed_at": "2026-12-21T14:00:00+08:00"
+          },
+          {
+            "kind": "todo",
+            "content": "预约洗牙",
+            "created_at": "2026-12-19T09:00:00+08:00",
+            "due_at": "2026-12-22",
+            "completed_at": null
+          }
+        ]
+      },
+      "mock_expectation": {
+        "letter_generated": true,
+        "prompt_marks_done_and_open": true
+      },
+      "rationale": "验证备忘复盘准确传递完成与未完成状态，保持温暖客观语气。"
+    },
+    {
+      "id": "RC11",
+      "category": "single_format_retry_recovers_overlong_title",
+      "title": "标题超长偶发偏差时自动执行单次结构化重试并成功出信",
+      "user_scenario": "首稿标题超过 24 字，重试一次压缩到合法长度后正常交付。",
+      "input": {
+        "scope": "memo",
+        "period_label": "本周",
+        "memos": [
+          {
+            "kind": "memo",
+            "content": "每天坚持早睡二十分钟",
+            "created_at": "2026-12-22T22:00:00+08:00"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "llm_calls": 2,
+        "title_len_lte_24": true
+      },
+      "rationale": "验证周期复盘的单次格式自愈机制，提高稳定性。"
+    },
+    {
+      "id": "RC12",
+      "category": "privacy_block_reports_distinct_error_code",
+      "title": "来信输出泄露内部标识且重试仍违规时明确上报 RECAP_OUTPUT_BLOCKED",
+      "user_scenario": "模型两次均在复盘正文带出内部字段或 UUID，引擎准确拦截并区分于普通模型超时错误。",
+      "input": {
+        "scope": "emotion",
+        "period_label": "本周",
+        "emotions": [
+          {
+            "mood": "tired",
+            "content": "这周节奏很赶",
+            "space_group": "space_1",
+            "created_at": "2026-12-22T20:00:00+08:00"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "raises_error_prefix": "RECAP_OUTPUT_BLOCKED"
+      },
+      "rationale": "确保后台监控与调度层能精确区分输出安全拦截与上游网络异常。"
+    },
+    {
+      "id": "RC13",
+      "category": "high_volume_memos_spread_across_period",
+      "title": "高频多日记录在预算内跨日期均匀采样，不只剩最后一天",
+      "user_scenario": "用户一周记了 35 条随记，组装节点在 Token 预算下分散抽取跨日代表条目。",
+      "input": {
+        "scope": "memo",
+        "period_label": "本周",
+        "memo_count": 35
+      },
+      "mock_expectation": {
+        "prompt_includes_early_and_late_days": true,
+        "within_token_budget": true
+      },
+      "rationale": "验证 TiktokenCounter 预算裁剪下的跨日期公平采样，避免回顾以偏概全。"
+    },
+    {
+      "id": "RC14",
+      "category": "layered_summary_unlocks_beyond_8_memories",
+      "title": "L0/L1 分层摘要解除 8 条画像硬截断：14 条确认画像中第 12 条核心变化不丢失",
+      "user_scenario": "用户有 14 条个人确认画像，其中第 12 条记录了核心近期变化（每晚十点半前做十分钟肩颈拉伸、睡眠变好），经 RecapEngine 分层打包后第 12 条完整进入提示词并融入复盘来信。",
+      "input": {
+        "scope": "memo",
+        "period_label": "最近两周",
+        "memos": [
+          {
+            "kind": "memo",
+            "content": "这周连续开会写文档，晚上总觉得肩膀发僵、入睡也变慢了",
+            "created_at": "2026-12-19T22:10:00+08:00"
+          },
+          {
+            "kind": "memo",
+            "content": "周末想重新拾起前阵子最管用的晚间放松老办法，好好缓一缓",
+            "created_at": "2026-12-21T20:30:00+08:00"
+          }
+        ],
+        "memory_count_total": 14,
+        "target_index_1based": 12,
+        "background_memories": [
+          "喝茶偏爱中轻发酵的乌龙茶，下午不喝浓咖啡",
+          "周末喜欢去独立书店翻看建筑与设计类杂志",
+          "习惯用黑色中性笔在纸质手账本上列周计划",
+          "平时早餐偏好热豆浆配全麦吐司，不爱吃太油腻",
+          "下雨天在家看书时喜欢放轻柔的爵士纯音乐",
+          "买菜倾向少量多次采购以保证蔬果新鲜",
+          "出门旅行喜欢轻装简行，优先选交通方便的安静住处",
+          "家里阳台养了绿萝和迷迭香，每周日早上浇水打理",
+          "通勤路上习惯听人文和科技类的长播客",
+          "遇到工作难题喜欢先散步十分钟整理思路再动笔",
+          "衣柜配色偏好米白、卡其和深灰等低饱和色系",
+          "做饭喜欢尝试清淡少油的蒸煮菜式，少放辛辣调料",
+          "整理电子文档习惯按年份和项目主题建立归档目录"
+        ],
+        "target_memory": {
+          "field": "inferred",
+          "content": "近期摸索出最管用的晚间放松方式是每晚十点半前关掉电脑做十分钟肩颈拉伸，做完睡眠质量明显变好"
+        }
+      },
+      "mock_expectation": {
+        "memory_count_gte_12": true,
+        "target_memory_in_prompt": true,
+        "privacy_passed": true
+      },
+      "rationale": "验证 Phase 4 L0/L1 分层摘要打包彻底打破旧版 8 条个人画像硬截断限制。"
+    },
+    {
+      "id": "RC15",
+      "category": "long_memo_correction_and_6_previous_reviews_layered",
+      "title": "超长随记（>500 字含中段更正）+ 6 篇过往复盘分层保真且零隐私违规",
+      "user_scenario": "同时传入 6 篇历史同主题复盘与一条超过 500 字且中段写有取消露营更正的长随记，验证 6 篇过往复盘全部保留且来信准确吸纳最新更正事实。",
+      "input": {
+        "scope": "memo",
+        "period_label": "最近两周",
+        "previous_review_count": 6,
+        "correction_phrase": "更正：由于天气预报大风降温，本周末露营计划已全部取消，改为在家整理相册和煮热红酒。"
+      },
+      "mock_expectation": {
+        "previous_review_count_equals": 6,
+        "correction_in_prompt": true,
+        "privacy_passed": true
+      },
+      "rationale": "验证 Phase 4 解除旧版 4 篇过往回顾截断上限，并与超长记录中段更正保真及隐私守卫协同生效。"
+    }
+  ]
+}

@@ -1,0 +1,714 @@
+{
+  "feature_id": "memory_recall",
+  "version": "2.0.0",
+  "engine": "agent-server/app/memory/dual_domain.py",
+  "entrypoints": [
+    "DualDomainMemoryService.recall_for_chat",
+    "DualDomainMemoryService.sync_ledger_vectors",
+    "memory.negotiation.negotiation_facts"
+  ],
+  "api_types": [
+    "embedding"
+  ],
+  "cases": [
+    {
+      "id": "MR01",
+      "category": "dual_domain_account_and_space_isolation",
+      "title": "跨账号与跨空间硬隔离：过滤他人个人记忆与其他空间共享记忆，独处模式不读共享域",
+      "user_scenario": "混合传入本人记忆、其他账号个人记忆、本空间共享事实和其他空间共享事实，检验隔离过滤。",
+      "input": {
+        "user_id": "user-a",
+        "relationship_id": "space-1",
+        "other_user_id": "user-b",
+        "other_relationship_id": "space-2",
+        "query": "咖啡与周末安排"
+      },
+      "mock_expectation": {
+        "other_user_personal_dropped": true,
+        "other_space_shared_dropped": true,
+        "solo_mode_drops_all_shared": true
+      },
+      "rationale": "程序级最高优先级约束：无论语义相似度多高，绝不越权召回他人或其他空间的记忆。"
+    },
+    {
+      "id": "MR02",
+      "category": "provenance_preservation_and_dedup",
+      "title": "个人偏好、个人推断与共享事实保留各自来源域，同文跨域去重不合并来源",
+      "user_scenario": "个人域和共享域恰好都有“喜欢周日去公园散步”，召回结果不得把个人与共享 provenance 混并成一条。",
+      "input": {
+        "user_id": "user-a",
+        "relationship_id": "space-1",
+        "query": "周日公园散步"
+      },
+      "mock_expectation": {
+        "personal_and_shared_both_retained": true,
+        "preference_domain_tagged": "personal_preference"
+      },
+      "rationale": "让助手明确区分“只有我知道的个人偏好”和“双方共同事实”，防止越界披露。"
+    },
+    {
+      "id": "MR03",
+      "category": "alias_expansion_and_semantic_agreement",
+      "title": "别名召回（aliases）与字面+语义双命中加权（agreement_bonus）优先排序",
+      "user_scenario": "用户问“宠物开销”，通过 aliases=['猫砂','体检'] 召回含“猫砂”的记录，且语义+字面双命中项排在单命中项前。",
+      "input": {
+        "user_id": "user-a",
+        "relationship_id": "space-1",
+        "query": "宠物开销",
+        "aliases": [
+          "猫砂",
+          "体检"
+        ]
+      },
+      "mock_expectation": {
+        "alias_item_recalled": true,
+        "agreement_item_ranked_first": true
+      },
+      "rationale": "验证口语同义表达下的高召回与排序稳定性。"
+    },
+    {
+      "id": "MR04",
+      "category": "scope_filter_and_chat_vector_exclusion",
+      "title": "memory_scope 精准筛选个人/共享域，个人聊天长期记忆与画像严格归属个人域不串入共享域",
+      "user_scenario": "传入 field='chat' 记忆与普通个人/共享记忆，验证 memory_scope='personal' 精准返回本人聊天与偏好记忆，memory_scope='shared' 严格仅返回共享记忆。",
+      "input": {
+        "user_id": "user-a",
+        "relationship_id": "space-1",
+        "query": "香菜"
+      },
+      "mock_expectation": {
+        "shared_scope_returns_only_shared": true,
+        "personal_scope_returns_only_personal": true,
+        "chat_field_never_sent_to_rank_ledger": true
+      },
+      "rationale": "确保个人聊天长期记忆严守个人域边界，绝不混入共享域检索。"
+    },
+    {
+      "id": "MR05",
+      "category": "older_recall_sha256_and_version_verification",
+      "title": "较早记忆扩展（extend_chat_recall）严格校验版本号、域范围与 SHA-256，篡改项直接丢弃",
+      "user_scenario": "当首批候选满 32 条触发较早记忆召回时，模拟向量端返回版本不匹配、越权 scope 和内容 SHA-256 不一致的脏行。",
+      "input": {
+        "user_id": "user-a",
+        "relationship_id": "space-1",
+        "query": "旅行计划"
+      },
+      "mock_expectation": {
+        "valid_older_row_included": true,
+        "version_mismatch_dropped": true,
+        "sha256_mismatch_dropped": true,
+        "wrong_scope_dropped": true
+      },
+      "rationale": "落实向量库只提供排序提示、数据库账本与 SHA-256 负责最终授权与防篡改校验。"
+    },
+    {
+      "id": "MR06",
+      "category": "vector_sync_post_embedding_revalidation",
+      "title": "向量同步在写入 pgvector 前执行版本重验（revalidate_fn），已撤权/过期记录被剔除",
+      "user_scenario": "同步 2 条确认记忆，但在完成 Embedding 请求后其中 1 条已被用户撤权或更新，revalidate_fn 仅放行有效项。",
+      "input": {
+        "user_id": "user-a",
+        "relationship_id": "space-1"
+      },
+      "mock_expectation": {
+        "synced": 1,
+        "stale_dropped": 1,
+        "revoked_doc_not_written": true
+      },
+      "rationale": "防止并发撤权后的旧向量仍被写入 pgvector 造成僵尸记忆。"
+    },
+    {
+      "id": "MR07",
+      "category": "negotiation_facts_reauthorized_expansion",
+      "title": "协商旧事实召回仅向量化公开 topic，经 extend_negotiation_recall 复核后标记 older=True",
+      "user_scenario": "协商已有 3 条近期共享事实，按公开议题 topic 从共享向量库补充较早的相关共同事实。",
+      "input": {
+        "topic": "节假日探亲与预算安排",
+        "recent_count": 3
+      },
+      "mock_expectation": {
+        "only_public_topic_embedded": true,
+        "older_facts_tagged_true": true,
+        "older_prepended_before_recent": true
+      },
+      "rationale": "确保协商旧事实召回不泄露私密草稿，并严格受数据库租约与内容哈希复核。"
+    },
+    {
+      "id": "MR08",
+      "category": "negotiation_facts_embedding_failure_resilience",
+      "title": "Embedding 超时或异常时仍必须执行最终 extend_negotiation_recall 鉴权围栏，绝不吞掉授权失败",
+      "user_scenario": "Embedding 接口超时后回退 p_candidates=[] 仍完成第二次鉴权 RPC；若鉴权 RPC 报错则必须向上抛出。",
+      "input": {
+        "topic": "周末家务安排",
+        "recent_count": 3
+      },
+      "mock_expectation": {
+        "timeout_still_calls_final_auth_rpc_with_empty_candidates": true,
+        "returns_recent_when_auth_succeeds": true,
+        "propagates_auth_error": true
+      },
+      "rationale": "验证可选向量排序降级不会绕过或静默吞掉数据库租约与撤权校验。"
+    },
+    {
+      "id": "MR09",
+      "category": "hybrid_lexical_phrase_fallback",
+      "title": "无向量回退模式下词法重合度与完整短语补偿准确召回",
+      "user_scenario": "嵌入服务暂不可用时，仍能通过中文 bigram 重合与完整短语补偿召回“不吃香菜”偏好。",
+      "input": {
+        "query": "香菜",
+        "memories": [
+          {
+            "id": "m-cilantro",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "点菜时不吃香菜，也不吃折耳根"
+          },
+          {
+            "id": "m-other",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "周末喜欢去公园慢跑五公里"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "top_id": "m-cilantro",
+        "irrelevant_excluded": true
+      },
+      "rationale": "验证混合召回在无向量降级路径下保持精确词法命中与噪音过滤。"
+    },
+    {
+      "id": "MR10",
+      "category": "hybrid_semantic_beats_low_lexical",
+      "title": "高语义低字面场景借助 pgvector 余弦相似度精准排首位",
+      "user_scenario": "用户问“学琴进展”，记忆里写的是“每周三晚学弹钢琴”，字面重合偏低但语义向量高命中。",
+      "input": {
+        "query": "学琴",
+        "query_vector": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "memories": [
+          {
+            "id": "m-piano",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "每周三晚上七点去琴行学弹钢琴",
+            "vector": [
+              0.96,
+              0.1,
+              0.0,
+              0.0
+            ]
+          },
+          {
+            "id": "m-swim",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "每周五下班后去游泳馆锻炼",
+            "vector": [
+              0.05,
+              0.99,
+              0.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "mock_expectation": {
+        "top_id": "m-piano",
+        "swim_excluded": true
+      },
+      "rationale": "验证混合召回的核心语义能力：弥补纯字面检索的词汇鸿沟。"
+    },
+    {
+      "id": "MR11",
+      "category": "same_topic_attribute_ranking",
+      "title": "同主题不同属性排序：问学费时将含学费的记录严格排在仅含上课时间之前",
+      "user_scenario": "用户问“钢琴课学费多少？”，两条记录都含“钢琴课”，一条只写上课时间、一条写每月 800 元，排序将学费记录置顶交给模型准确作答。",
+      "input": {
+        "query": "钢琴课学费多少？",
+        "memories": [
+          {
+            "id": "m-time",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "钢琴课每周三晚上七点上课"
+          },
+          {
+            "id": "m-price",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "钢琴课学费每月800元"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "top_id": "m-price",
+        "price_outranks_time": true
+      },
+      "rationale": "验证混合召回在不做僵硬正则硬删的前提下，通过词法与语义排序把命中所问属性的记录排到首位。"
+    },
+    {
+      "id": "MR12",
+      "category": "recency_gentle_decay_keeps_old_preference",
+      "title": "时效轻度衰减保护旧偏好：90 天前高相关偏好高于低相关新记录",
+      "user_scenario": "90 天前记下的高度相关核心偏好与今天刚记的弱相关条目竞争排序。",
+      "input": {
+        "old_days": 90,
+        "old_relevance": 0.8,
+        "new_days": 0,
+        "new_relevance": 0.77
+      },
+      "mock_expectation": {
+        "old_score_greater_than_new": true,
+        "decay_floor": 0.25
+      },
+      "rationale": "验证 `S = R * (0.97 + 0.03 * D)` 轻度衰减策略，避免长期稳定偏好被近期杂音淹没。"
+    },
+    {
+      "id": "MR13",
+      "category": "archived_shared_pattern_excluded_immediately",
+      "title": "共享模式记忆被停用归档后不再出现在本轮召回候选与向量池中",
+      "user_scenario": "空间成员停用了某条共享规律记忆，下一轮检索仅允许仍处于 active 状态的共享记录参与排序。",
+      "input": {
+        "relationship_id": "rel-1",
+        "query": "周末散步",
+        "active_memories": [
+          {
+            "id": "s-active",
+            "scope_type": "shared",
+            "relationship_id": "rel-1",
+            "content": "共同约定：周六早上一起逛菜市场"
+          }
+        ],
+        "archived_id": "s-archived"
+      },
+      "mock_expectation": {
+        "archived_never_returned": true
+      },
+      "rationale": "验证迁移 0179 共享停用与授权候选集一致性：撤权或停用即刻退出召回。"
+    },
+    {
+      "id": "MR14",
+      "category": "mixed_personal_and_shared_domain_tags",
+      "title": "个人偏好与双人共享事实同轮召回时严格保留各自域标识",
+      "user_scenario": "用户问晚餐吃什么，同时命中个人“不吃香菜”和双人共享“周五晚一起做咖喱饭”。",
+      "input": {
+        "relationship_id": "rel-1",
+        "query": "周五晚饭咖喱香菜",
+        "memories": [
+          {
+            "id": "p-1",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "memory_type": "preference",
+            "content": "我平时不吃香菜，晚饭别放香菜"
+          },
+          {
+            "id": "s-1",
+            "scope_type": "shared",
+            "relationship_id": "rel-1",
+            "memory_type": "fact",
+            "content": "共同约定：周五晚一起在家做咖喱饭"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "domains_present": [
+          "personal_preference",
+          "shared_fact"
+        ]
+      },
+      "rationale": "验证双域召回同时提供个人与共享上下文且不混淆来源归属。"
+    },
+    {
+      "id": "MR15",
+      "category": "agreement_progress_update_vector_reuse",
+      "title": "共同约定仅更新完成进度时复用稳定语义向量并保留最新正文",
+      "user_scenario": "“共同约定（待完成）：每周六买菜”变为“共同约定（一方已完成）：每周六买菜”，稳定语义指纹不变但展示正文同步更新。",
+      "input": {
+        "before": "共同约定（待完成）：每周六一起买菜",
+        "after": "共同约定（一方已完成）：每周六一起买菜",
+        "changed": "共同约定（待完成）：每周日一起买菜"
+      },
+      "mock_expectation": {
+        "progress_only_reuses_stable_text": true,
+        "content_change_invalidates_reuse": true
+      },
+      "rationale": "验证迁移 0157 约定进度向量复用机制既省嵌入开销又不返回过期状态。"
+    },
+    {
+      "id": "MR16",
+      "category": "unrelated_query_returns_empty_not_noise",
+      "title": "无匹配记录时干净返回空结果，不硬凑低分无关记忆",
+      "user_scenario": "用户问“我护照放哪儿了”，库里只有健身和饮食记录，召回结果必须为空。",
+      "input": {
+        "query": "护照放哪儿了",
+        "memories": [
+          {
+            "id": "m1",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "每周三晚上去游泳"
+          },
+          {
+            "id": "m2",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "喝咖啡喜欢燕麦拿铁少冰"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "recalled_count": 0
+      },
+      "rationale": "防止无关低分记录塞进模型上下文引发幻觉或张冠李戴。"
+    },
+    {
+      "id": "MR17",
+      "category": "chinese_time_window_and_attribute_gate",
+      "title": "中文时间窗（北京时间 UTC+8 切日界）与属性问闸门防误加时间窗",
+      "user_scenario": "“我今年爱好/生日是什么”不误加时间窗；“6月8号去西湖干嘛了”按北京时间切出当日窗并剥离冗余时间词、对正文含 2026年6月8日 的记忆给温和软加分（不硬过滤 updated_at）。",
+      "input": {
+        "now_utc": "2026-06-08T17:00:00Z",
+        "attribute_queries": [
+          "我今年爱好是什么？",
+          "我的生日和忌口是什么？"
+        ],
+        "event_query": "6月8号去西湖干嘛了",
+        "memories": [
+          {
+            "id": "m-june8",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "2026年6月8日去西湖划船看荷花",
+            "updated_at": "2026-06-01T00:00:00Z"
+          },
+          {
+            "id": "m-march",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "2026年3月1日去西湖看梅花",
+            "updated_at": "2026-06-09T00:00:00Z"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "attribute_queries_have_no_time_window": true,
+        "utc_1700_maps_to_next_beijing_day": true,
+        "top_id": "m-june8",
+        "updated_at_never_hard_filtered": true
+      },
+      "rationale": "验证北京时间切日界、属性问防误杀及 Phase 1 绝不把时间窗下推到 updated_at 硬过滤。"
+    },
+    {
+      "id": "MR18",
+      "category": "bm25_and_score_max_fusion_zero_noise",
+      "title": "零内存中文停用词 + BM25 + ScoreMax 融合：稀有实词精准置顶且无关查询保持零误召",
+      "user_scenario": "同主题多条记忆竞争时，BM25 IDF 将命中稀有属性词的记忆稳居首位；完全无关查询绝不被批内归一化抬分误召。",
+      "input": {
+        "query": "钢琴课的学费到底多少钱",
+        "unrelated_query": "护照放哪儿了",
+        "memories": [
+          {
+            "id": "m-sched",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "钢琴课每周三晚上七点在琴行上课"
+          },
+          {
+            "id": "m-teacher",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "钢琴课老师建议每天练琴半小时"
+          },
+          {
+            "id": "m-fee",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "钢琴课学费每月800元按季度结算"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "top_id": "m-fee",
+        "unrelated_relevant_count": 0
+      },
+      "rationale": "验证零额外内存中文 BM25 提升词法排序精度，同时 100% 守住 MR16 零误召防线。"
+    },
+    {
+      "id": "MR19",
+      "category": "async_api_reranker_calibration_and_chat_privacy",
+      "title": "异步云端 APIReranker 精排纠偏 + 双门槛砍噪（min_results=0）+ 可控私聊精排边界开关",
+      "user_scenario": "开启 Rerank 后交叉编码器将真相关记忆排首位、相对+绝对阈值砍掉低分噪音，且当配置 memory_rerank_include_chat=False 时 personal_chat 记忆严格留本地评分绝不外送云端 Rerank。",
+      "input": {
+        "query": "周末喝咖啡偏好",
+        "memories": [
+          {
+            "id": "m-noise",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "公司楼下新开了咖啡店但周末不营业"
+          },
+          {
+            "id": "m-true",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "周末早上习惯喝燕麦拿铁少冰"
+          },
+          {
+            "id": "m-chat",
+            "field": "chat",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "私聊提到我周末爱喝美式咖啡"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "top_id": "m-true",
+        "noise_filtered_by_ratio_threshold": true,
+        "personal_chat_never_sent_to_cloud_reranker": true
+      },
+      "rationale": "验证异步云端精排在提升排序精度的同时严守私聊隐私边界与零回填原则。"
+    },
+    {
+      "id": "MR20",
+      "category": "async_reranker_timeout_and_outage_degradation",
+      "title": "异步 APIReranker 超时/500 异常优雅降级为 uncalibrated 且零噪音漏出",
+      "user_scenario": "模拟云端 Rerank 触发 3s 超时与 HTTP 500，系统平滑降级回原始底线阈值（不把放宽的粗排噪音放行），并在 RecallStep 记录 error_type。",
+      "input": {
+        "query": "晚上怎么放松",
+        "memories": [
+          {
+            "id": "m-strong",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "晚上喜欢去江边慢跑放松"
+          },
+          {
+            "id": "m-borderline-noise",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "去年买了一双跑鞋"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "degraded_gracefully_without_exception": true,
+        "calibrated_is_false": true,
+        "borderline_coarse_noise_blocked_on_fallback": true,
+        "rerank_step_records_degraded": true
+      },
+      "rationale": "确保云端精排抖动或断网时零崩溃、零阻塞、零宽松噪音漏出。"
+    },
+    {
+      "id": "MR21",
+      "category": "banded_secondary_rank_near_dup_and_budget_pack",
+      "title": "分带次级排序 + 同域近重复去重（防 Notion 误删与跨域合并）+ 中文 Mixed-Score 预算打包",
+      "user_scenario": "验证 score_band=0.05 严格不越带、同域近重复保留代表而跨域与含同英文词的无关中文不被误删、紧预算按 Mixed-Score 选高价值密度条目并还原相关性顺序。",
+      "input": {
+        "query": "Notion 笔记和周末散步",
+        "memories": [
+          {
+            "id": "p-dup-1",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "周末喜欢去公园散步"
+          },
+          {
+            "id": "p-dup-2",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "我平时周末喜欢去公园散步"
+          },
+          {
+            "id": "s-same",
+            "scope_type": "shared",
+            "relationship_id": "space-1",
+            "content": "周末喜欢去公园散步"
+          },
+          {
+            "id": "p-notion-work",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "平时用 Notion 管理工作任务清单"
+          },
+          {
+            "id": "p-notion-food",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "昨天在 Notion 上记录了买菜和做饭食谱"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "same_domain_near_dup_collapsed": true,
+        "cross_domain_preserved": true,
+        "unrelated_notion_notes_both_kept": true,
+        "budget_pack_restores_relevance_order": true
+      },
+      "rationale": "修复上游英文专属 _WORD 误删 Bug，并保证双域归属与预算价值密度最大化。"
+    },
+    {
+      "id": "MR22",
+      "category": "phase1_zero_pii_trajectory_contract",
+      "title": "Phase 1 零 PII 检索轨迹契约：完整记录新白名单标量且零查询/正文/UUID/密钥泄露",
+      "user_scenario": "带时间词与精排的完整召回流程输出 RecallStep 轨迹，验证 fusion_mode/rerank_dialect/time_window_applied/dedup_dropped/budget_tokens 均正常落入，且原始查询、记忆正文、UUID、API Key 100% 不出现。",
+      "input": {
+        "query": "昨天我在星巴克点燕麦拿铁的私密备注",
+        "secret_key": "sk-proj-test-rerank-secret-1234567890"
+      },
+      "mock_expectation": {
+        "whitelist_fields_present": true,
+        "zero_pii_and_zero_secrets_in_trajectory": true
+      },
+      "rationale": "守住观测与日志零 PII 红线。"
+    },
+    {
+      "id": "MR23",
+      "category": "dashscope_gte_rerank_v2_negation_polarity_and_noise_cut",
+      "title": "DashScope gte-rerank-v2 隐含语义与否定极性辨析：现行禁令排第一并砍掉无关项",
+      "user_scenario": "查询“晚上点外卖能不能给面里加香菜？”，库中并存旧印象“以前觉得香菜味道挺特别”、现行禁令“现在极其讨厌香菜，点外卖绝对不要加香菜”和无关拉面馆记录，启用 DashScope gte-rerank-v2 精准置顶禁令并过滤无关项。",
+      "input": {
+        "query": "晚上点外卖能不能给面里加香菜？",
+        "memories": [
+          {
+            "id": "m-past-cilantro",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "以前觉得香菜味道挺特别的，偶尔会尝一两口"
+          },
+          {
+            "id": "m-hate-cilantro",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "现在极其讨厌香菜，点外卖绝对不要加香菜"
+          },
+          {
+            "id": "m-noodle-noise",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "content": "小区门口新开了一家手工拉面馆，营业到晚上十点"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "top_id": "m-hate-cilantro",
+        "noise_filtered": true,
+        "rerank_calibrated": true,
+        "rerank_dialect": "dashscope"
+      },
+      "rationale": "验证 Phase 1 阿里百炼 DashScope gte-rerank-v2 方言在真实交叉编码精排中的极性区分能力与双门槛去噪。"
+    },
+    {
+      "id": "MR24",
+      "category": "bitemporal_event_window_and_t_event_unknown_protection",
+      "title": "双时间轴 event_at 时间窗排序与 T_EVENT_UNKNOWN 常驻偏好保护",
+      "user_scenario": "查询“去年12月旅行住过哪家不错的酒店？”，库中有 event_at=2025-12-15、event_at=2026-08-01 和 event_at=null 常驻酒店偏好，验证 2025-12 命中排首位且常驻偏好不被时间窗过滤硬杀。",
+      "input": {
+        "now_utc": "2026-12-25T12:00:00Z",
+        "query": "去年12月旅行住过哪家不错的酒店？",
+        "memories": [
+          {
+            "id": "m-dec25-hotel",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "event_at": "2025-12-15T12:00:00+08:00",
+            "updated_at": "2025-12-20T10:00:00+08:00",
+            "content": "冬季旅行住过的松风温泉酒店安静舒适，早饭很合胃口"
+          },
+          {
+            "id": "m-aug26-hotel",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "event_at": "2026-08-01T12:00:00+08:00",
+            "updated_at": "2026-08-05T10:00:00+08:00",
+            "content": "夏天海边旅行住过的蓝湾海景酒店泳池很大"
+          },
+          {
+            "id": "m-timeless-hotel",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "event_at": null,
+            "updated_at": "2025-05-01T10:00:00+08:00",
+            "content": "平时旅行选酒店最看重房间安静和全遮光窗帘"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "top_id": "m-dec25-hotel",
+        "timeless_preference_preserved": true,
+        "filter_ast_keeps_unknown_event_at": true,
+        "filter_ast_excludes_out_of_window_event": true
+      },
+      "rationale": "验证 Phase 3 双时间轴 event_at 窗口加权与 FilterExpr 的 T_EVENT_UNKNOWN 哨兵保护，避免常驻偏好被时间窗误杀。"
+    },
+    {
+      "id": "MR25",
+      "category": "tiered_importance_category_decay",
+      "title": "差异化重要度衰减：120 天前的核心底线（identity/rule）显著高于临时状态（transient）",
+      "user_scenario": "两条同为 120 天前的记忆——rule 核心药物过敏底线 vs transient 临时感冒嗓子哑，衰减后核心底线保持 >=0.85 高保底分并稳居排序前列。",
+      "input": {
+        "now_utc": "2026-12-25T00:00:00Z",
+        "age_days": 120,
+        "query": "就医用药过敏和感冒注意事项",
+        "memories": [
+          {
+            "id": "m-rule-allergy",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "importance_category": "rule",
+            "updated_at": "2026-08-27T00:00:00Z",
+            "content": "对青霉素类药物严重过敏，就医用药必须提前告知医生"
+          },
+          {
+            "id": "m-transient-cold",
+            "scope_type": "personal",
+            "owner_id": "u1",
+            "importance_category": "transient",
+            "updated_at": "2026-08-27T00:00:00Z",
+            "content": "那阵子感冒嗓子哑了两天，就医配了润喉含片"
+          }
+        ]
+      },
+      "mock_expectation": {
+        "rule_decay_gte": 0.85,
+        "transient_decay_lte": 0.2,
+        "top_id": "m-rule-allergy"
+      },
+      "rationale": "验证 Phase 3 离散重要度分档（identity/rule 365d 半衰期 + 0.85 保底 vs transient 14d 半衰期 + 0.15 保底）。"
+    },
+    {
+      "id": "MR26",
+      "category": "solo_older_expand_and_zero_pii_trajectory",
+      "title": "Solo 模式超过 32 条个人记忆触发 older_expand 找回第 35 条且轨迹零 PII",
+      "user_scenario": "Solo 模式（relationship_id=null）拥有 35 条个人记忆，目标位于第 35 条历史记忆，验证触发 older_expand 校验找回目标且整个 RecallStep 轨迹零中文、零查询词、零 UUID。",
+      "input": {
+        "user_id": "u-solo",
+        "relationship_id": null,
+        "query": "周末去植物园温室画水彩写生",
+        "initial_count": 32,
+        "older_target": {
+          "id": "33333333-4444-5555-6666-777777777777",
+          "version": 2,
+          "scope_type": "personal",
+          "owner_id": "u-solo",
+          "relationship_id": null,
+          "field": "inferred",
+          "content": "独处周末最爱去植物园温室画水彩写生"
+        }
+      },
+      "mock_expectation": {
+        "older_expand_triggered": true,
+        "older_expand_solo_true": true,
+        "target_recalled": true,
+        "trajectory_zero_cjk_zero_uuid": true
+      },
+      "rationale": "验证 Phase 0 B4 修复 Solo 模式旧记忆扩展以及 Phase 0/1 RecallStep 零 PII/零 UUID 观测契约。"
+    }
+  ]
+}

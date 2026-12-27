@@ -1,0 +1,97 @@
+import type { Space } from "../../lib/domain";
+
+const root = "/assets/dogcat/";
+export const moods = {
+  平静: "calm",
+  肯定: "approve",
+  期待: "expectant",
+  自豪: "proud",
+  耍帅: "cool",
+  想念: "missing",
+  嘲笑: "tease",
+  假笑: "awkward",
+  做错事: "guilty",
+  纠结: "confused",
+  疲倦: "tired",
+  CPU烧了: "overloaded",
+  哭泣: "crying",
+  生气: "angry",
+  愤怒: "furious",
+} as const;
+
+export function MoodSticker({
+  mood,
+  decorative = false,
+}: {
+  mood: string;
+  decorative?: boolean;
+}) {
+  const name = moods[mood as keyof typeof moods];
+  return name ? (
+    <img
+      className="mood-sticker"
+      src={`${root}crayon-moods/mood-${name}.webp`}
+      alt={decorative ? "" : mood}
+      title={mood}
+      width={80}
+      height={80}
+      loading="lazy"
+    />
+  ) : (
+    <span>{mood}</span>
+  );
+}
+
+/** 关系封面图的真实像素尺寸：保留双人与关系类型辨识度。 */
+const spaceScenes: Record<string, [number, number]> = {
+  partner: [420, 327],
+  friend: [420, 281],
+  couple: [420, 315],
+  family: [420, 241],
+  roommate: [420, 227],
+  custom: [420, 261],
+};
+export function RelationshipScene({ type }: { type: Space["type"] }) {
+  const [width, height] = spaceScenes[type] ?? [420, 280];
+  return (
+    <img
+      className="relationship-scene"
+      src={`${root}dogcat-v15/spaces/dogcat-${type}.webp`}
+      alt=""
+      width={width}
+      height={height}
+      loading="lazy"
+    />
+  );
+}
+
+/** 场景小图（统一透明底轻量 WebP）。 */
+const scenes = {
+  letter: { src: "scenes-new/dogcat-empty-notes-light.webp", w: 790, h: 585 },
+  garden: { src: "crayon-guide/guide-03.webp", w: 560, h: 342 },
+  meet: { src: "scenes-new/dogcat-empty-notes-light.webp", w: 790, h: 585 },
+  plan: { src: "scenes-new/dogcat-empty-notes-light.webp", w: 790, h: 585 },
+  words: { src: "scenes-new/dogcat-empty-notes-light.webp", w: 790, h: 585 },
+  decision: { src: "scenes-new/dogcat-empty-notes-light.webp", w: 790, h: 585 },
+  agreements: { src: "scenes-new/dogcat-empty-notes-light.webp", w: 790, h: 585 },
+} as const;
+export function DogcatScene({
+  name,
+  className = "",
+}: {
+  name: keyof typeof scenes;
+  className?: string;
+}) {
+  const scene = scenes[name];
+  return (
+    <img
+      className={`dogcat-scene ${className}`}
+      src={root + scene.src}
+      alt=""
+      width={scene.w}
+      height={scene.h}
+      loading="eager"
+      decoding="async"
+    />
+  );
+}

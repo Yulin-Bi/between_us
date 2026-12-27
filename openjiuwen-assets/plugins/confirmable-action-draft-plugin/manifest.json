@@ -1,0 +1,80 @@
+{
+  "version": "1.1.0",
+  "package_type": "plugin",
+  "id": "confirmable-action-draft-plugin",
+  "name": "人工确认写操作与防误改插件",
+  "description": "让 AI 改动数据前必须先查原记录、为未完成与已完成项分配短编号并剥离真实 ID，支持新建待办/新建随记（memo）/局部修改/勾选完成与重新打开（todo_complete）确认卡片，内置强凭据拦截、targetId 脱敏防 UUID 外泄与切号防误提交。",
+  "display_name": {
+    "en": "Confirm-Before-Write Action Guard",
+    "zh": "人工确认写操作与防误改插件"
+  },
+  "display_description": {
+    "en": "Requires read-before-edit short refs for open/completed tasks, memo & complete/reopen confirmation cards, strong credential blocking, targetId stripping, and session checks.",
+    "zh": "拦截未经确认写入：支持待办/随记/完成勾选确认卡片、未完成与已完成项短编号隔离、强凭据拦截、剥离 targetId 与切号防误提交。"
+  },
+  "category": "Engineering",
+  "source": "local",
+  "avatar": "",
+  "author": "创意才是未来队 (Between Us / 知间)",
+  "license": "Apache-2.0",
+  "default_init_input": {
+    "zh": "帮我把明天交周报那条待办改到周五，先给我看确认卡片再改。",
+    "en": "Move my 'submit weekly report' task to Friday, and show me a confirmation card before saving."
+  },
+  "tags": [
+    {
+      "en": "Human-in-the-Loop",
+      "zh": "人工确认"
+    },
+    {
+      "en": "Write Safety",
+      "zh": "防误改保护"
+    },
+    {
+      "en": "Anti-Hallucination",
+      "zh": "防编造编号"
+    }
+  ],
+  "quick_inputs": [
+    {
+      "zh": "帮我把明天交周报那条待办改到周五，先给我看确认卡片再改。",
+      "en": "Move my 'submit weekly report' task to Friday, and show me a confirmation card before saving."
+    },
+    {
+      "zh": "帮我起草一条发给对方的提醒，注意别把我说过保密的原因写进去。",
+      "en": "Draft a reminder message to my partner while keeping the parts I marked confidential out of it."
+    },
+    {
+      "zh": "检查一下刚才生成的修改卡片在当前登录账号下还能不能安全提交。",
+      "en": "Verify whether the pending change card is still safe to commit under the current signed-in account."
+    }
+  ],
+  "tools": [
+    {
+      "file": "tools/confirmable_draft_tool.py",
+      "class": "ConfirmableWriteDraftTool",
+      "display_name": {
+        "en": "Confirmable Write Draft Tool",
+        "zh": "待确认写操作草案工具"
+      },
+      "display_description": {
+        "en": "Registers open & completed records with short refs, builds task/memo/update/complete confirmation cards, blocks credentials, strips targetId, and checks account epoch.",
+        "zh": "为未完成与已完成记录分配短编号、生成待办/随记/修改/完成勾选确认卡片、拦截强凭据并剥离内部 targetId。"
+      }
+    }
+  ],
+  "rails": [
+    {
+      "file": "rails/write_confirmation_rail.py",
+      "class": "WriteConfirmationRail",
+      "display_name": {
+        "en": "Write Confirmation Guard Rail",
+        "zh": "写操作确认与防冲突拦截器"
+      },
+      "display_description": {
+        "en": "Blocks direct unconfirmed writes, invented IDs, conflicting same-turn drafts, and misleading success replies.",
+        "zh": "拦截跳过确认的直写、编造编号和单轮冲突卡片，并在失败时防止模型误报已保存。"
+      }
+    }
+  ]
+}

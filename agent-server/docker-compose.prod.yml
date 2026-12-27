@@ -1,0 +1,70 @@
+services:
+  agent-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: zhijian-agent-server
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      ADMIN_ENVIRONMENT_LABEL: ${ADMIN_ENVIRONMENT_LABEL:-香港生产}
+    expose:
+      - "8000"
+    ports:
+      - "127.0.0.1:${AGENT_SERVER_PORT:-8000}:8000"
+    volumes:
+      - ./data:/app/data
+      - ../backups:/backups:ro
+    networks:
+      - default
+      - zhijian-net
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/ready"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  caddy:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    container_name: zhijian-caddy
+    restart: unless-stopped
+    depends_on:
+      agent-server:
+        condition: service_started
+    environment:
+      - WEB_DOMAIN=${WEB_DOMAIN}
+      - AGENT_DOMAIN=${AGENT_DOMAIN}
+      - DB_DOMAIN=${DB_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../web:/srv/web:ro
+      - ../supabase-selfhost/volumes/auth-templates:/srv/mail-templates:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - default
+      - zhijian-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  zhijian-net:
+    external: true
+
+volumes:
+  caddy_data:
+  caddy_config:

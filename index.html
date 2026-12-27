@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"
+    />
+    <!-- 初始值取浅色；跟随应用主题由 src/features/auth/appearance.tsx 同步。 -->
+    <meta name="theme-color" content="#F8F7F2" />
+    <link
+      rel="icon"
+      type="image/png"
+      sizes="48x48"
+      href="__FAVICON_GREEN__"
+    />
+    <link
+      rel="icon"
+      type="image/png"
+      sizes="48x48"
+      media="(prefers-color-scheme: dark)"
+      href="__FAVICON_CREAM__"
+    />
+    <link
+      rel="apple-touch-icon"
+      sizes="180x180"
+      href="/assets/brand/logo/app-icon-light-180.png?v=1.0.2"
+    />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="知间" />
+    <title>知间 · 关系协作助手</title>
+    <script>
+      (function () {
+        var t;
+        try {
+          t = localStorage.getItem("zhijian-appearance");
+        } catch (e) {}
+        if (t !== "light" && t !== "dark") {
+          t = matchMedia("(prefers-color-scheme: dark)").matches
+            ? "dark"
+            : "light";
+        }
+        document.documentElement.dataset.theme = t;
+        var m = document.querySelector('meta[name="theme-color"]');
+        if (m) m.setAttribute("content", t === "dark" ? "#11161f" : "#f8f7f2");
+
+        // Only a preload hint. The router still resolves the actual session.
+        var path = location.pathname;
+        if (path === "/") {
+          try {
+            if (Object.keys(localStorage).some(function (key) {
+              return /^sb-.+-auth-token$/.test(key);
+            })) return;
+          } catch (e) {
+            return;
+          }
+        } else if (!/^\/(welcome|login|register|reset)$/.test(path)) return;
+        var scene = document.createElement("link");
+        if (!("imageSrcset" in scene)) return;
+        var image = __AUTH_SCENES__[t === "dark" ? "night" : "day"];
+        scene.rel = "preload";
+        scene.as = "image";
+        scene.imageSizes = image.sizes;
+        scene.imageSrcset = image.srcSet;
+        scene.href = image.src;
+        scene.fetchPriority = "high";
+        document.head.appendChild(scene);
+      })();
+    </script>
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #f8f7f2;
+        color: #1c2c26;
+      }
+      html[data-theme="dark"],
+      html[data-theme="dark"] body {
+        background: #11161f;
+        color: #edf1f8;
+      }
+      .app-boot-splash {
+        min-height: 100dvh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        font-family:
+          -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC",
+          sans-serif;
+        letter-spacing: 0.04em;
+      }
+      .app-boot-dot {
+        width: 14px;
+        height: 14px;
+        border-radius: 999px;
+        background: #2f6b55;
+        animation: app-boot-pulse 1.3s ease-in-out infinite;
+      }
+      html[data-theme="dark"] .app-boot-dot {
+        background: #7eb5e6;
+      }
+      .app-boot-title {
+        font-size: 18px;
+        font-weight: 600;
+      }
+      .app-boot-sub {
+        font-size: 13px;
+        opacity: 0.65;
+      }
+      @keyframes app-boot-pulse {
+        0%,
+        100% {
+          transform: scale(0.85);
+          opacity: 0.45;
+        }
+        50% {
+          transform: scale(1.15);
+          opacity: 1;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <div class="app-boot-splash" role="status" aria-live="polite">
+        <span class="app-boot-dot" aria-hidden="true"></span>
+        <span class="app-boot-title">知间</span>
+        <span class="app-boot-sub">正在进入…</span>
+      </div>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

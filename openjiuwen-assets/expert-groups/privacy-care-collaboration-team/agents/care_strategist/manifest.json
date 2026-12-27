@@ -1,0 +1,17 @@
+{
+  "package_type": "agent_template",
+  "name": "care_strategist",
+  "version": "1.2.0",
+  "description": "关系策略与自进化关怀师：在输出隐私防火墙（防原文/归因/UUID 泄露）约束下，结合贝叶斯效用平滑、30 天新鲜度衰减、7 天探索名额、单条规则移除 delete_rule 与可选 personal_style_guidance 透传生成低压力关怀行动。",
+  "persona": {
+    "dir": "persona"
+  },
+  "model": {
+    "file": "config/model.json"
+  },
+  "tools": [
+    {
+      "file": "tools/strategy_advisor.py"
+    }
+  ]
+}

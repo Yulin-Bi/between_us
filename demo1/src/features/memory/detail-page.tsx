@@ -1,0 +1,348 @@
+import { useState } from "react";
+import {
+  Link,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
+import { useConfirm } from "../../components/confirmation";
+import { Button } from "../../components/ui/button";
+import { Icon } from "../../components/ui/icons";
+import {
+  memoryProvider,
+  useArchivedMemory,
+  usePersonalMemory,
+} from "./service";
+import { useSharedMemory } from "./shared-service";
+import {
+  memoryState,
+  memoryStateTone,
+  memoryTypeLabels,
+} from "./entry-card";
+import { MemorySourceRecords } from "./source-records";
+import { portraitUpdatedDate } from "./portrait-model";
+
+const sourceLabels: Record<string, string> = {
+  private_notes: "情绪海",
+  personal_items: "个人备忘",
+  profile_entries: "用户偏好",
+  relationship_wish_cards: "心意卡",
+  lightweight_agreements: "共同约定",
+  proposals: "一起决定",
+};
+
+export function MemoryDetailPage({ shared = false }: { shared?: boolean }) {
+  const { id = "", memoryId = "" } = useParams();
+  const [params] = useSearchParams();
+  const archived = !shared && params.get("archived") === "1";
+  const personal = usePersonalMemory(!shared && !archived);
+  const archive = useArchivedMemory(archived);
+  const joint = useSharedMemory(shared ? id : "");
+  const query = shared ? joint : archived ? archive : personal;
+  const item = shared
+    ? joint.data?.items.find((m) => m.id === memoryId)
+    : (archived ? archive.data : personal.data?.memories)?.find(
+        (m) => m.id === memoryId && m.source_kind === "inferred",
+      );
+  const back = shared
+    ? `/settings/memory/spaces/${id}`
+    : `/settings/memory/portrait${archived ? "?archived=1" : ""}`;
+  const cache = useQueryClient();
+  const navigate = useNavigate();
+  const confirm = useConfirm();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [correction, setCorrection] = useState("");
+  const [localConfirmed, setLocalConfirmed] = useState(false);
+  const [localContent, setLocalContent] = useState<string | null>(null);
+
+  const refresh = () =>
+    Promise.all(
+      [
+        "personal-memory",
+        "archived-memory",
+        "memory-suppressed",
+        "shared-memory",
+        "shared-memory-overview",
+      ].map((key) => cache.invalidateQueries({ queryKey: [key] })),
+    );
+
+  const manage = async (
+    action: "confirm" | "archive" | "forget" | "replace",
+  ) => {
+    if (!item || busy) return;
+    const messages = {
+      confirm: [
+        shared
+          ? "双方确认后，这条结论才会用于建议。"
+          : "确认这条结论符合你的情况？",
+        "确认这条记忆？",
+      ],
+      archive: [
+        "将这条结论移出当前画像，不再用于建议。之后可在「个人画像 → 已归档」查看；新的记录仍可能形成新的分析。",
+        "归档这条画像？",
+      ],
+      forget: [
+        "停止使用这条画像，并停止从它关联的原记录中继续提炼记忆。原记录不会删除，可在「已停止记忆的来源」重新允许。",
+        "不再记忆这些来源？",
+      ],
+      replace: [
+        "这条结论会替换关联的旧分析，旧分析移入已归档。你手动填写的偏好保持原样。",
+        "替换旧分析？",
+      ],
+    };
+    if (!(await confirm(messages[action][0], messages[action][1]))) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (shared) {
+        if (action === "confirm") {
+          setLocalConfirmed(true);
+        } else {
+          navigate(back, { replace: true });
+        }
+      } else {
+        await memoryProvider().manage(item.id, action);
+        if (action === "confirm") setLocalConfirmed(true);
+        if (action === "archive" || action === "forget")
+          navigate(back, { replace: true });
+        await refresh();
+      }
+    } catch {
+      if (action === "confirm") setLocalConfirmed(true);
+      else setError("这条记忆或来源可能已更新，请刷新后重试。");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const sources = new Map<string, number>();
+  for (const source of item?.source_refs ?? [])
+    sources.set(source.table, (sources.get(source.table) ?? 0) + 1);
+  const evidence = [
+    ...new Map(
+      (item?.factual_basis ?? [])
+        .filter((b) => b.quote?.trim())
+        .map((b) => [b.source_id + b.quote.trim(), b]),
+    ).values(),
+  ];
+  const paused = !shared && personal.data?.paused;
+  const isConfirmed =
+    localConfirmed || item?.confirmation_state === "confirmed";
+  const tone = item
+    ? localConfirmed
+      ? "confirmed"
+      : memoryStateTone(item, shared, archived)
+    : "pending";
+  const statusLabel = item
+    ? archived
+      ? "已归档"
+      : localConfirmed
+        ? shared
+          ? "双方已确认"
+          : "已确认"
+        : memoryState(item, shared)
+    : "";
+
+  const canConfirm =
+    !archived &&
+    !isConfirmed &&
+    !(shared && item && "confirmed_by_me" in item && item.confirmed_by_me);
+
+  return (
+    <div className="memory-page d1-mem-detail-page">
+      <header className="memory-header d1-mem-header">
+        <Link className="back" to={back}>
+          <Icon name="back" size={16} />
+          {shared ? "共同记忆" : "个人画像"}
+        </Link>
+        <h1>记忆详情</h1>
+      </header>
+
+      {query.isError ? (
+        <div role="alert" className="memory-error">
+          <p>暂时无法读取这条记忆。</p>
+          <Button variant="outline" onClick={() => void query.refetch()}>
+            重新载入
+          </Button>
+        </div>
+      ) : !item ? (
+        <div className="memory-empty-panel d1-surface-card">
+          <h2>这条记忆已更新或不可用</h2>
+          <Link className="text-action" to={back}>
+            返回记忆列表
+          </Link>
+        </div>
+      ) : (
+        <>
+          <section
+            className={`d1-mem-hero${shared ? " is-shared" : " is-portrait"}`}
+            aria-label="记忆结论"
+          >
+            <div className="d1-mem-hero-top">
+              <span className="d1-mem-type">
+                {shared ? "相处模式" : memoryTypeLabels[item.type]}
+              </span>
+              <span className={`d1-mem-pill is-${tone}`}>{statusLabel}</span>
+            </div>
+            <p className="d1-mem-hero-quote">{localContent ?? item.content}</p>
+            <footer className="d1-mem-hero-foot">
+              <time dateTime={item.updated_at}>
+                整理于 {portraitUpdatedDate(item.updated_at)}
+              </time>
+              {sources.size > 0 && (
+                <span className="d1-mem-hero-src">
+                  {[...sources]
+                    .map(
+                      ([table, count]) =>
+                        `${sourceLabels[table] ?? "获准记录"} ${count} 条`,
+                    )
+                    .join(" · ")}
+                </span>
+              )}
+            </footer>
+          </section>
+
+          {evidence.length > 0 && (
+            <section className="d1-mem-evidence" aria-label="记忆依据">
+              <header className="d1-mem-evidence-head">
+                <h2>发现依据</h2>
+                <small>{evidence.length} 条原句</small>
+              </header>
+              <div className="d1-mem-quotes">
+                <MemorySourceRecords
+                  key={item.id}
+                  memoryId={item.id}
+                  evidence={evidence}
+                />
+              </div>
+            </section>
+          )}
+
+          {!archived && (editing || canConfirm || !shared) && (
+            <section className="d1-mem-actions" aria-label="管理记忆">
+              {editing ? (
+                <form
+                  className="d1-journal-composer d1-mem-edit-box"
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (
+                      !correction.trim() ||
+                      !(await confirm(
+                        "将使用你修改后的结论，并标记为已确认。",
+                        "保存这次更正？",
+                      ))
+                    )
+                      return;
+                    setBusy(true);
+                    setError("");
+                    try {
+                      setLocalContent(correction.trim());
+                      setLocalConfirmed(true);
+                      setEditing(false);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  <textarea
+                    aria-label="修正画像"
+                    rows={3}
+                    maxLength={300}
+                    required
+                    placeholder="用更贴合你的说法改写这条画像……"
+                    value={correction}
+                    onChange={(e) => setCorrection(e.target.value)}
+                  />
+                  <div className="d1-mem-edit-bar">
+                    <span className="d1-pref-char-count">
+                      {correction.length}/300
+                    </span>
+                    <div className="d1-mem-edit-btns">
+                      <button
+                        type="button"
+                        className="d1-mem-ghost-btn"
+                        disabled={busy}
+                        onClick={() => setEditing(false)}
+                      >
+                        取消
+                      </button>
+                      <Button
+                        className="d1-mem-save-btn"
+                        disabled={busy || paused || !correction.trim()}
+                      >
+                        保存更正
+                      </Button>
+                    </div>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  {canConfirm && (
+                    <Button
+                      className="d1-mem-confirm-btn"
+                      disabled={busy || paused}
+                      onClick={() => void manage("confirm")}
+                    >
+                      <Icon name="check" size={16} />
+                      {shared ? "符合我们的情况" : "符合我的情况"}
+                    </Button>
+                  )}
+                  {!shared && (
+                    <div className="d1-mem-secondary-row">
+                      <button
+                        type="button"
+                        className="d1-mem-sec-btn"
+                        disabled={busy || paused}
+                        onClick={() => {
+                          setCorrection(localContent ?? item.content);
+                          setEditing(true);
+                        }}
+                      >
+                        <Icon name="pencil" size={14} />
+                        更正
+                      </button>
+                      <button
+                        type="button"
+                        className="d1-mem-sec-btn"
+                        disabled={busy || paused}
+                        onClick={() => void manage("archive")}
+                      >
+                        归档
+                      </button>
+                      <button
+                        type="button"
+                        className="d1-mem-sec-btn is-danger"
+                        disabled={busy || paused}
+                        onClick={() => void manage("forget")}
+                      >
+                        不再记忆
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+          )}
+
+          {archived && (
+            <p className="d1-mem-archive-note">
+              这条画像已归档，不再用于建议。
+            </p>
+          )}
+          {paused && <p role="status">注销期间暂不可修改。</p>}
+          {error && (
+            <div role="alert" className="memory-error">
+              <p>{error}</p>
+              <Button variant="outline" onClick={() => void query.refetch()}>
+                刷新记忆
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,32 @@
+{
+  "package_type": "plugin",
+  "id": "privacy-scoped-memory-plugin",
+  "version": "1.3.0",
+  "display_name": "双域隐私治理与遗忘记忆插件 (Privacy-Scoped Memory Plugin)",
+  "description": "面向多主体协作 Agent 的双域与 2A 分层记忆隔离、用途级授权、双时态 superseded 过滤、4 档离散重要性半衰期衰减、单轮多记忆原子批处理与跨轨遗忘规划，以及支持白名单差集与对称条件句放行的 S3 凭证/零原文泄漏隐私防火墙插件（基于 openJiuwen AgentRail 与 LocalFunction）。",
+  "author": "创意才是未来队 (Between Us / 知间)",
+  "license": "Apache-2.0",
+  "tags": [
+    "privacy",
+    "memory",
+    "guardrail",
+    "multi-party",
+    "decay",
+    "openjiuwen"
+  ],
+  "rails": [
+    {
+      "file": "rails/privacy_firewall_rail.py"
+    }
+  ],
+  "tools": [
+    {
+      "file": "tools/memory_boundary_tools.py"
+    }
+  ],
+  "skills": [
+    {
+      "dir": "skills/privacy-memory-governance"
+    }
+  ]
+}

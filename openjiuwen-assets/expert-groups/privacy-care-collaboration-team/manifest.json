@@ -1,0 +1,29 @@
+{
+  "package_type": "agent_group",
+  "name": "privacy-care-collaboration-team",
+  "version": "1.2.0",
+  "display_name": "多主体隐私协作与自进化关怀专家团 (Privacy Care Collaboration Team)",
+  "description": "面向多主体协作与情感陪伴场景的三角色专家团：协作总控官（leader）负责隐私域路由与脱敏交接；陪伴倾听员（companion_listener）支持 todo/memo/todo_complete/wish_card 四类确认门控草案并剥离内部 target_id 防 UUID 外泄；策略关怀师（care_strategist）支持贝叶斯 ACE 策略排序、单条规则移除、个人风格透传与输出隐私防火墙校验。",
+  "author": "创意才是未来队 (Between Us / 知间)",
+  "license": "Apache-2.0",
+  "tags": [
+    "agent-group",
+    "multi-agent",
+    "privacy",
+    "collaboration",
+    "self-evolving",
+    "openjiuwen"
+  ],
+  "instruction": {
+    "zh": "本专家团遵循「隐私边界优先、最小必要共享、人工确认落库」原则：所有输入先经 leader 完成场景判别与隐私脱敏路由；个人倾听与 todo/memo/todo_complete/wish_card 确认草案交由 companion_listener 处理，旧未确认草案在新轮次自动作废且对外输出严格剥离内部 target_id 防 UUID 泄露；跨成员关怀与策略演进交由 care_strategist 结合贝叶斯效用平滑、单条规则移除 delete_rule、可选 personal_style_guidance 透传及输出隐私防火墙校验执行，严禁泄露私人原文、单边归因或内部 UUID。",
+    "en": "This expert team enforces privacy-first routing, minimum necessary context sharing, and confirmation-gated actions. All requests pass through leader for scope classification; companion_listener handles 1-on-1 listening and auto-superseding todo/memo/todo_complete/wish_card drafts while stripping internal target_id to prevent UUID leaks; care_strategist applies Bayesian-utility ACE playbook ranking, single-rule deletion, optional personal_style_guidance pass-through, and an output privacy firewall blocking verbatim quotes, attribution phrases, and UUIDs."
+  },
+  "agents": [
+    "leader",
+    "companion_listener",
+    "care_strategist"
+  ],
+  "skills": [
+    "team-privacy-routing"
+  ]
+}

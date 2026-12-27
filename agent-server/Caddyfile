@@ -1,0 +1,86 @@
+:8090 {
+    root * /srv/mail-templates
+    file_server
+}
+
+{$WEB_DOMAIN} {
+    root * /srv/web/.current
+    encode zstd gzip
+
+    header {
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    # Vite hashes are retained across releases for clients with older entry points.
+    @hashed path_regexp ^/assets/[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$
+    route {
+        handle @hashed {
+            root * /srv/web/.immutable
+            @existing file
+            @missing not file
+            header @existing Cache-Control "public, max-age=31536000, immutable"
+            header @missing Cache-Control "no-store"
+            file_server {
+                precompressed br gzip
+            }
+        }
+        handle /assets/* {
+            header Cache-Control "public, max-age=600"
+            file_server
+        }
+        handle /icons/* {
+            header Cache-Control "public, max-age=600"
+            file_server
+        }
+        handle /downloads/* {
+            root * /srv/web
+            header Cache-Control "no-cache"
+            @installer path *.apk *.ipa
+            header @installer Content-Disposition "attachment"
+            file_server
+        }
+        handle {
+            header Cache-Control "no-cache"
+            try_files {path} /index.html
+            file_server
+        }
+    }
+}
+
+www.{$WEB_DOMAIN} {
+    redir https://{$WEB_DOMAIN}{uri} permanent
+}
+
+{$AGENT_DOMAIN} {
+    header {
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    reverse_proxy agent-server:8000 {
+        # Keep SSE (/v1/personal-agent) streaming tokens in real time without buffering
+        flush_interval -1
+        transport http {
+            read_timeout 120s
+            write_timeout 120s
+        }
+    }
+}
+
+{$DB_DOMAIN} {
+    header {
+        X-Content-Type-Options "nosniff"
+        -Server
+    }
+
+    reverse_proxy zhijian-sb-kong:8000 {
+        flush_interval -1
+        transport http {
+            read_timeout 120s
+            write_timeout 120s
+        }
+    }
+}

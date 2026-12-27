@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LongitudinalRecapOutput",
+  "type": "object",
+  "required": [
+    "title",
+    "summary",
+    "advice",
+    "cross_domain_connections",
+    "longitudinal_trend"
+  ],
+  "properties": {
+    "title": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 48,
+      "description": "温暖简短的复盘来信标题"
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 20,
+      "maxLength": 600,
+      "description": "融合生活事件、情绪变化与过往周期的复盘正文"
+    },
+    "advice": {
+      "type": "string",
+      "minLength": 8,
+      "maxLength": 240,
+      "description": "一条 5~15 分钟可完成的低压力自我关怀小建议"
+    },
+    "cross_domain_connections": {
+      "type": "array",
+      "maxItems": 4,
+      "items": {
+        "type": "string",
+        "maxLength": 80
+      },
+      "description": "生活负荷与情绪波动之间的真实跨维度观察"
+    },
+    "longitudinal_trend": {
+      "type": "string",
+      "maxLength": 160,
+      "description": "对照前几期复盘的纵向变化趋势"
+    }
+  },
+  "additionalProperties": false
+}

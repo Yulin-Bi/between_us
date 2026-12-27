@@ -1,0 +1,161 @@
+{
+  "version": "2.2.0",
+  "name": "zhijian_per_feature_eval_manifest",
+  "description": "知间全项目 API 驱动功能分模块评测集索引（v2.2，共 158 题，含 Phase 0–4 全特性覆盖）。全部用例围绕真实用户体验、双域隐私隔离、程序-模型职责分工与数据库契约设计，剔除小学奥数题、一次性杂物强记忆题与吹毛求疵话术扣分；离线阶段使用确定性 Mock LLM 验证程序契约，架构稳定后可直接复用于真实模型评测。",
+  "principles": [
+    "程序保证硬边界（账号/空间隔离、授权校验、防私密泄露、事务幂等、待确认卡片与双方进度元数据），模型自主决定是否查询、怎么表达与哪些偏好值得长期记住。",
+    "所有 158 道用例来自知间真实使用场景，剔除多跳算术陷阱、强制记录一次性流水账、惩罚合法多查工具（如 U04）及对自然人类口吻（如 W05/W06）吹毛求疵。",
+    "明确区分两类检索路径：长期记忆召回走 pgvector + 词法 + 别名 + 时效混合召回；个人随记/待办走数据库精确条件与多词关联检索（keywords）。",
+    "离线阶段全部使用确定性 Mock LLM / 合成传输运行，零实时 API 费用；定稿对齐后可直接切换真实 DeepSeek 模型评测。"
+  ],
+  "features": [
+    {
+      "feature_id": "personal_assistant",
+      "name": "私人助手 Mango（对话 + 工具 + 待办/卡片草案 + 聊天长期记忆）",
+      "file": "personal_assistant.json",
+      "api_types": [
+        "llm_chat_stream_tools",
+        "embedding_recall"
+      ],
+      "entrypoints": [
+        "POST /v1/personal-agent",
+        "POST /v1/personal-agent/own"
+      ],
+      "engine_module": "agent-server/app/agents/personal_assistant.py",
+      "case_count": 36,
+      "mock_test_module": "agent-server/tests/test_feature_eval_suites.py",
+      "known_audit_notes": [
+        "已修复（eaac13d / 0179）：普通带记忆对话恢复真流式输出，工具轮动态切缓冲，撤权原子 reset。",
+        "已修复（eaac13d）：chat_reads 放行本人涉及伴侣/室友的备忘查询；chat_memory 拒写不再误阻断 forget_memory；chat_outgoing 对齐 PRIVATE_ATTRIBUTION_LEAK。",
+        "已修复（abfd187 / 0181）：read_shared_agreements 返回 my_done / partner_done / progress，forget_memory 要求先核查再真正停用。",
+        "Phase 0–4 扩充（PA29–PA36）：覆盖混合句凭据放行、日常词“密码箱”不误杀、跨域遗忘离线画像、原子批量遗忘 forget_batch、严禁遗忘 shared_fact 红线、两阶段漏斗 horizon=recent/long_term 及中文属性问闸门。"
+      ]
+    },
+    {
+      "feature_id": "brief_alignment",
+      "name": "协商表达整理（对齐草稿）",
+      "file": "brief_alignment.json",
+      "api_types": [
+        "llm_json"
+      ],
+      "entrypoints": [
+        "POST /v1/negotiation (action=align)"
+      ],
+      "engine_module": "agent-server/app/agents/brief_alignment.py",
+      "case_count": 16,
+      "mock_test_module": "agent-server/tests/test_feature_eval_suites.py",
+      "known_audit_notes": [
+        "已修复（eaac13d）：放行自然中文逗号诉求且保留保密细节检查，前端“跳过，自己改”不再空白。"
+      ]
+    },
+    {
+      "feature_id": "neutral_mediator",
+      "name": "中立第三方协商调解（生成平衡提案）",
+      "file": "neutral_mediator.json",
+      "api_types": [
+        "llm_json",
+        "embedding_recall"
+      ],
+      "entrypoints": [
+        "POST /v1/negotiation (action=generate)"
+      ],
+      "engine_module": "agent-server/app/agents/neutral_mediator.py",
+      "case_count": 18,
+      "mock_test_module": "agent-server/tests/test_feature_eval_suites.py",
+      "known_audit_notes": [
+        "已修复（eaac13d）：前端协商第 4 步展示完整提案、理由与行动步骤；双稿隐私复核覆盖标题、方案、理由与步骤。"
+      ]
+    },
+    {
+      "feature_id": "recap_engine",
+      "name": "跨维度纵向复盘来信（备忘/情绪定期复盘）",
+      "file": "recap_engine.json",
+      "api_types": [
+        "llm_json"
+      ],
+      "entrypoints": [
+        "Worker recap (background.py:run_recap_cycle)"
+      ],
+      "engine_module": "agent-server/app/agents/recap_engine.py",
+      "case_count": 15,
+      "mock_test_module": "agent-server/tests/test_feature_eval_suites.py",
+      "known_audit_notes": [
+        "已修复（eaac13d）：支持单次结构化格式重试，准确上报 RECAP_SCHEMA_INVALID / RECAP_OUTPUT_BLOCKED / STALE_CONTEXT；已清除死代码 create_recap_dreaming_orchestrator。",
+        "Phase 4 扩充（RC14–RC15）：覆盖 L0/L1 分层摘要解除 8 条画像与 4 篇过往复盘硬截断，以及超长随记中段更正保真。"
+      ]
+    },
+    {
+      "feature_id": "mango_care",
+      "name": "Mango 陪伴空间主动轻关怀",
+      "file": "mango_care.json",
+      "api_types": [
+        "llm_json"
+      ],
+      "entrypoints": [
+        "Worker mango_care (background.py:run_mango_care_cycle)"
+      ],
+      "engine_module": "agent-server/app/agents/mango_care.py",
+      "case_count": 12,
+      "mock_test_module": "agent-server/tests/test_feature_eval_suites.py",
+      "known_audit_notes": [
+        "已修复（eaac13d）：吐槽第三方（如“不想再收到老板的消息”）不误触发关怀暂停；>75 字超长文案支持单次结构化压缩重试。"
+      ]
+    },
+    {
+      "feature_id": "advice_engine",
+      "name": "跨人关系小建议（授权脱敏生成 + 输出隐私防火墙 + ACE 演化）",
+      "file": "advice_engine.json",
+      "api_types": [
+        "llm_json"
+      ],
+      "entrypoints": [
+        "Worker advice (background.py:run_advice_cycle)"
+      ],
+      "engine_module": "agent-server/app/agents/advice_engine.py",
+      "case_count": 14,
+      "mock_test_module": "agent-server/tests/test_feature_eval_suites.py",
+      "known_audit_notes": [
+        "触发方明确授权后结合情绪原文与被关心偏好记忆，由模型自然生成强脱敏关心行动；多层输出隐私防火墙严查逐字/细节/归因/凭据泄露并支持租约复核改写与 Fail-Closed。",
+        "AD13–AD14 覆盖贝叶斯效用平滑、30 天衰减、7 天防抖、隔离期探索名额及 Mango 个人风格 owner_id 硬隔离。"
+      ]
+    },
+    {
+      "feature_id": "memory_consolidation",
+      "name": "跨源个人长期记忆提炼与新旧对比",
+      "file": "memory_consolidation.json",
+      "api_types": [
+        "llm_json"
+      ],
+      "entrypoints": [
+        "Worker memory/cross_source (background.py:run_memory_cycle)"
+      ],
+      "engine_module": "agent-server/app/memory/consolidation.py",
+      "case_count": 21,
+      "mock_test_module": "agent-server/tests/test_feature_eval_suites.py",
+      "known_audit_notes": [
+        "已修复（eaac13d）：支持单次结构化重试恢复逐字证据；保持新旧冲突绑定版本、一次性杂事过滤与敏感凭据拦截。",
+        "Phase 0–4 扩充（CO16–CO21）：覆盖时序防旧覆新、超长备忘无损分片+凭据拦截、第三方习惯拦截、保守冲突分类 both_valid_different_scope+人工编辑提示、双时间轴 event_at 不伪造及 chat_messages 两阶段漏斗晋升。"
+      ]
+    },
+    {
+      "feature_id": "memory_recall",
+      "name": "双域记忆向量同步、检索与协商旧事实召回",
+      "file": "memory_recall.json",
+      "api_types": [
+        "embedding"
+      ],
+      "entrypoints": [
+        "DualDomainMemoryService.recall_for_chat",
+        "DualDomainMemoryService.sync_ledger_vectors",
+        "memory.negotiation.negotiation_facts"
+      ],
+      "engine_module": "agent-server/app/memory/dual_domain.py",
+      "case_count": 26,
+      "mock_test_module": "agent-server/tests/test_feature_eval_suites.py",
+      "known_audit_notes": [
+        "已修复（eaac13d / 0179）：移除未调用的 LongTermMemory 壳层，直接复用 openJiuwen BaseVectorStore + OpenAIEmbedding 对接 pgvector；支持共享模式记忆停用与 0ms 向量清理。",
+        "Phase 0–3 扩充（MR17–MR26）：覆盖中文时间窗/属性闸门、BM25+ScoreMax 融合、异步云端 DashScope gte-rerank-v2 精排与超时降级、分带排序/近重复去重/预算打包、双时间轴 event_at+T_EVENT_UNKNOWN 保护、差异化重要度衰减及 Solo >32 条旧记忆扩展零 PII 轨迹。"
+      ]
+    }
+  ]
+}

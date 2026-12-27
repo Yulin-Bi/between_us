@@ -1,0 +1,26 @@
+{
+  "version": "1.1.0",
+  "timezone_offset_hours": 8,
+  "lookback_days": 14,
+  "min_events": 3,
+  "min_distinct_days": 2,
+  "window_hours": [10, 11, 15, 20, 21, 22],
+  "window_minutes": 60,
+  "min_interval_hours": 72,
+  "card_cooldown_hours": 72,
+  "eval_cooldown_hours": 24,
+  "invitation_expiry_days": 7,
+  "max_card_chars": 110,
+  "max_todo_summary_items": 5,
+  "max_todo_summary_chars": 60,
+  "max_style_guidance_items": 4,
+  "banned_phrases": [
+    "你应该",
+    "你必须",
+    "根据你的情绪日志",
+    "检测到你近期",
+    "系统发现你",
+    "对方抱怨",
+    "对方提到"
+  ]
+}

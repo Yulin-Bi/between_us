@@ -1,0 +1,80 @@
+{
+  "version": "1.0.0",
+  "package_type": "plugin",
+  "id": "adaptive-stream-fair-queue-plugin",
+  "name": "双通道公平排队与安全流式输出插件",
+  "description": "高峰期给平台用户和自带 Key 用户分通道公平排队，流式吐字时把截断的敏感标识暂留到下一片，一旦命中风控立刻发撤回事件改整段输出。",
+  "display_name": {
+    "en": "Fair Queue & Safe Streaming Guard",
+    "zh": "双通道公平排队与安全流式输出插件"
+  },
+  "display_description": {
+    "en": "Alternates platform and BYOK lanes fairly under load, holds boundary tokens in streams, and resets safely on leaks.",
+    "zh": "平台与自带Key双通道公平排队防饿死，流式输出自动暂留边界敏感词，命中风控立刻撤回切换缓冲。"
+  },
+  "category": "Engineering",
+  "source": "local",
+  "avatar": "",
+  "author": "创意才是未来队 (Between Us / 知间)",
+  "license": "Apache-2.0",
+  "default_init_input": {
+    "zh": "帮我检查这几段流式回复分片里有没有被切开的 UUID 或内部字段，需要撤回的话请给出安全结果。",
+    "en": "Check these streaming reply chunks for split UUIDs or internal fields, and return a safe reset if anything leaks."
+  },
+  "tags": [
+    {
+      "en": "Fair Queue",
+      "zh": "公平排队"
+    },
+    {
+      "en": "Safe Streaming",
+      "zh": "流式防漏"
+    },
+    {
+      "en": "Backpressure",
+      "zh": "高峰限流"
+    }
+  ],
+  "quick_inputs": [
+    {
+      "zh": "帮我检查这几段流式回复分片里有没有被切开的 UUID 或内部字段，需要撤回的话请给出安全结果。",
+      "en": "Check these streaming reply chunks for split UUIDs or internal fields, and return a safe reset if anything leaks."
+    },
+    {
+      "zh": "模拟平台用户 12 个并发请求和自带 Key 用户 4 个请求同时进来，看看双通道排队的通过与等待情况。",
+      "en": "Simulate 12 platform requests and 4 personal-key requests arriving together to inspect fair-lane admission."
+    },
+    {
+      "zh": "检测当前输出片段末尾有没有需要暂留到下一片的敏感前缀。",
+      "en": "Inspect whether the tail of this chunk carries a partial sensitive identifier that must be held back."
+    }
+  ],
+  "tools": [
+    {
+      "file": "tools/fair_queue_stream_tool.py",
+      "class": "StreamQueueControlTool",
+      "display_name": {
+        "en": "Fair Queue & Stream Gate Tool",
+        "zh": "双通道排队与流式安全闸门工具"
+      },
+      "display_description": {
+        "en": "Checks stream chunk boundaries, runs safe delta-or-reset filtering, and simulates two-lane fair concurrency.",
+        "zh": "检测流式边界暂留前缀、执行分片防漏或撤回重置，并模拟平台与个人双通道公平排队。"
+      }
+    }
+  ],
+  "rails": [
+    {
+      "file": "rails/safe_stream_output_rail.py",
+      "class": "SafeStreamOutputRail",
+      "display_name": {
+        "en": "Safe Stream Output Rail",
+        "zh": "流式输出边界与敏感字段清理器"
+      },
+      "display_description": {
+        "en": "Scrubs leaked UUIDs, internal field names, and control chars from model replies and switches to buffered fallback.",
+        "zh": "自动拦截回复中的内部字段、UUID 与非法控制字符，命中时切换安全兜底文案。"
+      }
+    }
+  ]
+}
