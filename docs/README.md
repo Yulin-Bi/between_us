@@ -18,7 +18,7 @@
 | 自建 Supabase 编排 | [supabase-selfhost README](../infra/supabase-selfhost/README.md) | 五个容器的分工、备份策略与恢复演练 |
 | 数据库变更与验证 | [现行结构](architecture/README.md#数据库结构与迁移) · [迁移目录](../supabase/migrations) · [测试说明](../supabase/tests/README.md) | 核对迁移编号、数据归属、权限和并发测试 |
 | 前端样式与 Demo 规范 | [样式 README](../src/styles/README.md) · [Demo README](../demo1/README.md) | 样式分层约定、独立原型边界 |
-| 历史资料 | [离线评测基线](evaluations) · [101 版发布清单](operations/RELEASE_101.json) | 评测数据文件保留原始结果。清单只对应 101 版，不能用作新版镜像或 APK 的校验依据 |
+| 历史资料 | [101 版发布清单](operations/RELEASE_101.json) | 只对应 101 版，不能用作新版镜像或 APK 的校验依据 |
 
 ## 维护约定
 
