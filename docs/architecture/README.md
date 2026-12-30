@@ -102,7 +102,7 @@ between_project_tokyo/
 
 ## 数据库结构与迁移
 
-截至迁移 172，正式库的 `public` 有 34 张业务实体表，`private` 有 41 张，合计 75 张。`private.memory_outbox_sweep` 只记录一轮扫描的下一位置和终点，最多一行。统计不含视图、认证表、框架独立 schema。此时[迁移目录](../../supabase/migrations)有 168 个 SQL 文件，172 是该发布节点的编号。升级时按目标环境的已应用记录和文件名排序核对，不能按文件数量推算版本。
+截至迁移 172，正式库的 `public` 有 34 张业务实体表，`private` 有 41 张，合计 75 张。`private.memory_outbox_sweep` 只记录一轮扫描的下一位置和终点，最多一行。统计不含视图、认证表、框架独立 schema。此时[迁移目录](../../supabase/migrations)有 168 个 SQL 文件，172 是该发布节点的编号。升级时按目标环境的已应用记录和文件名排序核对，不能按文件数量推算版本。截至 2026-12-27 发布的迁移 193，两 schema 合计 80 张表，迁移目录共 189 个 SQL 文件。
 
 [172](../../supabase/migrations/202612220172_space_create_request.sql) 新增一张私有表，记录创建者、请求编号、输入摘要、空间编号和创建时刻。退出后重放需重新核对成员身份。空间删除后保留空关联以防迟到重试，超过七天在同一账号下次新建时清理，注销时随账号删除。
 
@@ -170,6 +170,21 @@ between_project_tokyo/
 | [175](../../supabase/migrations/202612230175_chat_memory_turn.sql) | 聊天快照绑定授权版本，支持按空间补查、原子新增、更正和遗忘。到该节点共 171 个迁移文件。 |
 | [176](../../supabase/migrations/202612230176_chat_memory_links.sql) | 私聊更正可保留与主体的检索关联，原来源变更时撤销关联。到该节点共 172 个迁移文件。 |
 | [177](../../supabase/migrations/202612230177_chat_todo_and_invitation.sql)–[178](../../supabase/migrations/202612240178_todo_draft_cards.sql) | 退役未经确认直写待办的 `finish_chat_todo`；升级 `resolve_agent_draft`，使待办新建（带 `due_at` 截止日）、待办原位修改（校验 `context_dependencies` 与 `revision` 乐观锁）、心意卡与小邀请全部统一走显式确认卡片。 |
+| [179](../../supabase/migrations/202612240179_streaming_and_shared_memory_archive.sql) | 恢复普通聊天轮次的实时流式输出，撤权仍由 `checked_chat_input` 与 `finish_chat_request` 的 `STALE_CONTEXT` 原子拦截，工具轮按状态事件动态缓冲。任一成员可归档派生的共享模式而不改动底层共享来源。删除 9 个已无调用者的旧版 `private.*` 包装函数。 |
+| [180](../../supabase/migrations/202612240180_flatten_wrapper_functions.sql) | 把 17 条历史多层包装函数链展平为语义、锁顺序和 ACL 不变的单层函数，删除 37 个 `*_pre_p0`、`*_p1`、`*_before_*` 等中间包装。 |
+| [181](../../supabase/migrations/202612240181_agreement_completion_progress.sql) | 聊天读取接口返回的轻量约定增加按观察者视角的双方完成度（`my_done`、`partner_done`、`progress`），不暴露成员编号。 |
+| [182](../../supabase/migrations/202612240182_negotiation_share_visibility_pass_through.sql) | 把本人确认的分享可见性从 `private.generation_action` 传入调解认领；生成中撤回原稿分享则完成时返回 `STALE_CONTEXT`。 |
+| [183](../../supabase/migrations/202612240183_chat_memory_default_on.sql) | 新账号及未主动关闭的既有账号默认开启私人聊天长期记忆，保留手动关闭、清除私有数据时的重置和启用时间戳围栏。 |
+| [184](../../supabase/migrations/202612240184_chat_memory_structured_content.sql) | 私人聊天记忆允许存入由多轮上下文提炼的自足表述，不再限定为单轮原话子串；来源仍绑定触发消息，授权、范围、撤权和遗忘约束不变。 |
+| [185](../../supabase/migrations/202612250185_consolidation_timestamps.sql) | 整理候选返回创建与更新时间以区分新旧事实；单人模式下 `extend_chat_recall` 可超过 32 条扩展全局个人记忆，并隔离共享和空间范围记忆。 |
+| [186](../../supabase/migrations/202612250186_phase2_forget_conflict_audit.sql) | 第二阶段：跨域原子批量遗忘（一次最多 6 条）和跨类别个人遗忘；记忆单元增加冲突关联、冲突类型与原因，以及 `user_authored` 手动编辑保护。 |
+| [187](../../supabase/migrations/202612250187_phase3_storage_bitemporal_supersedes.sql) | 第三阶段：版本化 pgvector 表增加 `unit_id` 与多层范围列，元数据索引升级为 GIN；记忆单元增加双时态轴（`event_at`、`valid_from`、`source_occurred_at`）、非破坏性 `supersedes_id` 版本链、`memory_tier` 与生命周期状态。 |
+| [188](../../supabase/migrations/202612250188_phase4_funnel_summary_ace.sql) | 第四阶段：两阶段漏斗（21 天短时情景记忆到长期画像）与 `valid_until` 过期围栏；记忆单元和回顾增加 `summary_l0`、`summary_l1`，新增按来源版本校验的画像摘要缓存；ACE 建议增加贝叶斯效用元数据，新增严格按账号隔离的个人风格手册。 |
+| [189](../../supabase/migrations/202612260189_chat_memory_vector_and_companion_scope.sql) | 已确认的聊天长期记忆只进入本人 `personal:{owner_id}` 向量范围，绝不进入共享范围；单人伴侣空间的聊天记忆按层级跨空间可读。 |
+| [190](../../supabase/migrations/202612260190_recheck_vector_window_chat_memories.sql) | 补全聊天记忆向量生命周期：新记录保留向量票据并即时嵌入；周期维护不再清理有效的已确认聊天向量；删除消息或会话时同步清除向量和票据；回填缺失向量的既有记忆。 |
+| [191](../../supabase/migrations/202612260191_ux_rationality_all_pipelines.sql) | 跨聊天上下文、协商整理与调解、跨来源整理与 TTL、个人记忆状态、周期回顾、跨人建议过滤、Mango 主动关怀和伴侣空间徽标等全部 RPC 管线统一 UX 与功能合理性，保持零跨人泄漏和授权约束。 |
+| [192](../../supabase/migrations/202612270192_ux_p1_completion.sql) | `resolve_agent_draft` 新增可确认的 `memo` 和 `todo_complete` 卡片；关联查询支持下推状态与日期范围；聊天记忆支持单事务内 1 到 3 个有序操作；整理加入只读语义去重与多空间 72 小时轮换；回顾任务 28 天滚动；新增 Mango 主动关怀开关与建议规则删除接口。 |
+| [193](../../supabase/migrations/202612270193_advice_sender_prefs_and_natural_llm.sql) | 跨人关系建议增加发送方偏好与已确认个人记忆作为输入，以 `sender_pref_hash` 绑定偏好快照；发送方任何编辑、删除、撤权或同意变更都会让 `check_advice_dispatch` 返回 false、发布抛出 `STALE_CONTEXT`。 |
 
 ## 怎样从原始记录补齐线索
 

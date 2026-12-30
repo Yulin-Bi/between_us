@@ -2,7 +2,7 @@
 
 ## 决赛体验与 Agent 百题评测
 
-2026-12-22，迁移 169–172、Agent 和网页已发布。五批优化从 `818aa8b` 的离线基线开始，另补充了私人助手自主查询。内部评测计划和逐题记录位于 `openjiuwen-competition/agent-evaluation/`，不随应用仓库发布。运行结果见[部署与验收](operations/DEPLOYMENT_AND_OPS.md)。
+2026-12-27，迁移 173–193、Agent 和网页已发布，上一节点为 2026-12-22 的 169–172。五批优化从 `818aa8b` 的离线基线开始，另补充了私人助手自主查询。内部评测计划和逐题记录位于 `openjiuwen-competition/agent-evaluation/`，不随应用仓库发布。运行结果见[部署与验收](operations/DEPLOYMENT_AND_OPS.md)。
 
 | 批次 | 实现与验收重点 | 当前范围 |
 |---|---|---|
