@@ -64,5 +64,9 @@ agent-server/**/__pycache__/
 agent-server/.pytest_cache/
 openjiuwen-assets/**/__pycache__/
 .pytest_cache/
+# Python 测试临时目录与工具缓存（任意层级）
+__pycache__/
+pytest-of-*/
+data-gym-cache/
 /logs/
 /docs/logs/
