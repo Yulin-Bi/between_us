@@ -1,0 +1,24 @@
+services:
+  xiaozhi-mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: zhijian-xiaozhi-mcp
+    restart: unless-stopped
+    env_file:
+      - .env
+    mem_limit: 256m
+    networks:
+      - agent-server_default
+      - zhijian-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  agent-server_default:
+    external: true
+  zhijian-net:
+    external: true
