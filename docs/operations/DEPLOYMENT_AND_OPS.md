@@ -55,6 +55,18 @@ Caddy、Agent 使用 `agent-server_default`，五个 Supabase 服务使用 `supa
 | `zhijian-sb-kong` | Kong 2.8.1 Supabase 统一 API 网关 |
 | `zhijian-xiaozhi-mcp` | 知间 × 小智 MCP 桥接服务：出站连接 xiaozhi.me MCP 接入点，把知间工具暴露给小智语音助手，内存上限 256 MB。源码见 [xiaozhi-mcp](../../xiaozhi-mcp/)，2026-12-27 上线 |
 
+### 主机安全 Agent（UCloud UHIDS）
+
+2026-12-30 安装 UCloud 主机入侵检测 Agent。它是系统级 systemd 服务，不在 Docker 内：服务名 `uagent.service`，程序位于 `/usr/local/uagent/`，日志在 `/usr/local/uagent/log/`。只向 UCloud 内网 `100.80.80.90` 的 `9090` 与 `50239` 端口主动外连，不开放入站端口，不修改 iptables，不影响 Caddy 和各容器。单元文件限制 `CPUQuota=10%`、`MemoryMax=200M`，稳定后约占 15 MB 内存。日常检查用 `systemctl is-active uagent`，卸载执行 `sudo /usr/local/uagent/script/uagent_uninstall.sh`。
+
+厂商安装脚本通过 HTTP 下载二进制且不校验哈希。本次安装先核对了脚本 SHA-256 再执行，并记录落盘二进制哈希；Agent 启动时上报的自签名与 `uca_base` 的落盘哈希一致。日后升级 Agent 时同样先留档再执行。
+
+```text
+ucloud-secagent-install.sh   5078edee7d3f9c9b299b22cb7c4ac4b819a749737452957a4579bda9086694e5
+uca_base v1.3.19             45778b12df5fd2f9a2daee3758a37c9bcb0d5bbe591652dabed09a1bf609e449
+uca_dataproxy v1.3.19        f2e49b3ce9b60cd679d272ac9746a0058424912a12c9c725fc780b345ba462fc
+```
+
 ---
 
 ## 2. 域名与 Caddy
@@ -251,7 +263,7 @@ curl.exe -q --noproxy '*' --max-time 15 -si https://api.zhijianapp.online/ready
 # 自建 Supabase Auth 健康检查
 curl.exe -q --noproxy '*' --max-time 15 -sS https://db.zhijianapp.online/auth/v1/health
 # 服务器容器与资源状态
-ssh zhijian-hk "free -h && df -h / && docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}'"
+ssh zhijian-hk "free -h && df -h / && systemctl is-active uagent && docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}'"
 ```
 
 **验收范围。** 主站和 `www` 应解析到预期源站，响应中不应出现 Cloudflare 代理标记。解析切换期间按实际连接地址单独统计。页面加载成功后，用专用测试账号检查空间成员与笔记隔离、同意后撤权、旧请求重放、约定确认、流式回复、断线重连和实时提醒。退出时先清理测试业务数据，再删除测试账号，并核对残留。Android 验收见[设备检查](ANDROID_APK.md#设备验收)。
