@@ -35,7 +35,7 @@ git diff --cached --stat
 
 ## 交付顺序
 
-正式网页由香港 Caddy 提供，`api` 子域为 FastAPI + openJiuwen Agent 服务，`db` 子域为自建 Supabase（PostgreSQL 17 + pgvector，180 个迁移）。应用的生产地址、配置名和测试入口见 [README](../README.md)。不要把测试夹具构建或调试 APK 当成线上版本。
+正式网页由香港 Caddy 提供，`api` 子域为 FastAPI + openJiuwen Agent 服务，`db` 子域为自建 Supabase（PostgreSQL 15.8 + pgvector，189 个迁移文件，最新编号 193）。应用的生产地址、配置名和测试入口见 [README](../README.md)。不要把测试夹具构建或调试 APK 当成线上版本。
 
 本地验证后对照发版前的 Git、数据库结构、Agent 镜像及 Web 链接。生产变更前须有数据库、旧应用和网页备份，并在隔离环境恢复、检查权限和演练回退。发布后核对网页资源、就绪、登录、双账号核心路径及测试数据清理。只提交通过验收的内容。Git 提交、推送和移动端发包分别记录。
 

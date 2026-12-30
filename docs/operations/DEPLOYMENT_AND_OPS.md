@@ -34,9 +34,9 @@
 └── publish-web.py        # Web 发布及回退脚本
 ```
 
-### 运行中的 7 个 Docker 容器
+### 运行中的 8 个 Docker 容器
 
-Caddy、Agent 使用 `agent-server_default`，五个 Supabase 服务使用 `supabase-selfhost_default`。跨项目网络 `zhijian-net` 连接 Caddy、Agent、数据库、Auth 和 Kong。PostgREST 与 Realtime 只接入 Supabase 默认网络。
+Caddy、Agent 使用 `agent-server_default`，五个 Supabase 服务使用 `supabase-selfhost_default`，小智 MCP 同时接入 `agent-server_default` 与 `zhijian-net`。跨项目网络 `zhijian-net` 连接 Caddy、Agent、数据库、Auth 和 Kong。PostgREST 与 Realtime 只接入 Supabase 默认网络。
 
 | 容器名 | 作用 |
 | --- | --- |
@@ -47,6 +47,7 @@ Caddy、Agent 使用 `agent-server_default`，五个 Supabase 服务使用 `supa
 | `zhijian-sb-rest` | PostgREST v12.2.8 REST / RPC 接口 |
 | `realtime-dev.supabase-realtime` | Realtime v2.34.47 WebSocket 实时推送 |
 | `zhijian-sb-kong` | Kong 2.8.1 Supabase 统一 API 网关 |
+| `zhijian-xiaozhi-mcp` | 知间 × 小智 MCP 桥接服务：出站连接 xiaozhi.me MCP 接入点，把知间工具暴露给小智语音助手，内存上限 256 MB。源码见 [xiaozhi-mcp](../../xiaozhi-mcp/)，2026-12-27 上线 |
 
 ---
 
