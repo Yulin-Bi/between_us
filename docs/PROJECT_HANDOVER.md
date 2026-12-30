@@ -5,7 +5,7 @@
 ## 前十分钟
 
 1. 在项目根目录运行下列只读命令核对当前提交与工作区状态。另行保管环境文件、SSH 配置、证书和 Android 签名材料。
-2. 阅读 [协作约定](../AGENTS.md)、[阶段历史](OPTIMIZATION_HISTORY.md)、[下一步](ROADMAP.md)。当前发布目录、镜像和回退入口以[运维手册](operations/DEPLOYMENT_AND_OPS.md)开头为准。
+2. 阅读 [协作约定](../AGENTS.md)。当前发布目录、镜像和回退入口以[运维手册](operations/DEPLOYMENT_AND_OPS.md)开头为准。
 3. 先用 [回归清单](REGRESSION_TESTS.md) 跑与任务相关的最小测试。新电脑按 [README](../README.md) 和 [Agent 说明](../agent-server/README.md) 准备 Node 22、Python 3.12 和锁定依赖。主应用读取本机环境变量，独立演示不需要云端配置。
 
 ```sh
@@ -41,4 +41,4 @@ git diff --cached --stat
 
 ## 可复制给新会话的第一条消息
 
-> 请先阅读仓库根目录 AGENTS.md、docs/PROJECT_HANDOVER.md、docs/ROADMAP.md 和最新运维记录。先核对 Git 和当前实现，告诉我有哪些本地未同步内容，区分已上线、只在本地通过、尚未验证的部分。按我指定的目标先复现，再逐批说明方案后修改。不要输出任何凭据。
+> 请先阅读仓库根目录 AGENTS.md、docs/PROJECT_HANDOVER.md 和最新运维记录。先核对 Git 和当前实现，告诉我有哪些本地未同步内容，区分已上线、只在本地通过、尚未验证的部分。按我指定的目标先复现，再逐批说明方案后修改。不要输出任何凭据。
